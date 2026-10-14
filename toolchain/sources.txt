@@ -1,0 +1,7 @@
+https://ftp.gnu.org/gnu/binutils/binutils-2.47.tar.xz
+https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz
+https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
+https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.xz
+https://ftp.gnu.org/gnu/mpc/mpc-1.4.1.tar.xz
+https://ftp.gnu.org/gnu/glibc/glibc-2.44.tar.xz
+https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.10.tar.xz

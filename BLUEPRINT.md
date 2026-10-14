@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: record first commit
+Add milestone 1 toolchain bootstrap script and pinned sources
