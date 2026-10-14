@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 1 results
+Add Lunar Lake instruction test and QEMU findings
