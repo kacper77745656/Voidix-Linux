@@ -1,3 +1,3 @@
 # Development notes
 
-Add Voidix blueprint
+Blueprint: record first commit
