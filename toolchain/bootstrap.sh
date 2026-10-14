@@ -194,9 +194,14 @@ if step gcc-2; then
 	# compiler; make libgcc/libstdc++ use POSIX threads anyway.
 	sed -i '/thread_header =/s/@.*@/gthr-posix.h/' \
 		"$SRC/$GCC/libgcc/Makefile.in" "$SRC/$GCC/libstdc++-v3/include/Makefile.in"
+	# Upstream passes our (Lunar Lake) CXXFLAGS to the helper programs that
+	# run on the build machine; give them the build machine's flags.
+	grep -q 'CXXFLAGS="$(CXXFLAGS_FOR_BUILD)" \\$' "$SRC/$GCC/Makefile.in" ||
+	sed -i '/^EXTRA_BUILD_FLAGS = \\$/a\	CXXFLAGS="$(CXXFLAGS_FOR_BUILD)" \\' "$SRC/$GCC/Makefile.in"
 	CFLAGS="$TCFLAGS" CXXFLAGS="$TCFLAGS" LDFLAGS="$TLDFLAGS" \
 	CFLAGS_FOR_TARGET="$TCFLAGS" CXXFLAGS_FOR_TARGET="$TCFLAGS" \
 	LDFLAGS_FOR_TARGET="$TLDFLAGS -L$BLD/gcc-2/$TARGET/libgcc" \
+	CFLAGS_FOR_BUILD="-O2" CXXFLAGS_FOR_BUILD="-O2" LDFLAGS_FOR_BUILD="" \
 	"$SRC/$GCC/configure" --prefix=/usr \
 		--build="$("$SRC/$GCC/config.guess")" --host=$TARGET --target=$TARGET \
 		--with-build-sysroot="$SYSROOT" \
