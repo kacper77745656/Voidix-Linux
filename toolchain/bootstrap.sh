@@ -43,6 +43,10 @@ ARCH="-march=lunarlake -mtune=lunarlake"
 TCFLAGS="-O2 $ARCH -pipe -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fcf-protection=full $MAP"
 TLDFLAGS="-Wl,-z,relro,-z,now"
 # glibc sets its own stack protector and FORTIFY level through configure.
+# GCC's configure does not accept "lunarlake" as a default (missing from
+# gcc/config.gcc), but inside GCC "lunarlake" and "arrowlake-s" are the
+# same entry (same ISA, same tuning), so the default uses that name.
+CONF_ARCH=arrowlake-s
 GLIBC_CFLAGS="-O2 $ARCH -pipe -fcf-protection=full $MAP"
 
 export PATH=$TOOLS/bin:$PATH
@@ -74,10 +78,6 @@ if step gcc-deps; then
 	ln -sfn ../$MPC "$SRC/$GCC/mpc"
 	# 64-bit libraries go in lib, not lib64 (merged /usr).
 	sed -i '/m64=/s/lib64/lib/' "$SRC/$GCC/gcc/config/i386/t-linux64"
-	# Stage 2 builds target libraries with the thread-less stage 1
-	# compiler; make libgcc/libstdc++ use POSIX threads anyway.
-	sed -i '/thread_header =/s/@.*@/gthr-posix.h/' \
-		"$SRC/$GCC/libgcc/Makefile.in" "$SRC/$GCC/libstdc++-v3/include/Makefile.in"
 	done_step gcc-deps
 fi
 
@@ -98,7 +98,7 @@ if step gcc-1; then
 	"$SRC/$GCC/configure" --prefix="$TOOLS" --target=$TARGET \
 		--with-sysroot="$SYSROOT" --with-glibc-version=2.44 \
 		--with-newlib --without-headers \
-		--with-arch=lunarlake --with-tune=lunarlake \
+		--with-arch=$CONF_ARCH --with-tune=$CONF_ARCH \
 		--enable-default-pie --enable-default-ssp \
 		--disable-nls --disable-shared --disable-multilib --disable-threads \
 		--disable-libatomic --disable-libgomp --disable-libquadmath \
@@ -122,6 +122,8 @@ if step linux-headers; then
 	done_step linux-headers
 fi
 
+# glibc's FORTIFY level check links a test program, which cannot work
+# before glibc exists; GCC 16 supports level 3, so the answer is preset.
 if step glibc; then
 	fresh glibc
 	echo "rootsbindir=/usr/bin" > configparms
@@ -134,7 +136,9 @@ if step glibc; then
 		--disable-nscd --disable-werror \
 		--enable-stack-protector=strong --enable-bind-now \
 		--enable-fortify-source=3 --enable-cet \
-		libc_cv_slibdir=/usr/lib
+		libc_cv_slibdir=/usr/lib \
+		libc_cv_supported_fortify_source=3 \
+		libc_cv_test_supported_fortify_source=3
 	make -j"$JOBS"
 	make DESTDIR="$SYSROOT" install
 	# The loader path every x86-64 program asks for: /lib64 -> usr/lib.
@@ -186,13 +190,17 @@ fi
 
 if step gcc-2; then
 	fresh gcc-2
+	# This stage builds target libraries with the thread-less stage 1
+	# compiler; make libgcc/libstdc++ use POSIX threads anyway.
+	sed -i '/thread_header =/s/@.*@/gthr-posix.h/' \
+		"$SRC/$GCC/libgcc/Makefile.in" "$SRC/$GCC/libstdc++-v3/include/Makefile.in"
 	CFLAGS="$TCFLAGS" CXXFLAGS="$TCFLAGS" LDFLAGS="$TLDFLAGS" \
 	CFLAGS_FOR_TARGET="$TCFLAGS" CXXFLAGS_FOR_TARGET="$TCFLAGS" \
 	LDFLAGS_FOR_TARGET="$TLDFLAGS -L$BLD/gcc-2/$TARGET/libgcc" \
 	"$SRC/$GCC/configure" --prefix=/usr \
 		--build="$("$SRC/$GCC/config.guess")" --host=$TARGET --target=$TARGET \
 		--with-build-sysroot="$SYSROOT" \
-		--with-arch=lunarlake --with-tune=lunarlake \
+		--with-arch=$CONF_ARCH --with-tune=$CONF_ARCH \
 		--enable-default-pie --enable-default-ssp \
 		--enable-host-pie --enable-host-bind-now --enable-cet \
 		--enable-shared --enable-threads=posix --enable-__cxa_atexit \
