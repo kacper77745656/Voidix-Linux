@@ -114,11 +114,12 @@ if step gcc-1; then
 fi
 
 if step linux-headers; then
+	# Install into a separate folder, never editing the source tree
+	# (the kernel build later needs it pristine).
 	cd "$SRC/$LINUX"
-	make mrproper
-	make ARCH=x86_64 headers
-	find usr/include -type f ! -name '*.h' -delete
-	cp -r usr/include/. "$SYSROOT/usr/include/"
+	rm -rf "$BLD/linux-headers"
+	make O="$BLD/linux-headers" ARCH=x86_64 INSTALL_HDR_PATH="$BLD/linux-headers/out" headers_install
+	cp -r "$BLD/linux-headers/out/include/." "$SYSROOT/usr/include/"
 	done_step linux-headers
 fi
 

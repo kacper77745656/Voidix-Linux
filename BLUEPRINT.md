@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 2 kernel design decisions
+Milestone 2: kernel config, build script, test init, QEMU pre-check and instruction scan
