@@ -1,3 +1,3 @@
 # Development notes
 
-Add Lunar Lake instruction test and QEMU findings
+Blueprint: milestone 2 kernel design decisions
