@@ -5,7 +5,7 @@
 set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=${WORK:-/home/claude/build}
-FW=$WORK/firmware
+FW=$WORK/firmware/galaxybook5pro
 T=$WORK/sysroot/tools/bin/x86_64-voidix-linux-gnu
 STAGE=$WORK/hwreport
 mkdir -p "$STAGE" "$WORK/out"
@@ -30,7 +30,7 @@ L=$STAGE/initramfs.list
 	echo "slink /lib usr/lib 0777 0 0"
 	echo "file /init $STAGE/init 0755 0 0"
 	echo "dir /usr/lib/firmware 0755 0 0"
-	(cd "$FW" && find . -mindepth 1 | sort) | while read -r f; do
+	(cd "$FW" && find . -mindepth 1 ! -path './intel-ucode*' | sort) | while read -r f; do
 		f=${f#./}
 		if [ -L "$FW/$f" ]; then echo "slink /usr/lib/firmware/$f $(readlink "$FW/$f") 0777 0 0"
 		elif [ -d "$FW/$f" ]; then echo "dir /usr/lib/firmware/$f 0755 0 0"
@@ -38,4 +38,6 @@ L=$STAGE/initramfs.list
 	done
 } > "$L"
 
-"$REPO/kernel/build.sh" galaxybook5pro "$L" "console=tty0 loglevel=4" "$WORK/out/BOOTX64.EFI"
+# driver_async_probe=xe: experiment, lets other drivers start while the
+# GPU driver initializes (it held up boot by about 6 s in the first test).
+"$REPO/kernel/build.sh" galaxybook5pro "$L" "console=tty0 loglevel=4 driver_async_probe=xe" "$WORK/out/BOOTX64.EFI"

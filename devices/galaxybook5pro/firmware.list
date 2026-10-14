@@ -1,0 +1,18 @@
+# Firmware for the Galaxy Book5 Pro edition.
+# Format: <source> <path>   (path inside /usr/lib/firmware)
+# Sources: lf = linux-firmware (git.kernel.org), regdb = wireless-regdb,
+#          ucode = Intel microcode (github.com/intel/Intel-Linux-Processor-Microcode-Data-Files)
+# GPU (xe): GuC, HuC, GSC, display power (DMC)
+lf xe/lnl_guc_70.bin
+lf xe/lnl_huc.bin
+lf xe/lnl_gsc_1.bin
+lf i915/xe2lpd_dmc.bin
+# Wi-Fi (BE201) and Bluetooth
+lf intel/iwlwifi/iwlwifi-bz-b0-fm-c0-c102.ucode
+lf intel/ibt-0190-0291-iml.sfi
+lf intel/ibt-0190-0291-usb.sfi
+lf intel/ibt-0190-0291-usb.ddc
+regdb regulatory.db
+regdb regulatory.db.p7s
+# CPU microcode (built into the kernel itself, see BLUEPRINT.md)
+ucode intel-ucode/06-bd-01

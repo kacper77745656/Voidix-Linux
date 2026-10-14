@@ -156,7 +156,8 @@ static void list_class(const char *title, const char *dir, const char *attr)
 	int shown = 0;
 	for (int i = 0; i < n; i++) {
 		const char *d = l[i]->d_name;
-		if (d[0] != '.') {
+		/* Skip duplicate event nodes and non-device entries. */
+		if (d[0] != '.' && strncmp(d, "event", 5) && strcmp(d, "version")) {
 			char p[512], v[256] = "";
 			if (attr && !strcmp(attr, ".")) { snprintf(p, sizeof p, "%s/%s", dir, d); readf(p, v, sizeof v); }
 			else if (attr) { snprintf(p, sizeof p, "%s/%s/%s", dir, d, attr); readf(p, v, sizeof v); }
