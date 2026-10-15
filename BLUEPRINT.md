@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: login goes straight in after the disk password
+Blueprint: home folder is /home/voidix
