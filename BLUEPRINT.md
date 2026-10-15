@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: hostname galaxybook
+Blueprint: hostname voidix (corrected), TRIM as files are deleted
