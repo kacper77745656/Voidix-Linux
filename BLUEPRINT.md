@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: clarify from-scratch rebuild note
+Blueprint: correct the Git LFS free quota (10 GiB storage + 10 GiB bandwidth)
