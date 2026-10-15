@@ -1,3 +1,4 @@
 CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --localstatedir=/var/lib/locate
 make 
 make DESTDIR="$DEST"  install
+rm -rf "$DEST/var"

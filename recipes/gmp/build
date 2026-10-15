@@ -1,0 +1,5 @@
+# GMP 6.3.0 predates C23 (GCC 15+ default); its configure tests need C17.
+export CFLAGS="$CFLAGS -std=gnu17"
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --disable-static --enable-cxx=no
+make 
+make DESTDIR="$DEST"  install

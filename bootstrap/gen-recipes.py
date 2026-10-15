@@ -60,10 +60,13 @@ def recipe(name, version, desc, license, srcs, build, extra=''):
 
 recipe('linux-headers', '7.2.10', 'Linux kernel API headers for building programs', 'GPL-2.0-only WITH Linux-syscall-note',
        ['linux-7.2.10.tar.xz'], '''
-# Uses the build machine's (bootstrap) or the build root's (normal) host compiler
-# for the small helper tools; installs only sanitized headers.
+# Uses the build root's host compiler for the small helper tools; installs
+# only sanitized headers (copied with cp: no rsync in Voidix).
 make mrproper
-make ARCH=x86_64 HOSTCC=gcc INSTALL_HDR_PATH="$DEST/usr" headers_install
+make ARCH=x86_64 HOSTCC=gcc headers
+find usr/include -type f ! -name '*.h' -delete
+mkdir -p "$DEST/usr"
+cp -r usr/include "$DEST/usr/"
 ''', 'strip = no\n')
 
 recipe('glibc', '2.44', 'GNU C library', 'LGPL-2.1-or-later',
@@ -90,7 +93,7 @@ if [ -z "$VX_HOST" ]; then
 fi
 # Packages never install into /etc or /var (stateless /etc).
 rm -rf "$DEST/etc" "$DEST/var"
-''')
+''', 'build-tools = bison python\n')
 
 recipe('binutils', '2.47', 'GNU assembler, linker and binary tools', 'GPL-3.0-or-later',
        ['binutils-2.47.tar.xz'], '''
@@ -147,9 +150,19 @@ gnu('m4', '1.4.21', 'GNU macro processor', 'GPL-3.0-or-later', 'm4-1.4.21.tar.xz
 gnu('diffutils', '3.12', 'GNU file comparison tools', 'GPL-3.0-or-later', 'diffutils-3.12.tar.xz',
     'gl_cv_func_strcasecmp_works=y')
 gnu('findutils', '4.11.0', 'GNU find and xargs', 'GPL-3.0-or-later', 'findutils-4.11.0.tar.xz',
-    '--localstatedir=/var/lib/locate')
-gnu('gawk', '5.4.1', 'GNU awk', 'GPL-3.0-or-later', 'gawk-5.4.1.tar.xz', '',
-    pre="sed -i 's/extras//' Makefile.in\n", post='rm -f "$DEST"/usr/bin/gawk-5.4.1')
+    '--localstatedir=/var/lib/locate', post='rm -rf "$DEST/var"')
+# gawk 5.4.1 built WITHOUT MPFR mis-handles an unset array element that was
+# compared with "" (it later reads as "0"); found 2026-10-15 when it broke
+# GCC's option scripts. Built with MPFR it behaves correctly.
+gnu('gawk', '5.4.1', 'GNU awk', 'GPL-3.0-or-later', 'gawk-5.4.1.tar.xz', '--with-mpfr',
+    pre="sed -i 's/extras//' Makefile.in\n", post='rm -f "$DEST"/usr/bin/gawk-5.4.1',
+    extra='build-needs = gmp mpfr\n')
+gnu('gmp', '6.3.0', 'GNU multiple precision arithmetic library', 'LGPL-3.0-or-later OR GPL-2.0-or-later',
+    'gmp-6.3.0.tar.xz', '--disable-static --enable-cxx=no',
+    pre='# GMP 6.3.0 predates C23 (GCC 15+ default); its configure tests need C17.\nexport CFLAGS="$CFLAGS -std=gnu17"\n')
+gnu('mpfr', '4.2.2', 'GNU multiple precision floating-point library', 'LGPL-3.0-or-later',
+    'mpfr-4.2.2.tar.xz', '--disable-static $cross_opts', extra='build-needs = gmp\n',
+    pre='# Cross (bootstrap) builds: the cross compiler has no shared libgcc for\n# decimal-float helpers, so leave them out of the temporary mpfr.\ncross_opts=\n[ -n "$VX_HOST" ] && cross_opts=--disable-decimal-float\n')
 gnu('grep', '3.12', 'GNU grep', 'GPL-3.0-or-later', 'grep-3.12.tar.xz')
 gnu('gzip', '1.15', 'GNU gzip compression', 'GPL-3.0-or-later', 'gzip-1.15.tar.xz')
 gnu('make', '4.4.1', 'GNU make', 'GPL-3.0-or-later', 'make-4.4.1.tar.gz', '--without-guile')
@@ -170,11 +183,12 @@ tic_path=
 if [ -n "$VX_HOST" ]; then
 	# Cross builds need a tic that runs on the build machine.
 	mkdir build-tic
-	(cd build-tic && CC=gcc CFLAGS=-O2 LDFLAGS= ../configure --prefix=/tmp/tic && make -C include && make -C progs tic)
+	(cd build-tic && CC=gcc CFLAGS=-O2 LDFLAGS= ../configure --prefix=/tmp/tic --without-shared --with-normal \\
+		--without-debug --without-cxx-binding && make -C include && make -C ncurses && make -C progs tic)
 	tic_path="TIC_PATH=$PWD/build-tic/progs/tic"
 fi
 CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --mandir=/usr/share/man --with-shared --without-normal \\
-	--with-cxx-shared --without-debug --without-ada --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \\
+	--without-cxx-binding --without-debug --without-ada --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \\
 	--disable-stripping --with-manpage-format=normal
 make
 make DESTDIR="$DEST" $tic_path install
@@ -185,7 +199,7 @@ for l in ncurses form panel menu; do
 done
 ln -sf libncursesw.so "$DEST/usr/lib/libcurses.so"
 sed -e 's/^#if.*XOPEN.*$/#if 1/' -i "$DEST/usr/include/curses.h"
-''', 'split       = ncurses-libs usr/lib/lib*w.so.*\n')
+''', 'split       = ncurses-libs usr/lib/lib*w.so.* usr/share/terminfo* usr/share/tabset*\n')
 
 recipe('bash', '5.3', 'GNU Bourne-again shell', 'GPL-3.0-or-later',
        ['bash-5.3.tar.gz'], f'''
@@ -230,7 +244,7 @@ cp bzlib.h "$DEST/usr/include/"
 
 recipe('zlib', '1.3.2', 'zlib compression library', 'Zlib',
        ['zlib-1.3.2.tar.xz'], '''
-CHOST=${VX_HOST#--host=} ./configure --prefix=/usr
+CHOST=$VX_TARGET ./configure --prefix=/usr
 make
 make DESTDIR="$DEST" install
 rm -f "$DEST/usr/lib/libz.a"
@@ -243,7 +257,7 @@ sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Dprivlib=/usr/lib/perl5/5.4
 	-Darchlib=/usr/lib/perl5/5.44/core_perl -Dsitelib=/usr/lib/perl5/5.44/site_perl \\
 	-Dsitearch=/usr/lib/perl5/5.44/site_perl -Dvendorlib=/usr/lib/perl5/5.44/vendor_perl \\
 	-Dvendorarch=/usr/lib/perl5/5.44/vendor_perl -Duseshrplib -Dusethreads \\
-	-Doptimize="$CFLAGS" -Dldflags="$LDFLAGS" -Dman1dir=none -Dman3dir=none
+	-Doptimize="$CFLAGS" -Dldflags="$LDFLAGS" -Dman1dir=/usr/share/man/man1 -Dman3dir=/usr/share/man/man3
 make
 make DESTDIR="$DEST" install
 ''')

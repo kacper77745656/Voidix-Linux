@@ -1,0 +1,7 @@
+# Cross (bootstrap) builds: the cross compiler has no shared libgcc for
+# decimal-float helpers, so leave them out of the temporary mpfr.
+cross_opts=
+[ -n "$VX_HOST" ] && cross_opts=--disable-decimal-float
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --disable-static $cross_opts
+make 
+make DESTDIR="$DEST"  install

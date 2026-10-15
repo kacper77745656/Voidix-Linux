@@ -281,6 +281,12 @@ static void make_package(const struct build_opts *o, struct kvlist *rmeta, const
 			die("%s: installs /%s; Voidix packages may only install under /usr", name, x->rel);
 		}
 		if (!keep_docs && is_doc(x->rel)) { free(x->rel); free(x->src); continue; }
+		/* libtool archives (.la) hard-code build paths and break later
+		 * builds; nothing needs them with shared libraries. */
+		size_t rl = strlen(x->rel);
+		if (x->type == ENT_FILE && rl > 3 && !strcmp(x->rel + rl - 3, ".la") && !strncmp(x->rel, "usr/lib/", 8)) {
+			free(x->rel); free(x->src); continue;
+		}
 		if (it.n == it.cap) it.v = xrealloc(it.v, (it.cap = it.cap ? it.cap * 2 : 256) * sizeof *it.v);
 		it.v[it.n++] = *x;
 	}
@@ -511,12 +517,16 @@ int vx_build(const struct build_opts *o)
 	ENV("CPPFLAGS=%s", depsI + (*depsI == ' '));
 	ENV("LDFLAGS=%s%s", ldf ? ldf : "", depsL);
 	if (o->bootstrap) {
-		ENV("VX_HOST=--host=%s", target);
+		/* Both --build and --host: otherwise configure may run a test
+		 * program, see it work (same CPU family) and wrongly decide this
+		 * is not a cross build. */
+		ENV("VX_HOST=--build=x86_64-pc-linux-gnu --host=%s", target);
+		ENV("VX_TARGET=%s", target);
 		ENV("CC=%s-gcc", target); ENV("CXX=%s-g++", target); ENV("AR=%s-ar", target);
 		ENV("RANLIB=%s-ranlib", target); ENV("STRIP=%s-strip", target);
 		if (bneeds.n) ENV("VX_DEPS=/deps");
 	} else {
-		ENV("VX_HOST="); ENV("CC=gcc"); ENV("CXX=g++"); ENV("STRIP=strip");
+		ENV("VX_HOST="); ENV("VX_TARGET="); ENV("CC=gcc"); ENV("CXX=g++"); ENV("STRIP=strip");
 	}
 	if (device) ENV("DEVICE=%s", device);
 #undef ENV
@@ -546,6 +556,8 @@ int vx_build(const struct build_opts *o)
 	}
 	info("build finished in %lds; log: %s", (long)(time(NULL) - t0), logp);
 	make_package(o, &rmeta, wdest, device);
+	/* Success: keep only the log (failed builds keep everything for debugging). */
+	rm_rf(wsrc); rm_rf(wdest); rm_rf(wroot); rm_rf(wdeps);
 
 	free(logp); free(jobs); free(envp); free(script); free(recipe_copy);
 	sl_free(&env); sl_free(&sb.ro_binds); sl_free(&sb.rw_binds);

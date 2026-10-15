@@ -1,4 +1,4 @@
-CHOST=${VX_HOST#--host=} ./configure --prefix=/usr
+CHOST=$VX_TARGET ./configure --prefix=/usr
 make
 make DESTDIR="$DEST" install
 rm -f "$DEST/usr/lib/libz.a"

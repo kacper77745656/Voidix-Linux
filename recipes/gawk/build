@@ -1,5 +1,5 @@
 sed -i 's/extras//' Makefile.in
-CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls 
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --with-mpfr
 make 
 make DESTDIR="$DEST"  install
 rm -f "$DEST"/usr/bin/gawk-5.4.1

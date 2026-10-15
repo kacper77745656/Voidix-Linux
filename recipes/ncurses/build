@@ -2,11 +2,12 @@ tic_path=
 if [ -n "$VX_HOST" ]; then
 	# Cross builds need a tic that runs on the build machine.
 	mkdir build-tic
-	(cd build-tic && CC=gcc CFLAGS=-O2 LDFLAGS= ../configure --prefix=/tmp/tic && make -C include && make -C progs tic)
+	(cd build-tic && CC=gcc CFLAGS=-O2 LDFLAGS= ../configure --prefix=/tmp/tic --without-shared --with-normal \
+		--without-debug --without-cxx-binding && make -C include && make -C ncurses && make -C progs tic)
 	tic_path="TIC_PATH=$PWD/build-tic/progs/tic"
 fi
 CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --mandir=/usr/share/man --with-shared --without-normal \
-	--with-cxx-shared --without-debug --without-ada --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \
+	--without-cxx-binding --without-debug --without-ada --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \
 	--disable-stripping --with-manpage-format=normal
 make
 make DESTDIR="$DEST" $tic_path install

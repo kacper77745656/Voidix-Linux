@@ -3,6 +3,6 @@ sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Dprivlib=/usr/lib/perl5/5.4
 	-Darchlib=/usr/lib/perl5/5.44/core_perl -Dsitelib=/usr/lib/perl5/5.44/site_perl \
 	-Dsitearch=/usr/lib/perl5/5.44/site_perl -Dvendorlib=/usr/lib/perl5/5.44/vendor_perl \
 	-Dvendorarch=/usr/lib/perl5/5.44/vendor_perl -Duseshrplib -Dusethreads \
-	-Doptimize="$CFLAGS" -Dldflags="$LDFLAGS" -Dman1dir=none -Dman3dir=none
+	-Doptimize="$CFLAGS" -Dldflags="$LDFLAGS" -Dman1dir=/usr/share/man/man1 -Dman3dir=/usr/share/man/man3
 make
 make DESTDIR="$DEST" install
