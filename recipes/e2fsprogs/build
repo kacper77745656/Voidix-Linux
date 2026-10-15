@@ -1,0 +1,8 @@
+mkdir build && cd build
+CONFIG_SITE= ../configure --prefix=/usr --sysconfdir=/usr/share/e2fsprogs --enable-elf-shlibs \
+	--disable-libblkid --disable-libuuid --disable-uuidd --disable-fsck --disable-nls \
+	--without-crond-dir --without-udev-rules-dir --without-systemd-unit-dir
+make
+make DESTDIR="$DEST" install
+rm -f "$DEST"/usr/lib/*.a
+rm -rf "$DEST/etc"

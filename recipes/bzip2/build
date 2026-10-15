@@ -1,0 +1,12 @@
+# Plain Makefiles: shared library first, then the tools against it.
+make -f Makefile-libbz2_so CC="$CC" CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS"
+make clean
+make CC="$CC" AR="${AR:-ar}" RANLIB="${RANLIB:-ranlib}" CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS" bzip2 bzip2recover
+mkdir -p "$DEST/usr/bin" "$DEST/usr/lib" "$DEST/usr/include"
+cp bzip2-shared "$DEST/usr/bin/bzip2"
+cp bzip2recover bzdiff bzgrep bzmore "$DEST/usr/bin/"
+ln -s bzip2 "$DEST/usr/bin/bunzip2"; ln -s bzip2 "$DEST/usr/bin/bzcat"
+cp -a libbz2.so.1.0.8 "$DEST/usr/lib/"
+ln -s libbz2.so.1.0.8 "$DEST/usr/lib/libbz2.so.1.0"
+ln -s libbz2.so.1.0.8 "$DEST/usr/lib/libbz2.so"
+cp bzlib.h "$DEST/usr/include/"

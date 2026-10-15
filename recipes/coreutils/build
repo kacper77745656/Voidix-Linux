@@ -1,0 +1,4 @@
+export FORCE_UNSAFE_CONFIGURE=1
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --enable-install-program=hostname --enable-no-install-program=kill,uptime gl_cv_macro_MB_CUR_MAX_good=y
+make 
+make DESTDIR="$DEST"  install

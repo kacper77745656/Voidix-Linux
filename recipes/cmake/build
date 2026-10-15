@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "cmake is built in normal mode only"; exit 1; }
+./bootstrap --prefix=/usr --parallel="$JOBS" --no-system-libs --mandir=/share/man \
+	--docdir=/share/doc/cmake -- -DCMAKE_USE_OPENSSL=OFF -DBUILD_CursesDialog=OFF -DBUILD_TESTING=OFF
+make
+make DESTDIR="$DEST" install

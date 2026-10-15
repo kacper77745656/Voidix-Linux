@@ -17,7 +17,7 @@ static void usage(void)
 	"      --out DIR        where to put the .vx file      (default: .)\n"
 	"      --cache DIR      downloaded sources             (default: /var/cache/vx/sources)\n"
 	"      --work DIR       scratch space                  (default: /var/tmp/vx)\n"
-	"      --repo DIR       packages for the build root    (default: --out)\n"
+	"      --repo DIR[:DIR] packages for the build root, earlier folders win (default: --out)\n"
 	"      --flags FILE     device build flags (CFLAGS...)\n"
 	"      --bootstrap DIR  bootstrap mode: build machine tools + cross toolchain in DIR\n"
 	"      --jobs N         parallel jobs                  (default: number of CPUs)\n"
@@ -84,10 +84,22 @@ int main(int argc, char **argv)
 		}
 		if (!o.recipe_dir) die("vx build needs a recipe folder");
 		if (!o.repo_dir) o.repo_dir = o.out_dir;
-		/* Absolute paths: the sandbox binds them. */
-		char *abs[4];
-		const char **fields[4] = { &o.out_dir, &o.cache_dir, &o.work_dir, &o.repo_dir };
-		for (int k = 0; k < 4; k++) {
+		/* Absolute paths: the sandbox binds them. --repo may list several
+		 * folders separated by ':' (earlier ones win). */
+		char *repos = xstrdup(o.repo_dir), *save = NULL, *joined = xstrdup("");
+		for (char *r = strtok_r(repos, ":", &save); r; r = strtok_r(NULL, ":", &save)) {
+			mkdir_p(r, 0755);
+			char *a = realpath(r, NULL);
+			if (!a) die("bad path %s", r);
+			char *j = xasprintf("%s%s%s", joined, *joined ? ":" : "", a);
+			free(joined); free(a);
+			joined = j;
+		}
+		free(repos);
+		o.repo_dir = joined;
+		char *abs[3];
+		const char **fields[3] = { &o.out_dir, &o.cache_dir, &o.work_dir };
+		for (int k = 0; k < 3; k++) {
 			mkdir_p(*fields[k], 0755);
 			abs[k] = realpath(*fields[k], NULL);
 			if (!abs[k]) die("bad path %s", *fields[k]);

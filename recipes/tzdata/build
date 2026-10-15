@@ -1,0 +1,7 @@
+# Compiled with glibc's zic; "slim" files are smallest.
+Z="$DEST/usr/share/zoneinfo"
+mkdir -p "$Z"
+for f in africa antarctica asia australasia europe northamerica southamerica etcetera backward; do
+	zic -b slim -d "$Z" "$f"
+done
+cp zone.tab zone1970.tab iso3166.tab "$Z/"

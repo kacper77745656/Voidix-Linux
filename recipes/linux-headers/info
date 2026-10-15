@@ -1,0 +1,8 @@
+name        = linux-headers
+version     = 7.2.10
+release     = 1
+description = Linux kernel API headers for building programs
+license     = GPL-2.0-only WITH Linux-syscall-note
+source      = https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.10.tar.xz
+sha256      = 2feaa70453e91f541be6a5c9078d8168e081af45a3d9718054850538cff2ebf3
+strip = no

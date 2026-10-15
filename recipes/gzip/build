@@ -1,0 +1,3 @@
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls 
+make 
+make DESTDIR="$DEST"  install

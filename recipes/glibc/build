@@ -1,0 +1,22 @@
+# glibc picks its own FORTIFY level (configure option), never from CFLAGS.
+CFLAGS=$(echo "$CFLAGS" | sed 's/-D_FORTIFY_SOURCE=[0-9]//')
+CXXFLAGS=$(echo "$CXXFLAGS" | sed 's/-D_FORTIFY_SOURCE=[0-9]//')
+export CFLAGS CXXFLAGS
+mkdir build && cd build
+printf 'rootsbindir=/usr/bin\nslibdir=/usr/lib\nrtlddir=/usr/lib\n' > configparms
+extra=
+# Cross builds can't run the FORTIFY level check (GCC 16 supports 3).
+[ -n "$VX_HOST" ] && extra="libc_cv_supported_fortify_source=3 libc_cv_test_supported_fortify_source=3"
+../configure --prefix=/usr $VX_HOST --enable-kernel=7.2 --disable-nscd --disable-werror \
+	--enable-stack-protector=strong --enable-bind-now --enable-fortify-source=3 --enable-cet \
+	libc_cv_slibdir=/usr/lib $extra
+make
+make DESTDIR="$DEST" install
+# Locale en_GB.UTF-8 (decided); only possible in normal mode (runs the new localedef).
+if [ -z "$VX_HOST" ]; then
+	mkdir -p "$DEST/usr/lib/locale"
+	I18NPATH=../localedata ./testrun.sh ./locale/localedef --prefix="$DEST" \
+		-i ../localedata/locales/en_GB -f ../localedata/charmaps/UTF-8 en_GB.UTF-8
+fi
+# Packages never install into /etc or /var (stateless /etc).
+rm -rf "$DEST/etc" "$DEST/var"

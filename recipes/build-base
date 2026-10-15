@@ -1,0 +1,5 @@
+# Packages in every normal-mode build root (plus each recipe's build-needs
+# and build-tools). Read by vx as "package = ..." lines.
+package = linux-headers glibc binutils gcc gcc-libs
+package = bash coreutils diffutils file file-libs findutils gawk grep gzip
+package = make patch sed tar xz xz-libs bzip2 bzip2-libs m4 ncurses ncurses-libs

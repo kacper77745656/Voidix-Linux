@@ -1,0 +1,8 @@
+name        = tzdata
+version     = 2026e
+release     = 1
+description = Time zone database
+license     = Public-Domain
+source      = https://data.iana.org/time-zones/releases/tzdata2026e.tar.gz
+sha256      = b26882805f26aac59d5b222978e6580484b834ccdc98be89df2f05a6dc53a652
+strip = no

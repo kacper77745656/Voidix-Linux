@@ -1,0 +1,4 @@
+# Uses the build machine's (bootstrap) or the build root's (normal) host compiler
+# for the small helper tools; installs only sanitized headers.
+make mrproper
+make ARCH=x86_64 HOSTCC=gcc INSTALL_HDR_PATH="$DEST/usr" headers_install

@@ -1,0 +1,7 @@
+mkdir build && cd build
+../configure --prefix=/usr $VX_HOST --disable-nls --disable-werror --enable-shared \
+	--enable-64-bit-bfd --enable-gprofng=no --enable-new-dtags --enable-default-hash-style=gnu \
+	MAKEINFO=true
+make tooldir=/usr MAKEINFO=true
+make DESTDIR="$DEST" tooldir=/usr MAKEINFO=true install
+for l in bfd ctf ctf-nobfd opcodes sframe; do rm -f "$DEST/usr/lib/lib$l.a" "$DEST/usr/lib/lib$l.la"; done

@@ -1,0 +1,6 @@
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --build=$(sh support/config.guess) --without-bash-malloc --with-installed-readline=no \
+	bash_cv_strtold_broken=no
+make
+make DESTDIR="$DEST" install
+ln -s bash "$DEST/usr/bin/sh"
+rm -rf "$DEST/usr/share/locale"

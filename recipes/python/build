@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "python is built in normal mode only"; exit 1; }
+./configure --prefix=/usr --enable-shared --without-ensurepip --with-system-expat=no \
+	--disable-test-modules
+make
+make DESTDIR="$DEST" install
+ln -sf python3 "$DEST/usr/bin/python"

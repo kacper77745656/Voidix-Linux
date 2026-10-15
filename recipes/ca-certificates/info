@@ -1,0 +1,8 @@
+name        = ca-certificates
+version     = 2026.09.25
+release     = 1
+description = Trusted certificate authorities (Mozilla, via curl.se)
+license     = MPL-2.0
+source      = https://curl.se/ca/cacert-2026-09-25.pem
+sha256      = a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+strip = no

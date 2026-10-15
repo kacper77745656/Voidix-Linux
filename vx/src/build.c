@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <fnmatch.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -67,8 +68,8 @@ static void fetch_sources(const struct build_opts *o, struct strlist *src, struc
 	}
 }
 
-/* Find the newest package called name in the repo folder. */
-static char *repo_find(const char *repo, const char *name)
+/* Find the newest package called name in one repo folder. */
+static char *repo_find_one(const char *repo, const char *name)
 {
 	DIR *d = opendir(repo);
 	if (!d) return NULL;
@@ -92,6 +93,16 @@ static char *repo_find(const char *repo, const char *name)
 	closedir(d);
 	free(bestver);
 	return best;
+}
+
+/* repos is a ':'-separated list; earlier folders win (e.g. "final:temporary"). */
+static char *repo_find(const char *repos, const char *name)
+{
+	char *copy = xstrdup(repos), *save = NULL, *found = NULL;
+	for (char *r = strtok_r(copy, ":", &save); r && !found; r = strtok_r(NULL, ":", &save))
+		found = repo_find_one(r, name);
+	free(copy);
+	return found;
 }
 
 static void install_from_repo(const char *repo, const char *root, struct strlist *names)
@@ -152,26 +163,27 @@ static int cmpitem(const void *a, const void *b)
 	return strcmp(((const struct item *)a)->rel, ((const struct item *)b)->rel);
 }
 
-static void make_package(const struct build_opts *o, struct kvlist *rmeta, const char *dest, const char *device)
+/* Documentation is dropped (decided 2026-10-15) unless the recipe says docs = keep. */
+static int is_doc(const char *rel)
 {
-	struct items it = { 0 };
-	walk(dest, "", &it);
-	if (it.n) qsort(it.v, it.n, sizeof *it.v, cmpitem);
+	static const char *docs[] = { "usr/share/man", "usr/share/info", "usr/share/doc" };
+	for (size_t i = 0; i < 3; i++) {
+		size_t l = strlen(docs[i]);
+		if (!strncmp(rel, docs[i], l) && (rel[l] == 0 || rel[l] == '/')) return 1;
+	}
+	return 0;
+}
+
+/* Write one package from the items assigned to it (owner[i] == which). */
+static void write_one(const struct build_opts *o, struct kvlist *rmeta, const char *pname, int is_main,
+                      struct items *it, const int *owner, int which, const char *device)
+{
 	struct pkg p = { 0 };
 	struct strlist provides = { 0 }, needs_lib = { 0 };
 	uint64_t total = 0;
-	const char *name = kv_get(rmeta, "name");
-	for (size_t i = 0; i < it.n; i++) {
-		struct item *x = &it.v[i];
-		if (i && !strcmp(x->rel, it.v[i - 1].rel)) {
-			if (x->type == ENT_DIR && it.v[i - 1].type == ENT_DIR) continue;  /* folded dirs merge */
-			die("%s: /%s is installed twice (merged /usr folds bin, sbin, lib)", name, x->rel);
-		}
-		if (strcmp(x->rel, "usr") && strncmp(x->rel, "usr/", 4)) {
-			if (!strcmp(x->rel, "etc") || !strncmp(x->rel, "etc/", 4))
-				die("%s: installs /%s, but packages must not touch /etc (Voidix keeps defaults in /usr)", name, x->rel);
-			die("%s: installs /%s; Voidix packages may only install under /usr", name, x->rel);
-		}
+	for (size_t i = 0; i < it->n; i++) {
+		struct item *x = &it->v[i];
+		if (owner[i] != which) continue;
 		struct stat st;
 		lstat(x->src, &st);
 		struct entry e = { 0 };
@@ -198,19 +210,29 @@ static void make_package(const struct build_opts *o, struct kvlist *rmeta, const
 		}
 		pkg_add_entry(&p, e);
 	}
-	/* Libraries this package provides itself are not dependencies. */
 	struct strlist ext = { 0 };
 	for (size_t i = 0; i < needs_lib.n; i++)
 		if (!sl_has(&provides, needs_lib.v[i])) sl_add(&ext, needs_lib.v[i]);
 	sl_sort(&ext); sl_sort(&provides);
 
-	static const char *copy[] = { "name", "version", "release", "description", "license", "url" };
-	for (size_t i = 0; i < sizeof copy / sizeof *copy; i++)
-		if (kv_get(rmeta, copy[i])) kv_add(&p.meta, copy[i], kv_get(rmeta, copy[i]));
-	struct strlist needs = { 0 };
-	kv_all(rmeta, "needs", &needs);
-	sl_sort(&needs);
-	for (size_t i = 0; i < needs.n; i++) kv_add(&p.meta, "needs", needs.v[i]);
+	kv_add(&p.meta, "name", pname);
+	static const char *copy[] = { "version", "release", "description", "license", "url" };
+	for (size_t i = 0; i < sizeof copy / sizeof *copy; i++) {
+		const char *v = kv_get(rmeta, copy[i]);
+		if (!v) continue;
+		if (!is_main && !strcmp(copy[i], "description")) {
+			char *d = xasprintf("%s (part of %s)", v, kv_get(rmeta, "name"));
+			kv_add(&p.meta, "description", d);
+			free(d);
+		} else kv_add(&p.meta, copy[i], v);
+	}
+	if (is_main) {
+		struct strlist needs = { 0 };
+		kv_all(rmeta, "needs", &needs);
+		sl_sort(&needs);
+		for (size_t i = 0; i < needs.n; i++) kv_add(&p.meta, "needs", needs.v[i]);
+		sl_free(&needs);
+	}
 	for (size_t i = 0; i < ext.n; i++) kv_add(&p.meta, "needs-lib", ext.v[i]);
 	for (size_t i = 0; i < provides.n; i++) kv_add(&p.meta, "provides-lib", provides.v[i]);
 	if (device) kv_add(&p.meta, "device", device);
@@ -219,7 +241,7 @@ static void make_package(const struct build_opts *o, struct kvlist *rmeta, const
 	free(sz);
 
 	mkdir_p(o->out_dir, 0755);
-	char *out = xasprintf("%s/%s-%s-%s.vx", o->out_dir, name, kv_get(rmeta, "version"), kv_get(rmeta, "release"));
+	char *out = xasprintf("%s/%s-%s-%s.vx", o->out_dir, pname, kv_get(rmeta, "version"), kv_get(rmeta, "release"));
 	if (pkg_write(&p, out)) die("cannot write %s", out);
 	char hex[65];
 	unsigned char d[SHA256_LEN];
@@ -229,14 +251,94 @@ static void make_package(const struct build_opts *o, struct kvlist *rmeta, const
 	stat(out, &st);
 	info("built %s (%zu entries, %llu KB installed, %lld KB package)", out, p.n,
 		(unsigned long long)(total + 1023) / 1024, (long long)(st.st_size + 1023) / 1024);
-	info("sha256 %s", hex);
+	info("  sha256 %s", hex);
 	for (size_t i = 0; i < ext.n; i++) info("  needs library %s", ext.v[i]);
 	for (size_t i = 0; i < provides.n; i++) info("  provides library %s", provides.v[i]);
 	free(out);
-	sl_free(&needs); sl_free(&ext); sl_free(&provides); sl_free(&needs_lib);
+	sl_free(&ext); sl_free(&provides); sl_free(&needs_lib);
+	pkg_free(&p);
+}
+
+static void make_package(const struct build_opts *o, struct kvlist *rmeta, const char *dest, const char *device)
+{
+	struct items all = { 0 }, it = { 0 };
+	walk(dest, "", &all);
+	if (all.n) qsort(all.v, all.n, sizeof *all.v, cmpitem);
+	const char *name = kv_get(rmeta, "name");
+	const char *docs = kv_get(rmeta, "docs");
+	int keep_docs = docs && !strcmp(docs, "keep");
+
+	/* Checks, merging of folded directories, documentation dropping. */
+	for (size_t i = 0; i < all.n; i++) {
+		struct item *x = &all.v[i];
+		if (it.n && !strcmp(x->rel, it.v[it.n - 1].rel)) {
+			if (x->type == ENT_DIR && it.v[it.n - 1].type == ENT_DIR) { free(x->rel); free(x->src); continue; }
+			die("%s: /%s is installed twice (merged /usr folds bin, sbin, lib)", name, x->rel);
+		}
+		if (strcmp(x->rel, "usr") && strncmp(x->rel, "usr/", 4)) {
+			if (!strcmp(x->rel, "etc") || !strncmp(x->rel, "etc/", 4))
+				die("%s: installs /%s, but packages must not touch /etc (Voidix keeps defaults in /usr)", name, x->rel);
+			die("%s: installs /%s; Voidix packages may only install under /usr", name, x->rel);
+		}
+		if (!keep_docs && is_doc(x->rel)) { free(x->rel); free(x->src); continue; }
+		if (it.n == it.cap) it.v = xrealloc(it.v, (it.cap = it.cap ? it.cap * 2 : 256) * sizeof *it.v);
+		it.v[it.n++] = *x;
+	}
+	free(all.v);
+
+	/* Split packages: "split = SUBNAME pattern..." (patterns match /usr paths, * spans folders). */
+	struct strlist subs = { 0 };
+	struct kvlist pats = { 0 };   /* key = sub name, val = pattern */
+	for (size_t i = 0; i < rmeta->n; i++) {
+		if (strcmp(rmeta->v[i].key, "split")) continue;
+		char *copy = xstrdup(rmeta->v[i].val), *save = NULL;
+		char *sub = strtok_r(copy, " \t", &save);
+		if (!sub) die("%s: empty split line", name);
+		if (!sl_has(&subs, sub)) sl_add(&subs, sub);
+		for (char *pt = strtok_r(NULL, " \t", &save); pt; pt = strtok_r(NULL, " \t", &save)) {
+			while (*pt == '/') pt++;
+			kv_add(&pats, sub, pt);
+		}
+		free(copy);
+	}
+	int *owner = xmalloc((it.n + 1) * sizeof *owner);
+	for (size_t i = 0; i < it.n; i++) {
+		owner[i] = 0;
+		if (it.v[i].type == ENT_DIR) continue;
+		for (size_t k = 0; k < pats.n && !owner[i]; k++)
+			if (fnmatch(pats.v[k].val, it.v[i].rel, 0) == 0)
+				for (size_t sidx = 0; sidx < subs.n; sidx++)
+					if (!strcmp(subs.v[sidx], pats.v[k].key)) { owner[i] = (int)sidx + 1; break; }
+	}
+	/* Directories go to every package with something inside them; empty
+	 * ones stay in the main package. Written per package below. */
+	for (size_t sidx = 0; sidx <= subs.n; sidx++) {
+		int which = (int)sidx;
+		int *own2 = xmalloc((it.n + 1) * sizeof *own2);
+		int any = 0;
+		for (size_t i = 0; i < it.n; i++) {
+			own2[i] = -1;
+			if (it.v[i].type != ENT_DIR) { if (owner[i] == which) { own2[i] = which; any = 1; } continue; }
+			size_t l = strlen(it.v[i].rel);
+			int used = 0, used_any = 0;
+			for (size_t j = 0; j < it.n; j++) {
+				if (it.v[j].type == ENT_DIR) continue;
+				if (!strncmp(it.v[j].rel, it.v[i].rel, l) && it.v[j].rel[l] == '/') {
+					used_any = 1;
+					if (owner[j] == which) used = 1;
+				}
+			}
+			if (used || (!used_any && which == 0)) own2[i] = which;
+		}
+		if (which > 0 && !any) die("%s: split %s matched no files", name, subs.v[which - 1]);
+		write_one(o, rmeta, which ? subs.v[which - 1] : name, which == 0, &it, own2, which, device);
+		free(own2);
+	}
+	free(owner);
+	sl_free(&subs);
+	kv_free(&pats);
 	for (size_t i = 0; i < it.n; i++) { free(it.v[i].rel); free(it.v[i].src); }
 	free(it.v);
-	pkg_free(&p);
 }
 
 static void chown_tree(const char *path, unsigned uid)
@@ -325,6 +427,11 @@ int vx_build(const struct build_opts *o)
 		}
 		free(bb);
 		for (size_t i = 0; i < bneeds.n; i++) if (!sl_has(&all, bneeds.v[i])) sl_add(&all, bneeds.v[i]);
+		/* build-tools: only in normal mode (bootstrap uses the machine's own). */
+		struct strlist tools = { 0 };
+		kv_all(&rmeta, "build-tools", &tools);
+		for (size_t i = 0; i < tools.n; i++) if (!sl_has(&all, tools.v[i])) sl_add(&all, tools.v[i]);
+		sl_free(&tools);
 		mkdir_p(wroot, 0755);
 		install_from_repo(o->repo_dir, wroot, &all);
 		char *b = xasprintf("%s/usr:/usr", wroot);

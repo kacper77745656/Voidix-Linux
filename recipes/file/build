@@ -1,0 +1,11 @@
+file_compile=
+if [ -n "$VX_HOST" ]; then
+	# Cross builds compile the magic database with a file of the same version.
+	mkdir build-host
+	(cd build-host && CC=gcc CFLAGS=-O2 LDFLAGS= ../configure --disable-bzlib --disable-libseccomp \
+		--disable-xzlib --disable-zlib --disable-zstdlib && make)
+	file_compile="FILE_COMPILE=$PWD/build-host/src/file"
+fi
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --build=$(./config.guess) --disable-libseccomp
+make $file_compile
+make DESTDIR="$DEST" install

@@ -1,0 +1,7 @@
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls --runstatedir=/run --disable-static --disable-chfn-chsh --disable-login --disable-nologin \
+	--disable-su --disable-setpriv --disable-runuser --disable-pylibmount --disable-liblastlog2 \
+	--disable-wall --disable-write --disable-makeinstall-chown --disable-makeinstall-setuid \
+	--without-python --without-systemd --without-systemdsystemunitdir --without-udev \
+	--without-econf --disable-bash-completion
+make
+make DESTDIR="$DEST" install

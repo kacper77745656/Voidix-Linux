@@ -1,0 +1,29 @@
+cd /src/gcc-16.2.0
+ln -s ../gmp-6.3.0 gmp; ln -s ../mpfr-4.2.2 mpfr; ln -s ../mpc-1.4.1 mpc
+# 64-bit libraries live in lib (merged /usr).
+sed -i '/m64=/s/lib64/lib/' gcc/config/i386/t-linux64
+# Build-machine helper programs get the build machine's flags (upstream bug).
+sed -i '/^EXTRA_BUILD_FLAGS = \\$/a\	CXXFLAGS="$(CXXFLAGS_FOR_BUILD)" \\' Makefile.in
+mkdir build && cd build
+extra=
+if [ -n "$VX_HOST" ]; then
+	# Bootstrap mode: built by the cross compiler; target libraries too, so
+	# make them use POSIX threads (the cross compiler has none).
+	sed -i '/thread_header =/s/@.*@/gthr-posix.h/' ../libgcc/Makefile.in ../libstdc++-v3/include/Makefile.in
+	extra="--build=x86_64-pc-linux-gnu --target=x86_64-voidix-linux-gnu --with-build-sysroot=/home/claude/build/sysroot"
+	export CFLAGS_FOR_TARGET="$CFLAGS" CXXFLAGS_FOR_TARGET="$CXXFLAGS"
+	export LDFLAGS_FOR_TARGET="$LDFLAGS -L$PWD/x86_64-voidix-linux-gnu/libgcc"
+	export CFLAGS_FOR_BUILD=-O2 CXXFLAGS_FOR_BUILD=-O2 LDFLAGS_FOR_BUILD=
+else
+	export CFLAGS_FOR_TARGET="$CFLAGS" CXXFLAGS_FOR_TARGET="$CXXFLAGS" LDFLAGS_FOR_TARGET="$LDFLAGS"
+fi
+# Default CPU: "lunarlake" (configure only accepts the identical arrowlake-s).
+../configure --prefix=/usr $VX_HOST $extra \
+	--with-arch=arrowlake-s --with-tune=arrowlake-s \
+	--enable-default-pie --enable-default-ssp --enable-host-pie --enable-host-bind-now --enable-cet \
+	--enable-shared --enable-threads=posix --enable-__cxa_atexit --enable-languages=c,c++ \
+	--disable-multilib --disable-nls --disable-libsanitizer --disable-bootstrap MAKEINFO=true
+make MAKEINFO=true
+make DESTDIR="$DEST" MAKEINFO=true install
+ln -s gcc "$DEST/usr/bin/cc"
+rm -f "$DEST"/usr/lib/*.la

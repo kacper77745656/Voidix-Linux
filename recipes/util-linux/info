@@ -1,0 +1,9 @@
+name        = util-linux
+version     = 2.42
+release     = 1
+description = Linux system utilities (mount, lsblk, fdisk...)
+license     = GPL-2.0-or-later
+source      = https://cdn.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.tar.xz
+sha256      = 3452b260bbaa775d6e749ac3bb22111785003fc1f444970025c8da26dfa758e9
+build-needs = ncurses ncurses-libs
+split       = util-linux-libs usr/lib/lib*.so.*

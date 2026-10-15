@@ -1,0 +1,34 @@
+#!/bin/sh
+# Build the Voidix base system in two passes (decided 2026-10-15).
+#   pass 1: temporary tools, cross-compiled in vx bootstrap mode
+#   pass 2: final packages, built in vx normal mode (only Voidix packages
+#           in the build root: finished pass-2 packages first, temporary
+#           tools only where nothing final exists yet)
+# Usage: bootstrap/build-pass.sh 1|2 [package...]
+# Packages already built (same version) are skipped, so it can resume.
+set -eu
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${WORK:-/home/claude/build}
+VX=$REPO/vx/vx
+PASS=$1; shift
+TEMP=$WORK/repo/temporary
+FINAL=$WORK/repo/final
+COMMON="--cache $WORK/vx-cache --work $WORK/vx-work --flags $REPO/devices/galaxybook5pro/build.conf --jobs $(nproc)"
+
+PASS1="linux-headers glibc binutils gcc m4 ncurses bash coreutils diffutils file findutils gawk grep gzip make patch sed tar xz bzip2"
+PASS2="linux-headers m4 bison perl zlib bzip2 xz python glibc binutils gcc ncurses readline bash coreutils diffutils file findutils gawk grep gzip make patch sed tar zstd cmake mbedtls ca-certificates curl nano procps-ng util-linux e2fsprogs dosfstools tzdata vx"
+
+if [ "$PASS" = 1 ]; then LIST=${*:-$PASS1}; OUT=$TEMP; MODE="--bootstrap $WORK/sysroot --repo $TEMP"
+else LIST=${*:-$PASS2}; OUT=$FINAL; MODE="--repo $FINAL:$TEMP"; fi
+mkdir -p "$OUT"
+[ -f "$REPO/recipes/vx/vx-0.1.tar.gz" ] || make -s -C "$REPO/vx" dist
+
+for p in $LIST; do
+	ver=$(sed -n 's/^version *= *//p' "$REPO/recipes/$p/info")
+	rel=$(sed -n 's/^release *= *//p' "$REPO/recipes/$p/info")
+	if [ -f "$OUT/$p-$ver-$rel.vx" ]; then echo "== $p $ver-$rel: already built"; continue; fi
+	echo "== $p $ver-$rel: start $(date -u +%H:%M:%S)"
+	$VX build "$REPO/recipes/$p" $COMMON $MODE --out "$OUT"
+	echo "== $p: done $(date -u +%H:%M:%S)"
+done
+echo "== pass $PASS complete"

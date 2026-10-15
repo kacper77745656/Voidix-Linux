@@ -1,0 +1,8 @@
+name        = python
+version     = 3.15.0
+release     = 1
+description = Python 3 language (build tool)
+license     = PSF-2.0
+source      = https://www.python.org/ftp/python/3.15.0/Python-3.15.0.tar.xz
+sha256      = ba4bed1ba346b916890b76d9e320451420aa69f6408997d33c66482eeae3d575
+build-needs = zlib bzip2 bzip2-libs xz xz-libs

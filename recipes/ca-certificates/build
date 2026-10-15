@@ -1,0 +1,3 @@
+# Stateless /etc: the bundle lives in /usr; curl is built to look here.
+mkdir -p "$DEST/usr/share/ca-certificates"
+cp /src/cacert-2026-09-25.pem "$DEST/usr/share/ca-certificates/cacert.pem"
