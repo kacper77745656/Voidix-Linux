@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: storage ledger (milestone 5 boot file)
+Blueprint: test image delivered in 7 chat-sized pieces (30 MiB chat limit)
