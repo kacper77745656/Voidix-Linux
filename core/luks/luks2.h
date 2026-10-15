@@ -1,0 +1,61 @@
+/* Reading and unlocking LUKS2 volumes (the standard Linux disk-encryption
+   format, also readable by cryptsetup on any other Linux). Supported: the
+   layout cryptsetup creates by default (luks2 keyslots with argon2id/i or
+   pbkdf2, aes-xts-plain64, sha256 anti-forensic split, pbkdf2 digests). */
+#ifndef VOIDIX_LUKS2_H
+#define VOIDIX_LUKS2_H
+#include <stdint.h>
+#include <stddef.h>
+
+#define LUKS2_MAX_SLOTS 32
+#define LUKS2_MAX_KEY 64
+
+struct luks2_slot {
+	int id;
+	unsigned key_size;          /* volume key bytes */
+	int kdf;                    /* 1 argon2i, 2 argon2id, 3 pbkdf2 */
+	unsigned time, memory, cpus, iterations;
+	uint8_t salt[64];
+	size_t salt_len;
+	unsigned stripes;
+	uint64_t area_offset, area_size;
+	unsigned area_key_size;
+	int digest;                 /* index into digests */
+};
+
+struct luks2_digest {
+	unsigned iterations;
+	uint8_t salt[64], digest[64];
+	size_t salt_len, digest_len;
+	int segment0;               /* applies to segment "0" */
+};
+
+struct luks2 {
+	char uuid[40], label[48];
+	uint64_t hdr_size;
+	struct luks2_slot slot[LUKS2_MAX_SLOTS];
+	int nslots;
+	struct luks2_digest dig[8];
+	int ndig;
+	uint64_t seg_offset;        /* bytes */
+	uint64_t seg_size;          /* bytes, 0 = up to the end of the device */
+	uint64_t iv_tweak;          /* 512-byte units */
+	unsigned sector_size;
+	char cipher[32];            /* "aes-xts-plain64" */
+};
+
+/* Read and check the header (primary, or the secondary copy if the primary
+   is damaged). Returns 0 or -1 with a reason in err. */
+int luks2_read(int fd, struct luks2 *h, char *err, size_t errlen);
+/* Quick check for the LUKS2 magic and a UUID match (uuid may be NULL). */
+int luks2_probe(int fd, const char *uuid);
+/* Try the password on every keyslot. On success writes the volume key and
+   returns its length; returns 0 for a wrong password, -1 on errors. */
+int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
+		 uint8_t key[LUKS2_MAX_KEY], int *slot_used);
+/* The dm-crypt table line for the data segment (device = "major:minor",
+   dev_bytes = size of the partition). Returns 0 or -1. */
+int luks2_dm_table(const struct luks2 *h, const uint8_t *key, unsigned keylen, const char *device,
+		   uint64_t dev_bytes, int allow_discards, char *out, size_t outlen, uint64_t *sectors);
+
+#endif

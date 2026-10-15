@@ -1,0 +1,8 @@
+# Static library only (vunlock is a static program in the boot file).
+# Our flags replace upstream's (which use -O3 and -march=native); the
+# optimised code path (opt.c) is chosen because OPTTARGET compiles.
+make libargon2.a OPTTARGET=lunarlake CC="$CC" \
+	CFLAGS="$CFLAGS -std=c89 -Wall -Iinclude -Isrc -pthread"
+install -Dm644 include/argon2.h "$DEST/usr/include/argon2.h"
+install -Dm644 libargon2.a "$DEST/usr/lib/libargon2.a"
+install -Dm644 LICENSE "$DEST/usr/share/licenses/argon2/LICENSE"

@@ -1,0 +1,11 @@
+name        = argon2
+version     = 20190702
+release     = 1
+description = Argon2 password hashing: upstream reference code (static library, used by vunlock)
+license     = CC0-1.0 OR Apache-2.0
+url         = https://github.com/P-H-C/phc-winner-argon2
+# The archive is made with `git archive` from upstream tag 20190702
+# (commit 62358ba2123abd17fccf2a108a301d4b52c01a7c) by fetch.sh, because
+# GitHub's archive downloads are blocked in Claude's workspace.
+source      = phc-winner-argon2-20190702.tar.gz
+sha256      = bd6681d8da385a30d9c4f5ac8195fff2e33e51be67af6492ef06a85d08a4db45
