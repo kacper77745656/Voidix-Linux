@@ -1,3 +1,3 @@
 # Development notes
 
-Kernel: DMC firmware, built-in early microcode, spectre_bhi=on, firmware list, incremental builds
+Milestone 2 complete: second laptop boot results
