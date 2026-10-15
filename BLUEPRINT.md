@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: storage policy and LFS ledger
+Blueprint: milestone 5 decisions (partitions, LUKS2 unlocker, init, password screen)
