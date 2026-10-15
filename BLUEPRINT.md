@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: test USB password
+Blueprint: hardware clock in UK local time
