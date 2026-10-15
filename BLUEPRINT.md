@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: laptop test blocked by a failing USB stick
+Blueprint: first laptop boot of the encrypted Voidix system works
