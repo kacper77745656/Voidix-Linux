@@ -1,3 +1,3 @@
 # Development notes
 
-Milestone 5: laptop boot results (log, timings, photo)
+Blueprint: unlock stays at 4 Argon2 rounds (723 ms measured on the laptop)
