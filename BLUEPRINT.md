@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: logs kept in memory plus the last boot
+Blueprint: own small terminal before the desktop
