@@ -29,7 +29,7 @@ vinit/vinit: vinit/main.o vinit/service.o
 vlog/vlog: vlog/main.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
-vterm/vterm: vterm/main.o vterm/term.o $(LIB)
+vterm/vterm: vterm/main.o vterm/term.o vterm/render.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lutil
 
 luks-tool: tools/luks-tool.o $(LUKS)
