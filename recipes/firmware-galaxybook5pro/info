@@ -1,0 +1,11 @@
+name        = firmware-galaxybook5pro
+version     = 2026.10.14
+release     = 1
+description = Firmware for the Galaxy Book5 Pro (GPU, Wi-Fi, Bluetooth, wireless rules), copy in /usr/lib/firmware
+license     = linux-firmware redistributable licences (see the WHENCE file upstream); wireless-regdb ISC
+# Files listed in devices/galaxybook5pro/firmware.list, downloaded by
+# kernel/fetch-firmware.sh (checksums in its .sha256 output) and packed by
+# kernel/pack-firmware.sh. The CPU microcode is built into the kernel instead.
+source      = firmware-galaxybook5pro-2026.10.14.tar.gz
+sha256      = a4c74a0e9201a762c2070275b8faf8a9d656d6bb7b656fc7eb58c16eab81d55a
+strip       = no

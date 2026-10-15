@@ -57,12 +57,13 @@ CONFIG_EXTRA_FIRMWARE="$UCODE"
 CONFIG_EXTRA_FIRMWARE_DIR="$FW"
 EOF
 echo "== command line: $CMDLINE"
-cat "$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" "$KOBJ/build.frag" > "$KOBJ/all.frag"
+EXTRA_FRAG=${KERNEL_EXTRA_FRAGMENT:+$REPO/$KERNEL_EXTRA_FRAGMENT}
+cat "$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag" > "$KOBJ/all.frag"
 
 M="make -C $KSRC O=$KOBJ ARCH=x86_64 CROSS_COMPILE=$TARGET-"
 $M -s KCONFIG_ALLCONFIG="$KOBJ/all.frag" allnoconfig
 python3 "$REPO/kernel/check-config.py" "$KOBJ/.config" \
-	"$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" "$KOBJ/build.frag"
+	"$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag"
 
 # Lunar Lake tuning for the kernel's own (non-vector) code.
 $M -j"$(nproc)" KCFLAGS="-march=lunarlake -mtune=lunarlake" bzImage

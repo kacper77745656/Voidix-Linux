@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""QEMU boot test for the milestone 5 image: boots the USB image under UEFI,
+types passwords and commands like a person would, takes screenshots, powers
+off, then decrypts the disk with our luks-tool and reads the saved logs.
+
+Usage: python3 -I tests/qemu/boot-test.py IMAGE OUTDIR [--steps NAME]
+  steps: normal (default)      wrong password, right password, commands, poweroff
+         rollback              versions: vx remove makes version 2, Shift+Enter boots the
+                               previous one, a broken version 3 fails twice and the third
+                               start goes back automatically (use a cheap-Argon2 image)
+"""
+import os, shutil, socket, subprocess, sys, time
+
+QEMU = os.environ.get('QEMU', '/home/claude/build/qemu/qemu-11.1.2/build/qemu-system-x86_64')
+LT = os.environ.get('LUKS_TOOL', '/home/claude/build/bin/luks-tool')
+IMG, OUT = sys.argv[1], sys.argv[2]
+STEPS = sys.argv[sys.argv.index('--steps') + 1] if '--steps' in sys.argv else 'normal'
+os.makedirs(OUT, exist_ok=True)
+# Socket paths are limited to 108 bytes, so keep it short.
+MON = '/tmp/claude-0/qmon-%d.sock' % os.getpid()
+log = open(OUT + '/steps.log', 'a')
+
+
+def say(msg):
+    line = time.strftime('%H:%M:%S ') + msg
+    print(line, flush=True)
+    log.write(line + '\n')
+    log.flush()
+
+
+class Monitor:
+    def __init__(self, path):
+        err = None
+        for _ in range(150):
+            self.s = socket.socket(socket.AF_UNIX)
+            try:
+                self.s.connect(path)
+                err = None
+                break
+            except OSError as e:
+                err = e
+                self.s.close()
+                time.sleep(0.2)
+        if err:
+            raise RuntimeError('cannot reach the QEMU monitor: %s' % err)
+        self.s.settimeout(5)
+        self.read()
+
+    def read(self):
+        data = b''
+        try:
+            while not data.endswith(b'(qemu) '):
+                chunk = self.s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        except (socket.timeout, OSError):
+            pass
+        return data
+
+    def cmd(self, c):
+        self.s.sendall(c.encode() + b'\n')
+        return self.read()
+
+
+# QEMU key names for a UK keyboard (vterm uses the UK layout).
+KEYS = {' ': 'spc', '\n': 'ret', '-': 'minus', ';': 'semicolon', '.': 'dot', '/': 'slash', '=': 'equal',
+        ',': 'comma', "'": 'apostrophe', '|': 'shift-less', '"': 'shift-2', '*': 'shift-8', '>': 'shift-dot',
+        '<': 'shift-comma', '&': 'shift-7', '$': 'shift-4', '#': 'backslash', '~': 'shift-backslash',
+        ':': 'shift-semicolon', '(': 'shift-9', ')': 'shift-0'}
+
+
+def type_text(m, text):
+    for ch in text:
+        if ch.isupper():
+            k = 'shift-' + ch.lower()
+        elif ch == '_':
+            k = 'shift-minus'
+        else:
+            k = KEYS.get(ch, ch)
+        m.cmd('sendkey ' + k)
+        time.sleep(0.04)
+
+
+def shot(m, name):
+    ppm = OUT + '/' + name + '.ppm'
+    m.cmd('screendump ' + ppm)
+    time.sleep(0.5)
+    try:
+        from PIL import Image
+        im = Image.open(ppm)
+        im.save(OUT + '/' + name + '.png')
+        os.unlink(ppm)
+        return im
+    except Exception as e:
+        say('screenshot failed: %s' % e)
+        return None
+
+
+def wait_change(m, name, before, timeout):
+    """Take screenshots until the screen differs from `before` (a PIL image)."""
+    from PIL import ImageChops
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(3)
+        im = shot(m, name)
+        if im is not None and before is not None and ImageChops.difference(im.convert('RGB'), before.convert('RGB')).getbbox():
+            return im
+    return shot(m, name)
+
+
+def boot():
+    stick = OUT + '/stick.img'
+    if not os.path.exists(stick):
+        subprocess.run(['cp', '--sparse=always', IMG, stick], check=True)
+    shutil.copy('/usr/share/OVMF/OVMF_VARS_4M.fd', OUT + '/vars.fd')
+    if os.path.exists(MON):
+        os.unlink(MON)
+    q = subprocess.Popen([QEMU, '-machine', 'q35', '-cpu', 'max', '-smp', '4', '-m', '3072',
+                          '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+                          '-drive', 'if=pflash,format=raw,file=' + OUT + '/vars.fd',
+                          '-device', 'qemu-xhci,id=xhci',
+                          '-drive', 'if=none,id=stick,format=raw,file=' + stick,
+                          '-device', 'usb-storage,bus=xhci.0,drive=stick,bootindex=1',
+                          '-device', 'usb-kbd,bus=xhci.0',
+                          '-display', 'none', '-monitor', 'unix:' + MON + ',server,nowait', '-no-reboot'],
+                         stdout=open(OUT + '/qemu.log', 'a'), stderr=subprocess.STDOUT)
+    return q, Monitor(MON)
+
+
+def wait_exit(q, timeout):
+    try:
+        q.wait(timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        q.kill()
+        return False
+
+
+def unlock_and_type(m, q, password, shift=False, prefix=''):
+    blank = shot(m, prefix + '0-start')
+    say('waiting for the password screen')
+    time.sleep(40)                         # UEFI + kernel boot under emulation
+    pw = shot(m, prefix + '1-password-screen')
+    type_text(m, password)
+    time.sleep(1)
+    shot(m, prefix + '2-dots')
+    m.cmd('sendkey shift-ret' if shift else 'sendkey ret')
+    say('password sent; unlocking (Argon2 1 GiB under emulation is slow)')
+    im = None
+    for i in range(60):                    # up to 6 minutes
+        time.sleep(6)
+        im = shot(m, prefix + '3-after-password')
+        if im is not None and pw is not None:
+            # The terminal has text in the top-left corner; the password screen does not.
+            box = im.convert('L').crop((0, 0, 400, 40)).getextrema()
+            if box[1] > 120:
+                break
+    return im
+
+
+def run_commands(m, prefix, lines):
+    for i, line in enumerate(lines):
+        type_text(m, line + '\n')
+        time.sleep(4)
+    time.sleep(3)
+    shot(m, prefix + '4-terminal')
+
+
+def read_logs(tag):
+    """Decrypt the stick's system partition and pull out logs and boot state."""
+    stick = OUT + '/stick.img'
+    part = OUT + '/part.img'
+    plain = OUT + '/plain.img'
+    # partition 2 starts at 513 MiB and runs to 1 MiB before the end
+    size = os.path.getsize(stick)
+    subprocess.run(['dd', 'if=' + stick, 'of=' + part, 'bs=1M', 'skip=513', 'count=%d' % (size // 1048576 - 514),
+                    'conv=sparse', 'status=none'], check=True)
+    r = subprocess.run([LT, 'decrypt', part, plain], input=b'voidix', capture_output=True)
+    if r.returncode:
+        say('decrypt failed: ' + r.stderr.decode())
+        return
+    for src, dst in [('/var/log/voidix/current.log', 'current.log'), ('/var/log/voidix/previous.log', 'previous.log'),
+                     ('/var/lib/vx/boot', 'boot-state')]:
+        out = subprocess.run(['debugfs', '-R', 'cat ' + src, plain], capture_output=True).stdout
+        open(OUT + '/' + tag + '-' + dst, 'wb').write(out)
+    fsck = subprocess.run(['e2fsck', '-fn', plain], capture_output=True, text=True)
+    open(OUT + '/' + tag + '-fsck.txt', 'w').write(fsck.stdout + fsck.stderr)
+    say('e2fsck after shutdown: exit %d' % fsck.returncode)
+    os.unlink(part)
+    os.unlink(plain)
+
+
+if STEPS == 'normal':
+    q, m = boot()
+    say('booting (normal test)')
+    time.sleep(40)
+    shot(m, '1-password-screen')
+    type_text(m, 'wrong')
+    time.sleep(1)
+    shot(m, '2-dots')
+    m.cmd('sendkey ret')
+    say('wrong password sent')
+    time.sleep(90)
+    shot(m, '2b-after-wrong-password')
+    m.cmd('sendkey caps_lock')
+    time.sleep(1)
+    shot(m, '2c-caps-lock')
+    m.cmd('sendkey caps_lock')
+    type_text(m, 'voidix')
+    m.cmd('sendkey ret')
+    say('right password sent')
+    for i in range(60):
+        time.sleep(6)
+        im = shot(m, '3-after-password')
+        if im is not None and im.convert('L').crop((0, 0, 400, 40)).getextrema()[1] > 120:
+            break
+    say('terminal visible')
+    time.sleep(12)                          # let vinit confirm the boot (10 s)
+    run_commands(m, '', ['uname -r; date; hostname', 'vinit status', 'vx gen list; vx list | wc -l',
+                         'cat /proc/cmdline', 'mount | grep -E "usr|sysroot| / "', 'ls /home'])
+    type_text(m, 'nano /tmp/hello.txt\n')
+    time.sleep(4)
+    type_text(m, 'Typed in nano on Voidix')
+    time.sleep(2)
+    shot(m, '5-nano')
+    m.cmd('sendkey ctrl-x')
+    time.sleep(1)
+    m.cmd('sendkey n')
+    time.sleep(2)
+    type_text(m, 'poweroff\n')
+    say('poweroff sent: %s' % ('stopped' if wait_exit(q, 120) else 'did NOT stop (killed)'))
+    read_logs('normal')
+elif STEPS == 'rollback':
+    def has_text(im):
+        return im is not None and im.convert('L').crop((0, 0, 400, 40)).getextrema()[1] > 120
+
+    def start(tag, shift=False, expect_terminal=True):
+        q, m = boot()
+        say('%s: booting' % tag)
+        time.sleep(40)
+        shot(m, tag + '-1-password')
+        type_text(m, 'voidix')
+        m.cmd('sendkey shift-ret' if shift else 'sendkey ret')
+        say('%s: password sent%s' % (tag, ' with Shift+Enter' if shift else ''))
+        im = None
+        for i in range(40):
+            time.sleep(5)
+            im = shot(m, tag + '-2-after-password')
+            if has_text(im):
+                break
+        say('%s: %s' % (tag, 'screen has text' if has_text(im) else 'no text on screen'))
+        return q, m
+
+    def stop(q, m, tag):
+        type_text(m, 'poweroff\n')
+        say('%s: poweroff %s' % (tag, 'ok' if wait_exit(q, 120) else 'FAILED (killed)'))
+        read_logs(tag)
+
+    q, m = start('A')
+    time.sleep(12)
+    run_commands(m, 'A-', ['vx remove nano', 'vx gen list'])
+    stop(q, m, 'A')
+
+    q, m = start('B', shift=True)
+    time.sleep(12)
+    run_commands(m, 'B-', ['vx gen list; ls /usr/bin/nano', 'vx remove --nodeps voidix-core', 'vx gen list'])
+    stop(q, m, 'B')
+
+    for tag in ('C', 'D'):
+        q, m = start(tag)
+        time.sleep(20)
+        shot(m, tag + '-3-failed-start')
+        q.kill()
+        q.wait()
+        say('%s: stopped (broken version)' % tag)
+        read_logs(tag)
+
+    q, m = start('E')
+    time.sleep(12)
+    run_commands(m, 'E-', ['vx gen list; cat /var/lib/vx/boot', 'ls /usr/bin/nano'])
+    stop(q, m, 'E')
+
+print('done')

@@ -21,7 +21,7 @@ all: $(PROGS)
 
 # vunlock runs first, from the boot file, where there are no libraries: static.
 vunlock/vunlock: vunlock/main.o vunlock/dm.o $(LIB) $(LUKS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO) -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -static-pie -o $@ $^ $(CRYPTO) -lm
 
 vinit/vinit: vinit/main.o vinit/service.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
@@ -51,4 +51,14 @@ install: all
 clean:
 	rm -f $(PROGS) luks-tool */*.o
 
-.PHONY: all install clean
+# Reproducible source archive for recipes/voidix-core (refreshes its sha256).
+VERSION = 0.1
+dist:
+	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
+		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm \
+		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vlog vterm services \
+		| gzip -n9 > ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz
+	sum=$$(sha256sum ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz | cut -d' ' -f1); \
+	sed -i "s/^sha256 *=.*/sha256      = $$sum/; s/^version *=.*/version     = $(VERSION)/; s/^source *=.*/source      = voidix-core-$(VERSION).tar.gz/" ../recipes/voidix-core/info
+
+.PHONY: all install clean dist

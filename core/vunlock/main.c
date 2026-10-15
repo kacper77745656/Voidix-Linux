@@ -370,6 +370,9 @@ int main(void)
 	mount("devtmpfs", "/dev", "devtmpfs", MS_NOSUID, "mode=0755");
 	mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	/* No kernel console: stdin/stdout/stderr may be missing. Fill them. */
+	int null = open("/dev/null", O_RDWR);
+	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	mlockall(MCL_CURRENT | MCL_FUTURE);          /* keep the password out of swap */
 

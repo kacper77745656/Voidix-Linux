@@ -1,0 +1,2 @@
+mkdir -p "$DEST/usr/lib/firmware"
+cp -a . "$DEST/usr/lib/firmware/"

@@ -1,3 +1,6 @@
 # Kernel command line for all editions. One option per line; # = comment.
 # Spectre-BHI protection on (decided 2026-10-14; automatic mode turns it off without KVM).
 spectre_bhi=on
+# Programs may write to the kernel log without rate limits (vinit forwards
+# service output there; vlog saves it).
+printk.devkmsg=on

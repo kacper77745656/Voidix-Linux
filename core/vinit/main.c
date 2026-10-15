@@ -409,9 +409,11 @@ int main(int argc, char **argv)
 {
 	if (getpid() != 1) return client(argc, argv);
 
-	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	/* Without a kernel console, process 1 starts with no stdin/stdout/stderr:
+	   fill 0-2 with /dev/null first so the log descriptor is not one of them. */
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	umask(022);
 	setenv("TZ", TIMEZONE, 1);
 	tzset();
