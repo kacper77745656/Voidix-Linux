@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: screen font Spleen 16x32
+Blueprint: unlock time about 1 second
