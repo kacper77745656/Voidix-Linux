@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: own small terminal before the desktop
+Blueprint: screen font Spleen 16x32
