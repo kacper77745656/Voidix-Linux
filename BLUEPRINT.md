@@ -1,3 +1,3 @@
 # Development notes
 
-Milestone 2 complete: second laptop boot results
+Blueprint: milestone 3 design decisions so far (format, deps, generations, rollback, /etc, Mbed TLS, vx)
