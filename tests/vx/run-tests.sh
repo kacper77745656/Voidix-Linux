@@ -27,7 +27,7 @@ done
 make -s -C "$REPO/vx" dist
 check "build vx (needs zstd + mbedtls from the package folder)" "$VX build $REPO/recipes/vx $B $FLAGS --out $T/pkgs --work $T/work"
 
-Z=$T/pkgs/zstd-1.5.7-1.vx M=$T/pkgs/mbedtls-4.2.0-1.vx X=$T/pkgs/vx-0.1-1.vx
+Z=$T/pkgs/zstd-1.5.7-1.vx M=$T/pkgs/mbedtls-4.2.0-1.vx X=$(ls $T/pkgs/vx-[0-9]*.vx)
 check "auto-detected: vx needs libzstd.so.1" "$VX info $X | grep -q 'needs-lib *libzstd.so.1'"
 check "auto-detected: zstd-libs provides libzstd.so.1" "$VX info $T/pkgs/zstd-libs-1.5.7-1.vx | grep -q 'provides-lib *libzstd.so.1'"
 check "reproducible: zstd rebuilt elsewhere is byte-identical" \
@@ -85,6 +85,32 @@ check "sandbox: cannot read Claude's files" "grep -q '^blocked *Claude' $P"
 check "sandbox: /usr is read-only" "grep -q '^blocked *write into /usr' $P"
 check "sandbox: cannot read /etc/shadow" "grep -q '^blocked *read /etc/shadow' $P"
 check "sandbox: can write its output folder" "grep -q '^REACHABLE *write into /dest' $P"
+
+# Whole-system generations (milestone 5): an installed system keeps its
+# files in var/lib/vx/generations/N; install/remove build version N+1.
+G=$T/genroot
+GENS=$G/var/lib/vx/generations
+mkdir -p "$T/plain" "$GENS" "$G/usr"
+$VX --root "$T/plain" install --nodeps $Z $T/pkgs/zstd-libs-1.5.7-1.vx >/dev/null
+mv "$T/plain/usr" "$GENS/1"
+check "generations: install builds version 2" "$VX --root $G install --nodeps $M && [ -f $GENS/2/include/psa/crypto.h ]"
+check "generations: version 1 is untouched" "[ ! -e $GENS/1/include/psa/crypto.h ]"
+check "generations: unchanged files are shared (hard links)" "[ \$(stat -c %i $GENS/1/bin/zstd) = \$(stat -c %i $GENS/2/bin/zstd) ]"
+check "generations: version 2 starts next, version 1 is the fallback" \
+	"grep -q '^current = 2' $G/var/lib/vx/boot && grep -q '^previous = 1' $G/var/lib/vx/boot"
+sum1=$(sha256sum "$GENS/2/bin/zstd" | cut -d' ' -f1)
+$VX --root "$G" install --nodeps "$Z" >/dev/null 2>&1
+check "generations: reinstalling replaces files without touching older versions" \
+	"[ \$(sha256sum $GENS/2/bin/zstd | cut -d' ' -f1) = $sum1 ] && [ \$(stat -c %i $GENS/2/bin/zstd) != \$(stat -c %i $GENS/3/bin/zstd) ]"
+check "generations: only the new version and its fallback are kept" "[ ! -e $GENS/1 ] && [ -d $GENS/2 ] && [ -d $GENS/3 ]"
+check "generations: a failed install changes nothing" \
+	"! $VX --root $G install --nodeps $T/x/clash-1-1.vx && [ ! -e $GENS/4 ] && grep -q '^current = 3' $G/var/lib/vx/boot"
+mkdir -p "$G/var/lib/vx/stage/usr/junk"
+check "generations: an interrupted update is cleaned up next time" \
+	"$VX --root $G remove mbedtls && [ ! -e $G/var/lib/vx/stage ] && [ ! -e $GENS/4/include/psa ] && [ -e $GENS/3/include/psa ]"
+check "generations: 'vx gen previous' switches back for the next restart" \
+	"$VX --root $G gen previous && grep -q '^current = 3' $G/var/lib/vx/boot && grep -q '^previous = 4' $G/var/lib/vx/boot"
+check "generations: 'vx gen list' shows them" "$VX --root $G gen list | grep -q 'next start'"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

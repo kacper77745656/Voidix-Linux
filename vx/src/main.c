@@ -29,8 +29,12 @@ static void usage(void)
 	"  owns PATH                                 which package owns a file\n"
 	"  verify [NAME...]                          check installed files against their checksums\n"
 	"  vercmp A B                                compare two versions\n"
+	"  gen [list]                                show the system versions (generations)\n"
+	"  gen previous                              start the previous version from the next restart\n"
 	"\n"
-	"--root DIR works on the system in DIR instead of /.\n", stdout);
+	"--root DIR works on the system in DIR instead of /.\n"
+	"On an installed system, install and remove prepare a new system version\n"
+	"(generation) that is used from the next restart.\n", stdout);
 }
 
 static int load_any(const char *root, const char *what, struct pkg *p)
@@ -117,7 +121,13 @@ int main(int argc, char **argv)
 			else list[n++] = argv[i];
 		}
 		if (!n) die("%s what?", cmd);
-		return cmd[0] == 'i' ? vx_install(&o, list, n) : vx_remove(&o, list, n);
+		if (!gen_enabled(root)) return cmd[0] == 'i' ? vx_install(&o, list, n) : vx_remove(&o, list, n);
+		/* Installed system: build a new generation for the next restart. */
+		int base, gen;
+		char *stage = gen_begin(root, &base, &gen);
+		o.root = stage;
+		int rc = cmd[0] == 'i' ? vx_install(&o, list, n) : vx_remove(&o, list, n);
+		return gen_finish(root, stage, base, gen, rc == 0);
 	}
 	if (!strcmp(cmd, "list")) {
 		struct strlist names = { 0 };
@@ -152,6 +162,13 @@ int main(int argc, char **argv)
 		printf("/%s is owned by %s\n", path, o);
 		free(o);
 		return 0;
+	}
+	if (!strcmp(cmd, "gen")) {
+		const char *sub = i < argc ? argv[i] : "list";
+		if (!gen_enabled(root)) die("this system has no generations (/var/lib/vx/generations)");
+		if (!strcmp(sub, "list")) return gen_list(root);
+		if (!strcmp(sub, "previous")) return gen_use_previous(root);
+		die("vx gen list | vx gen previous");
 	}
 	if (!strcmp(cmd, "verify")) return vx_verify(root, argv + i, argc - i);
 	if (!strcmp(cmd, "vercmp")) {

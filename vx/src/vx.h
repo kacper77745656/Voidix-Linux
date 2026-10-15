@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define VX_VERSION "0.1"
+#define VX_VERSION "0.2"
 
 /* ---- util.c ---- */
 _Noreturn void die(const char *fmt, ...);
@@ -98,6 +98,13 @@ struct install_opts { const char *root; int nodeps, force; };
 int vx_install(const struct install_opts *o, char **files, int nfiles);
 int vx_remove(const struct install_opts *o, char **names, int nnames);
 int vx_verify(const char *root, char **names, int nnames);
+
+/* ---- gen.c: whole-system generations ---- */
+int gen_enabled(const char *root);
+char *gen_begin(const char *root, int *base, int *n);
+int gen_finish(const char *root, char *stage, int base, int n, int ok);
+int gen_list(const char *root);
+int gen_use_previous(const char *root);
 
 /* ---- build.c / sandbox.c ---- */
 struct build_opts {
