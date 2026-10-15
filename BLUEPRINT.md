@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: hostname voidix (corrected), TRIM as files are deleted
+Blueprint: test image delivery; tidy open decisions
