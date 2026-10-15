@@ -1,0 +1,8 @@
+# The terminal on the screen (before the desktop exists; later a rescue screen).
+about = terminal on the screen
+run = /usr/bin/vterm
+user = root
+needs = vlog
+restart = always
+# Running this long counts as a successful startup (resets the rollback counter).
+boot-ok-after = 10

@@ -1,0 +1,41 @@
+/* vinit: the Voidix init (process 1 on the running system). */
+#ifndef VOIDIX_VINIT_H
+#define VOIDIX_VINIT_H
+#include <stdint.h>
+#include <sys/types.h>
+
+#define MAX_SERVICES 64
+#define MAX_NEEDS 8
+
+enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED };
+
+struct service {
+	char name[64];
+	char run[512];              /* command line */
+	char user[32];
+	char needs[MAX_NEEDS][64];
+	int nneeds;
+	int restart;                /* 1 = always */
+	uint64_t caps;              /* capabilities kept (bit = CAP_*) */
+	int boot_ok_after;          /* seconds; 0 = no */
+	char about[128];
+	char state_dir[128];         /* created and given to the user before start */
+
+	int state;
+	pid_t pid;
+	int out;                    /* read end of its stdout/stderr pipe */
+	char buf[1024];             /* partial output line */
+	size_t buflen;
+	long long started_ms, retry_at_ms;
+	int fails;                  /* quick failures in a row (back-off) */
+	unsigned restarts;
+};
+
+/* service.c */
+int services_load(struct service *sv, int max);
+int service_parse(struct service *s, const char *name, const char *path, char *err, size_t errlen);
+
+/* main.c */
+void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+#endif

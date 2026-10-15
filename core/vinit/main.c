@@ -1,0 +1,471 @@
+/* vinit: the Voidix init. Process 1 after vunlock has unlocked the disk.
+   Mounts the memory filesystems, sets the clock (the hardware clock holds
+   UK local time, like Windows), starts the services from service files,
+   restarts them when they stop, collects finished processes and shuts the
+   system down. Also the commands:
+     poweroff | reboot          ask process 1 to power off / restart
+     vinit status               show the services
+     vinit restart NAME         restart one service */
+#define _GNU_SOURCE
+#include "vinit.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <libgen.h>
+#include <linux/capability.h>
+#include <linux/rtc.h>
+#include <net/if.h>
+#include <poll.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/reboot.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define STATUS "/run/vinit/status"
+#define REQUEST "/run/vinit/request"
+#define BOOT_STATE "/var/lib/vx/boot"
+#define TIMEZONE "Europe/London"
+
+static int kmsg = -1;
+static struct service sv[MAX_SERVICES];
+static int nsv;
+static int boot_confirmed;
+
+void logmsg(const char *fmt, ...)
+{
+	char buf[1024];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = snprintf(buf, sizeof buf, "<6>vinit: ");
+	vsnprintf(buf + n, sizeof buf - n, fmt, ap);
+	va_end(ap);
+	if (kmsg >= 0) write(kmsg, buf, strlen(buf));
+	else fputs(buf + 3, stderr);
+}
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* ---- commands (not process 1) ---------------------------------------- */
+
+static int client(int argc, char **argv)
+{
+	const char *me = basename(argv[0]);
+	if (!strcmp(me, "poweroff") || !strcmp(me, "reboot")) {
+		if (kill(1, !strcmp(me, "poweroff") ? SIGUSR2 : SIGTERM)) { perror(me); return 1; }
+		return 0;
+	}
+	if (argc >= 2 && !strcmp(argv[1], "status")) {
+		FILE *f = fopen(STATUS, "r");
+		if (!f) { fprintf(stderr, "vinit: no status (is vinit running?)\n"); return 1; }
+		char line[256];
+		while (fgets(line, sizeof line, f)) fputs(line, stdout);
+		fclose(f);
+		return 0;
+	}
+	if (argc == 3 && !strcmp(argv[1], "restart")) {
+		FILE *f = fopen(REQUEST, "w");
+		if (!f || fprintf(f, "restart %s\n", argv[2]) < 0 || fclose(f) || kill(1, SIGHUP)) {
+			perror("vinit");
+			return 1;
+		}
+		return 0;
+	}
+	fprintf(stderr, "usage: vinit status | vinit restart NAME | poweroff | reboot\n");
+	return 2;
+}
+
+/* ---- early setup ------------------------------------------------------ */
+
+static void mounts(void)
+{
+	mkdir("/dev/pts", 0755);
+	mkdir("/dev/shm", 01777);
+	mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");
+	mount("shm", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	mount("run", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+	mount("tmp", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	if (access("/sys/firmware/efi/efivars", F_OK) == 0)
+		mount("efivarfs", "/sys/firmware/efi/efivars", "efivarfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL);
+	symlink("/proc/self/fd", "/dev/fd");
+	symlink("/proc/self/fd/0", "/dev/stdin");
+	symlink("/proc/self/fd/1", "/dev/stdout");
+	symlink("/proc/self/fd/2", "/dev/stderr");
+	mkdir("/run/vinit", 0755);
+}
+
+/* The hardware clock holds UK local time (decided 2026-10-15, as Windows
+   does). The kernel read it as UTC at boot; set the real time and tell the
+   kernel the clock is local, so any later write keeps local time. */
+static void set_clock(void)
+{
+	int fd = open("/dev/rtc0", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) { logmsg("no hardware clock\n"); return; }
+	struct rtc_time rt;
+	int r = ioctl(fd, RTC_RD_TIME, &rt);
+	close(fd);
+	if (r) { logmsg("cannot read the hardware clock\n"); return; }
+	struct tm tm = { .tm_sec = rt.tm_sec, .tm_min = rt.tm_min, .tm_hour = rt.tm_hour,
+			 .tm_mday = rt.tm_mday, .tm_mon = rt.tm_mon, .tm_year = rt.tm_year, .tm_isdst = -1 };
+	time_t t = mktime(&tm);
+	if (t == (time_t)-1) return;
+	struct timezone tz = { .tz_minuteswest = (int)(-tm.tm_gmtoff / 60), .tz_dsttime = 0 };
+	settimeofday(NULL, &tz);           /* first call: marks the clock as local time */
+	struct timeval tv = { .tv_sec = t };
+	if (settimeofday(&tv, NULL)) logmsg("cannot set the time: %s\n", strerror(errno));
+	char s[64];
+	strftime(s, sizeof s, "%A %d %B %Y %H:%M:%S %Z", &tm);
+	logmsg("time %s (hardware clock, UK local time)\n", s);
+}
+
+static void hostname(void)
+{
+	FILE *f = fopen("/etc/hostname", "r");      /* the user's own name, if any */
+	char name[65];
+	if (f && fgets(name, sizeof name, f)) {
+		name[strcspn(name, " \t\n")] = 0;
+		if (name[0]) sethostname(name, strlen(name));
+	}
+	if (f) fclose(f);
+}
+
+static void loopback_up(void)
+{
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0) return;
+	struct ifreq ifr = { 0 };
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "lo");
+	if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
+		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+		ioctl(s, SIOCSIFFLAGS, &ifr);
+	}
+	close(s);
+}
+
+/* ---- services ---------------------------------------------------------- */
+
+static const char *state_name(int s)
+{
+	static const char *n[] = { "waiting", "running", "restarting", "stopped", "disabled" };
+	return n[s];
+}
+
+static void write_status(void)
+{
+	FILE *f = fopen(STATUS ".new", "w");
+	if (!f) return;
+	fprintf(f, "%-16s %-10s %7s %8s  %s\n", "SERVICE", "STATE", "PID", "RESTARTS", "ABOUT");
+	for (int i = 0; i < nsv; i++) {
+		struct service *s = &sv[i];
+		fprintf(f, "%-16s %-10s %7d %8u  %s\n", s->name, state_name(s->state),
+			s->state == S_RUNNING ? s->pid : 0, s->restarts, s->about);
+	}
+	fclose(f);
+	rename(STATUS ".new", STATUS);
+}
+
+static int split_args(char *cmd, char **argv, int max)
+{
+	int n = 0;
+	char *p = cmd;
+	while (*p && n < max - 1) {
+		while (*p == ' ' || *p == '\t') p++;
+		if (!*p) break;
+		char *out = p, *start = p;
+		int q = 0;
+		while (*p && (q || (*p != ' ' && *p != '\t'))) {
+			if (*p == '"') { q = !q; p++; continue; }
+			*out++ = *p++;
+		}
+		if (*p) p++;
+		*out = 0;
+		argv[n++] = start;
+	}
+	argv[n] = NULL;
+	return n;
+}
+
+static void keep_caps(uint64_t caps)
+{
+	struct __user_cap_header_struct h = { .version = _LINUX_CAPABILITY_VERSION_3 };
+	struct __user_cap_data_struct d[2] = { 0 };
+	d[0].effective = d[0].permitted = d[0].inheritable = (uint32_t)caps;
+	d[1].effective = d[1].permitted = d[1].inheritable = (uint32_t)(caps >> 32);
+	if (syscall(SYS_capset, &h, d)) { perror("capset"); _exit(126); }
+	for (int b = 0; b < 64; b++)
+		if (caps & (1ULL << b) && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, b, 0, 0)) {
+			perror("ambient capability");
+			_exit(126);
+		}
+}
+
+static void child(struct service *s, int out)
+{
+	sigset_t all;
+	sigfillset(&all);
+	sigprocmask(SIG_UNBLOCK, &all, NULL);
+	setsid();
+	int null = open("/dev/null", O_RDWR);
+	dup2(null, 0);
+	dup2(out, 1);
+	dup2(out, 2);
+	struct passwd *pw = getpwnam(s->user);
+	if (!pw) { fprintf(stderr, "unknown user %s\n", s->user); _exit(127); }
+	if (s->state_dir[0]) {
+		char tmp[sizeof s->state_dir];
+		snprintf(tmp, sizeof tmp, "%s", s->state_dir);
+		for (char *q = tmp + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(tmp, 0755); *q = '/'; }
+		mkdir(tmp, 0750);
+		if (lchown(tmp, pw->pw_uid, pw->pw_gid)) { perror("state-dir"); _exit(126); }
+	}
+	if (chdir(pw->pw_dir)) chdir("/");
+	char home[300], user[64], shell[300], gen[64];
+	snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);
+	snprintf(user, sizeof user, "USER=%s", pw->pw_name);
+	snprintf(shell, sizeof shell, "SHELL=%s", pw->pw_shell);
+	snprintf(gen, sizeof gen, "VOIDIX_GENERATION=%s", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, shell, gen, NULL };
+	if (pw->pw_uid != 0) {
+		if (s->caps) prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0);
+		if (setgroups(0, NULL) || setgid(pw->pw_gid) || setuid(pw->pw_uid)) { perror("switch user"); _exit(126); }
+		if (s->caps) keep_caps(s->caps);
+		prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	}
+	char cmd[sizeof s->run], *argv[32];
+	memcpy(cmd, s->run, sizeof cmd);
+	split_args(cmd, argv, 32);
+	execve(argv[0], argv, env);
+	fprintf(stderr, "cannot run %s: %s\n", argv[0], strerror(errno));
+	_exit(127);
+}
+
+static void start(struct service *s)
+{
+	int p[2];
+	if (pipe2(p, O_CLOEXEC)) { logmsg("pipe: %s\n", strerror(errno)); return; }
+	pid_t pid = fork();
+	if (pid < 0) { close(p[0]); close(p[1]); logmsg("fork: %s\n", strerror(errno)); return; }
+	if (pid == 0) child(s, p[1]);
+	close(p[1]);
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	s->out = p[0];
+	s->pid = pid;
+	s->state = S_RUNNING;
+	s->started_ms = now_ms();
+	s->buflen = 0;
+	logmsg("started %s (process %d)\n", s->name, pid);
+	write_status();
+}
+
+static int find(const char *name)
+{
+	for (int i = 0; i < nsv; i++) if (!strcmp(sv[i].name, name)) return i;
+	return -1;
+}
+
+/* Start every waiting service whose needs have been started. */
+static void start_ready(void)
+{
+	for (int round = 0; round < nsv; round++) {
+		int any = 0;
+		for (int i = 0; i < nsv; i++) {
+			struct service *s = &sv[i];
+			if (s->state != S_WAITING) continue;
+			int ok = 1;
+			for (int k = 0; k < s->nneeds; k++) {
+				int j = find(s->needs[k]);
+				if (j >= 0 && sv[j].state == S_WAITING) ok = 0;
+			}
+			if (ok) { start(s); any = 1; }
+		}
+		if (!any) break;
+	}
+}
+
+static void forward_output(struct service *s, int final)
+{
+	for (;;) {
+		ssize_t r = read(s->out, s->buf + s->buflen, sizeof s->buf - 1 - s->buflen);
+		if (r > 0) s->buflen += r;
+		char *nl;
+		while ((nl = memchr(s->buf, '\n', s->buflen)) || s->buflen == sizeof s->buf - 1 || (final && s->buflen && r <= 0)) {
+			size_t len = nl ? (size_t)(nl - s->buf) : s->buflen;
+			char line[sizeof s->buf + 96];
+			int n = snprintf(line, sizeof line, "<6>%s[%d]: %.*s\n", s->name, s->pid, (int)len, s->buf);
+			if (kmsg >= 0) write(kmsg, line, n);
+			size_t used = nl ? len + 1 : len;
+			memmove(s->buf, s->buf + used, s->buflen - used);
+			s->buflen -= used;
+		}
+		if (r <= 0) break;
+	}
+}
+
+static void confirm_boot(void)
+{
+	FILE *f = fopen(BOOT_STATE, "r");
+	if (!f) { boot_confirmed = 1; return; }
+	char lines[16][128];
+	int n = 0;
+	while (n < 16 && fgets(lines[n], sizeof lines[n], f)) n++;
+	fclose(f);
+	FILE *o = fopen(BOOT_STATE ".new", "w");
+	if (!o) return;
+	for (int i = 0; i < n; i++) {
+		if (!strncmp(lines[i], "tries", 5)) fprintf(o, "tries = 0\n");
+		else fputs(lines[i], o);
+	}
+	fflush(o);
+	fsync(fileno(o));
+	fclose(o);
+	rename(BOOT_STATE ".new", BOOT_STATE);
+	boot_confirmed = 1;
+	logmsg("boot confirmed: generation %s works\n", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
+}
+
+static void exited(struct service *s, int status)
+{
+	if (s->out >= 0) { forward_output(s, 1); close(s->out); s->out = -1; }
+	long long ran = now_ms() - s->started_ms;
+	if (WIFEXITED(status)) logmsg("%s stopped (exit code %d) after %lld s\n", s->name, WEXITSTATUS(status), ran / 1000);
+	else logmsg("%s stopped (signal %d) after %lld s\n", s->name, WTERMSIG(status), ran / 1000);
+	s->pid = 0;
+	if (!s->restart) { s->state = S_STOPPED; write_status(); return; }
+	/* Restart: quickly if it ran a while, otherwise back off 1, 2, 4 ... 30 s. */
+	if (ran > 10000) s->fails = 0;
+	long long delay = ran > 10000 ? 200 : 1000LL << (s->fails < 5 ? s->fails : 5);
+	if (delay > 30000) delay = 30000;
+	s->fails++;
+	s->restarts++;
+	s->state = S_BACKOFF;
+	s->retry_at_ms = now_ms() + delay;
+	write_status();
+}
+
+static void handle_request(void)
+{
+	FILE *f = fopen(REQUEST, "r");
+	if (!f) return;
+	char cmd[32], name[64];
+	if (fscanf(f, "%31s %63s", cmd, name) == 2 && !strcmp(cmd, "restart")) {
+		int i = find(name);
+		if (i < 0) logmsg("restart: no service %s\n", name);
+		else if (sv[i].state == S_RUNNING) { sv[i].fails = 0; kill(-sv[i].pid, SIGTERM); }
+		else if (sv[i].state != S_DISABLED) { sv[i].fails = 0; start(&sv[i]); }
+	}
+	fclose(f);
+	unlink(REQUEST);
+}
+
+static void reap(void)
+{
+	int st;
+	pid_t pid;
+	while ((pid = waitpid(-1, &st, WNOHANG)) > 0)
+		for (int i = 0; i < nsv; i++)
+			if (sv[i].pid == pid && sv[i].state == S_RUNNING) exited(&sv[i], st);
+}
+
+static void shutdown_all(int how)
+{
+	logmsg("%s\n", how == RB_POWER_OFF ? "powering off" : "restarting");
+	for (int i = nsv - 1; i >= 0; i--) {
+		sv[i].restart = 0;
+		if (sv[i].state == S_RUNNING) kill(-sv[i].pid, SIGTERM);
+	}
+	kill(-1, SIGTERM);                     /* everything else too */
+	for (int t = 0; t < 50; t++) {        /* up to 5 s */
+		while (waitpid(-1, NULL, WNOHANG) > 0) {}
+		if (kill(-1, 0) && errno == ESRCH) break;
+		usleep(100000);
+	}
+	kill(-1, SIGKILL);
+	while (waitpid(-1, NULL, WNOHANG) > 0) {}
+	sync();
+	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL)) logmsg("read-only remount: %s\n", strerror(errno));
+	sync();
+	reboot(how);
+}
+
+int main(int argc, char **argv)
+{
+	if (getpid() != 1) return client(argc, argv);
+
+	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	int null = open("/dev/null", O_RDWR);
+	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+	umask(022);
+	setenv("TZ", TIMEZONE, 1);
+	tzset();
+	mounts();
+	set_clock();
+	hostname();
+	loopback_up();
+
+	sigset_t mask;
+	sigemptyset(&mask);
+	int sigs[] = { SIGCHLD, SIGTERM, SIGINT, SIGUSR1, SIGUSR2, SIGHUP, SIGPIPE };
+	for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaddset(&mask, sigs[i]);
+	sigprocmask(SIG_BLOCK, &mask, NULL);
+	int sfd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
+
+	nsv = services_load(sv, MAX_SERVICES);
+	logmsg("%d services\n", nsv);
+	start_ready();
+
+	for (;;) {
+		struct pollfd p[MAX_SERVICES + 1];
+		struct service *who[MAX_SERVICES + 1];
+		int n = 0;
+		p[n++] = (struct pollfd){ .fd = sfd, .events = POLLIN };
+		long long next = -1, now = now_ms();
+		for (int i = 0; i < nsv; i++) {
+			struct service *s = &sv[i];
+			if (s->out >= 0) { who[n] = s; p[n++] = (struct pollfd){ .fd = s->out, .events = POLLIN }; }
+			long long due = -1;
+			if (s->state == S_BACKOFF) due = s->retry_at_ms;
+			if (s->state == S_RUNNING && s->boot_ok_after && !boot_confirmed)
+				due = s->started_ms + s->boot_ok_after * 1000LL;
+			if (due >= 0 && (next < 0 || due < next)) next = due;
+		}
+		int timeout = next < 0 ? -1 : (next > now ? (int)(next - now) : 0);
+		poll(p, n, timeout);
+
+		for (int i = 1; i < n; i++)
+			if (p[i].revents & POLLIN) forward_output(who[i], 0);
+		struct signalfd_siginfo si;
+		while (read(sfd, &si, sizeof si) == sizeof si) {
+			switch (si.ssi_signo) {
+			case SIGCHLD: reap(); break;
+			case SIGUSR2: shutdown_all(RB_POWER_OFF); break;
+			case SIGTERM: case SIGINT: shutdown_all(RB_AUTOBOOT); break;
+			case SIGHUP: handle_request(); break;
+			}
+		}
+		now = now_ms();
+		for (int i = 0; i < nsv; i++) {
+			struct service *s = &sv[i];
+			if (s->state == S_BACKOFF && now >= s->retry_at_ms) start(s);
+			if (s->state == S_RUNNING && s->boot_ok_after && !boot_confirmed &&
+			    now >= s->started_ms + s->boot_ok_after * 1000LL) confirm_boot();
+		}
+	}
+}

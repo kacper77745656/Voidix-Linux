@@ -1,0 +1,7 @@
+# Keeps the log of this startup and the previous one on disk (about 1 MB).
+about = startup logs on disk
+run = /usr/bin/vlog
+user = vlog
+caps = syslog
+restart = always
+state-dir = /var/log/voidix

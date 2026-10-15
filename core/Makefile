@@ -21,7 +21,7 @@ all: $(PROGS)
 
 # vunlock runs first, from the boot file, where there are no libraries: static.
 vunlock/vunlock: vunlock/main.o vunlock/dm.o $(LIB) $(LUKS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
+	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO) -lm
 
 vinit/vinit: vinit/main.o vinit/service.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^

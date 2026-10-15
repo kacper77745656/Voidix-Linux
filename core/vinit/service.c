@@ -1,0 +1,134 @@
+/* Service files: "key = value" lines, read as data (never run as a script).
+   Packages put them in /usr/lib/voidix/services/NAME; a file with the same
+   name in /etc/voidix/services/ replaces it ("disabled = yes" turns a
+   service off), and new names there add services.
+
+     run           = /usr/bin/program --option     (required)
+     user          = name                          (default root)
+     needs         = other-service ...             (started first)
+     restart       = always | no                   (default always)
+     caps          = syslog ...                    (capabilities kept when not root)
+     boot-ok-after = 10                            (seconds running = successful boot)
+     state-dir     = /var/...                      (made and owned by the user first)
+     about         = one line description
+*/
+#define _GNU_SOURCE
+#include "vinit.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <linux/capability.h>
+
+#define PKG_DIR "/usr/lib/voidix/services"
+#define ETC_DIR "/etc/voidix/services"
+
+static char *trim(char *s)
+{
+	while (isspace((unsigned char)*s)) s++;
+	char *e = s + strlen(s);
+	while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
+	return s;
+}
+
+static int cap_bit(const char *name)
+{
+	static const struct { const char *n; int bit; } caps[] = {
+		{ "syslog", CAP_SYSLOG }, { "net_admin", CAP_NET_ADMIN }, { "net_raw", CAP_NET_RAW },
+		{ "net_bind_service", CAP_NET_BIND_SERVICE }, { "sys_time", CAP_SYS_TIME },
+	};
+	for (size_t i = 0; i < sizeof caps / sizeof caps[0]; i++)
+		if (!strcmp(caps[i].n, name)) return caps[i].bit;
+	return -1;
+}
+
+int service_parse(struct service *s, const char *name, const char *path, char *err, size_t errlen)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) { snprintf(err, errlen, "cannot read %s", path); return -1; }
+	memset(s, 0, sizeof *s);
+	snprintf(s->name, sizeof s->name, "%s", name);
+	snprintf(s->user, sizeof s->user, "root");
+	s->restart = 1;
+	s->out = -1;
+	char line[1024];
+	int ln = 0, disabled = 0;
+	while (fgets(line, sizeof line, f)) {
+		ln++;
+		char *hash = strchr(line, '#');
+		if (hash) *hash = 0;
+		char *l = trim(line);
+		if (!*l) continue;
+		char *eq = strchr(l, '=');
+		if (!eq) { snprintf(err, errlen, "%s line %d: expected key = value", path, ln); fclose(f); return -1; }
+		*eq = 0;
+		char *k = trim(l), *v = trim(eq + 1);
+		if (!strcmp(k, "run")) snprintf(s->run, sizeof s->run, "%s", v);
+		else if (!strcmp(k, "user")) snprintf(s->user, sizeof s->user, "%s", v);
+		else if (!strcmp(k, "about")) snprintf(s->about, sizeof s->about, "%s", v);
+		else if (!strcmp(k, "state-dir")) snprintf(s->state_dir, sizeof s->state_dir, "%s", v);
+		else if (!strcmp(k, "restart")) s->restart = strcmp(v, "no") != 0;
+		else if (!strcmp(k, "disabled")) disabled = !strcmp(v, "yes");
+		else if (!strcmp(k, "boot-ok-after")) s->boot_ok_after = atoi(v);
+		else if (!strcmp(k, "needs") || !strcmp(k, "caps")) {
+			for (char *t = strtok(v, " \t"); t; t = strtok(NULL, " \t")) {
+				if (k[0] == 'n') {
+					if (s->nneeds < MAX_NEEDS) snprintf(s->needs[s->nneeds++], 64, "%s", t);
+				} else {
+					int b = cap_bit(t);
+					if (b < 0) { snprintf(err, errlen, "%s line %d: unknown capability %s", path, ln, t); fclose(f); return -1; }
+					s->caps |= 1ULL << b;
+				}
+			}
+		} else {
+			snprintf(err, errlen, "%s line %d: unknown key %s", path, ln, k);
+			fclose(f);
+			return -1;
+		}
+	}
+	fclose(f);
+	if (disabled) { s->state = S_DISABLED; return 0; }
+	if (s->state_dir[0] && (s->state_dir[0] != '/' || strncmp(s->state_dir, "/var/", 5) || strstr(s->state_dir, ".."))) {
+		snprintf(err, errlen, "%s: state-dir must be under /var", path);
+		return -1;
+	}
+	if (s->run[0] != '/') { snprintf(err, errlen, "%s: run must be an absolute path", path); return -1; }
+	return 0;
+}
+
+static int valid_name(const char *n)
+{
+	if (!*n || *n == '.') return 0;
+	for (; *n; n++) if (!isalnum((unsigned char)*n) && *n != '-' && *n != '_') return 0;
+	return 1;
+}
+
+static int find(struct service *sv, int n, const char *name)
+{
+	for (int i = 0; i < n; i++) if (!strcmp(sv[i].name, name)) return i;
+	return -1;
+}
+
+int services_load(struct service *sv, int max)
+{
+	int n = 0;
+	const char *dirs[] = { PKG_DIR, ETC_DIR };
+	for (int d = 0; d < 2; d++) {
+		DIR *dir = opendir(dirs[d]);
+		if (!dir) continue;
+		struct dirent *e;
+		while ((e = readdir(dir))) {
+			if (!valid_name(e->d_name)) continue;
+			char path[512], err[256];
+			snprintf(path, sizeof path, "%s/%s", dirs[d], e->d_name);
+			struct service tmp;
+			if (service_parse(&tmp, e->d_name, path, err, sizeof err)) { logmsg("%s\n", err); continue; }
+			int i = find(sv, n, e->d_name);
+			if (i >= 0) sv[i] = tmp;                /* /etc replaces the package's file */
+			else if (n < max) sv[n++] = tmp;
+		}
+		closedir(dir);
+	}
+	return n;
+}
