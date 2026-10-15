@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: test image delivery; tidy open decisions
+Blueprint: milestone 5 plan (proposed)
