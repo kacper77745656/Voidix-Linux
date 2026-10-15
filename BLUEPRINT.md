@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 4 results
+Blueprint: clarify from-scratch rebuild note
