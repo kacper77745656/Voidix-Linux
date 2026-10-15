@@ -48,12 +48,15 @@ URL = {
     'dosfstools-4.2.tar.gz': 'https://github.com/dosfstools/dosfstools/releases/download/v4.2/dosfstools-4.2.tar.gz',
     'linux-7.2.10.tar.xz': 'https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.10.tar.xz',
     'cacert-2026-09-25.pem': 'https://curl.se/ca/cacert-2026-09-25.pem',
+    'pkgconf-3.0.8.tar.xz': 'https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.8.tar.xz',
 }
 
 # Common configure invocation for autotools packages.
 CONF = 'CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-nls'
 
 R = {}
+# Recipe releases above 1 (bumped when a recipe changes but the version doesn't).
+RELEASE = {'gcc': 2, 'binutils': 2, 'glibc': 2, 'bzip2': 2, 'gmp': 2}
 
 def recipe(name, version, desc, license, srcs, build, extra=''):
     R[name] = (version, desc, license, srcs, build.strip() + '\n', extra)
@@ -93,12 +96,18 @@ if [ -z "$VX_HOST" ]; then
 fi
 # Packages never install into /etc or /var (stateless /etc).
 rm -rf "$DEST/etc" "$DEST/var"
-''', 'build-tools = bison python\n')
+''', 'build-tools = bison python\n'
+     '# Headers, static libraries, start files, link scripts and locale sources\n'
+     '# are only needed for compiling; the daily system gets the rest.\n'
+     'split       = glibc-dev usr/include/* usr/lib/*.a usr/lib/*.o usr/lib/lib*.so usr/share/i18n/*\n')
 
 recipe('binutils', '2.47', 'GNU assembler, linker and binary tools', 'GPL-3.0-or-later',
        ['binutils-2.47.tar.xz'], '''
 mkdir build && cd build
-../configure --prefix=/usr $VX_HOST --disable-nls --disable-werror --enable-shared \\
+# Native builds name the system explicitly (config.guess would say "pc").
+triplet=
+[ -z "$VX_HOST" ] && triplet="--build=x86_64-voidix-linux-gnu --host=x86_64-voidix-linux-gnu --target=x86_64-voidix-linux-gnu"
+../configure --prefix=/usr $VX_HOST $triplet --disable-nls --disable-werror --enable-shared \\
 	--enable-64-bit-bfd --enable-gprofng=no --enable-new-dtags --enable-default-hash-style=gnu \\
 	MAKEINFO=true
 make tooldir=/usr MAKEINFO=true
@@ -125,6 +134,8 @@ if [ -n "$VX_HOST" ]; then
 	export LDFLAGS_FOR_TARGET="$LDFLAGS -L$PWD/x86_64-voidix-linux-gnu/libgcc"
 	export CFLAGS_FOR_BUILD=-O2 CXXFLAGS_FOR_BUILD=-O2 LDFLAGS_FOR_BUILD=
 else
+	# Native: name the system explicitly (config.guess would say "pc").
+	extra="--build=x86_64-voidix-linux-gnu --host=x86_64-voidix-linux-gnu --target=x86_64-voidix-linux-gnu"
 	export CFLAGS_FOR_TARGET="$CFLAGS" CXXFLAGS_FOR_TARGET="$CXXFLAGS" LDFLAGS_FOR_TARGET="$LDFLAGS"
 fi
 # Default CPU: "lunarlake" (configure only accepts the identical arrowlake-s).
@@ -158,8 +169,8 @@ gnu('gawk', '5.4.1', 'GNU awk', 'GPL-3.0-or-later', 'gawk-5.4.1.tar.xz', '--with
     pre="sed -i 's/extras//' Makefile.in\n", post='rm -f "$DEST"/usr/bin/gawk-5.4.1',
     extra='build-needs = gmp mpfr\n')
 gnu('gmp', '6.3.0', 'GNU multiple precision arithmetic library', 'LGPL-3.0-or-later OR GPL-2.0-or-later',
-    'gmp-6.3.0.tar.xz', '--disable-static --enable-cxx=no',
-    pre='# GMP 6.3.0 predates C23 (GCC 15+ default); its configure tests need C17.\nexport CFLAGS="$CFLAGS -std=gnu17"\n')
+    'gmp-6.3.0.tar.xz', '--disable-static --enable-cxx=no --disable-assembly',
+    pre='# GMP 6.3.0 predates C23 (GCC 15+ default); its configure tests need C17.\n# Plain C instead of its hand-written assembly: the assembly lacks CET\n# markings, which would switch off shadow stacks for every program using gmp.\nexport CFLAGS="$CFLAGS -std=gnu17"\n')
 gnu('mpfr', '4.2.2', 'GNU multiple precision floating-point library', 'LGPL-3.0-or-later',
     'mpfr-4.2.2.tar.xz', '--disable-static $cross_opts', extra='build-needs = gmp\n',
     pre='# Cross (bootstrap) builds: the cross compiler has no shared libgcc for\n# decimal-float helpers, so leave them out of the temporary mpfr.\ncross_opts=\n[ -n "$VX_HOST" ] && cross_opts=--disable-decimal-float\n')
@@ -229,7 +240,8 @@ make DESTDIR="$DEST" install
 recipe('bzip2', '1.0.8', 'bzip2 compression library and tools', 'bzip2-1.0.6',
        ['bzip2-1.0.8.tar.gz'], '''
 # Plain Makefiles: shared library first, then the tools against it.
-make -f Makefile-libbz2_so CC="$CC" CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS"
+# Its shared-library makefile ignores LDFLAGS, so pass the link hardening via CC.
+make -f Makefile-libbz2_so CC="$CC $LDFLAGS" CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64"
 make clean
 make CC="$CC" AR="${AR:-ar}" RANLIB="${RANLIB:-ranlib}" CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS" bzip2 bzip2recover
 mkdir -p "$DEST/usr/bin" "$DEST/usr/lib" "$DEST/usr/include"
@@ -325,7 +337,7 @@ recipe('procps-ng', '4.0.7', 'Process tools: ps, top, free', 'GPL-2.0-or-later',
 {CONF} --disable-static --disable-kill --without-systemd --with-ncurses
 make
 make DESTDIR="$DEST" install
-''', 'build-needs = ncurses ncurses-libs\n')
+''', 'build-needs = ncurses ncurses-libs\nbuild-tools = pkgconf pkgconf-libs\n')
 
 recipe('nano', '9.2', 'GNU nano text editor', 'GPL-3.0-or-later',
        ['nano-9.2.tar.xz'], f'''
@@ -360,10 +372,18 @@ make
 make DESTDIR="$DEST" install
 ''', 'build-needs = mbedtls zlib zstd zstd-libs\nneeds       = ca-certificates\nsplit       = curl-libs usr/lib/libcurl.so*\n')
 
+recipe('pkgconf', '3.0.8', 'pkgconf: library build-flag lookup (pkg-config), build tool', 'ISC',
+       ['pkgconf-3.0.8.tar.xz'], f'''
+{CONF} --disable-static --with-system-libdir=/usr/lib --with-system-includedir=/usr/include
+make
+make DESTDIR="$DEST" install
+ln -s pkgconf "$DEST/usr/bin/pkg-config"
+''', 'split       = pkgconf-libs usr/lib/libpkgconf.so*\n')
+
 for name, (version, desc, lic, srcs, build, extra) in R.items():
     d = os.path.join(REPO, name)
     os.makedirs(d, exist_ok=True)
-    info = [f'name        = {name}', f'version     = {version}', 'release     = 1',
+    info = [f'name        = {name}', f'version     = {version}', f'release     = {RELEASE.get(name, 1)}',
             f'description = {desc}', f'license     = {lic}']
     for s in srcs:
         info.append(f'source      = {URL[s]}')

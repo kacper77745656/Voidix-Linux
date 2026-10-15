@@ -15,6 +15,8 @@ if [ -n "$VX_HOST" ]; then
 	export LDFLAGS_FOR_TARGET="$LDFLAGS -L$PWD/x86_64-voidix-linux-gnu/libgcc"
 	export CFLAGS_FOR_BUILD=-O2 CXXFLAGS_FOR_BUILD=-O2 LDFLAGS_FOR_BUILD=
 else
+	# Native: name the system explicitly (config.guess would say "pc").
+	extra="--build=x86_64-voidix-linux-gnu --host=x86_64-voidix-linux-gnu --target=x86_64-voidix-linux-gnu"
 	export CFLAGS_FOR_TARGET="$CFLAGS" CXXFLAGS_FOR_TARGET="$CXXFLAGS" LDFLAGS_FOR_TARGET="$LDFLAGS"
 fi
 # Default CPU: "lunarlake" (configure only accepts the identical arrowlake-s).

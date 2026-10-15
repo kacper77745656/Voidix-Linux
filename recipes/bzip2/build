@@ -1,5 +1,6 @@
 # Plain Makefiles: shared library first, then the tools against it.
-make -f Makefile-libbz2_so CC="$CC" CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS"
+# Its shared-library makefile ignores LDFLAGS, so pass the link hardening via CC.
+make -f Makefile-libbz2_so CC="$CC $LDFLAGS" CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64"
 make clean
 make CC="$CC" AR="${AR:-ar}" RANLIB="${RANLIB:-ranlib}" CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS" bzip2 bzip2recover
 mkdir -p "$DEST/usr/bin" "$DEST/usr/lib" "$DEST/usr/include"

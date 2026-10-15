@@ -1,5 +1,8 @@
 mkdir build && cd build
-../configure --prefix=/usr $VX_HOST --disable-nls --disable-werror --enable-shared \
+# Native builds name the system explicitly (config.guess would say "pc").
+triplet=
+[ -z "$VX_HOST" ] && triplet="--build=x86_64-voidix-linux-gnu --host=x86_64-voidix-linux-gnu --target=x86_64-voidix-linux-gnu"
+../configure --prefix=/usr $VX_HOST $triplet --disable-nls --disable-werror --enable-shared \
 	--enable-64-bit-bfd --enable-gprofng=no --enable-new-dtags --enable-default-hash-style=gnu \
 	MAKEINFO=true
 make tooldir=/usr MAKEINFO=true

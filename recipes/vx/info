@@ -4,5 +4,5 @@ release     = 1
 description = The Voidix package tool
 license     = TBD
 source      = vx-0.1.tar.gz
-sha256      = 2cecb3f0586f8447f7583ee338fdab2c213c9a56998cefa6b7a1b5827a135af6
+sha256      = 64588f9e4cab11c4e869d34310de84df53f9952e31345a0a61e24a97553e2c68
 build-needs = zstd zstd-libs mbedtls

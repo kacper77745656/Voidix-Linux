@@ -1,6 +1,6 @@
 name        = gcc
 version     = 16.2.0
-release     = 1
+release     = 2
 description = GNU C and C++ compilers
 license     = GPL-3.0-or-later WITH GCC-exception-3.1
 source      = https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz

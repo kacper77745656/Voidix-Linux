@@ -10,13 +10,16 @@ ROOT=${1:-$WORK/base-root}
 VX=$REPO/vx/vx
 
 # Daily base system (decided 2026-10-15): essentials + nano, procps, curl.
+# gmp, mpfr, file and file-libs are pulled in by dependencies (coreutils and
+# gawk use gmp/mpfr; util-linux and nano use libmagic from file, which uses libbz2).
 BASE="glibc gcc-libs bash coreutils grep sed gawk findutils diffutils tar gzip xz xz-libs
       util-linux util-linux-libs e2fsprogs dosfstools tzdata zstd zstd-libs zlib mbedtls vx
-      nano ncurses-libs procps-ng curl curl-libs ca-certificates"
+      nano ncurses-libs procps-ng curl curl-libs ca-certificates
+      gmp mpfr file file-libs bzip2-libs"
 
 pkgs=
 for p in $BASE; do
-	f=$(ls "$FINAL/$p"-[0-9]*.vx 2>/dev/null | head -1)
+	f=$(ls -v "$FINAL/$p"-[0-9]*.vx 2>/dev/null | tail -1)
 	[ -n "$f" ] || { echo "missing package $p"; exit 1; }
 	pkgs="$pkgs $f"
 done

@@ -29,21 +29,21 @@ check "build vx (needs zstd + mbedtls from the package folder)" "$VX build $REPO
 
 Z=$T/pkgs/zstd-1.5.7-1.vx M=$T/pkgs/mbedtls-4.2.0-1.vx X=$T/pkgs/vx-0.1-1.vx
 check "auto-detected: vx needs libzstd.so.1" "$VX info $X | grep -q 'needs-lib *libzstd.so.1'"
-check "auto-detected: zstd provides libzstd.so.1" "$VX info $Z | grep -q 'provides-lib *libzstd.so.1'"
+check "auto-detected: zstd-libs provides libzstd.so.1" "$VX info $T/pkgs/zstd-libs-1.5.7-1.vx | grep -q 'provides-lib *libzstd.so.1'"
 check "reproducible: zstd rebuilt elsewhere is byte-identical" \
 	"$VX build $REPO/recipes/zstd $B $FLAGS --out $T/repro --work $T/work2 && cmp $Z $T/repro/zstd-1.5.7-1.vx"
 
 R=$T/root
 mkdir -p "$R"
 check "install refuses missing dependencies" "! $VX --root $R install $X"
-check "install with --nodeps (no glibc package yet)" "$VX --root $R install --nodeps $Z $M $X"
-check "list shows 3 packages" '[ "$($VX --root $R list | wc -l)" = 3 ]'
+check "install with --nodeps (bootstrap test packages)" "$VX --root $R install --nodeps $Z $T/pkgs/zstd-libs-1.5.7-1.vx $M $X"
+check "list shows 4 packages" '[ "$($VX --root $R list | wc -l)" = 4 ]'
 check "owns finds the owner" "$VX --root $R owns /usr/bin/vx | grep -q 'owned by vx'"
 check "verify passes on a clean install" "$VX --root $R verify"
 echo tampered >> "$R/usr/include/zstd.h"
 check "verify catches a modified file" "! $VX --root $R verify zstd"
 check "reinstall repairs it" "$VX --root $R install --nodeps $Z && $VX --root $R verify zstd"
-check "remove refuses to break vx (needs libzstd)" "! $VX --root $R remove zstd"
+check "remove refuses to break vx (needs libzstd)" "! $VX --root $R remove zstd-libs"
 check "remove vx" "$VX --root $R remove vx && [ ! -e $R/usr/bin/vx ]"
 
 mkdir -p "$T/clash" "$T/etc"
@@ -74,7 +74,10 @@ check "install refuses to write through a symlink" \
 	"! $VX --root $T/root-esc install --nodeps $T/x/escape2-1-1.vx && [ ! -e /tmp/pwned ]"
 
 check "sandbox probe builds" "$VX build $REPO/tests/vx/sandbox-probe $B --out $T/x --work $T/work"
-P=$T/work/sandbox-probe/dest/usr/share/sandbox-probe.txt
+# vx removes build folders after success, so read the result from the package.
+mkdir -p "$T/root-probe"
+$VX --root "$T/root-probe" install --nodeps "$T/x/sandbox-probe-1-1.vx" >/dev/null
+P=$T/root-probe/usr/share/sandbox-probe.txt
 check "sandbox: no internet" "grep -q '^blocked *internet' $P"
 check "sandbox: no DNS" "grep -q '^blocked *DNS' $P"
 check "sandbox: no raw IP" "grep -q '^blocked *raw IP' $P"

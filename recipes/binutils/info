@@ -1,6 +1,6 @@
 name        = binutils
 version     = 2.47
-release     = 1
+release     = 2
 description = GNU assembler, linker and binary tools
 license     = GPL-3.0-or-later
 source      = https://ftp.gnu.org/gnu/binutils/binutils-2.47.tar.xz

@@ -1,0 +1,8 @@
+name        = pkgconf
+version     = 3.0.8
+release     = 1
+description = pkgconf: library build-flag lookup (pkg-config), build tool
+license     = ISC
+source      = https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.8.tar.xz
+sha256      = 943f0bc88bcaeceb630b00262e2a8ad5ea4fac3fba72a4267d8b9ec6b35d1194
+split       = pkgconf-libs usr/lib/libpkgconf.so*
