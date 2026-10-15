@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 5 plan (proposed)
+Blueprint: milestone 5 plan approved
