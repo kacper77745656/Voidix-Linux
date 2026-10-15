@@ -1,3 +1,3 @@
 # Development notes
 
-Update desktop and system design notes
+Milestone 5: laptop boot results (log, timings, photo)
