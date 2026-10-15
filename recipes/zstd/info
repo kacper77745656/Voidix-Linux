@@ -1,0 +1,8 @@
+name        = zstd
+version     = 1.5.7
+release     = 1
+description = Zstandard compression library and tool
+license     = BSD-3-Clause OR GPL-2.0-only
+url         = https://facebook.github.io/zstd/
+source      = https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+sha256      = eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3

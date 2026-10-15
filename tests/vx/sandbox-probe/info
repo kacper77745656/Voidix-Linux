@@ -1,0 +1,7 @@
+# Test recipe: checks what a build can and cannot reach inside the sandbox.
+name        = sandbox-probe
+version     = 1
+release     = 1
+description = vx sandbox isolation test (not a real package)
+license     = TBD
+strip       = no

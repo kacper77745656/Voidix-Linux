@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: GNU tools for now, own shell/core tools as a later milestone
+Milestone 3: vx v0 package tool, first recipes, test suite (30/30)

@@ -1,0 +1,4 @@
+# vx links against zstd and Mbed TLS (TF-PSA-Crypto). In bootstrap mode
+# those come from /deps, otherwise from the build root's /usr.
+make DEPS="${VX_DEPS:-}/usr" CC="$CC" CFLAGS="$CFLAGS" CPPFLAGS="$CPPFLAGS" LDFLAGS="$LDFLAGS"
+make DESTDIR="$DEST" install

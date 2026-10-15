@@ -1,0 +1,4 @@
+# Plain Makefile build; optional zlib/lzma/lz4 support switched off.
+opts="PREFIX=/usr HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0"
+make $opts
+make $opts DESTDIR="$DEST" install

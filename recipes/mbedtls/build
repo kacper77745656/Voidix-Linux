@@ -1,0 +1,9 @@
+# CMake build, shared and static libraries, no tests or example programs.
+cross=
+[ -n "$VX_HOST" ] && cross="-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64"
+cmake -S . -B build $cross \
+	-DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+	-DUSE_SHARED_MBEDTLS_LIBRARY=ON -DUSE_STATIC_MBEDTLS_LIBRARY=ON
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
