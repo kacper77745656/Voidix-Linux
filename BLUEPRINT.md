@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m6b laptop results (speakers, headphones pass; mic test pending)
+BLUEPRINT: Wi-Fi, DHCP, DNS and time pass on the laptop; hidden-name display fix noted
