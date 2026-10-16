@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: our own Wi-Fi security engine
+Blueprint: random MAC address every connection
