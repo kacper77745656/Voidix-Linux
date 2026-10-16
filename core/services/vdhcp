@@ -1,0 +1,6 @@
+# Gets an IPv4 address for Wi-Fi from the router (no host name sent).
+about = network addresses (DHCP)
+run = /usr/bin/vdhcp wlan0
+user = vdhcp
+caps = net_admin net_raw
+restart = always

@@ -1,0 +1,737 @@
+/* vwifi: joins saved Wi-Fi networks (WPA2/WPA3-Personal, password
+   networks only) and keeps the connection up.
+
+   - Every connection attempt uses a new random MAC address; scans use a
+     random address too. Scans never name saved networks (no directed
+     probes), so they don't announce where you have been.
+   - Authentication, association and the key handshakes are done here (the
+     kernel's user-space MLME mode); EAPOL frames come over netlink only.
+   - Data is blocked by the kernel until the keys are in and we open the
+     port; then the link's operational state goes "up", which vdhcp waits for.
+   - Saved networks: /var/lib/voidix/wifi/networks (mode 600, owner vwifi).
+   - Control: /run/vwifi/control, a line protocol used by the `wifi` command.
+   - Logs name networks by their number in the saved list and never print
+     router (BSSID) addresses, so a shared log doesn't reveal locations.
+
+   Runs as its own user with only the network-admin capability. */
+#define _GNU_SOURCE
+#include "eapol.h"
+#include "ie.h"
+#include "nl80211.h"
+#include "wpa_crypto.h"
+#include "../net/rtnl.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+#include <linux/if.h>
+#include <linux/nl80211.h>
+
+#define NET_DIR   "/var/lib/voidix/wifi"
+#define NET_FILE  NET_DIR "/networks"
+#define CTL_PATH  "/run/vwifi/control"
+#define MAX_NETS  64
+#define MAX_BSS   96
+#define MAX_CLIENTS 8
+
+struct net {
+	uint8_t ssid[32]; size_t ssid_len;
+	char pass[65];
+	uint8_t pmk[32];
+	int bad_password;               /* not tried again until re-added */
+	int suspect;                    /* handshakes that died after message 2 */
+};
+
+enum { ST_OFF, ST_IDLE, ST_SCAN, ST_AUTH, ST_ASSOC, ST_4WAY, ST_UP, ST_WAIT };
+static const char *const state_names[] = { "off", "idle", "scanning", "connecting", "connecting",
+					   "connecting", "connected", "waiting" };
+
+static struct net nets[MAX_NETS];
+static int nnets;
+static struct wl wl;
+static struct nlsock rt;
+static int have_wl;
+static struct bss bsses[MAX_BSS];
+static int nbss;
+
+static int state = ST_OFF;
+static long long deadline;
+static struct bss cur;
+static int curnet = -1;                 /* index into nets */
+static int cur_akm, cur_pmf;
+static struct supp supp;
+static uint8_t own_mac[6];
+static int sent_m2;
+static int attempts;
+static char note[160];
+static struct { uint8_t bssid[6]; long long until; } avoid[16];
+
+static struct client { int fd; char in[1024]; size_t inlen; int want_scan; } clients[MAX_CLIENTS];
+static int ctl_fd = -1;
+static int user_scan;                   /* a scan for `wifi scan` is running */
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+}
+
+static const char *band(uint32_t freq)
+{
+	return freq >= 5925 ? "6 GHz" : freq >= 4900 ? "5 GHz" : "2.4 GHz";
+}
+
+static void hexstr(char *out, const uint8_t *p, size_t n)
+{
+	for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", p[i]);
+	out[2 * n] = 0;
+}
+
+static int unhex(const char *s, uint8_t *out, size_t max)
+{
+	size_t n = strlen(s);
+	if (n % 2 || n / 2 > max) return -1;
+	for (size_t i = 0; i < n / 2; i++) {
+		unsigned v;
+		if (sscanf(s + 2 * i, "%2x", &v) != 1) return -1;
+		out[i] = v;
+	}
+	return n / 2;
+}
+
+/* ---- saved networks ---------------------------------------------------- */
+
+static int find_net(const uint8_t *ssid, size_t len)
+{
+	for (int i = 0; i < nnets; i++)
+		if (nets[i].ssid_len == len && !memcmp(nets[i].ssid, ssid, len)) return i;
+	return -1;
+}
+
+static void load_networks(void)
+{
+	FILE *f = fopen(NET_FILE, "r");
+	if (!f) return;
+	char line[256];
+	while (fgets(line, sizeof line, f) && nnets < MAX_NETS) {
+		char a[80], b[140];
+		if (line[0] == '#' || sscanf(line, "%79s %139s", a, b) != 2) continue;
+		struct net *n = &nets[nnets];
+		memset(n, 0, sizeof *n);
+		int sl = unhex(a, n->ssid, 32), pl = unhex(b, (uint8_t *)n->pass, 64);
+		if (sl < 1 || pl < 8) continue;
+		n->ssid_len = sl;
+		n->pass[pl] = 0;
+		if (wpa_psk(n->pass, n->ssid, n->ssid_len, n->pmk)) { wc_wipe(n, sizeof *n); continue; }
+		nnets++;
+	}
+	wc_wipe(line, sizeof line);
+	fclose(f);
+	say("%d saved network%s", nnets, nnets == 1 ? "" : "s");
+}
+
+static int save_networks(void)
+{
+	int fd = open(NET_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0) { say("cannot save networks: %s", strerror(errno)); return -1; }
+	FILE *f = fdopen(fd, "w");
+	fprintf(f, "# Saved Wi-Fi networks (vwifi): name and password, hex-encoded.\n");
+	for (int i = 0; i < nnets; i++) {
+		char a[65], b[129];
+		hexstr(a, nets[i].ssid, nets[i].ssid_len);
+		hexstr(b, (const uint8_t *)nets[i].pass, strlen(nets[i].pass));
+		fprintf(f, "%s %s\n", a, b);
+		wc_wipe(b, sizeof b);
+	}
+	fflush(f);
+	int ok = !ferror(f) && !fsync(fd);
+	fclose(f);
+	if (!ok || rename(NET_FILE ".new", NET_FILE)) { say("cannot save networks: %s", strerror(errno)); return -1; }
+	int d = open(NET_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (d >= 0) { fsync(d); close(d); }
+	return 0;
+}
+
+/* ---- security of a network ------------------------------------------- */
+
+enum { SEC_OPEN, SEC_WPA1, SEC_TKIP, SEC_ENTERPRISE, SEC_WPA2, SEC_WPA2_WPA3, SEC_WPA3, SEC_OTHER };
+static const char *const sec_names[] = { "open", "wpa1", "tkip", "enterprise", "wpa2", "wpa2/wpa3", "wpa3", "other" };
+
+static const uint8_t *bss_ie(const struct bss *b, int id)
+{
+	const uint8_t *e = ie_find(b->ies, b->ies_len, id);
+	return e ? e : ie_find(b->bies, b->bies_len, id);
+}
+
+/* What kind of network this is, and how we would join it (akm, pmf; 0
+   akm = we can't). */
+static int security(const struct bss *b, int *akm, int *pmf)
+{
+	*akm = *pmf = 0;
+	const uint8_t *rsn = bss_ie(b, IE_RSN);
+	if (!rsn) {
+		const uint8_t *it = b->ies, *e;
+		while ((e = ie_next(&it, b->ies + b->ies_len)))
+			if (e[0] == IE_VENDOR && e[1] >= 4 && !memcmp(e + 2, "\x00\x50\xf2\x01", 4)) return SEC_WPA1;
+		return (b->capability & 0x10) ? SEC_WPA1 : SEC_OPEN;
+	}
+	struct rsn_info r;
+	if (rsn_parse(rsn, &r)) return SEC_OTHER;
+	int psk = !!(r.akms & 1u << AKM_PSK), sha = !!(r.akms & 1u << AKM_PSK_SHA256), sae = !!(r.akms & 1u << AKM_SAE);
+	int kind = sae && (psk || sha) ? SEC_WPA2_WPA3 : sae ? SEC_WPA3 : (psk || sha) ? SEC_WPA2 :
+		   (r.akms & (1u << 1 | 1u << 5)) ? SEC_ENTERPRISE : SEC_OTHER;
+	if (r.group != CIPHER_CCMP || !(r.pairwise & 1u << CIPHER_CCMP))
+		return kind == SEC_OTHER || kind == SEC_ENTERPRISE ? kind : SEC_TKIP;
+	int mfpc = !!(r.caps & RSN_CAP_MFPC), mfpr = !!(r.caps & RSN_CAP_MFPR);
+	int bip_ok = wl.have_bip && (r.group_mgmt == 0 || r.group_mgmt == CIPHER_BIP_CMAC);
+	/* WPA3 (SAE) is joined with WPA2 until our SAE code is in. */
+	if (sha && mfpc && bip_ok) { *akm = AKM_PSK_SHA256; *pmf = 1; }
+	else if (psk && (!mfpr || bip_ok)) { *akm = AKM_PSK; *pmf = mfpc && bip_ok; }
+	return kind;
+}
+
+/* ---- connecting ------------------------------------------------------- */
+
+static int avoided(const uint8_t *bssid)
+{
+	long long t = now_ms();
+	for (int i = 0; i < 16; i++)
+		if (avoid[i].until > t && !memcmp(avoid[i].bssid, bssid, 6)) return 1;
+	return 0;
+}
+
+static void avoid_for(const uint8_t *bssid, int ms)
+{
+	int slot = 0;
+	for (int i = 1; i < 16; i++) if (avoid[i].until < avoid[slot].until) slot = i;
+	memcpy(avoid[slot].bssid, bssid, 6);
+	avoid[slot].until = now_ms() + ms;
+}
+
+static int usable_networks(void)
+{
+	int n = 0;
+	for (int i = 0; i < nnets; i++) n += !nets[i].bad_password;
+	return n;
+}
+
+static void new_mac(void)
+{
+	uint8_t mac[6];
+	wc_random(mac, 6);
+	mac[0] = (mac[0] & 0xfc) | 0x02;        /* unicast, locally administered */
+	rtnl_link_up(&rt, wl.ifindex, 0);
+	int r = rtnl_set_mac(&rt, wl.ifindex, mac);
+	if (r) say("cannot set a random address: %s", strerror(-r));
+	char p[96];
+	/* IPv6: random link-local and privacy addresses, nothing from hardware. */
+	snprintf(p, sizeof p, "net/ipv6/conf/%s/addr_gen_mode", wl.ifname);
+	sysctl_write(p, "3");
+	snprintf(p, sizeof p, "net/ipv6/conf/%s/use_tempaddr", wl.ifname);
+	sysctl_write(p, "2");
+	r = rtnl_link_up(&rt, wl.ifindex, 1);
+	if (r) say("cannot switch Wi-Fi on: %s", r == -ERFKILL ? "switched off (rfkill)" : strerror(-r));
+	rtnl_get_mac(&rt, wl.ifindex, own_mac);
+}
+
+static void wait_retry(void)
+{
+	static const int delay[] = { 1000, 2000, 5000, 10000, 30000, 60000 };
+	int i = attempts < 6 ? attempts : 5;
+	state = ST_WAIT;
+	deadline = now_ms() + delay[i];
+}
+
+static void start_attempt(void)
+{
+	note[0] = 0;
+	if (!usable_networks()) {
+		state = ST_IDLE;
+		deadline = 0;
+		return;
+	}
+	new_mac();
+	int r = wl_scan(&wl, 1);
+	if (r) {
+		if (r != -EBUSY) say("scan failed: %s", strerror(-r));
+		state = ST_WAIT;
+		deadline = now_ms() + 1000;
+		return;
+	}
+	state = ST_SCAN;
+	deadline = now_ms() + 15000;
+}
+
+static void fail(const char *why)
+{
+	if (state >= ST_AUTH && state <= ST_UP) wl_deauthenticate(&wl, cur.bssid, 3 /* leaving */);
+	if (curnet >= 0) say("network %d: %s", curnet + 1, why);
+	else say("%s", why);
+	snprintf(note, sizeof note, "%s", why);
+	supp_clear(&supp);
+	rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
+	avoid_for(cur.bssid, 30000);
+	attempts++;
+	curnet = -1;
+	wait_retry();
+}
+
+/* A handshake that died after we sent message 2 and never saw a valid
+   message 3 usually means the password is wrong. */
+static void handshake_died(void)
+{
+	if (curnet < 0 || !sent_m2 || supp.completed) return;
+	struct net *n = &nets[curnet];
+	if (++n->suspect >= 2) {
+		n->bad_password = 1;
+		say("network %d: the password seems to be wrong; not trying it again until it is re-added", curnet + 1);
+	}
+}
+
+static void join(struct bss *b, int net, int akm, int pmf)
+{
+	cur = *b;
+	curnet = net;
+	cur_akm = akm;
+	cur_pmf = pmf;
+	supp_clear(&supp);
+	supp.akm = akm;
+	supp.pmf = pmf;
+	memcpy(supp.pmk, nets[net].pmk, 32);
+	memcpy(supp.aa, b->bssid, 6);
+	memcpy(supp.spa, own_mac, 6);
+	supp.own_ie_len = rsn_build(supp.own_ie, akm, wl.have_bip, 0);
+	const uint8_t *ies[2] = { b->bies, b->ies };
+	size_t lens[2] = { b->bies_len, b->ies_len };
+	for (int i = 0; i < 2; i++) {
+		const uint8_t *e = ie_find(ies[i], lens[i], IE_RSN);
+		if (e && e[1] + 2u <= sizeof supp.ap_rsn[0]) { memcpy(supp.ap_rsn[i], e, e[1] + 2); supp.ap_rsn_len[i] = e[1] + 2; }
+		e = ie_find(ies[i], lens[i], IE_RSNXE);
+		if (e && e[1] + 2u <= sizeof supp.ap_rsnxe[0]) { memcpy(supp.ap_rsnxe[i], e, e[1] + 2); supp.ap_rsnxe_len[i] = e[1] + 2; }
+	}
+	sent_m2 = 0;
+	say("network %d: joining on %s (%u MHz, %d dBm, %s%s)", net + 1, band(b->freq), b->freq, b->signal,
+	    akm == AKM_PSK ? "WPA2" : "WPA2-SHA256", pmf ? ", protected management frames" : "");
+	int r = wl_authenticate(&wl, b, NL80211_AUTHTYPE_OPEN_SYSTEM, NULL, 0);
+	state = ST_AUTH;
+	deadline = now_ms() + 5000;
+	if (r) fail("authentication request failed");
+}
+
+static void pick_and_join(void)
+{
+	int best = -1, best_net = -1, best_akm = 0, best_pmf = 0, best_score = -1000;
+	for (int i = 0; i < nbss; i++) {
+		struct bss *b = &bsses[i];
+		int n = b->ssid_len ? find_net(b->ssid, b->ssid_len) : -1;
+		if (n < 0 || nets[n].bad_password || avoided(b->bssid)) continue;
+		int akm, pmf;
+		security(b, &akm, &pmf);
+		if (!akm) continue;
+		int score = b->signal + (b->freq >= 4900 ? 10 : 0);   /* 5/6 GHz: faster, less crowded */
+		if (score > best_score) { best = i; best_net = n; best_akm = akm; best_pmf = pmf; best_score = score; }
+	}
+	if (best < 0) {
+		snprintf(note, sizeof note, "no saved network in range");
+		attempts++;
+		wait_retry();
+		return;
+	}
+	join(&bsses[best], best_net, best_akm, best_pmf);
+}
+
+/* ---- control clients ---------------------------------------------------- */
+
+static void reply(struct client *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void reply(struct client *c, const char *fmt, ...)
+{
+	char buf[512];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	if (n > 0 && c->fd >= 0) send(c->fd, buf, n < (int)sizeof buf ? n : (int)sizeof buf - 1, MSG_NOSIGNAL);
+}
+
+static void send_scan(struct client *c)
+{
+	int order[MAX_BSS];
+	for (int i = 0; i < nbss; i++) order[i] = i;
+	for (int i = 1; i < nbss; i++)
+		for (int j = i; j > 0 && bsses[order[j]].signal > bsses[order[j - 1]].signal; j--) {
+			int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
+		}
+	for (int k = 0; k < nbss; k++) {
+		struct bss *b = &bsses[order[k]];
+		int akm, pmf, sec = security(b, &akm, &pmf);
+		char ssid[65];
+		hexstr(ssid, b->ssid, b->ssid_len);
+		reply(c, "bss %02x:%02x:%02x:%02x:%02x:%02x %u %d %s %d %d %s\n", b->bssid[0], b->bssid[1], b->bssid[2],
+		      b->bssid[3], b->bssid[4], b->bssid[5], b->freq, b->signal, sec_names[sec], akm != 0,
+		      b->ssid_len ? find_net(b->ssid, b->ssid_len) >= 0 : 0, b->ssid_len ? ssid : "-");
+	}
+	reply(c, "end\n");
+}
+
+static void command(struct client *c, char *line)
+{
+	char *argv[4] = { 0 };
+	int argc = 0;
+	for (char *t = strtok(line, " \r\n"); t && argc < 4; t = strtok(NULL, " \r\n")) argv[argc++] = t;
+	if (!argc) return;
+	if (!strcmp(argv[0], "status")) {
+		reply(c, "state %s\n", state_names[state]);
+		if (have_wl) reply(c, "interface %s\n", wl.ifname);
+		if (state >= ST_AUTH && state <= ST_UP && curnet >= 0) {
+			char ssid[65];
+			hexstr(ssid, nets[curnet].ssid, nets[curnet].ssid_len);
+			reply(c, "network %s\n", ssid);
+			reply(c, "bssid %02x:%02x:%02x:%02x:%02x:%02x\n", cur.bssid[0], cur.bssid[1], cur.bssid[2],
+			      cur.bssid[3], cur.bssid[4], cur.bssid[5]);
+			reply(c, "freq %u\nsignal %d\nsecurity %s%s\n", cur.freq, cur.signal,
+			      cur_akm == AKM_PSK ? "wpa2" : "wpa2-sha256", cur_pmf ? "+pmf" : "");
+		}
+		if (have_wl) reply(c, "mac %02x:%02x:%02x:%02x:%02x:%02x\n", own_mac[0], own_mac[1], own_mac[2],
+				   own_mac[3], own_mac[4], own_mac[5]);
+		if (note[0] && state != ST_UP) reply(c, "note %s\n", note);
+		for (int i = 0; i < nnets; i++)
+			if (nets[i].bad_password) {
+				char ssid[65];
+				hexstr(ssid, nets[i].ssid, nets[i].ssid_len);
+				reply(c, "wrong-password %s\n", ssid);
+			}
+		reply(c, "end\n");
+	} else if (!strcmp(argv[0], "list")) {
+		for (int i = 0; i < nnets; i++) {
+			char ssid[65];
+			hexstr(ssid, nets[i].ssid, nets[i].ssid_len);
+			reply(c, "net %s %s\n", ssid, nets[i].bad_password ? "wrong-password" : "ok");
+		}
+		reply(c, "end\n");
+	} else if (!strcmp(argv[0], "scan")) {
+		if (!have_wl) { reply(c, "error no Wi-Fi device\nend\n"); return; }
+		if (state >= ST_AUTH && state <= ST_4WAY) { reply(c, "error busy joining a network; try again in a moment\nend\n"); return; }
+		c->want_scan = 1;
+		if (state == ST_SCAN || user_scan) return;          /* results come with the running scan */
+		int r = wl_scan(&wl, state != ST_UP);
+		if (r) { c->want_scan = 0; reply(c, "error scan failed: %s\nend\n", strerror(-r)); return; }
+		user_scan = 1;
+	} else if (!strcmp(argv[0], "add") && argc == 3) {
+		uint8_t ssid[32];
+		char pass[65];
+		int sl = unhex(argv[1], ssid, 32), pl = unhex(argv[2], (uint8_t *)pass, 64);
+		if (sl < 1) { reply(c, "error the name must be 1 to 32 bytes\nend\n"); return; }
+		if (pl < 0) pl = 0;
+		pass[pl] = 0;
+		uint8_t pmk[32];
+		if (wpa_psk(pass, ssid, sl, pmk)) {
+			wc_wipe(pass, sizeof pass);
+			reply(c, "error the password must be 8 to 63 characters (or 64 hex digits)\nend\n");
+			return;
+		}
+		int i = find_net(ssid, sl);
+		if (i < 0) {
+			if (nnets == MAX_NETS) { reply(c, "error too many saved networks\nend\n"); return; }
+			i = nnets++;
+		}
+		struct net *n = &nets[i];
+		memset(n, 0, sizeof *n);
+		memcpy(n->ssid, ssid, sl);
+		n->ssid_len = sl;
+		memcpy(n->pass, pass, pl + 1);
+		memcpy(n->pmk, pmk, 32);
+		wc_wipe(pass, sizeof pass);
+		wc_wipe(pmk, sizeof pmk);
+		save_networks();
+		say("network %d saved", i + 1);
+		reply(c, "ok\nend\n");
+		if (have_wl && (state == ST_IDLE || state == ST_WAIT)) { attempts = 0; start_attempt(); }
+	} else if (!strcmp(argv[0], "forget") && argc == 2) {
+		uint8_t ssid[32];
+		int sl = unhex(argv[1], ssid, 32), i = sl > 0 ? find_net(ssid, sl) : -1;
+		if (i < 0) { reply(c, "error that network is not saved\nend\n"); return; }
+		if (curnet == i && state >= ST_AUTH && state <= ST_UP) {
+			wl_deauthenticate(&wl, cur.bssid, 3);
+			supp_clear(&supp);
+			rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
+			curnet = -1;
+			state = ST_WAIT;
+			deadline = now_ms() + 1000;
+		}
+		wc_wipe(&nets[i], sizeof nets[i]);
+		memmove(&nets[i], &nets[i + 1], (nnets - i - 1) * sizeof nets[0]);
+		nnets--;
+		wc_wipe(&nets[nnets], sizeof nets[0]);
+		if (curnet > i) curnet--;
+		save_networks();
+		say("saved network %d forgotten", i + 1);
+		reply(c, "ok\nend\n");
+	} else {
+		reply(c, "error unknown command\nend\n");
+	}
+}
+
+static void client_close(struct client *c)
+{
+	wc_wipe(c->in, sizeof c->in);
+	close(c->fd);
+	c->fd = -1;
+	c->inlen = 0;
+	c->want_scan = 0;
+}
+
+static void client_read(struct client *c)
+{
+	ssize_t n = recv(c->fd, c->in + c->inlen, sizeof c->in - 1 - c->inlen, MSG_DONTWAIT);
+	if (n <= 0) { if (n == 0 || (errno != EAGAIN && errno != EINTR)) client_close(c); return; }
+	c->inlen += n;
+	char *nl;
+	while (c->fd >= 0 && (nl = memchr(c->in, '\n', c->inlen))) {
+		*nl = 0;
+		size_t used = nl - c->in + 1;
+		command(c, c->in);
+		wc_wipe(c->in, used);
+		memmove(c->in, c->in + used, c->inlen - used);
+		c->inlen -= used;
+	}
+	if (c->fd >= 0 && c->inlen == sizeof c->in - 1) client_close(c);
+}
+
+static void client_accept(void)
+{
+	int fd = accept4(ctl_fd, NULL, NULL, SOCK_CLOEXEC);
+	if (fd < 0) return;
+	struct ucred cr;
+	socklen_t l = sizeof cr;
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &l) || (cr.uid != 0 && cr.uid != getuid())) { close(fd); return; }
+	struct timeval tv = { 1, 0 };
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (clients[i].fd < 0) { clients[i].fd = fd; clients[i].inlen = 0; clients[i].want_scan = 0; return; }
+	close(fd);
+}
+
+static void scan_finished(int ok)
+{
+	if (ok) {
+		int n = wl_scan_results(&wl, bsses, MAX_BSS);
+		nbss = n > 0 ? n : 0;
+	}
+	user_scan = 0;
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (clients[i].fd >= 0 && clients[i].want_scan) {
+			clients[i].want_scan = 0;
+			if (ok) send_scan(&clients[i]);
+			else reply(&clients[i], "error the scan was stopped\nend\n");
+		}
+}
+
+/* ---- events ----------------------------------------------------------- */
+
+static void install_keys(const struct supp_out *o)
+{
+	int r = 0;
+	if (o->install_ptk) r |= wl_new_key(&wl, cur.bssid, 0, SUITE(CIPHER_CCMP), supp.ptk.tk, 16, NULL, 0);
+	if (o->install_gtk) r |= wl_new_key(&wl, NULL, o->gtk_idx, SUITE(CIPHER_CCMP), o->gtk, o->gtk_len, o->gtk_rsc, 6);
+	if (o->install_igtk) r |= wl_new_key(&wl, NULL, o->igtk_idx, SUITE(CIPHER_BIP_CMAC), o->igtk, 16, o->ipn, 6);
+	if (r) say("installing keys failed");
+}
+
+static void eapol(const struct wl_ev *ev)
+{
+	if (memcmp(ev->mac, cur.bssid, 6)) return;
+	struct supp_out o;
+	int act = supp_rx(&supp, ev->frame, ev->frame_len, !ev->unencrypted, &o);
+	if (!act) {
+		say("network %d: frame ignored: %s", curnet + 1, o.msg);
+		wc_wipe(&o, sizeof o);
+		return;
+	}
+	if (o.deauth) {
+		fail(o.msg);
+		wc_wipe(&o, sizeof o);
+		return;
+	}
+	if (o.txlen && wl_tx_eapol(&wl, cur.bssid, o.tx, o.txlen)) say("sending a handshake frame failed");
+	if (!supp.completed) sent_m2 = 1;
+	install_keys(&o);
+	if (o.authorize && state != ST_UP) {
+		int r = wl_authorize(&wl, cur.bssid);
+		if (r) { say("opening the connection failed: %s", strerror(-r)); wc_wipe(&o, sizeof o); fail("could not open the connection"); return; }
+		rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_UP);
+		state = ST_UP;
+		deadline = 0;
+		attempts = 0;
+		nets[curnet].suspect = 0;
+		note[0] = 0;
+		say("network %d: connected", curnet + 1);
+	} else if (state == ST_UP) {
+		say("network %d: %s", curnet + 1, o.msg);
+	}
+	wc_wipe(&o, sizeof o);
+}
+
+static void event(const struct wl_ev *ev)
+{
+	switch (ev->type) {
+	case WL_EV_SCAN_DONE:
+	case WL_EV_SCAN_ABORTED: {
+		int ok = ev->type == WL_EV_SCAN_DONE;
+		scan_finished(ok);
+		if (state == ST_SCAN) {
+			if (ok) pick_and_join();
+			else { state = ST_WAIT; deadline = now_ms() + 1000; }
+		}
+		break;
+	}
+	case WL_EV_AUTH:
+		if (state != ST_AUTH || memcmp(ev->mac, cur.bssid, 6)) break;
+		if (ev->timed_out || ev->frame_len < 30) { fail("no answer from the router"); break; }
+		{
+			unsigned status = ev->frame[28] | ev->frame[29] << 8;
+			if (status) { char m[64]; snprintf(m, sizeof m, "router refused us (status %u)", status); fail(m); break; }
+		}
+		state = ST_ASSOC;
+		deadline = now_ms() + 5000;
+		if (wl_associate(&wl, &cur, supp.own_ie, supp.own_ie_len, cur_akm, cur_pmf)) fail("association request failed");
+		break;
+	case WL_EV_ASSOC:
+		if (state != ST_ASSOC || memcmp(ev->mac, cur.bssid, 6)) break;
+		if (ev->timed_out || ev->frame_len < 28) { fail("no answer from the router"); break; }
+		{
+			unsigned status = ev->frame[26] | ev->frame[27] << 8;
+			if (status) { char m[64]; snprintf(m, sizeof m, "router refused to associate (status %u)", status); fail(m); break; }
+		}
+		state = ST_4WAY;
+		deadline = now_ms() + 8000;
+		break;
+	case WL_EV_EAPOL:
+		if (state == ST_ASSOC) state = ST_4WAY;
+		if (state == ST_4WAY || state == ST_UP) eapol(ev);
+		break;
+	case WL_EV_DISCONNECT:
+		if (state < ST_AUTH || state > ST_UP) break;
+		if (state == ST_UP) {
+			say("network %d: disconnected (reason %u)", curnet + 1, ev->reason);
+			supp_clear(&supp);
+			rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
+			curnet = -1;
+			attempts = 0;
+			state = ST_WAIT;
+			deadline = now_ms() + 500;
+		} else {
+			if (state == ST_4WAY) handshake_died();
+			char m[64];
+			snprintf(m, sizeof m, "router dropped us during %s (reason %u)",
+				 state == ST_4WAY ? "the key handshake" : "joining", ev->reason);
+			state = ST_WAIT;        /* already disconnected: no deauth */
+			fail(m);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void timeout(void)
+{
+	deadline = 0;
+	switch (state) {
+	case ST_OFF: {
+		static int last_err;
+		int r = wl_open(&wl, NULL);
+		if (!r) {
+			have_wl = 1;
+			say("Wi-Fi device %s (random scan address: %s, protected management frames: %s)", wl.ifname,
+			    wl.random_scan ? "yes" : "no", wl.have_bip ? "yes" : "no");
+			if (!wl.control_port_nl) { say("the driver can't pass handshake frames over netlink; Wi-Fi off"); have_wl = 0; return; }
+			rtnl_set_dormant_mode(&rt, wl.ifindex);
+			int r = wl_set_regdom(&wl, "GB");
+			if (r) say("setting the country (GB) failed: %s", strerror(-r));
+			state = ST_IDLE;
+			if (!usable_networks()) new_mac();      /* link up for `wifi scan` even with nothing to join */
+			start_attempt();
+		} else {
+			if (r != last_err) say("no Wi-Fi device yet (%s)", strerror(-r));
+			last_err = r;
+			nl_close(&wl.nl);
+			deadline = now_ms() + 2000;
+		}
+		break;
+	}
+	case ST_SCAN:
+		say("the scan took too long");
+		attempts++;
+		wait_retry();
+		break;
+	case ST_AUTH: case ST_ASSOC: case ST_4WAY:
+		if (state == ST_4WAY) handshake_died();
+		fail(state == ST_4WAY ? "key handshake timed out" : "joining timed out");
+		break;
+	case ST_WAIT:
+		if (user_scan) { deadline = now_ms() + 1000; break; }   /* let `wifi scan` finish first */
+		start_attempt();
+		break;
+	}
+}
+
+int main(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	signal(SIGPIPE, SIG_IGN);
+	setvbuf(stderr, NULL, _IOLBF, 0);
+	umask(077);
+	if (wc_init()) { say("crypto init failed"); return 1; }
+	for (int i = 0; i < MAX_CLIENTS; i++) clients[i].fd = -1;
+	chmod(NET_DIR, 0700);
+	load_networks();
+	if (nl_open(&rt, NETLINK_ROUTE)) { say("route netlink: %s", strerror(errno)); return 1; }
+	ctl_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = CTL_PATH };
+	unlink(CTL_PATH);
+	if (ctl_fd < 0 || bind(ctl_fd, (struct sockaddr *)&a, sizeof a) || listen(ctl_fd, 4)) {
+		say("control socket: %s", strerror(errno));
+		return 1;
+	}
+	chmod(CTL_PATH, 0600);
+	deadline = now_ms();                    /* find the device now */
+	for (;;) {
+		struct pollfd p[2 + MAX_CLIENTS];
+		int n = 0;
+		p[n++] = (struct pollfd){ .fd = ctl_fd, .events = POLLIN };
+		p[n++] = (struct pollfd){ .fd = have_wl ? wl.nl.fd : -1, .events = POLLIN };
+		for (int i = 0; i < MAX_CLIENTS; i++) p[n++] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
+		int wait = -1;
+		if (deadline) { long long d = deadline - now_ms(); wait = d < 0 ? 0 : d > 60000 ? 60000 : (int)d; }
+		if (have_wl && wl.nl.qlen) wait = 0;    /* events queued during a request */
+		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
+		if (p[0].revents & POLLIN) client_accept();
+		for (int i = 0; i < MAX_CLIENTS; i++)
+			if (clients[i].fd >= 0 && (p[2 + i].revents & (POLLIN | POLLHUP | POLLERR))) client_read(&clients[i]);
+		if (have_wl) {
+			struct wl_ev ev;
+			while (wl_next_event(&wl, &ev) != WL_EV_NONE) event(&ev);
+		}
+		if (deadline && now_ms() >= deadline) timeout();
+	}
+}

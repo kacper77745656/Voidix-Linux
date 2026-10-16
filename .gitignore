@@ -9,3 +9,7 @@ vx/src/*.o
 vx/vx
 recipes/voidix-core/voidix-core-*.tar.gz
 core/wc-tool
+core/eapol-tool
+core/tools/wifi
+core/wifi/vwifi
+core/net/vdhcp

@@ -123,60 +123,54 @@ int nl_request(struct nlsock *s, struct nlmsg *m, nl_cb cb, void *ctx)
 	struct sockaddr_nl to = { .nl_family = AF_NETLINK };
 	if (sendto(s->fd, m->buf, m->len, 0, (struct sockaddr *)&to, sizeof to) < 0) return -errno;
 	static uint8_t buf[NL_BUFSZ];
-	int stop = 0;
-	for (;;) {
+	int stop = 0, done = 0, result = 0;
+	while (!done) {
 		struct pollfd p = { .fd = s->fd, .events = POLLIN };
 		if (poll(&p, 1, 5000) <= 0) return -ETIMEDOUT;
 		ssize_t n = recv(s->fd, buf, sizeof buf, 0);
 		if (n < 0) {
-			if (errno == EINTR) continue;
-			if (errno == ENOBUFS) continue;           /* events were dropped */
+			if (errno == EINTR || errno == ENOBUFS) continue;   /* ENOBUFS: events were dropped */
 			return -errno;
 		}
+		/* Go through the whole buffer: anything that isn't our reply is an
+		   event and is kept, in order, for nl_next_event. */
 		for (struct nlmsghdr *r = (struct nlmsghdr *)buf; NLMSG_OK(r, (size_t)n); r = NLMSG_NEXT(r, n)) {
-			if (r->nlmsg_seq != h->nlmsg_seq || r->nlmsg_pid != s->pid) {
-				enqueue(s, r);                    /* an event: keep for later */
+			if (done || r->nlmsg_seq != h->nlmsg_seq || r->nlmsg_pid != s->pid) {
+				enqueue(s, r);
 				continue;
 			}
 			if (r->nlmsg_type == NLMSG_ERROR) {
 				const struct nlmsgerr *e = NLMSG_DATA(r);
-				return e->error;                  /* 0 = ACK */
+				result = e->error;                /* 0 = ACK */
+				done = 1;
+			} else if (r->nlmsg_type == NLMSG_DONE) {
+				/* A dump ends here: the kernel sends no ACK after a dump. */
+				if (r->nlmsg_len >= NLMSG_HDRLEN + sizeof(int)) result = *(const int *)NLMSG_DATA(r);
+				done = 1;
+			} else if (cb && !stop) {
+				stop = cb(r, ctx);
 			}
-			if (r->nlmsg_type == NLMSG_DONE) {
-				if (!(h->nlmsg_flags & NLM_F_DUMP)) continue;
-				/* a dump still gets an ACK because of NLM_F_ACK */
-				continue;
-			}
-			if (cb && !stop) stop = cb(r, ctx);
 		}
 	}
+	return result;
 }
 
 int nl_next_event(struct nlsock *s, uint8_t *out, size_t max)
 {
-	if (s->qlen) {
-		struct nlmsghdr *h = (struct nlmsghdr *)s->queue;
-		size_t l = h->nlmsg_len, al = NLMSG_ALIGN(l);
-		if (l > max) l = max;
-		memcpy(out, h, l);
-		memmove(s->queue, s->queue + al, s->qlen - al);
-		s->qlen -= al;
-		return (int)l;
-	}
 	static uint8_t buf[NL_BUFSZ];
-	static size_t blen, boff;
-	if (boff >= blen) {
+	if (!s->qlen) {
 		ssize_t n = recv(s->fd, buf, sizeof buf, MSG_DONTWAIT);
 		if (n <= 0) return 0;
-		blen = n;
-		boff = 0;
+		for (struct nlmsghdr *r = (struct nlmsghdr *)buf; NLMSG_OK(r, (size_t)n); r = NLMSG_NEXT(r, n))
+			enqueue(s, r);
+		if (!s->qlen) return 0;
 	}
-	struct nlmsghdr *h = (struct nlmsghdr *)(buf + boff);
-	if (!NLMSG_OK(h, blen - boff)) { boff = blen; return 0; }
-	size_t l = h->nlmsg_len;
-	boff += NLMSG_ALIGN(l);
+	struct nlmsghdr *h = (struct nlmsghdr *)s->queue;
+	size_t l = h->nlmsg_len, al = NLMSG_ALIGN(l);
 	if (l > max) l = max;
 	memcpy(out, h, l);
+	memmove(s->queue, s->queue + al, s->qlen - al);
+	s->qlen -= al;
 	return (int)l;
 }
 

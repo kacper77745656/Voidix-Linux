@@ -230,9 +230,9 @@ static void child(struct service *s, int out)
 	dup2(out, 2);
 	struct passwd *pw = getpwnam(s->user);
 	if (!pw) { fprintf(stderr, "unknown user %s\n", s->user); _exit(127); }
-	if (s->state_dir[0]) {
-		char tmp[sizeof s->state_dir];
-		snprintf(tmp, sizeof tmp, "%s", s->state_dir);
+	for (int i = 0; i < s->nstate_dirs; i++) {
+		char tmp[sizeof s->state_dir[0]];
+		snprintf(tmp, sizeof tmp, "%s", s->state_dir[i]);
 		for (char *q = tmp + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(tmp, 0755); *q = '/'; }
 		mkdir(tmp, 0750);
 		if (lchown(tmp, pw->pw_uid, pw->pw_gid)) { perror("state-dir"); _exit(126); }
@@ -258,9 +258,51 @@ static void child(struct service *s, int out)
 	_exit(127);
 }
 
+static int append_line(const char *path, const char *line)
+{
+	int fd = open(path, O_RDWR | O_APPEND | O_CLOEXEC);
+	if (fd < 0) return -1;
+	char last = '\n';
+	off_t end = lseek(fd, 0, SEEK_END);
+	if (end > 0) pread(fd, &last, 1, end - 1);
+	int ok = (last == '\n' || write(fd, "\n", 1) == 1) && write(fd, line, strlen(line)) == (ssize_t)strlen(line);
+	fsync(fd);
+	close(fd);
+	return ok ? 0 : -1;
+}
+
+/* A service user that doesn't exist yet (a service added by an update) is
+   created: the next free number from 100 up, no password, no login. */
+static void ensure_user(const char *name)
+{
+	if (!name[0] || getpwnam(name)) return;
+	for (const char *c = name; *c; c++)
+		if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-')) {
+			logmsg("not creating user with odd name %s\n", name);
+			return;
+		}
+	unsigned id = 100;
+	struct passwd *p;
+	setpwent();
+	while ((p = getpwent())) if (p->pw_uid >= id && p->pw_uid < 1000) id = p->pw_uid + 1;
+	endpwent();
+	struct group *g;
+	setgrent();
+	while ((g = getgrent())) if (g->gr_gid >= id && g->gr_gid < 1000) id = g->gr_gid + 1;
+	endgrent();
+	if (id >= 1000) { logmsg("no free number for user %s\n", name); return; }
+	char line[256];
+	snprintf(line, sizeof line, "%s:x:%u:%u:Voidix service:/var/empty:/usr/bin/false\n", name, id, id);
+	if (append_line("/etc/passwd", line)) { logmsg("cannot add user %s: %s\n", name, strerror(errno)); return; }
+	snprintf(line, sizeof line, "%s:x:%u:\n", name, id);
+	if (append_line("/etc/group", line)) logmsg("cannot add group %s: %s\n", name, strerror(errno));
+	logmsg("created user %s (%u)\n", name, id);
+}
+
 static void start(struct service *s)
 {
 	int p[2];
+	ensure_user(s->user);
 	if (pipe2(p, O_CLOEXEC)) { logmsg("pipe: %s\n", strerror(errno)); return; }
 	pid_t pid = fork();
 	if (pid < 0) { close(p[0]); close(p[1]); logmsg("fork: %s\n", strerror(errno)); return; }

@@ -9,7 +9,8 @@
      restart       = always | no                   (default always)
      caps          = syslog ...                    (capabilities kept when not root)
      boot-ok-after = 10                            (seconds running = successful boot)
-     state-dir     = /var/...                      (made and owned by the user first)
+     state-dir     = /var/... or /run/...          (made and owned by the user first;
+                                                    up to 4 lines)
      about         = one line description
 */
 #define _GNU_SOURCE
@@ -67,7 +68,10 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 		if (!strcmp(k, "run")) snprintf(s->run, sizeof s->run, "%s", v);
 		else if (!strcmp(k, "user")) snprintf(s->user, sizeof s->user, "%s", v);
 		else if (!strcmp(k, "about")) snprintf(s->about, sizeof s->about, "%s", v);
-		else if (!strcmp(k, "state-dir")) snprintf(s->state_dir, sizeof s->state_dir, "%s", v);
+		else if (!strcmp(k, "state-dir")) {
+			if (s->nstate_dirs == MAX_STATE_DIRS) { snprintf(err, errlen, "%s line %d: too many state-dir lines", path, ln); fclose(f); return -1; }
+			snprintf(s->state_dir[s->nstate_dirs++], sizeof s->state_dir[0], "%s", v);
+		}
 		else if (!strcmp(k, "restart")) s->restart = strcmp(v, "no") != 0;
 		else if (!strcmp(k, "disabled")) disabled = !strcmp(v, "yes");
 		else if (!strcmp(k, "boot-ok-after")) s->boot_ok_after = atoi(v);
@@ -89,9 +93,12 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 	}
 	fclose(f);
 	if (disabled) { s->state = S_DISABLED; return 0; }
-	if (s->state_dir[0] && (s->state_dir[0] != '/' || strncmp(s->state_dir, "/var/", 5) || strstr(s->state_dir, ".."))) {
-		snprintf(err, errlen, "%s: state-dir must be under /var", path);
-		return -1;
+	for (int i = 0; i < s->nstate_dirs; i++) {
+		const char *d = s->state_dir[i];
+		if ((strncmp(d, "/var/", 5) && strncmp(d, "/run/", 5)) || strstr(d, "..")) {
+			snprintf(err, errlen, "%s: state-dir must be under /var or /run", path);
+			return -1;
+		}
 	}
 	if (s->run[0] != '/') { snprintf(err, errlen, "%s: run must be an absolute path", path); return -1; }
 	return 0;

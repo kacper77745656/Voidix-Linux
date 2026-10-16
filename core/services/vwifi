@@ -1,0 +1,8 @@
+# Joins saved Wi-Fi networks (managed with the `wifi` command).
+about = Wi-Fi connections
+run = /usr/bin/vwifi
+user = vwifi
+caps = net_admin
+restart = always
+state-dir = /var/lib/voidix/wifi
+state-dir = /run/vwifi

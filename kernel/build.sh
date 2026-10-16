@@ -6,6 +6,10 @@
 #                   firmware.list are used)
 #   INITRAMFS_LIST  gen_init_cpio list file (paths inside it are absolute)
 #   EXTRA_CMDLINE   added after kernel/cmdline and devices/DEVICE/cmdline
+# Optional environment:
+#   KERNEL_EXTRA_FRAGMENT  one more config fragment (path inside the repo)
+#   KERNEL_VARIANT         name for a separate build folder (e.g. wifitest),
+#                          so test kernels don't disturb the normal build
 # Needs kernel/fetch-firmware.sh DEVICE to have run (for the microcode).
 #
 # Uses the Voidix cross toolchain from milestone 1.
@@ -17,7 +21,7 @@ LINUX=linux-7.2.10
 DEVICE=$1 LIST=$2 EXTRA=$3 OUT=$4
 FW=$WORK/firmware/$DEVICE
 KSRC=$WORK/kernel-src/$LINUX
-KOBJ=$WORK/kernel-obj/$DEVICE
+KOBJ=$WORK/kernel-obj/$DEVICE${KERNEL_VARIANT:+-$KERNEL_VARIANT}
 TARGET=x86_64-voidix-linux-gnu
 export PATH=$WORK/sysroot/tools/bin:$PATH
 
@@ -29,7 +33,7 @@ export KBUILD_BUILD_TIMESTAMP="@1760400000" KBUILD_BUILD_USER=voidix KBUILD_BUIL
 # (so small changes rebuild incrementally instead of from scratch).
 STAMP=$(cat "$WORK/sources/$LINUX.tar.xz.sig" "$REPO"/kernel/patches/*.patch 2>/dev/null | sha256sum | cut -c1-16)
 if [ "$(cat "$WORK/kernel-src/.stamp" 2>/dev/null)" != "$STAMP" ]; then
-	rm -rf "$WORK/kernel-src" "$KOBJ"
+	rm -rf "$WORK/kernel-src" "$WORK"/kernel-obj/"$DEVICE"*
 	mkdir -p "$WORK/kernel-src"
 	tar -C "$WORK/kernel-src" -xf "$WORK/sources/$LINUX.tar.xz"
 	for p in "$REPO"/kernel/patches/*.patch; do
