@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: storage ledger (follow-up boot file)
+Kernel: turn on PAT/MTRR (screen writes were uncached: 2 s per full redraw); laptop boot 4 results

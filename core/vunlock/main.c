@@ -464,9 +464,9 @@ int main(void)
 	logmsg("generation %d (%s)\n", gen, how);
 	long long t_hand = now_ms();
 
-	/* Leave the background on screen for vterm; release keyboards. */
+	/* Leave the background on screen for vterm (only the dots area needs
+	   clearing); release the keyboards. */
 	u.msg = NULL;
-	u.full_redraw = 1;
 	draw(&u, 0);
 	if (u.have_screen) screen_close(&u.scr, 1);
 	kbd_close(&u.kbd);
