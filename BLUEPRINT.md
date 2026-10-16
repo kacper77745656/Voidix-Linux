@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: include the community speaker driver
+Blueprint: ALSA now, sound server in milestone 8
