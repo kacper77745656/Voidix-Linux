@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: encrypted DNS
+Blueprint: DNS provider Quad9 with malware blocking
