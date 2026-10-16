@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: power button = clean power off
+Blueprint: battery charges to 100%
