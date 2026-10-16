@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: Bluetooth later, radio off
+Blueprint: include the community speaker driver
