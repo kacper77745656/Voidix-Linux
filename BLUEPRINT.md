@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: screen never switches off on idle
+Blueprint: no automatic sleep; milestone 6 plan (proposed)
