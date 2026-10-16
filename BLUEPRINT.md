@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: battery charges to 100%
+Blueprint: screen never switches off on idle
