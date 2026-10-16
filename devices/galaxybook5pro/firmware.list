@@ -7,11 +7,9 @@ lf xe/lnl_guc_70.bin
 lf xe/lnl_huc.bin
 lf xe/lnl_gsc_1.bin
 lf i915/xe2lpd_dmc.bin
-# Wi-Fi (BE201) and Bluetooth
+# Wi-Fi (BE201). Bluetooth's firmware (intel/ibt-0190-0291-iml.sfi,
+# -usb.sfi, -usb.ddc) comes back with Bluetooth after Voidix 1.0.
 lf intel/iwlwifi/iwlwifi-bz-b0-fm-c0-c102.ucode
-lf intel/ibt-0190-0291-iml.sfi
-lf intel/ibt-0190-0291-usb.sfi
-lf intel/ibt-0190-0291-usb.ddc
 regdb regulatory.db
 regdb regulatory.db.p7s
 # CPU microcode (built into the kernel itself, see BLUEPRINT.md)

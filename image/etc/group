@@ -1,2 +1,6 @@
 root:x:0:
 vlog:x:101:
+vwifi:x:102:
+vdhcp:x:103:
+vdns:x:104:
+vtime:x:105:

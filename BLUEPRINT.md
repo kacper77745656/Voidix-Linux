@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 6 plan approved; Bluetooth comes after 1.0
+Milestone 6 part 1 packaged: voidix-core 0.4, kernel without Bluetooth; blueprint progress

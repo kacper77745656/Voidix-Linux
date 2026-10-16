@@ -343,9 +343,13 @@ static void fail_all(int rcode)
 		if (pend[i].used) { answer_error(&pend[i], rcode); pend[i].used = 0; }
 }
 
+static int quiet;                       /* failures already reported */
+
 static void up_failed(const char *why)
 {
-	say("%s: %s", server_name, why);
+	/* Offline, every lookup fails the same way: say it once, not every time. */
+	if (!quiet) say("%s: %s (will keep trying when asked)", server_name, why);
+	quiet = 1;
 	up_close();
 	cur_server = (cur_server + 1) % nservers;
 	if (++up_failures >= nservers) {        /* every address failed: answer "server failure" for now */
@@ -385,6 +389,8 @@ static void up_handshake(void)
 	}
 	up_state = UP_READY;
 	up_failures = 0;
+	if (quiet) say("%s: reached again", server_name);
+	quiet = 0;
 	up_idle_at = now_ms() + IDLE_MS;
 }
 

@@ -172,6 +172,8 @@ r = query('wrongcert.test')
 check('certificate for another name: refused (SERVFAIL), question never answered', r and r['rcode'] == 2 and
       not any(l.startswith('Q wrongcert') for l in bad.lines), r)
 check('the refusal is logged', 'certificate' in open(TMP + '/vdns-8854.log').read())
+check('failures are logged once, not for every lookup', open(TMP + '/vdns-8853.log').read().count('will keep trying') <= 2,
+      open(TMP + '/vdns-8853.log').read())
 vd.kill(); vd.wait()
 bad.stop()
 
@@ -185,5 +187,7 @@ vd.kill(); vd.wait()
 fz.stop()
 srv.stop()
 
+import shutil
+shutil.rmtree(TMP, ignore_errors=True)
 print('%d/%d passed' % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

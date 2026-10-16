@@ -317,7 +317,8 @@ elif STEPS == 'update':
     type_text(m, 'reboot\n')
     say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     q, m = start('U2')
-    run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status'])
+    run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status',
+                            'wifi status; tail -4 /etc/passwd', 'ls -ld /var/lib/voidix/wifi /run/vwifi; ls -l /dev/rtc0'])
     type_text(m, 'poweroff\n')
     say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     read_logs('U2')
