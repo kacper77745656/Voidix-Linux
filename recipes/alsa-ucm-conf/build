@@ -1,0 +1,5 @@
+# Data files only.
+mkdir -p "$DEST/usr/share/alsa" "$DEST/usr/share/licenses/alsa-ucm-conf"
+cp -a ucm2 "$DEST/usr/share/alsa/"
+[ -d ucm ] && cp -a ucm "$DEST/usr/share/alsa/"
+cp LICENSE "$DEST/usr/share/licenses/alsa-ucm-conf/"

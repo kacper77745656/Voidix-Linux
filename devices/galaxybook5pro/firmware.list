@@ -2,6 +2,8 @@
 # Format: <source> <path>   (path inside /usr/lib/firmware)
 # Sources: lf = linux-firmware (git.kernel.org), regdb = wireless-regdb,
 #          ucode = Intel microcode (github.com/intel/Intel-Linux-Processor-Microcode-Data-Files)
+#          sof <path> <file in the release> = Sound Open Firmware's sof-bin
+#          release named by the "sofbin <version> <sha256>" line
 # GPU (xe): GuC, HuC, GSC, display power (DMC)
 lf xe/lnl_guc_70.bin
 lf xe/lnl_huc.bin
@@ -14,3 +16,12 @@ regdb regulatory.db
 regdb regulatory.db.p7s
 # CPU microcode (built into the kernel itself, see BLUEPRINT.md)
 ucode intel-ucode/06-bd-01
+# Sound: Intel SOF for the Lunar Lake audio DSP. Production laptops only
+# run Intel-signed DSP code, so the intel-signed builds are used. The
+# generic HDA topology with 2 built-in microphones uses the DRC library,
+# which the kernel asks for by its module ID.
+sofbin 2026.09.2 5f7bc30b2b5c1e6b0da55a33fc44e2b7f56ae9b06952edcde614f51ef6b943e1
+sof intel/sof-ipc4/lnl/sof-lnl.ri sof-ipc4/lnl/intel-signed/sof-lnl.ri
+sof intel/sof-ipc4-lib/lnl/B36EE4DA-006F-47F9-A06D-FECBE2D8B6CE.bin sof-ipc4-lib/lnl/intel-signed/drc.llext
+sof intel/sof-ipc4-tplg/sof-hda-generic-2ch.tplg sof-ipc4-tplg/sof-hda-generic-2ch.tplg
+sof intel/LICENCE.sof LICENCE.Intel

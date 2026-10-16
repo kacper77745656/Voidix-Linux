@@ -1,0 +1,11 @@
+name        = alsa-lib
+version     = 1.2.16.1
+release     = 1
+description = ALSA library: the sound interface programs use, with its configuration files
+license     = LGPL-2.1-or-later
+url         = https://www.alsa-project.org/
+# Signed upstream (.sig, key F04DF50737AC1A884C4B3D718380596DA6E59C91),
+# but the key couldn't be fetched from the workspace: pinned by sha256 of
+# the file downloaded over HTTPS from alsa-project.org on 2026-10-16.
+source      = https://www.alsa-project.org/files/pub/lib/alsa-lib-1.2.16.1.tar.bz2
+sha256      = f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e

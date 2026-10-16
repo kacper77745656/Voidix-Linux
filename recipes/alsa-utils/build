@@ -1,0 +1,10 @@
+# No alsaconf (module set-up script), no bat (audio test analyser), no
+# translations, no manual-page generators. Voidix has no udev or systemd,
+# so their rules and units aren't installed; alsactl's empty /var/lib/alsa
+# is dropped (packages may only install under /usr).
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-alsaconf --disable-bat \
+	--disable-nls --disable-xmlto --disable-rst2man \
+	--with-systemdsystemunitdir=no --with-udev-rules-dir=/tmp/no-udev
+make
+make DESTDIR="$DEST" install
+rm -rf "$DEST/tmp" "$DEST/usr/lib/systemd" "$DEST/lib" "$DEST/var"

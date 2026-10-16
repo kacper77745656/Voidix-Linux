@@ -1,0 +1,6 @@
+# No Python, no automatic kernel-module loading (Voidix has no modules),
+# no topology library (only SOF developers need it).
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-static --disable-python \
+	--disable-aload --disable-resmgr --disable-topology --without-debug
+make
+make DESTDIR="$DEST" install
