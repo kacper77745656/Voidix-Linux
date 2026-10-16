@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: start volume 40%
+BLUEPRINT: milestone 6 part 2a built and tested (sound); storage ledger
