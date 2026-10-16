@@ -16,7 +16,7 @@ PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm
 
 all: $(PROGS)
 
-%.o: %.c $(wildcard lib/*.h luks/*.h vunlock/*.h vinit/*.h vterm/*.h)
+%.o: %.c $(wildcard lib/*.h luks/*.h vunlock/*.h vinit/*.h vterm/*.h net/*.h wifi/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 # vunlock runs first, from the boot file, where there are no libraries: static.
@@ -35,6 +35,9 @@ vterm/vterm: vterm/main.o vterm/term.o vterm/render.o $(LIB)
 luks-tool: tools/luks-tool.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
 
+wc-tool: tools/wc-tool.o wifi/wpa_crypto.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
+
 install: all
 	install -Dm755 vunlock/vunlock $(DESTDIR)/usr/lib/voidix/vunlock
 	install -Dm755 vinit/vinit $(DESTDIR)/usr/bin/vinit
@@ -49,7 +52,7 @@ install: all
 	install -Dm644 lib/LICENSE.spleen $(DESTDIR)/usr/share/licenses/spleen/LICENSE
 
 clean:
-	rm -f $(PROGS) luks-tool */*.o
+	rm -f $(PROGS) luks-tool wc-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
 VERSION = 0.3

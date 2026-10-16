@@ -8,3 +8,4 @@ recipes/vx/vx-*.tar.gz
 vx/src/*.o
 vx/vx
 recipes/voidix-core/voidix-core-*.tar.gz
+core/wc-tool
