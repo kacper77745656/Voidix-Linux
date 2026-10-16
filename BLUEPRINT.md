@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: milestone 6 part 2a built and tested (sound); storage ledger
+BLUEPRINT: m6b laptop results (speakers, headphones pass; mic test pending)
