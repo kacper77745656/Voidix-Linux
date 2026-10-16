@@ -14,3 +14,6 @@ core/tools/wifi
 core/wifi/vwifi
 core/net/vdhcp
 core/sae-tool
+core/net/vdns
+core/siv-tool
+core/net/vtime

@@ -1,0 +1,6 @@
+# Encrypted DNS: answers lookups on 127.0.0.1 and asks Quad9 over TLS.
+about = encrypted DNS (Quad9)
+run = /usr/bin/vdns
+user = vdns
+caps = net_bind_service
+restart = always

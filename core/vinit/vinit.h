@@ -23,6 +23,8 @@ struct service {
 	char about[128];
 	char state_dir[MAX_STATE_DIRS][128];  /* made and given to the user before start */
 	int nstate_dirs;
+	char devices[MAX_STATE_DIRS][64];       /* device nodes handed to the user */
+	int ndevices;
 
 	int state;
 	pid_t pid;

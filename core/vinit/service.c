@@ -11,6 +11,7 @@
      boot-ok-after = 10                            (seconds running = successful boot)
      state-dir     = /var/... or /run/...          (made and owned by the user first;
                                                     up to 4 lines)
+     device        = /dev/...                      (given to the user, mode 600; up to 4)
      about         = one line description
 */
 #define _GNU_SOURCE
@@ -68,6 +69,14 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 		if (!strcmp(k, "run")) snprintf(s->run, sizeof s->run, "%s", v);
 		else if (!strcmp(k, "user")) snprintf(s->user, sizeof s->user, "%s", v);
 		else if (!strcmp(k, "about")) snprintf(s->about, sizeof s->about, "%s", v);
+		else if (!strcmp(k, "device")) {
+			if (s->ndevices == MAX_STATE_DIRS || strncmp(v, "/dev/", 5) || strstr(v, "..")) {
+				snprintf(err, errlen, "%s line %d: device must be a /dev path (up to 4)", path, ln);
+				fclose(f);
+				return -1;
+			}
+			snprintf(s->devices[s->ndevices++], sizeof s->devices[0], "%s", v);
+		}
 		else if (!strcmp(k, "state-dir")) {
 			if (s->nstate_dirs == MAX_STATE_DIRS) { snprintf(err, errlen, "%s line %d: too many state-dir lines", path, ln); fclose(f); return -1; }
 			snprintf(s->state_dir[s->nstate_dirs++], sizeof s->state_dir[0], "%s", v);

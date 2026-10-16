@@ -1,0 +1,7 @@
+# Secure time (NTS) when the network comes up and every 12 hours.
+about = secure time (NTS)
+run = /usr/bin/vtime
+user = vtime
+caps = sys_time
+device = /dev/rtc0
+restart = always

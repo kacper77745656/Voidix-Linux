@@ -237,6 +237,9 @@ static void child(struct service *s, int out)
 		mkdir(tmp, 0750);
 		if (lchown(tmp, pw->pw_uid, pw->pw_gid)) { perror("state-dir"); _exit(126); }
 	}
+	for (int i = 0; i < s->ndevices; i++)
+		if (chown(s->devices[i], pw->pw_uid, pw->pw_gid) || chmod(s->devices[i], 0600))
+			fprintf(stderr, "device %s: %s\n", s->devices[i], strerror(errno));
 	if (chdir(pw->pw_dir)) chdir("/");
 	char home[300], user[64], shell[300], gen[64];
 	snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);

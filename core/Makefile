@@ -16,7 +16,7 @@ NET      = net/netlink.o net/rtnl.o
 WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
-PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp
+PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime
 
 all: $(PROGS)
 
@@ -45,6 +45,15 @@ tools/wifi: tools/wifi.o
 net/vdhcp: net/vdhcp.o $(NET)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
+# TLS (Mbed TLS) for encrypted DNS and secure time.
+TLS      = -L$(DEPS)/lib -l:libmbedtls.a -l:libmbedx509.a -l:libtfpsacrypto.a -pthread
+
+net/vdns: net/vdns.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TLS)
+
+net/vtime: net/vtime.o net/aes_siv.o $(NET)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TLS) -lm
+
 luks-tool: tools/luks-tool.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
 
@@ -55,6 +64,9 @@ eapol-tool: tools/eapol-tool.o wifi/eapol.o wifi/ie.o wifi/wpa_crypto.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
 
 sae-tool: tools/sae-tool.o wifi/sae.o wifi/wpa_crypto.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
+
+siv-tool: tools/siv-tool.o net/aes_siv.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
 
 install: all
@@ -71,18 +83,22 @@ install: all
 	install -Dm644 services/vwifi $(DESTDIR)/usr/lib/voidix/services/vwifi
 	install -Dm755 net/vdhcp $(DESTDIR)/usr/bin/vdhcp
 	install -Dm644 services/vdhcp $(DESTDIR)/usr/lib/voidix/services/vdhcp
+	install -Dm755 net/vdns $(DESTDIR)/usr/bin/vdns
+	install -Dm644 services/vdns $(DESTDIR)/usr/lib/voidix/services/vdns
+	install -Dm755 net/vtime $(DESTDIR)/usr/bin/vtime
+	install -Dm644 services/vtime $(DESTDIR)/usr/lib/voidix/services/vtime
 	mkdir -p $(DESTDIR)/usr/share/terminfo
 	tic -x -o $(DESTDIR)/usr/share/terminfo vterm/voidix.ti
 	install -Dm644 lib/LICENSE.spleen $(DESTDIR)/usr/share/licenses/spleen/LICENSE
 
 clean:
-	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool */*.o
+	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
 VERSION = 0.3
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp \
+		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime \
 		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vlog vterm services net wifi tools \
 		| gzip -n9 > ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz
 	sum=$$(sha256sum ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz | cut -d' ' -f1); \
