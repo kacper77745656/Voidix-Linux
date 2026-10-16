@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SCROLLBACK 2000
@@ -182,7 +183,12 @@ int main(void)
 	kbd_open(&kb, 1);
 	if (start_shell() < 0) { fprintf(stderr, "vterm: cannot start the shell\n"); return 1; }
 	fcntl(master, F_SETFL, O_NONBLOCK);
+	struct timespec t0, t1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
 	render(1);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	fprintf(stderr, "timing: first screen drawn in %ld ms\n",
+		(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 
 	static char buf[65536];
 	for (;;) {
