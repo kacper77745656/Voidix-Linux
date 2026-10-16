@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: NTS servers confirmed (Netnod + PTB)
+BLUEPRINT: milestone 6 part 2 build order (sound first)
