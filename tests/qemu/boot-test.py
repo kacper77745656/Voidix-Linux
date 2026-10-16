@@ -184,7 +184,7 @@ def read_logs(tag):
         say('decrypt failed: ' + r.stderr.decode())
         return
     for src, dst in [('/var/log/voidix/current.log', 'current.log'), ('/var/log/voidix/previous.log', 'previous.log'),
-                     ('/var/lib/vx/boot', 'boot-state')]:
+                     ('/var/lib/vx/boot', 'boot-state'), ('/var/log/voidix/checks.txt', 'checks.txt')]:
         out = subprocess.run(['debugfs', '-R', 'cat ' + src, plain], capture_output=True).stdout
         open(OUT + '/' + tag + '-' + dst, 'wb').write(out)
     fsck = subprocess.run(['e2fsck', '-fn', plain], capture_output=True, text=True)
@@ -285,12 +285,14 @@ elif STEPS == 'rollback':
     stop(q, m, 'E')
 
 elif STEPS == 'update':
-    efi, pkg = os.environ['UPDATE_EFI'], os.environ['UPDATE_PKG']
+    # UPDATE_PKG: one package, or several separated by ':'.
+    efi, pkgs = os.environ['UPDATE_EFI'], os.environ['UPDATE_PKG'].split(':')
     stick = OUT + '/stick.img'
     subprocess.run(['cp', '--sparse=always', IMG, stick], check=True)
-    # What maintainer does in Arch: new boot file and the package onto the boot partition.
+    # What maintainer does in Arch: new boot file and the packages onto the boot partition.
     subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', efi, '::/EFI/BOOT/BOOTX64.EFI'], check=True)
-    subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', pkg, '::/' + os.path.basename(pkg)], check=True)
+    for pkg in pkgs:
+        subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', pkg, '::/' + os.path.basename(pkg)], check=True)
 
     def has_text(im):
         return im is not None and im.convert('L').crop((0, 0, 400, 40)).getextrema()[1] > 120
@@ -312,13 +314,15 @@ elif STEPS == 'update':
         return q, m
 
     q, m = start('U1')
-    run_commands(m, 'U1-', ['mount /dev/sda1 /boot', 'vx install /boot/' + os.path.basename(pkg),
+    run_commands(m, 'U1-', ['mount /dev/sda1 /boot',
+                            'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs),
                             'umount /boot', 'vx gen list'])
     type_text(m, 'reboot\n')
     say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     q, m = start('U2')
     run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status',
-                            'wifi status; tail -4 /etc/passwd', 'ls -ld /var/lib/voidix/wifi /run/vwifi; ls -l /dev/rtc0'])
+                            'wifi status; tail -4 /etc/passwd', 'ls -ld /var/lib/voidix/wifi /run/vwifi; ls -l /dev/rtc0']
+                 + os.environ.get('UPDATE_CHECKS', '').split(';;') * bool(os.environ.get('UPDATE_CHECKS')))
     type_text(m, 'poweroff\n')
     say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     read_logs('U2')
