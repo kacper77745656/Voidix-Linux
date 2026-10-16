@@ -1,3 +1,3 @@
 # Development notes
 
-Kernel: restore six normally-on options (audit); vterm timing message; voidix-core 0.3; storage ledger
+Milestone 5 done: laptop boot 5 with PAT; unlock-to-terminal 3.7 s -> 0.18 s, kernel to /init 3.9 s -> 2.4 s
