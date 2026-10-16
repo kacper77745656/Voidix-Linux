@@ -1,6 +1,6 @@
 name        = alsa-lib
 version     = 1.2.16.1
-release     = 1
+release     = 2
 description = ALSA library: the sound interface programs use, with its configuration files
 license     = LGPL-2.1-or-later
 url         = https://www.alsa-project.org/

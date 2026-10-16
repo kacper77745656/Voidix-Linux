@@ -47,6 +47,18 @@ static int write_values(int fd, const struct snd_ctl_elem_info *in, long v)
 	return ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &val);
 }
 
+/* Percent to steps the way amixer counts them (round half to even, and
+   never 0 for a non-zero percent), so "40%" means the same in both. */
+static long percent_steps(long range, int percent)
+{
+	long x = range * percent, q = x / 100, r = x % 100;
+	if (r > 50 || (r == 50 && (q & 1)))
+		q++;
+	if (q == 0 && percent > 0 && range > 0)
+		q = 1;
+	return q;
+}
+
 /* What to do with one control; returns 1 if changed, 0 if not ours, -1 on error. */
 static int handle(int fd, struct snd_ctl_elem_info *in, int *mics)
 {
@@ -68,7 +80,7 @@ static int handle(int fd, struct snd_ctl_elem_info *in, int *mics)
 		return 0;
 	long lo = in->value.integer.min, hi = in->value.integer.max;
 	if (!strcmp(name, "Master Playback Volume"))
-		return write_values(fd, in, lo + ((hi - lo) * volume + 50) / 100) < 0 ? -1 : 1;
+		return write_values(fd, in, lo + percent_steps(hi - lo, volume)) < 0 ? -1 : 1;
 	if (!strcmp(name, "Speaker Playback Volume") || !strcmp(name, "Headphone Playback Volume"))
 		return write_values(fd, in, hi) < 0 ? -1 : 1;
 	return 0;

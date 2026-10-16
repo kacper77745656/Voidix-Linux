@@ -4,3 +4,8 @@ CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-static --disable-pytho
 	--disable-aload --disable-resmgr --disable-topology --without-debug
 make
 make DESTDIR="$DEST" install
+# Shared playback (dmix) gives its memory to the group "audio", which
+# Voidix doesn't have (yet): without it the default device fails to open.
+# An empty group keeps the creator's group instead.
+sed -i 's/^defaults.pcm.ipc_gid audio$/defaults.pcm.ipc_gid ""/' "$DEST/usr/share/alsa/alsa.conf"
+grep -q '^defaults.pcm.ipc_gid ""$' "$DEST/usr/share/alsa/alsa.conf"

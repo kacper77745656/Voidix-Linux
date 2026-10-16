@@ -14,9 +14,9 @@ ok()  { pass=$((pass + 1)); echo "RESULT PASS $1"; }
 bad() { fail=$((fail + 1)); echo "RESULT FAIL $1"; }
 check() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 
-check "sound card present" "grep -q 'HDA' /proc/asound/cards"
+check "sound card present" "grep -q 'HDA' /proc/asound/cards && aplay -l | grep -q '^card 0'"
 check "MAX98390 amplifier driver is in the kernel" "[ -d /sys/bus/i2c/drivers/max98390-hda ]"
-check "serial-multi-instantiate is in the kernel" "[ -d /sys/bus/platform/drivers/serial-multi-instantiate ]"
+check "serial-multi-instantiate is in the kernel" "[ -d '/sys/bus/platform/drivers/Serial bus multi instantiate pseudo device driver' ]"
 
 # Switch the microphone on and the volume to full first, so vsound has
 # something to undo.
@@ -28,10 +28,16 @@ vsound --wait 10 2>/tmp/vsound.log
 check "vsound finishes without errors" "[ $? -eq 0 ]"
 check "vsound reports the card" "grep -q 'recording switch' /tmp/vsound.log"
 check "after: every recording switch is off" "! amixer contents | grep -A3 \"Capture Switch'\" | grep -q 'values=on'"
-check "after: Master volume 40%" "amixer get Master | grep -q '\[40%\]'"
+# vsound counts percent the way amixer does: compare with amixer's own 40%.
+raw() { amixer cget name='Master Playback Volume' | sed -n 's/^  : values=\([0-9]*\).*/\1/p'; }
+V1=$(raw); amixer -q set Master 40%; V2=$(raw)
+echo "Master after vsound: $V1, after amixer 40%: $V2" >>/tmp/vsound.log
+check "after: Master volume 40% (same raw value as amixer set Master 40%)" "[ -n '$V1' ] && [ '$V1' = '$V2' ]"
 check "after: Master unmuted" "amixer get Master | grep -q '\[on\]'"
-check "vsound runs again without changing anything else" "vsound --wait 1 2>/dev/null && amixer get Master | grep -q '\[40%\]'"
-check "vsound --volume 25" "vsound --wait 1 --volume 25 2>/dev/null && amixer get Master | grep -q '\[25%\]'"
+amixer -q set Master 100%
+check "vsound runs again (volume back to 40%)" "vsound --wait 1 2>/dev/null && [ \$(raw) = '$V2' ]"
+amixer -q set Master 25%; V25=$(raw); amixer -q set Master 100%
+check "vsound --volume 25" "vsound --wait 1 --volume 25 2>/dev/null && [ \$(raw) = '$V25' ]"
 check "vsound refuses a volume over 100" "! vsound --volume 101 2>/dev/null"
 check "vsound without a sound card gives up and says so" "! vsound --wait 1 --dev /tmp 2>/tmp/nocard.log && grep -q 'no sound card' /tmp/nocard.log"
 

@@ -4,7 +4,7 @@ release     = 1
 description = Voidix core programs: vunlock (password screen and disk unlocker), vinit, vlog, vterm, and the network programs vwifi + wifi (Wi-Fi), vdhcp (addresses), vdns (encrypted DNS), vtime (secure time); vsound (sound start-up: microphones off, volume 40%)
 license     = TBD (Voidix); Spleen font BSD-2-Clause; Argon2 CC0-1.0 OR Apache-2.0; Mbed TLS Apache-2.0
 source      = voidix-core-0.5.tar.gz
-sha256      = 06d03058dbfbfdba38831ff61e686a28fa2b59e71ade66eb39fd1144e45e0c89
+sha256      = 3428c80a72b0dccff3cac4b3e41eea0d384543ba87821b6b9deb5a3affc36cc9
 build-needs = argon2 mbedtls
 # vunlock links Argon2 and Mbed TLS statically (it runs from the boot file);
 # the network programs link Mbed TLS statically too.
