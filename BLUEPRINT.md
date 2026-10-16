@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: no automatic sleep; milestone 6 plan (proposed)
+Blueprint: milestone 6 plan approved; Bluetooth comes after 1.0
