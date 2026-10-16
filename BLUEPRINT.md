@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: Wi-Fi networks used (personal only)
+Blueprint: our own Wi-Fi security engine
