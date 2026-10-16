@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: microphone muted at every start; sound research findings
+BLUEPRINT: start volume 40%
