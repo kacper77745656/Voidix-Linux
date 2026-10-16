@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: ALSA now, sound server in milestone 8
+Blueprint: lid close = sleep, password on wake
