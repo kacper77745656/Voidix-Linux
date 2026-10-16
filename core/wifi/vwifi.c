@@ -18,6 +18,7 @@
 #include "eapol.h"
 #include "ie.h"
 #include "nl80211.h"
+#include "sae.h"
 #include "wpa_crypto.h"
 #include "../net/rtnl.h"
 #include <errno.h>
@@ -71,6 +72,10 @@ static int cur_akm, cur_pmf;
 static struct supp supp;
 static uint8_t own_mac[6];
 static int sent_m2;
+static struct sae *sae;                 /* WPA3 password exchange in progress */
+static int sae_h2e, sae_stage, sae_tokens;   /* stage 1: commit sent, 2: confirm sent */
+static uint8_t sae_early_confirm[64];
+static size_t sae_early_len;
 static int attempts;
 static char note[160];
 static struct { uint8_t bssid[6]; long long until; } avoid[16];
@@ -185,7 +190,8 @@ static const uint8_t *bss_ie(const struct bss *b, int id)
 
 /* What kind of network this is, and how we would join it (akm, pmf; 0
    akm = we can't). */
-static int security(const struct bss *b, int *akm, int *pmf)
+/* allow_sae: we have a password (SAE can't use a raw 64-hex-digit key). */
+static int security(const struct bss *b, int allow_sae, int *akm, int *pmf)
 {
 	*akm = *pmf = 0;
 	const uint8_t *rsn = bss_ie(b, IE_RSN);
@@ -204,8 +210,9 @@ static int security(const struct bss *b, int *akm, int *pmf)
 		return kind == SEC_OTHER || kind == SEC_ENTERPRISE ? kind : SEC_TKIP;
 	int mfpc = !!(r.caps & RSN_CAP_MFPC), mfpr = !!(r.caps & RSN_CAP_MFPR);
 	int bip_ok = wl.have_bip && (r.group_mgmt == 0 || r.group_mgmt == CIPHER_BIP_CMAC);
-	/* WPA3 (SAE) is joined with WPA2 until our SAE code is in. */
-	if (sha && mfpc && bip_ok) { *akm = AKM_PSK_SHA256; *pmf = 1; }
+	/* WPA3 (SAE) first; it always uses protected management frames. */
+	if (sae && mfpc && bip_ok && allow_sae) { *akm = AKM_SAE; *pmf = 1; }
+	else if (sha && mfpc && bip_ok) { *akm = AKM_PSK_SHA256; *pmf = 1; }
 	else if (psk && (!mfpr || bip_ok)) { *akm = AKM_PSK; *pmf = mfpc && bip_ok; }
 	return kind;
 }
@@ -289,6 +296,8 @@ static void fail(const char *why)
 	else say("%s", why);
 	snprintf(note, sizeof note, "%s", why);
 	supp_clear(&supp);
+	sae_free(sae);
+	sae = NULL;
 	rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
 	avoid_for(cur.bssid, 30000);
 	attempts++;
@@ -308,6 +317,86 @@ static void handshake_died(void)
 	}
 }
 
+/* SAE frames: transaction number and status, then the body. */
+static void sae_send(int trans, int status, const uint8_t *body, size_t len)
+{
+	uint8_t d[600];
+	d[0] = trans; d[1] = 0;
+	d[2] = status & 0xff; d[3] = status >> 8;
+	memcpy(d + 4, body, len);
+	int r = wl_authenticate(&wl, &cur, NL80211_AUTHTYPE_SAE, d, len + 4);
+	wc_wipe(d, sizeof d);
+	if (r) fail("authentication request failed");
+}
+
+static void sae_send_commit(void)
+{
+	uint8_t c[512];
+	size_t n = sae_write_commit(sae, c, sizeof c);
+	if (!n) { fail("WPA3 commit failed"); return; }
+	sae_stage = 1;
+	sae_send(1, sae_h2e ? SAE_STATUS_H2E : SAE_STATUS_OK, c, n);
+}
+
+static void start_assoc(void);
+
+/* The access point's confirm: proves it knows the password (and that we do). */
+static void sae_peer_confirm(const uint8_t *body, size_t len)
+{
+	if (sae_check_confirm(sae, body, len)) {
+		handshake_died();
+		fail("WPA3 password exchange failed (wrong password?)");
+		return;
+	}
+	memcpy(supp.pmk, sae_pmk(sae), 32);
+	sae_free(sae);
+	sae = NULL;
+	start_assoc();
+}
+
+static void sae_frame(const uint8_t *f, size_t len)
+{
+	if (len < 30) return;
+	unsigned trans = f[26] | f[27] << 8, status = f[28] | f[29] << 8;
+	const uint8_t *body = f + 30;
+	size_t blen = len - 30;
+	if (trans == 1) {
+		if (status == SAE_STATUS_TOKEN) {
+			if (++sae_tokens > 3 || sae_set_token(sae, body, blen)) { fail("router keeps asking for a token"); return; }
+			sae_send_commit();
+			return;
+		}
+		if (status == SAE_STATUS_GROUP) { fail("router doesn't support our WPA3 group (P-256)"); return; }
+		if (status != (sae_h2e ? SAE_STATUS_H2E : SAE_STATUS_OK)) {
+			char m[64];
+			snprintf(m, sizeof m, "router refused us (status %u)", status);
+			fail(m);
+			return;
+		}
+		if (sae_stage != 1) return;                   /* a repeat of its commit */
+		if (sae_process_commit(sae, body, blen)) { fail("invalid WPA3 commit from the router"); return; }
+		uint8_t c[64];
+		size_t n = sae_write_confirm(sae, c, sizeof c);
+		sae_stage = 2;
+		sent_m2 = 1;                                  /* a silent router from here suggests a wrong password */
+		sae_send(2, 0, c, n);
+		if (state == ST_AUTH && sae_early_len) sae_peer_confirm(sae_early_confirm, sae_early_len);
+	} else if (trans == 2) {
+		if (status) {
+			char m[64];
+			snprintf(m, sizeof m, "router refused our WPA3 confirm (status %u)", status);
+			if (sae_stage == 2) handshake_died();     /* what a wrong password looks like */
+			fail(m);
+			return;
+		}
+		if (sae_stage < 2) {                          /* came before we answered its commit */
+			if (blen <= sizeof sae_early_confirm) { memcpy(sae_early_confirm, body, blen); sae_early_len = blen; }
+			return;
+		}
+		sae_peer_confirm(body, blen);
+	}
+}
+
 static void join(struct bss *b, int net, int akm, int pmf)
 {
 	cur = *b;
@@ -320,7 +409,10 @@ static void join(struct bss *b, int net, int akm, int pmf)
 	memcpy(supp.pmk, nets[net].pmk, 32);
 	memcpy(supp.aa, b->bssid, 6);
 	memcpy(supp.spa, own_mac, 6);
-	supp.own_ie_len = rsn_build(supp.own_ie, akm, wl.have_bip, 0);
+	const uint8_t *x = bss_ie(b, IE_RSNXE);
+	sae_h2e = akm == AKM_SAE && x && x[1] >= 1 && (x[2] & RSNX_SAE_H2E);
+	supp.own_ie_len = rsn_build(supp.own_ie, akm, wl.have_bip, akm == AKM_SAE);
+	supp.own_ie_len += rsnxe_build(supp.own_ie + supp.own_ie_len, sae_h2e);
 	const uint8_t *ies[2] = { b->bies, b->ies };
 	size_t lens[2] = { b->bies_len, b->ies_len };
 	for (int i = 0; i < 2; i++) {
@@ -331,11 +423,31 @@ static void join(struct bss *b, int net, int akm, int pmf)
 	}
 	sent_m2 = 0;
 	say("network %d: joining on %s (%u MHz, %d dBm, %s%s)", net + 1, band(b->freq), b->freq, b->signal,
-	    akm == AKM_PSK ? "WPA2" : "WPA2-SHA256", pmf ? ", protected management frames" : "");
-	int r = wl_authenticate(&wl, b, NL80211_AUTHTYPE_OPEN_SYSTEM, NULL, 0);
+	    akm == AKM_PSK ? "WPA2" : akm == AKM_PSK_SHA256 ? "WPA2-SHA256" : sae_h2e ? "WPA3, hash-to-element" : "WPA3",
+	    pmf ? ", protected management frames" : "");
 	state = ST_AUTH;
 	deadline = now_ms() + 5000;
+	if (akm == AKM_SAE) {
+		sae_free(sae);
+		sae = sae_new();
+		sae_stage = sae_tokens = 0;
+		sae_early_len = 0;
+		if (!sae || sae_prepare(sae, own_mac, b->bssid, nets[net].pass, b->ssid, b->ssid_len, sae_h2e)) {
+			fail("WPA3 password exchange could not start");
+			return;
+		}
+		sae_send_commit();
+		return;
+	}
+	int r = wl_authenticate(&wl, b, NL80211_AUTHTYPE_OPEN_SYSTEM, NULL, 0);
 	if (r) fail("authentication request failed");
+}
+
+static void start_assoc(void)
+{
+	state = ST_ASSOC;
+	deadline = now_ms() + 5000;
+	if (wl_associate(&wl, &cur, supp.own_ie, supp.own_ie_len, cur_akm, cur_pmf)) fail("association request failed");
 }
 
 static void pick_and_join(void)
@@ -346,7 +458,7 @@ static void pick_and_join(void)
 		int n = b->ssid_len ? find_net(b->ssid, b->ssid_len) : -1;
 		if (n < 0 || nets[n].bad_password || avoided(b->bssid)) continue;
 		int akm, pmf;
-		security(b, &akm, &pmf);
+		security(b, strlen(nets[n].pass) < 64, &akm, &pmf);
 		if (!akm) continue;
 		int score = b->signal + (b->freq >= 4900 ? 10 : 0);   /* 5/6 GHz: faster, less crowded */
 		if (score > best_score) { best = i; best_net = n; best_akm = akm; best_pmf = pmf; best_score = score; }
@@ -383,7 +495,7 @@ static void send_scan(struct client *c)
 		}
 	for (int k = 0; k < nbss; k++) {
 		struct bss *b = &bsses[order[k]];
-		int akm, pmf, sec = security(b, &akm, &pmf);
+		int akm, pmf, sec = security(b, 1, &akm, &pmf);
 		char ssid[65];
 		hexstr(ssid, b->ssid, b->ssid_len);
 		reply(c, "bss %02x:%02x:%02x:%02x:%02x:%02x %u %d %s %d %d %s\n", b->bssid[0], b->bssid[1], b->bssid[2],
@@ -409,7 +521,8 @@ static void command(struct client *c, char *line)
 			reply(c, "bssid %02x:%02x:%02x:%02x:%02x:%02x\n", cur.bssid[0], cur.bssid[1], cur.bssid[2],
 			      cur.bssid[3], cur.bssid[4], cur.bssid[5]);
 			reply(c, "freq %u\nsignal %d\nsecurity %s%s\n", cur.freq, cur.signal,
-			      cur_akm == AKM_PSK ? "wpa2" : "wpa2-sha256", cur_pmf ? "+pmf" : "");
+			      cur_akm == AKM_PSK ? "wpa2" : cur_akm == AKM_PSK_SHA256 ? "wpa2-sha256" : sae_h2e ? "wpa3-h2e" : "wpa3",
+			      cur_pmf ? "+pmf" : "");
 		}
 		if (have_wl) reply(c, "mac %02x:%02x:%02x:%02x:%02x:%02x\n", own_mac[0], own_mac[1], own_mac[2],
 				   own_mac[3], own_mac[4], own_mac[5]);
@@ -606,14 +719,17 @@ static void event(const struct wl_ev *ev)
 	}
 	case WL_EV_AUTH:
 		if (state != ST_AUTH || memcmp(ev->mac, cur.bssid, 6)) break;
-		if (ev->timed_out || ev->frame_len < 30) { fail("no answer from the router"); break; }
+		if (ev->timed_out || ev->frame_len < 30) {
+			if (cur_akm == AKM_SAE && sae_stage == 2) handshake_died();
+			fail("no answer from the router");
+			break;
+		}
+		if (cur_akm == AKM_SAE) { sae_frame(ev->frame, ev->frame_len); break; }
 		{
 			unsigned status = ev->frame[28] | ev->frame[29] << 8;
 			if (status) { char m[64]; snprintf(m, sizeof m, "router refused us (status %u)", status); fail(m); break; }
 		}
-		state = ST_ASSOC;
-		deadline = now_ms() + 5000;
-		if (wl_associate(&wl, &cur, supp.own_ie, supp.own_ie_len, cur_akm, cur_pmf)) fail("association request failed");
+		start_assoc();
 		break;
 	case WL_EV_ASSOC:
 		if (state != ST_ASSOC || memcmp(ev->mac, cur.bssid, 6)) break;
@@ -685,7 +801,7 @@ static void timeout(void)
 		wait_retry();
 		break;
 	case ST_AUTH: case ST_ASSOC: case ST_4WAY:
-		if (state == ST_4WAY) handshake_died();
+		if (state == ST_4WAY || (state == ST_AUTH && cur_akm == AKM_SAE && sae_stage == 2)) handshake_died();
 		fail(state == ST_4WAY ? "key handshake timed out" : "joining timed out");
 		break;
 	case ST_WAIT:

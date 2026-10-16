@@ -13,3 +13,4 @@ core/eapol-tool
 core/tools/wifi
 core/wifi/vwifi
 core/net/vdhcp
+core/sae-tool

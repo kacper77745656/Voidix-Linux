@@ -13,7 +13,7 @@ CRYPTO   = -L$(DEPS)/lib -l:libargon2.a -l:libtfpsacrypto.a -pthread
 LIB      = lib/screen.o lib/kbd.o lib/font_spleen16x32.o
 LUKS     = luks/json.o luks/crypto.o luks/luks2.o
 NET      = net/netlink.o net/rtnl.o
-WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o
+WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
 PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp
@@ -54,6 +54,9 @@ wc-tool: tools/wc-tool.o wifi/wpa_crypto.o
 eapol-tool: tools/eapol-tool.o wifi/eapol.o wifi/ie.o wifi/wpa_crypto.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
 
+sae-tool: tools/sae-tool.o wifi/sae.o wifi/wpa_crypto.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
+
 install: all
 	install -Dm755 vunlock/vunlock $(DESTDIR)/usr/lib/voidix/vunlock
 	install -Dm755 vinit/vinit $(DESTDIR)/usr/bin/vinit
@@ -73,7 +76,7 @@ install: all
 	install -Dm644 lib/LICENSE.spleen $(DESTDIR)/usr/share/licenses/spleen/LICENSE
 
 clean:
-	rm -f $(PROGS) luks-tool wc-tool eapol-tool */*.o
+	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
 VERSION = 0.3

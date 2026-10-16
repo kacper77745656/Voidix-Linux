@@ -146,7 +146,8 @@ static int status(void)
 	else printf("Wi-Fi: %s\n", state);
 	if (freq) {
 		printf("  Band: %s (%u MHz), signal %d dBm when joined\n", band(freq), freq, signal);
-		printf("  Security: %s%s\n", !strncmp(sec, "wpa2-sha256", 11) ? "WPA2 (SHA-256)" : "WPA2",
+		printf("  Security: %s%s\n", !strncmp(sec, "wpa3-h2e", 8) ? "WPA3 (hash-to-element)" : !strncmp(sec, "wpa3", 4) ? "WPA3" :
+		       !strncmp(sec, "wpa2-sha256", 11) ? "WPA2 (SHA-256)" : "WPA2",
 		       strstr(sec, "+pmf") ? ", protected management frames" : "");
 		printf("  Router: %s\n", bssid);
 	}

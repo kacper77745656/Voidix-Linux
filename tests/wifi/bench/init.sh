@@ -159,7 +159,7 @@ check "rekey: pairwise key renewed (second 4-way handshake)" "[ \$(grep -c 'mess
 check "rekey: data flows with the new keys" "reach"
 wifi forget voidix-rekey >/dev/null
 
-# 4. WPA2/WPA3 transition network with optional PMF: joined with WPA2 + PMF.
+# 4. WPA2/WPA3 transition network with optional PMF: joined with WPA3.
 conf mixed voidix-mixed "wpa=2
 wpa_key_mgmt=WPA-PSK SAE
 rsn_pairwise=CCMP
@@ -168,7 +168,7 @@ wpa_passphrase=mixed mode pass"
 start_ap mixed
 add voidix-mixed "mixed mode pass"
 check "WPA2/WPA3 network: connects" "connected 40"
-check "WPA2/WPA3 network: protected management frames on" "wifi status | grep -q 'protected management frames'"
+check "WPA2/WPA3 network: joined with WPA3, protected management frames on" "wifi status | grep -q 'Security: WPA3.*protected management frames'"
 check "WPA2/WPA3 network: data flows" "reach"
 wifi forget voidix-mixed >/dev/null
 
@@ -197,14 +197,50 @@ add voidix-wrong "the real password"
 check "after re-adding with the right password: connects" "connected 40"
 wifi forget voidix-wrong >/dev/null
 
-# 7. WPA3-only (SAE) network: not joinable until the SAE code is in.
-conf sae voidix-sae "wpa=2
+# 7. WPA3-only networks: each way of making the password element, both
+#    offered, anti-clogging tokens, renewals, wrong password.
+sae_net() { # NAME PWE-MODE EXTRA
+	conf $1 voidix-$1 "wpa=2
 wpa_key_mgmt=SAE
 rsn_pairwise=CCMP
 ieee80211w=2
-sae_password=sae only pass"
-start_ap sae
-check "scan shows WPA3-only network" "wifi scan | grep -q 'WPA3 .*voidix-sae'"
+sae_pwe=$2
+sae_password=sae secret $1
+$3"
+	start_ap $1
+}
+sae_net hnp 0 ""
+check "scan shows a WPA3-only network" "wifi scan | grep -q 'WPA3 .*voidix-hnp'"
+add voidix-hnp "sae secret hnp"
+check "WPA3 (hunting and pecking): connects" "connected 40"
+check "WPA3 (hunting and pecking): status says WPA3" "wifi status | grep -q 'Security: WPA3,'"
+check "WPA3 (hunting and pecking): data flows" "reach"
+wifi forget voidix-hnp >/dev/null
+sae_net h2e 1 ""
+add voidix-h2e "sae secret h2e"
+check "WPA3 (hash-to-element only): connects" "connected 40"
+check "WPA3 (hash-to-element only): status says hash-to-element" "wifi status | grep -q 'WPA3 (hash-to-element)'"
+check "WPA3 (hash-to-element only): data flows" "reach"
+wifi forget voidix-h2e >/dev/null
+sae_net both 2 "wpa_group_rekey=10
+wpa_ptk_rekey=20"
+add voidix-both "sae secret both"
+check "WPA3 (both methods offered): connects with hash-to-element" "connected 40 && wifi status | grep -q 'hash-to-element'"
+sleep 45
+check "WPA3: still connected after key renewals" "connected 1"
+check "WPA3: data flows with renewed keys" "reach"
+wifi forget voidix-both >/dev/null
+sae_net token 0 "sae_anti_clogging_threshold=0"
+add voidix-token "sae secret token"
+check "WPA3 with anti-clogging tokens: connects" "connected 40"
+wifi forget voidix-token >/dev/null
+sae_net bad 2 ""
+add voidix-bad "not the sae password"
+check "WPA3 wrong password: never connects" "! connected 45"
+check "WPA3 wrong password: reported" "wifi list | grep -q 'password seems wrong'"
+add voidix-bad "sae secret bad"
+check "WPA3 after re-adding the right password: connects" "connected 40"
+wifi forget voidix-bad >/dev/null
 
 echo "RESULT SUMMARY pass=$pass fail=$fail"
 echo "==== vwifi log"
