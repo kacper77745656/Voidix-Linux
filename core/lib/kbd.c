@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
@@ -53,9 +54,30 @@ static void set_led(int fd, int on)
 }
 
 /* Open one event device if it is a keyboard. */
+/* Is eventN a keyboard? Decided from sysfs without opening the device:
+   opening an input device wakes it up (the touchscreen and touchpad power
+   on over I2C), which costs time at startup for nothing. */
+static int sysfs_is_keyboard(const char *name)
+{
+	char path[96], buf[1024];
+	snprintf(path, sizeof path, "/sys/class/input/%s/device/capabilities/key", name);
+	FILE *f = fopen(path, "r");
+	if (!f) return 1;                         /* unknown: let EVIOCGBIT decide */
+	size_t n = fread(buf, 1, sizeof buf - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	/* Space-separated hex words, most significant first; the last word
+	   holds key codes 0-63 (KEY_ENTER 28, KEY_A 30, KEY_SPACE 57). */
+	char *last = buf;
+	for (char *p = buf; *p; p++) if (*p == ' ' && p[1] && p[1] != '\n') last = p + 1;
+	unsigned long long w = strtoull(last, NULL, 16);
+	return (w >> KEY_ENTER & 1) && (w >> KEY_A & 1) && (w >> KEY_SPACE & 1);
+}
+
 static void try_add(struct kbd *k, const char *name)
 {
 	if (strncmp(name, "event", 5) || k->n >= KBD_MAX) return;
+	if (!sysfs_is_keyboard(name)) return;
 	char path[64];
 	snprintf(path, sizeof path, "/dev/input/%s", name);
 	int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);

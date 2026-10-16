@@ -52,7 +52,7 @@ clean:
 	rm -f $(PROGS) luks-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.1
+VERSION = 0.2
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm \

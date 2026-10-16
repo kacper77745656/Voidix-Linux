@@ -383,12 +383,17 @@ int main(void)
 	u.have_screen = screen_open(&u.scr, 3000) == 0;
 	if (u.have_screen) logmsg("display %s (%s) %ux%u\n", u.scr.path, u.scr.driver, u.scr.width, u.scr.height);
 	else logmsg("no display found; typing the password still works\n");
+	long long t_kbd = now_ms();
 	kbd_open(&u.kbd, 1);
+	long long t_draw = now_ms();
 	u.full_redraw = 1;
 	draw(&u, 0);
+	logmsg("timing: %d keyboard(s) in %lld ms, first screen drawn in %lld ms\n",
+	       u.kbd.n, t_draw - t_kbd, now_ms() - t_draw);
 	if (!uuid[0]) fatal_screen(&u, "No disk given (voidix.disk= missing)");
 
-	long long submit_at = 0;
+	long long submit_at = 0, scan_ms = 0;
+	int scans = 0;
 	for (;;) {
 		struct pollfd p[KBD_MAX + 1];
 		int n = kbd_pollfds(&u.kbd, p, KBD_MAX + 1);
@@ -410,7 +415,13 @@ int main(void)
 				dirty = 1;
 			}
 		}
-		if (!disk[0] && find_disk(uuid, disk, sizeof disk) == 0) logmsg("disk %s\n", disk);
+		if (!disk[0]) {
+			long long t = now_ms();
+			int found = find_disk(uuid, disk, sizeof disk) == 0;
+			scans++;
+			scan_ms += now_ms() - t;
+			if (found) logmsg("disk %s (after %d scans, %lld ms scanning)\n", disk, scans, scan_ms);
+		}
 
 		if (u.shake_start) {
 			long long t = now_ms() - u.shake_start;
@@ -451,6 +462,7 @@ int main(void)
 	    mount(NULL, SYSROOT "/usr", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL))
 		fatal_screen(&u, "Could not mount the system version");
 	logmsg("generation %d (%s)\n", gen, how);
+	long long t_hand = now_ms();
 
 	/* Leave the background on screen for vterm; release keyboards. */
 	u.msg = NULL;
@@ -460,7 +472,10 @@ int main(void)
 	kbd_close(&u.kbd);
 	munlockall();
 
+	long long t_sw = now_ms();
 	if (switch_root()) fatal_screen(&u, "Could not switch to the system");
+	logmsg("timing: screen and keyboard released in %lld ms, switch in %lld ms; starting vinit\n",
+	       t_sw - t_hand, now_ms() - t_sw);
 	char genenv[32];
 	snprintf(genenv, sizeof genenv, "VOIDIX_GENERATION=%d", gen);
 	char *argv[] = { "/usr/bin/vinit", NULL };

@@ -5,6 +5,9 @@ off, then decrypts the disk with our luks-tool and reads the saved logs.
 
 Usage: python3 -I tests/qemu/boot-test.py IMAGE OUTDIR [--steps NAME]
   steps: normal (default)      wrong password, right password, commands, poweroff
+         update                in-place update like maintainer: new boot file + package copied
+                               to the boot partition (UPDATE_EFI, UPDATE_PKG), installed
+                               with vx from inside Voidix, then a restart into version 2
          rollback              versions: vx remove makes version 2, Shift+Enter boots the
                                previous one, a broken version 3 fails twice and the third
                                start goes back automatically (use a cheap-Argon2 image)
@@ -280,5 +283,43 @@ elif STEPS == 'rollback':
     time.sleep(12)
     run_commands(m, 'E-', ['vx gen list; cat /var/lib/vx/boot', 'ls /usr/bin/nano'])
     stop(q, m, 'E')
+
+elif STEPS == 'update':
+    efi, pkg = os.environ['UPDATE_EFI'], os.environ['UPDATE_PKG']
+    stick = OUT + '/stick.img'
+    subprocess.run(['cp', '--sparse=always', IMG, stick], check=True)
+    # What maintainer does in Arch: new boot file and the package onto the boot partition.
+    subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', efi, '::/EFI/BOOT/BOOTX64.EFI'], check=True)
+    subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', pkg, '::/' + os.path.basename(pkg)], check=True)
+
+    def has_text(im):
+        return im is not None and im.convert('L').crop((0, 0, 400, 40)).getextrema()[1] > 120
+
+    def start(tag):
+        q, m = boot()
+        say('%s: booting' % tag)
+        time.sleep(40)
+        shot(m, tag + '-1-password')
+        type_text(m, 'voidix')
+        m.cmd('sendkey ret')
+        for i in range(60):
+            time.sleep(6)
+            im = shot(m, tag + '-2-after-password')
+            if has_text(im):
+                break
+        say('%s: terminal %s' % (tag, 'visible' if has_text(im) else 'NOT visible'))
+        time.sleep(12)
+        return q, m
+
+    q, m = start('U1')
+    run_commands(m, 'U1-', ['mount /dev/sda1 /boot', 'vx install /boot/' + os.path.basename(pkg),
+                            'umount /boot', 'vx gen list'])
+    type_text(m, 'reboot\n')
+    say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
+    q, m = start('U2')
+    run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status'])
+    type_text(m, 'poweroff\n')
+    say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
+    read_logs('U2')
 
 print('done')

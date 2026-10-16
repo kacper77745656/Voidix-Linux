@@ -103,8 +103,9 @@ static void mounts(void)
 	mount("shm", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	mount("run", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
 	mount("tmp", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
-	if (access("/sys/firmware/efi/efivars", F_OK) == 0)
-		mount("efivarfs", "/sys/firmware/efi/efivars", "efivarfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL);
+	/* efivarfs is not mounted at startup: mounting it lists every UEFI
+	   variable through the firmware, which is slow on some laptops. The
+	   kernel trial-boot code mounts it when it needs it. */
 	symlink("/proc/self/fd", "/dev/fd");
 	symlink("/proc/self/fd/0", "/dev/stdin");
 	symlink("/proc/self/fd/1", "/dev/stdout");
@@ -414,11 +415,15 @@ int main(int argc, char **argv)
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	logmsg("starting (generation %s)\n", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
 	umask(022);
 	setenv("TZ", TIMEZONE, 1);
 	tzset();
+	long long t0 = now_ms();
 	mounts();
+	long long t1 = now_ms();
 	set_clock();
+	logmsg("timing: mounts %lld ms, clock %lld ms\n", t1 - t0, now_ms() - t1);
 	hostname();
 	loopback_up();
 

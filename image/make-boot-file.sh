@@ -1,0 +1,38 @@
+#!/bin/sh
+# Build the Voidix boot file: one EFI program with the kernel, vunlock as
+# /init, the device's firmware, and a command line naming the disk.
+# Usage: image/make-boot-file.sh DEVICE LUKS_UUID VUNLOCK OUT.EFI
+set -eu
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${WORK:-/home/claude/build}
+DEVICE=$1 UUID=$2 VUNLOCK=$3 OUT=$4
+STAGE=$(dirname "$OUT")/initramfs
+rm -rf "${STAGE:?}"
+mkdir -p "$STAGE"
+cp "$VUNLOCK" "$STAGE/init"
+FW=$WORK/firmware/$DEVICE
+LIST=$STAGE/initramfs.list
+{
+	echo "dir /dev 0755 0 0"
+	echo "nod /dev/console 0600 0 0 c 5 1"
+	echo "dir /proc 0755 0 0"
+	echo "dir /sys 0755 0 0"
+	echo "dir /sysroot 0755 0 0"
+	echo "dir /usr 0755 0 0"
+	echo "dir /usr/lib 0755 0 0"
+	echo "slink /lib usr/lib 0777 0 0"
+	echo "file /init $STAGE/init 0755 0 0"
+	echo "dir /usr/lib/firmware 0755 0 0"
+	(cd "$FW" && find . -mindepth 1 ! -path './intel-ucode*' | sort) | while read -r f; do
+		f=${f#./}
+		if [ -L "$FW/$f" ]; then echo "slink /usr/lib/firmware/$f $(readlink "$FW/$f") 0777 0 0"
+		elif [ -d "$FW/$f" ]; then echo "dir /usr/lib/firmware/$f 0755 0 0"
+		else echo "file /usr/lib/firmware/$f $FW/$f 0644 0 0"; fi
+	done
+} > "$LIST"
+# driver_async_probe=xe: other drivers start while the GPU driver loads its
+# firmware. (The kernel still waits for all of them before running /init.)
+LOG=$(dirname "$OUT")/kernel-build.log
+"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID driver_async_probe=xe" "$OUT" > "$LOG" 2>&1 ||
+	{ tail -20 "$LOG"; exit 1; }
+grep -E "^[0-9]+ requested|^== built" "$LOG"

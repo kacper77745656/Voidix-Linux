@@ -102,35 +102,7 @@ echo "== 4. encrypting it with our own code (unlocks the cryptsetup header first
 $LT encrypt "$L" "$P" "$OUT/used-blocks" < "$OUT/pw"
 
 echo "== 5. boot file (kernel + vunlock + firmware, command line with the disk UUID)"
-STAGE=$OUT/initramfs
-rm -rf "${STAGE:?}"
-mkdir -p "$STAGE"
-cp "$R/var/lib/vx/generations/1/lib/voidix/vunlock" "$STAGE/init"
-FW=$WORK/firmware/$DEVICE
-LIST=$STAGE/initramfs.list
-{
-	echo "dir /dev 0755 0 0"
-	echo "nod /dev/console 0600 0 0 c 5 1"
-	echo "dir /proc 0755 0 0"
-	echo "dir /sys 0755 0 0"
-	echo "dir /sysroot 0755 0 0"
-	echo "dir /usr 0755 0 0"
-	echo "dir /usr/lib 0755 0 0"
-	echo "slink /lib usr/lib 0777 0 0"
-	echo "file /init $STAGE/init 0755 0 0"
-	echo "dir /usr/lib/firmware 0755 0 0"
-	(cd "$FW" && find . -mindepth 1 ! -path './intel-ucode*' | sort) | while read -r f; do
-		f=${f#./}
-		if [ -L "$FW/$f" ]; then echo "slink /usr/lib/firmware/$f $(readlink "$FW/$f") 0777 0 0"
-		elif [ -d "$FW/$f" ]; then echo "dir /usr/lib/firmware/$f 0755 0 0"
-		else echo "file /usr/lib/firmware/$f $FW/$f 0644 0 0"; fi
-	done
-} > "$LIST"
-# driver_async_probe=xe: the password screen appears (on the firmware's
-# screen) while the GPU driver starts in parallel.
-"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID driver_async_probe=xe" "$OUT/BOOTX64.EFI" > "$OUT/kernel-build.log" 2>&1 ||
-	{ tail -20 "$OUT/kernel-build.log"; exit 1; }
-grep -E "^[0-9]+ requested|^== built" "$OUT/kernel-build.log"
+"$REPO/image/make-boot-file.sh" "$DEVICE" "$UUID" "$R/var/lib/vx/generations/1/lib/voidix/vunlock" "$OUT/BOOTX64.EFI"
 
 echo "== 6. boot partition"
 E=$OUT/esp.img
