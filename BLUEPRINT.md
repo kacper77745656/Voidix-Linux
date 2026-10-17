@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 24: pill returns with the Windows key only
+BLUEPRINT: Milestone 7 decision 25: screen scale exactly 200%
