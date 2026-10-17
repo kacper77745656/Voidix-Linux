@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Wi-Fi reconnects only after unlocking
+BLUEPRINT: lock screen has no extra delay on wrong tries
