@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7: key-press level bar goes top right, same place as notifications
+BLUEPRINT: Milestone 7: key-press level bar shows only while the value is being changed
