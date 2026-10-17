@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 23: volume and brightness level bar small at the top right
+BLUEPRINT: Milestone 7: level bar answer withdrawn (it was about notifications); notification pop-ups go top right
