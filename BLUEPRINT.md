@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 31: only the compositor captures the screen
+BLUEPRINT: notes point 1 settled: browser is a repackaged hardened browser, not from scratch
