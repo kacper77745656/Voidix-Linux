@@ -9,7 +9,9 @@
    - Data is blocked by the kernel until the keys are in and we open the
      port; then the link's operational state goes "up", which vdhcp waits for.
    - Saved networks: /var/lib/voidix/wifi/networks (mode 600, owner vwifi).
-   - Control: /run/vwifi/control, a line protocol used by the `wifi` command.
+   - Control: /run/vwifi/control, a line protocol used by the `wifi` command
+     and by vpower (`pause sleep|airplane`, `resume sleep|airplane`: while
+     either reason is active the Wi-Fi is disconnected and stays so).
    - Logs name networks by their number in the saved list and never print
      router (BSSID) addresses, so a shared log doesn't reveal locations.
 
@@ -52,9 +54,12 @@ struct net {
 	int suspect;                    /* handshakes that died after message 2 */
 };
 
-enum { ST_OFF, ST_IDLE, ST_SCAN, ST_AUTH, ST_ASSOC, ST_4WAY, ST_UP, ST_WAIT };
+enum { ST_OFF, ST_IDLE, ST_SCAN, ST_AUTH, ST_ASSOC, ST_4WAY, ST_UP, ST_WAIT, ST_PAUSED };
 static const char *const state_names[] = { "off", "idle", "scanning", "connecting", "connecting",
-					   "connecting", "connected", "waiting" };
+					   "connecting", "connected", "waiting", "paused" };
+#define PAUSE_SLEEP    1
+#define PAUSE_AIRPLANE 2
+static int pause_mask;                  /* why the Wi-Fi is paused (0 = running) */
 
 static struct net nets[MAX_NETS];
 static int nnets;
@@ -505,6 +510,30 @@ static void send_scan(struct client *c)
 	reply(c, "end\n");
 }
 
+/* Make the state match pause_mask: disconnect and hold, or start again. */
+static void apply_pause(void)
+{
+	if (!have_wl) return;
+	if (pause_mask && state != ST_PAUSED) {
+		if (state >= ST_AUTH && state <= ST_UP) {
+			wl_deauthenticate(&wl, cur.bssid, 3);
+			supp_clear(&supp);
+		}
+		rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
+		curnet = -1;
+		attempts = 0;
+		state = ST_PAUSED;
+		deadline = 0;
+		snprintf(note, sizeof note, "paused: %s", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "the laptop is locked or asleep");
+		say("Wi-Fi paused (%s)", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "locked or asleep");
+	} else if (!pause_mask && state == ST_PAUSED) {
+		say("Wi-Fi resumed");
+		state = ST_IDLE;
+		attempts = 0;
+		start_attempt();
+	}
+}
+
 static void command(struct client *c, char *line)
 {
 	char *argv[4] = { 0 };
@@ -543,12 +572,20 @@ static void command(struct client *c, char *line)
 		reply(c, "end\n");
 	} else if (!strcmp(argv[0], "scan")) {
 		if (!have_wl) { reply(c, "error no Wi-Fi device\nend\n"); return; }
+		if (state == ST_PAUSED) { reply(c, "error Wi-Fi is paused (%s)\nend\n", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "the laptop is locked or asleep"); return; }
 		if (state >= ST_AUTH && state <= ST_4WAY) { reply(c, "error busy joining a network; try again in a moment\nend\n"); return; }
 		c->want_scan = 1;
 		if (state == ST_SCAN || user_scan) return;          /* results come with the running scan */
 		int r = wl_scan(&wl, state != ST_UP);
 		if (r) { c->want_scan = 0; reply(c, "error scan failed: %s\nend\n", strerror(-r)); return; }
 		user_scan = 1;
+	} else if ((!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume")) && argc == 2) {
+		int bit = !strcmp(argv[1], "sleep") ? PAUSE_SLEEP : !strcmp(argv[1], "airplane") ? PAUSE_AIRPLANE : 0;
+		if (!bit) { reply(c, "error pause/resume what? (sleep or airplane)\nend\n"); return; }
+		if (argv[0][0] == 'p') pause_mask |= bit;
+		else pause_mask &= ~bit;
+		apply_pause();
+		reply(c, "ok\nend\n");
 	} else if (!strcmp(argv[0], "add") && argc == 3) {
 		uint8_t ssid[32];
 		char pass[65];
@@ -578,7 +615,7 @@ static void command(struct client *c, char *line)
 		save_networks();
 		say("network %d saved", i + 1);
 		reply(c, "ok\nend\n");
-		if (have_wl && (state == ST_IDLE || state == ST_WAIT)) { attempts = 0; start_attempt(); }
+		if (have_wl && !pause_mask && (state == ST_IDLE || state == ST_WAIT)) { attempts = 0; start_attempt(); }
 	} else if (!strcmp(argv[0], "forget") && argc == 2) {
 		uint8_t ssid[32];
 		int sl = unhex(argv[1], ssid, 32), i = sl > 0 ? find_net(ssid, sl) : -1;
@@ -785,6 +822,7 @@ static void timeout(void)
 			int r = wl_set_regdom(&wl, "GB");
 			if (r) say("setting the country (GB) failed: %s", strerror(-r));
 			state = ST_IDLE;
+			if (pause_mask) { apply_pause(); break; }
 			if (!usable_networks()) new_mac();      /* link up for `wifi scan` even with nothing to join */
 			start_attempt();
 		} else {
@@ -829,7 +867,11 @@ int main(int argc, char **argv)
 		say("control socket: %s", strerror(errno));
 		return 1;
 	}
-	chmod(CTL_PATH, 0600);
+	/* Anyone may open the socket, but accept() only keeps root and ourselves
+	   (SO_PEERCRED). This lets vpower, which has no capabilities left,
+	   reach it. The folder can be passed through but not listed. */
+	chmod(CTL_PATH, 0666);
+	chmod("/run/vwifi", 0711);
 	deadline = now_ms();                    /* find the device now */
 	for (;;) {
 		struct pollfd p[2 + MAX_CLIENTS];

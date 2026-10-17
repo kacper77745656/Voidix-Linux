@@ -172,7 +172,8 @@ static int scan(void)
 		unsigned freq;
 		int sig, ok, saved;
 		if (sscanf(l, "bss %31s %u %d %15s %d %d %79s", bssid, &freq, &sig, sec, &ok, &saved, hex) != 7) continue;
-		if (!strcmp(hex, "-")) { hidden++; continue; }
+		/* Hidden networks send no name, or a name of only zero bytes. */
+		if (!strcmp(hex, "-") || !hex[strspn(hex, "0")]) { hidden++; continue; }
 		char name[160];
 		name_from_hex(name, sizeof name, hex);
 		int i;

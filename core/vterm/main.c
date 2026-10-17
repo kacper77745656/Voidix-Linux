@@ -1,22 +1,29 @@
 /* vterm: the Voidix terminal, drawn straight on the screen. Runs bash in a
    pseudo-terminal and shows it with the Spleen 16x32 font. Before the
    desktop exists it is the screen you work in; later it stays as a rescue
-   screen. Shift+PgUp / Shift+PgDn scroll back; Ctrl+Alt+Delete restarts. */
+   screen. Shift+PgUp / Shift+PgDn scroll back; Ctrl+Alt+Delete restarts.
+
+   Also: vpower (lid, keys) can ask for the lock screen and for a small
+   level bar (volume, brightness) over a socket, /run/vpower/vterm. */
 #define _GNU_SOURCE
 #include "font.h"
 #include "kbd.h"
 #include "screen.h"
 #include "term.h"
 #include "render.h"
+#include "lock.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,14 +38,125 @@ static int master = -1;
 static int ox, oy;                    /* top-left of the text area */
 static int old_cx = -1, old_cy = -1;
 
+static struct lockscreen lk;
+static int pwr_fd = -1;               /* connection to vpower */
+static char pwr_in[512];
+static size_t pwr_inlen;
+static long long pwr_retry_at;
+static char osd_text[96];
+static int osd_value, osd_max;
+static long long osd_until;           /* 0 = no level bar showing */
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+#define OSD_BG    RGB(0x1b, 0x1f, 0x2a)
+#define OSD_EDGE  RGB(0x4a, 0x54, 0x68)
+#define OSD_TEXT  RGB(0xd6, 0xdb, 0xe6)
+#define OSD_FILL  RGB(0x5b, 0x8d, 0xef)
+
+/* The level bar: a small box at the bottom centre, text over a bar. */
+static void draw_osd(void)
+{
+	int tw = text_width(osd_text);
+	int bar = osd_max > 0;
+	int w = (tw > 20 * FONT_W ? tw : 20 * FONT_W) + 2 * FONT_W;
+	int h = FONT_H + (bar ? FONT_H / 2 + 8 : 0) + FONT_H / 2;
+	int x = (scr.width - w) / 2, y = scr.height - h - scr.height / 14;
+	fill_rect(&scr, x - 2, y - 2, w + 4, h + 4, OSD_EDGE);
+	fill_rect(&scr, x, y, w, h, OSD_BG);
+	draw_text(&scr, (scr.width - tw) / 2, y + FONT_H / 4, osd_text, OSD_TEXT, NO_BG);
+	if (bar) {
+		int bw = w - 2 * FONT_W, bx = x + FONT_W, by = y + FONT_H / 4 + FONT_H + FONT_H / 4;
+		fill_rect(&scr, bx, by, bw, 8, OSD_EDGE);
+		int fillw = osd_value <= 0 ? 0 : osd_value >= osd_max ? bw : bw * osd_value / osd_max;
+		if (fillw) fill_rect(&scr, bx, by, fillw, 8, OSD_FILL);
+	}
+}
+
 static void render(int all)
 {
 	if (!have_screen) return;
-	render_term(&scr, &t, ox, oy, all, &old_cx, &old_cy);
+	if (lk.active) {
+		if (all) lock_draw(&lk, &scr, &kb, 0, 1);
+	} else {
+		render_term(&scr, &t, ox, oy, all, &old_cx, &old_cy);
+	}
+	if (osd_until) draw_osd();
 	if (screen_flush(&scr) < 0) have_screen = 0;
 }
 
-static void send(const char *s, size_t n)
+/* Redraw the lock screen: all of it, or just the dots as typed (and the shake). */
+static void lock_redraw(int xoff, int full)
+{
+	if (!have_screen) return;
+	lock_draw(&lk, &scr, &kb, xoff, full);
+	if (osd_until) draw_osd();
+	if (screen_flush(&scr) < 0) have_screen = 0;
+}
+
+static void pwr_send(const char *s)
+{
+	if (pwr_fd < 0) return;
+	if (send(pwr_fd, s, strlen(s), MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) { close(pwr_fd); pwr_fd = -1; }
+}
+
+static void pwr_connect(void)
+{
+	pwr_retry_at = now_ms() + 1000;
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) return;
+	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = "/run/vpower/vterm" };
+	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return; }
+	pwr_fd = fd;
+	pwr_inlen = 0;
+}
+
+static void pwr_line(char *line)
+{
+	if (!strcmp(line, "lock")) {
+		lock_show(&lk);
+		lock_redraw(0, 1);
+		pwr_send("locked\n");
+	} else if (!strcmp(line, "wake")) {
+		if (lk.active) lock_redraw(0, 1);
+		else { term_mark_all(&t); render(1); }
+	} else if (!strncmp(line, "osd ", 4)) {
+		char *sep = strchr(line + 4, '|');
+		if (!sep) return;
+		*sep = 0;
+		snprintf(osd_text, sizeof osd_text, "%.*s", (int)sizeof osd_text - 1, line + 4);
+		osd_value = atoi(sep + 1);
+		char *sep2 = strchr(sep + 1, '|');
+		osd_max = sep2 ? atoi(sep2 + 1) : 0;
+		osd_until = now_ms() + 1000;
+		if (lk.active) lock_redraw(0, 0);
+		else render(0);
+	}
+}
+
+static void pwr_read(void)
+{
+	ssize_t n = recv(pwr_fd, pwr_in + pwr_inlen, sizeof pwr_in - 1 - pwr_inlen, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(pwr_fd); pwr_fd = -1; pwr_inlen = 0; return; }
+	if (n < 0) return;
+	pwr_inlen += n;
+	char *nl;
+	while ((nl = memchr(pwr_in, '\n', pwr_inlen))) {
+		*nl = 0;
+		pwr_line(pwr_in);
+		size_t used = nl - pwr_in + 1;
+		memmove(pwr_in, pwr_in + used, pwr_inlen - used);
+		pwr_inlen -= used;
+	}
+	if (pwr_inlen == sizeof pwr_in - 1) pwr_inlen = 0;
+}
+
+static void pty_send(const char *s, size_t n)
 {
 	while (n) {
 		ssize_t w = write(master, s, n);
@@ -49,7 +167,7 @@ static void send(const char *s, size_t n)
 	}
 }
 
-static void sends(const char *s) { send(s, strlen(s)); }
+static void sends(const char *s) { pty_send(s, strlen(s)); }
 
 static int modcode(unsigned m)
 {
@@ -62,6 +180,7 @@ static void on_key(void *ctx, const struct kbd_event *e)
 	char b[32];
 	unsigned m = e->mods;
 	if ((m & MOD_CTRL) && (m & MOD_ALT) && e->key == KEY_DELETE) { kill(1, SIGTERM); return; }
+	if (lk.active) { lock_key(&lk, e); lock_redraw(0, 0); return; }
 	if ((m & MOD_SHIFT) && (e->key == KEY_PAGEUP || e->key == KEY_PAGEDOWN)) {
 		term_scroll_view(&t, e->key == KEY_PAGEUP ? t.rows / 2 : -t.rows / 2);
 		return;
@@ -135,7 +254,7 @@ static void on_key(void *ctx, const struct kbd_event *e)
 	if (c < 0x80) b[n++] = c;
 	else if (c < 0x800) { b[n++] = 0xc0 | (c >> 6); b[n++] = 0x80 | (c & 63); }
 	else { b[n++] = 0xe0 | (c >> 12); b[n++] = 0x80 | ((c >> 6) & 63); b[n++] = 0x80 | (c & 63); }
-	send(b, n);
+	pty_send(b, n);
 }
 
 static int open_display(void)
@@ -180,7 +299,9 @@ int main(void)
 	int cols = scr.width / FONT_W, rows = scr.height / FONT_H;
 	if (term_init(&t, cols, rows, SCROLLBACK)) { fprintf(stderr, "vterm: out of memory\n"); return 1; }
 	fprintf(stderr, "display %s (%s) %ux%u, %d columns x %d rows\n", scr.path, scr.driver, scr.width, scr.height, cols, rows);
-	kbd_open(&kb, 1);
+	/* Not grabbed: vpower reads the same keyboards for the volume and
+	   brightness keys (nothing else in the system reads them). */
+	kbd_open(&kb, 0);
 	if (start_shell() < 0) { fprintf(stderr, "vterm: cannot start the shell\n"); return 1; }
 	fcntl(master, F_SETFL, O_NONBLOCK);
 	struct timespec t0, t1;
@@ -191,12 +312,27 @@ int main(void)
 		(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 
 	static char buf[65536];
+	long long shake_start = 0;
 	for (;;) {
-		struct pollfd p[KBD_MAX + 2];
+		struct pollfd p[KBD_MAX + 3];
 		p[0] = (struct pollfd){ .fd = master, .events = POLLIN };
 		int n = 1 + kbd_pollfds(&kb, p + 1, KBD_MAX + 1);
+		int pi = -1;
+		if (pwr_fd >= 0) { pi = n; p[n++] = (struct pollfd){ .fd = pwr_fd, .events = POLLIN }; }
 		int fw = !have_screen || !strcmp(scr.driver, "simpledrm");
-		poll(p, n, fw ? 250 : -1);
+		long long now = now_ms();
+		int timeout = fw ? 250 : -1;
+		if (pwr_fd < 0 && (timeout < 0 || timeout > 1000)) timeout = 1000;
+		if (osd_until) { long long d = osd_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
+		if (shake_start) timeout = 16;
+		poll(p, n, timeout);
+		if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) pwr_read();
+		if (pwr_fd < 0 && now_ms() >= pwr_retry_at) pwr_connect();
+		if (osd_until && now_ms() >= osd_until) {
+			osd_until = 0;
+			if (lk.active) lock_redraw(0, 1);
+			else { term_mark_all(&t); render(1); }
+		}
 		if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
 			size_t total = 0;
 			for (;;) {
@@ -204,7 +340,7 @@ int main(void)
 				if (r > 0) {
 					term_write(&t, buf, r);
 					total += r;
-					if (t.replylen) { send(t.reply, t.replylen); t.replylen = 0; }
+					if (t.replylen) { pty_send(t.reply, t.replylen); t.replylen = 0; }
 					if (total < (1 << 20)) continue;
 				} else if (r < 0 && errno == EAGAIN) {
 				} else if (r < 0 && errno == EINTR) continue;
@@ -213,6 +349,33 @@ int main(void)
 			}
 		}
 		kbd_read(&kb, on_key, NULL);
+		if (lk.active) {
+			if (shake_start) {
+				long long ms = now_ms() - shake_start;
+				if (ms >= 360) { shake_start = 0; lock_clear(&lk); lock_redraw(0, 0); }
+				else {
+					double a = (1.0 - ms / 360.0) * scr.height / 60.0;
+					lock_redraw((int)(a * sin(ms / 360.0 * 6 * M_PI)), 0);
+				}
+			} else if (lk.submit) {
+				lk.submit = 0;
+				lk.busy = 1;
+				lock_redraw(0, 0);
+				int ok = lock_check(&lk);
+				lk.busy = 0;
+				if (ok) {
+					pwr_send("unlocked\n");
+					term_mark_all(&t);
+					render(1);
+				} else if (!lk.msg) {
+					shake_start = now_ms();
+					lock_redraw(0, 0);
+				} else {
+					lock_clear(&lk);
+					lock_redraw(0, 0);
+				}
+			}
+		}
 		if (fw && ((have_screen && screen_upgrade_ready(&scr)) || !have_screen)) {
 			if (have_screen) screen_close(&scr, 0);
 			if (open_display() == 0) {

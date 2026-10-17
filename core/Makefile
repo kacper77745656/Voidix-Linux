@@ -1,5 +1,6 @@
 # Voidix core programs: vunlock (boot file), vinit, vlog, vterm, and the
-# network programs (vwifi + the wifi command), and vsound (sound at start-up).
+# network programs (vwifi + the wifi command), vsound (sound at start-up) and
+# vpower (lid, power button, volume and brightness keys).
 #   make                  build everything with the system compiler
 #   make DESTDIR=... install
 #   make luks-tool        workspace helper for tests and the image builder
@@ -16,7 +17,7 @@ NET      = net/netlink.o net/rtnl.o
 WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
-PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime sound/vsound
+PROGS = vunlock/vunlock vinit/vinit vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime sound/vsound power/vpower
 
 all: $(PROGS)
 
@@ -33,8 +34,8 @@ vinit/vinit: vinit/main.o vinit/service.o
 vlog/vlog: vlog/main.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
-vterm/vterm: vterm/main.o vterm/term.o vterm/render.o $(LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lutil
+vterm/vterm: vterm/main.o vterm/term.o vterm/render.o vterm/lock.o $(LIB) $(LUKS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lutil -lm $(CRYPTO)
 
 wifi/vwifi: wifi/vwifi.o $(WIFI) $(NET)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PSA)
@@ -56,6 +57,9 @@ net/vtime: net/vtime.o net/aes_siv.o $(NET)
 
 sound/vsound: sound/vsound.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+
+power/vpower: power/vpower.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
 
 luks-tool: tools/luks-tool.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
@@ -92,6 +96,8 @@ install: all
 	install -Dm644 services/vtime $(DESTDIR)/usr/lib/voidix/services/vtime
 	install -Dm755 sound/vsound $(DESTDIR)/usr/bin/vsound
 	install -Dm644 services/vsound $(DESTDIR)/usr/lib/voidix/services/vsound
+	install -Dm755 power/vpower $(DESTDIR)/usr/bin/vpower
+	install -Dm644 services/vpower $(DESTDIR)/usr/lib/voidix/services/vpower
 	mkdir -p $(DESTDIR)/usr/share/terminfo
 	tic -x -o $(DESTDIR)/usr/share/terminfo vterm/voidix.ti
 	install -Dm644 lib/LICENSE.spleen $(DESTDIR)/usr/share/licenses/spleen/LICENSE
@@ -100,11 +106,11 @@ clean:
 	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.5
+VERSION = 0.6
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=sound/vsound \
-		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vlog vterm services net wifi tools sound \
+		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=sound/vsound --exclude=power/vpower \
+		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vlog vterm services net wifi tools sound power \
 		| gzip -n9 > ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz
 	sum=$$(sha256sum ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz | cut -d' ' -f1); \
 	sed -i "s/^sha256 *=.*/sha256      = $$sum/; s/^version *=.*/version     = $(VERSION)/; s/^source *=.*/source      = voidix-core-$(VERSION).tar.gz/" ../recipes/voidix-core/info
