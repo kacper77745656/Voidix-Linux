@@ -399,7 +399,7 @@ cases = [('buffer-before-configure', 3), ('bad-serial', 4), ('wrong-scale', None
 for case, code in cases:
     pc = mark()
     guest('wltest abuse %s > /dev/console 2>&1 &' % case)
-    mt = wait_re(r'CLIENT %s: ABUSE %s: (refused, error (\d+) on (\w+)|NOT REFUSED[^\n]*)' % (case, case), pc, 40)
+    mt = wait_re(r'CLIENT %s: ABUSE %s: (refused, error (\d+) on ([\w?]+)|NOT REFUSED[^\n]*)' % (case, case), pc, 40)
     ok = mt is not None and mt.group(1).startswith('refused') and (code is None or int(mt.group(2)) == code)
     result(ok, 'bad client "%s" is refused (%s)' % (case, mt.group(1) if mt else 'no answer'))
     time.sleep(0.5)
