@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 21: home menu has nothing beyond apps list, power buttons and search; Settings is an ordinary app
+BLUEPRINT: Milestone 7 decision 22: home menu opens as a panel centred above the pill
