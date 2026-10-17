@@ -26,6 +26,7 @@ void lock_show(struct lockscreen *l)
 {
 	lock_clear(l);
 	l->active = 1;
+	fprintf(stderr, "lock screen shown\n");
 	l->busy = l->submit = 0;
 	l->msg = NULL;
 	l->shake_start = 0;
@@ -152,7 +153,8 @@ int lock_check(struct lockscreen *l)
 	close(fd);
 	wipe(key, sizeof key);
 	if (kl < 0) { l->msg = "Not enough memory to check the password"; return 0; }
-	if (kl == 0) return 0;
+	if (kl == 0) { fprintf(stderr, "lock screen: wrong password\n"); return 0; }
+	fprintf(stderr, "lock screen: unlocked\n");
 	lock_clear(l);
 	l->active = 0;
 	return 1;

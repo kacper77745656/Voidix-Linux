@@ -14,14 +14,15 @@ WORK=${WORK:-/home/claude/build}
 OUT=$1
 QEMU=${QEMU:-$WORK/qemu/qemu-11.1.2/build/qemu-system-x86_64}
 KERNEL=$WORK/wifitest/kernel/wifitest.efi
-GEN=$WORK/kernel-obj/galaxybook5pro-wifitest/usr/gen_init_cpio
+# any kernel build tree has the same helper
+GEN=$(ls "$WORK"/kernel-obj/*/usr/gen_init_cpio | head -1)
 DR=$WORK/dev-root
 UB=$WORK/wifitest/ubuntu-root
 FW=$WORK/firmware/galaxybook5pro
 mkdir -p "$OUT"
 
 # Our programs, built in the Voidix dev root.
-"$WORK/bin/dr" 'cd /src/core && make -s wifi/vwifi tools/wifi net/vdhcp && cc -O2 -static -o /tmp/runas /src/tests/wifi/bench/runas.c'
+"$WORK/bin/dr" 'cd /src/core && make -s wifi/vwifi tools/wifi net/vdhcp && cc -O2 -static -o /tmp/runas /src/tests/wifi/bench/runas.c && cc -O2 -static -o /tmp/ctl /src/tests/wifi/bench/ctl.c'
 
 LIST=$OUT/initramfs.list
 UL=usr/lib/x86_64-linux-gnu
@@ -41,6 +42,7 @@ UL=usr/lib/x86_64-linux-gnu
 	echo "file /usr/bin/wifi $REPO/core/tools/wifi 0755 0 0"
 	echo "file /usr/bin/vdhcp $REPO/core/net/vdhcp 0755 0 0"
 	echo "file /usr/bin/runas $DR/tmp/runas 0755 0 0"
+	echo "file /usr/bin/ctl $DR/tmp/ctl 0755 0 0"
 	echo "file /usr/lib/firmware/regulatory.db $FW/regulatory.db 0644 0 0"
 	echo "file /usr/lib/firmware/regulatory.db.p7s $FW/regulatory.db.p7s 0644 0 0"
 	for b in hostapd hostapd_cli iw; do echo "file /ubuntu/usr/sbin/$b $UB/usr/sbin/$b 0755 0 0"; done

@@ -314,15 +314,53 @@ elif STEPS == 'update':
         return q, m
 
     q, m = start('U1')
-    run_commands(m, 'U1-', ['mount /dev/sda1 /boot',
-                            'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs),
-                            'umount /boot', 'vx gen list'])
+    type_text(m, 'mount /dev/sda1 /boot\n')
+    time.sleep(4)
+    type_text(m, 'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs) + '; echo INSTALL-DONE\n')
+    time.sleep(45)                           # many packages: give vx time before typing on
+    type_text(m, 'umount /boot\n')
+    time.sleep(4)
+    type_text(m, 'vx gen list\n')
+    time.sleep(6)
+    shot(m, 'U1-4-terminal')
     type_text(m, 'reboot\n')
     say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     q, m = start('U2')
     run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status',
                             'wifi status; tail -4 /etc/passwd', 'ls -ld /var/lib/voidix/wifi /run/vwifi; ls -l /dev/rtc0']
                  + os.environ.get('UPDATE_CHECKS', '').split(';;') * bool(os.environ.get('UPDATE_CHECKS')))
+    if os.environ.get('UPDATE_LOCK'):
+        # Lock screen without the lid: vpower locks on SIGUSR1 (root only).
+        type_text(m, 'sleep 1; kill -USR1 $(pgrep vpower)\n')
+        time.sleep(5)
+        locked = shot(m, 'U2-5-locked')
+        say('lock screen: %s' % ('shown (no terminal text)' if not has_text(locked) else 'NOT shown'))
+        type_text(m, 'echo typed-while-locked')       # must not reach the shell
+        time.sleep(1)
+        shot(m, 'U2-5b-locked-dots')
+        m.cmd('sendkey esc')                           # clears what was typed
+        time.sleep(1)
+        type_text(m, 'wrong')
+        m.cmd('sendkey ret')
+        time.sleep(25)                                 # the check takes a few seconds under emulation
+        wrong = shot(m, 'U2-6-wrong-password')
+        say('after a wrong password: %s' % ('still locked' if not has_text(wrong) else 'UNLOCKED (bad)'))
+        m.cmd('sendkey volumeup')
+        time.sleep(0.4)
+        shot(m, 'U2-6b-level-bar-while-locked')
+        time.sleep(2)
+        type_text(m, 'voidix')
+        m.cmd('sendkey ret')
+        for i in range(30):
+            time.sleep(4)
+            back = shot(m, 'U2-7-after-unlock')
+            if has_text(back):
+                break
+        say('after the right password: terminal %s' % ('back' if has_text(back) else 'NOT back'))
+        run_commands(m, 'U2b-', ['vinit status', 'echo shell still works'])
+        m.cmd('sendkey volumedown')
+        time.sleep(0.4)
+        shot(m, 'U2b-5-level-bar')
     type_text(m, 'poweroff\n')
     say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     read_logs('U2')

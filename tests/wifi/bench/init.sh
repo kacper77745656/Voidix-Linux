@@ -135,6 +135,21 @@ sleep 3
 check "after being disconnected: reconnects" "connected 40"
 check "reconnection uses a new random address" "[ \"\$(mac)\" != '$M1' ]"
 check "after reconnecting: data flows" "reach"
+
+# 2b. vpower pauses the Wi-Fi for sleep and airplane mode (root, no capabilities).
+check "control socket reachable by root without capabilities" "ctl status | grep -q '^state'"
+check "pause (sleep): accepted" "ctl 'pause sleep' | grep -q '^ok'"
+check "pause: disconnects and stays disconnected" "! connected 8"
+check "pause: status says paused" "wifi status | grep -q 'Wi-Fi: paused'"
+check "pause: address removed" "! ip -4 addr show dev wlan0 | grep -q 'inet 10.9.0'"
+check "pause: scan refused while paused" "! wifi scan"
+check "pause: unknown reason refused" "ctl 'pause nonsense' | grep -q '^error'"
+ctl 'pause airplane' >/dev/null
+ctl 'resume sleep' >/dev/null
+check "pause: airplane mode keeps it paused after sleep ends" "! connected 6"
+ctl 'resume airplane' >/dev/null
+check "resume: reconnects" "connected 40"
+check "resume: data flows again" "reach"
 wifi forget voidix-wpa2 >/dev/null
 check "forget: disconnects" "! connected 3"
 check "vdhcp: address removed when the link goes down" "! ip -4 addr show dev wlan0 | grep -q 'inet 10.9.0'"

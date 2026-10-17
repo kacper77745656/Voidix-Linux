@@ -2,7 +2,7 @@
 # airplane mode): lid closed = lock screen and sleep, power button = clean
 # power off. Runs as root but gives up every capability once started
 # (see core/power/vpower.c). Remembers volume and brightness.
-about = lid, power button, volume and brightness keys, sleep
+about = lid, power button, keys, sleep
 run = /usr/bin/vpower
 user = root
 needs = vlog vsound
