@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 9: floating windows with snapping
+BLUEPRINT: Milestone 7 decision 10: the compositor draws the window title bars
