@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 51: pill click focuses, second click minimises
+BLUEPRINT: Milestone 7 decision 52: pin and unpin by right-click
