@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 42: desktop mock-up accepted as the reference look
+BLUEPRINT: Milestone 7 decision 43: notifications from Voidix's own programs only, for now
