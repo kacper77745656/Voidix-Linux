@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 38: FreeType in the compositor, our own fonts only
+BLUEPRINT: Milestone 7 decision 39: font family Inter; HarfBuzz finding from the preview
