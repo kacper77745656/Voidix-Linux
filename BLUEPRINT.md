@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 6: compositor drops special rights after start-up, stays root
+BLUEPRINT: Milestone 7 decision 7: rescue screen with countdown after a compositor crash, then auto-restart
