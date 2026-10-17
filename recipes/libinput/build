@@ -1,0 +1,12 @@
+[ -n "$VX_HOST" ] && { echo "libinput is built in normal mode only"; exit 1; }
+# No libwacom (no drawing tablets), no debug GUI (needs GTK), no Lua plugins.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dlibwacom=false -Ddebug-gui=false -Dtests=false -Dinstall-tests=false \
+	-Ddocumentation=false -Dlua-plugins=disabled -Dzshcompletiondir=no
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# Voidix has no udev: its rules and call-outs would never run.
+rm -rf "$DEST/usr/lib/udev"
+# An empty /etc/libinput directory for local overrides: Voidix packages keep
+# defaults in /usr and never touch /etc.
+rmdir "$DEST/etc/libinput" "$DEST/etc"

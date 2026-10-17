@@ -1,0 +1,6 @@
+# Fonts are plain TrueType files: no PNG, no Brotli. HarfBuzz is not linked
+# in here (HarfBuzz links FreeType, not the other way round).
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-static --with-zlib=yes --with-bzip2=yes \
+	--with-png=no --with-brotli=no --with-harfbuzz=no
+make
+make DESTDIR="$DEST" install

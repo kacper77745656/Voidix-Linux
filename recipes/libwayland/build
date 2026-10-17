@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "libwayland is built in normal mode only"; exit 1; }
+# --buildtype=plain: take the flags from Voidix's build.conf, not Meson's.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dlibraries=true -Dscanner=true -Dtests=false -Ddocumentation=false -Ddtd_validation=false
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

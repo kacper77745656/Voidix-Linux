@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "libevdev is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dtests=disabled -Dtools=disabled -Ddocumentation=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

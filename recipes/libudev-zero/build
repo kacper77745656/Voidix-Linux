@@ -1,0 +1,5 @@
+# Plain Makefile; only the shared library, header and pkg-config file are
+# installed (no static library).
+opts="PREFIX=/usr"
+make $opts libudev.so.1 libudev.pc
+make $opts DESTDIR="$DEST" install-shared

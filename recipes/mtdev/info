@@ -1,0 +1,8 @@
+name        = mtdev
+version     = 1.1.7
+release     = 1
+description = mtdev: turns old-style multi-touch input into the modern form (used by libinput)
+license     = MIT
+url         = https://bitmath.org/code/mtdev/
+source      = https://bitmath.org/code/mtdev/mtdev-1.1.7.tar.bz2
+sha256      = a107adad2101fecac54ac7f9f0e0a0dd155d954193da55c2340c97f2ff1d814e

@@ -1,0 +1,12 @@
+name        = libinput
+version     = 1.32.0
+release     = 1
+description = libinput: turns raw keyboard, touchpad and touchscreen events into gestures and clicks
+license     = MIT
+url         = https://www.freedesktop.org/wiki/Software/libinput/
+# gitlab.freedesktop.org auto-generated archive: Debian only has 1.31.3, and
+# release tarballs aren't reachable. Pinned by sha256; if GitLab ever
+# regenerates the archive the hash check fails loudly.
+source      = https://gitlab.freedesktop.org/libinput/libinput/-/archive/1.32.0/libinput-1.32.0.tar.gz
+sha256      = 7dd6c1ca964c86eb6810ccd6639cda634e68bdca43bf3afec39e94e942fac8d4
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libevdev mtdev libudev-zero

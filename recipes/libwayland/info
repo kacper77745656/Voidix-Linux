@@ -1,0 +1,11 @@
+name        = libwayland
+version     = 1.26.0
+release     = 1
+description = Wayland: the protocol library and the wayland-scanner code generator
+license     = MIT
+url         = https://wayland.freedesktop.org/
+# Source from the Debian pool: gitlab.freedesktop.org release tarballs and
+# GitHub archives can't be reached from the build workspace.
+source      = https://deb.debian.org/debian/pool/main/w/wayland/wayland_1.26.0.orig.tar.xz
+sha256      = 64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libffi expat

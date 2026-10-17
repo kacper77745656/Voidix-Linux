@@ -1,0 +1,10 @@
+[ -n "$VX_HOST" ] && { echo "harfbuzz is built in normal mode only"; exit 1; }
+# Shaping with FreeType only: every optional extra is off, including the
+# new raster/vector/gpu/subset libraries and the command-line utilities.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
+	-Dpng=disabled -Dzlib=disabled -Dicu=disabled -Dgraphite=disabled \
+	-Draster=disabled -Dvector=disabled -Dgpu=disabled -Dgpu_demo=disabled -Dsubset=disabled \
+	-Dtests=disabled -Dintrospection=disabled -Ddocs=disabled -Dutilities=disabled -Dbenchmark=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

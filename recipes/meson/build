@@ -1,0 +1,15 @@
+[ -n "$VX_HOST" ] && { echo "meson is built in normal mode only"; exit 1; }
+# Meson is pure Python and Voidix's Python has no pip: copy the package
+# into site-packages and add a two-line launcher.
+site=/usr/lib/python3.15/site-packages
+mkdir -p "$DEST$site" "$DEST/usr/bin"
+cp -r mesonbuild "$DEST$site/mesonbuild"
+cat > "$DEST/usr/bin/meson" <<'LAUNCH'
+#!/usr/bin/python3
+import sys
+from mesonbuild import mesonmain
+sys.exit(mesonmain.main())
+LAUNCH
+chmod 755 "$DEST/usr/bin/meson"
+# Cached bytecode and test data aren't needed in the package.
+find "$DEST$site" -name __pycache__ -type d -prune -exec rm -rf {} +

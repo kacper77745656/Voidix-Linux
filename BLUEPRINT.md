@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 build plan approved; short per-step reports
+M7 step 1: recipes for Ninja, Meson, libffi, expat, libwayland, libevdev, mtdev, libudev-zero, libinput, FreeType, HarfBuzz

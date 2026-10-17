@@ -1,0 +1,8 @@
+name        = expat
+version     = 2.8.1
+release     = 1
+description = expat: XML parser library (needed by wayland-scanner)
+license     = MIT
+url         = https://libexpat.github.io/
+source      = https://github.com/libexpat/libexpat/releases/download/R_2_8_1/expat-2.8.1.tar.xz
+sha256      = 10b195ee78160a908388180a8fe3603d4e9a12f4755fbf5f3816b23a9d750da0

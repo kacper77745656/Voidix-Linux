@@ -1,0 +1,4 @@
+[ -n "$VX_HOST" ] && { echo "ninja is built in normal mode only"; exit 1; }
+# Upstream's own bootstrap script: builds ninja with plain g++, no CMake.
+python3 configure.py --bootstrap
+install -Dm755 ninja "$DEST/usr/bin/ninja"
