@@ -1,3 +1,3 @@
 # Development notes
 
-Update desktop and system design notes
+BLUEPRINT: Milestone 7 design round opened (what is already decided, planned questions)
