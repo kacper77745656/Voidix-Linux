@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: volume 5% steps
+BLUEPRINT: lid always sleeps, even with a screen plugged in
