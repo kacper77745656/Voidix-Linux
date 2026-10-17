@@ -7,7 +7,7 @@
 #   INITRAMFS_LIST  gen_init_cpio list file (paths inside it are absolute)
 #   EXTRA_CMDLINE   added after kernel/cmdline and devices/DEVICE/cmdline
 # Optional environment:
-#   KERNEL_EXTRA_FRAGMENT  one more config fragment (path inside the repo)
+#   KERNEL_EXTRA_FRAGMENT  more config fragments (paths inside the repo, space-separated)
 #   KERNEL_VARIANT         name for a separate build folder (e.g. wifitest),
 #                          so test kernels don't disturb the normal build
 # Needs kernel/fetch-firmware.sh DEVICE to have run (for the microcode).
@@ -61,7 +61,8 @@ CONFIG_EXTRA_FIRMWARE="$UCODE"
 CONFIG_EXTRA_FIRMWARE_DIR="$FW"
 EOF
 echo "== command line: $CMDLINE"
-EXTRA_FRAG=${KERNEL_EXTRA_FRAGMENT:+$REPO/$KERNEL_EXTRA_FRAGMENT}
+EXTRA_FRAG=
+for f in ${KERNEL_EXTRA_FRAGMENT:-}; do EXTRA_FRAG="$EXTRA_FRAG $REPO/$f"; done
 cat "$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag" > "$KOBJ/all.frag"
 
 M="make -C $KSRC O=$KOBJ ARCH=x86_64 CROSS_COMPILE=$TARGET-"

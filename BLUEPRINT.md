@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: point the libudev-zero note at the decision by name
+M7 step 2: QEMU display bench (screen, mouse, keyboard) with pixel-exact screenshot check
