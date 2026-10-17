@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 40: HarfBuzz for all proportional text
+BLUEPRINT: Milestone 7 decision 41: text sizes and weights from the preview
