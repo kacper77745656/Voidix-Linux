@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: notes point 3 settled: Auto Download for known file types, no question, sandboxed
+BLUEPRINT: Milestone 7 planned question 14 added: toolkit
