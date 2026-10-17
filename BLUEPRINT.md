@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 10: the compositor draws the window title bars
+BLUEPRINT: Milestone 7 decision 11: pill is dynamic = fits its contents, disappears when full-screen
