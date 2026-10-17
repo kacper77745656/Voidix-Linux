@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 44: notification pop-ups stay until dismissed
+BLUEPRINT: Milestone 7 decision 45: notification stack, newest on top, at most 4
