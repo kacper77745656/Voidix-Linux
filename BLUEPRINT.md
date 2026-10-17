@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: notes point 1 settled: browser is a repackaged hardened browser, not from scratch
+BLUEPRINT: palette is dark grey, dark blue and black (notes point 2 settled)
