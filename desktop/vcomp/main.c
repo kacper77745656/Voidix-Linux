@@ -1,15 +1,17 @@
-/* vcomp: the Voidix compositor. Milestone 7, step 4: the screen, the input
-   and the Wayland server. It shows the desktop background, the windows apps
-   open (step 5 adds window management and title bars) and a pointer you
-   move with the mouse or touchpad.
+/* vcomp: the Voidix compositor. Milestone 7, step 5: the screen, the input,
+   the Wayland server and window management. It shows the desktop background,
+   the windows apps open (with title bars, which you can move, resize, snap,
+   minimise, maximise and close) and a pointer you move with the mouse or
+   touchpad.
 
-     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR]
+     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR]
 
    --test     show a status box with what it sees (devices, pointer, keys),
               end when Esc is pressed (and no app has the keyboard) or after
               --seconds (default 300)
    --no-box   with --test: do not draw the status box (the QEMU tests of windows)
    --socket-dir DIR  where the Wayland socket goes (default $XDG_RUNTIME_DIR, else /run/vcomp)
+   --font-dir DIR    where Inter-Regular.ttf and Inter-SemiBold.ttf are (default /usr/share/fonts/inter)
    --scale N  whole-number scale (default 2: the panel is 2880 x 1800 and
               the desktop works as 1440 x 900; decided 2026-10-17); only the
               QEMU tests use another value
@@ -38,7 +40,8 @@ struct vcomp {
 	int scale;
 	int lw, lh;                    /* logical size (physical / scale) */
 	struct canvas cv;              /* the shadow picture, physical pixels */
-	struct sprite cursor;
+	struct sprite cursors[CUR_COUNT];   /* the arrow and the double arrows over window edges */
+	int cur_kind;                  /* which of them is shown now */
 	double px, py;                 /* pointer, logical */
 	unsigned buttons;              /* bit 0 left, 1 right, 2 middle */
 	struct rect cursor_rect;       /* where the pointer sprite is drawn now (physical) */
@@ -81,7 +84,21 @@ static double mono_us(void)
 static struct rect cursor_box(const struct vcomp *v)
 {
 	int x = (int)(v->px * v->scale), y = (int)(v->py * v->scale);
-	return (struct rect){ x - v->cursor.hot_x, y - v->cursor.hot_y, v->cursor.w, v->cursor.h };
+	const struct sprite *c = &v->cursors[v->cur_kind];
+	return (struct rect){ x - c->hot_x, y - c->hot_y, c->w, c->h };
+}
+
+/* The window manager may want another pointer shape (over a window edge). */
+static void sync_cursor(struct vcomp *v)
+{
+	int k = v->srv ? srv_cursor_kind(v->srv) : CUR_ARROW;
+	if (k < 0 || k >= CUR_COUNT) k = CUR_ARROW;
+	if (k == v->cur_kind) return;
+	region_add(&v->dmg, v->cursor_rect);
+	v->cur_kind = k;
+	v->cursor_rect = cursor_box(v);
+	region_add(&v->dmg, v->cursor_rect);
+	v->changed = 1;
 }
 
 static void paint(struct vcomp *v, struct rect r)
@@ -99,7 +116,7 @@ static void paint(struct vcomp *v, struct rect r)
 		struct rect c = rect_clip(b, v->cv.w, v->cv.h);
 		draw_fill(&v->cv, (struct rect){ c.x, c.y, c.w, c.h }, RGB(0x4a, 0x7a, 0xc4));
 	}
-	draw_sprite(&v->cv, &v->cursor, (int)(v->px * v->scale), (int)(v->py * v->scale), r);
+	draw_sprite(&v->cv, &v->cursors[v->cur_kind], (int)(v->px * v->scale), (int)(v->py * v->scale), r);
 }
 
 static const char *mode_name(const struct vcomp *v) { return v->kms.blit_mode ? "copying" : "page flipping"; }
@@ -165,6 +182,7 @@ static void on_motion(void *ctx, double dx, double dy)
 	v->events++;
 	move_to(v, v->px + dx, v->py + dy);
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
+	sync_cursor(v);
 }
 
 static void on_motion_abs(void *ctx, double fx, double fy)
@@ -173,6 +191,7 @@ static void on_motion_abs(void *ctx, double fx, double fy)
 	v->events++;
 	move_to(v, fx * (v->lw - 1), fy * (v->lh - 1));
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
+	sync_cursor(v);
 }
 
 static void on_button(void *ctx, unsigned code, int pressed)
@@ -184,6 +203,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 	v->dirty_box = v->test;
 	v->changed = 1;
 	srv_pointer_button(v->srv, code, pressed, (uint32_t)mono_ms());
+	sync_cursor(v);
 }
 
 static void on_scroll(void *ctx, double h, double vv, int wheel)
@@ -262,6 +282,7 @@ static void srv_changed_hook(void *ctx)
 	struct vcomp *v = ctx;
 	v->dirty_box = v->test;
 	v->changed = 1;
+	sync_cursor(v);
 }
 
 int main(int argc, char **argv)
@@ -269,15 +290,16 @@ int main(int argc, char **argv)
 	struct vcomp *v = calloc(1, sizeof *v);
 	v->scale = 2;
 	int seconds = 300;
-	const char *socket_dir = NULL;
+	const char *socket_dir = NULL, *font_dir = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
 		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
 		else if (!strcmp(argv[i], "--socket-dir") && i + 1 < argc) socket_dir = argv[++i];
+		else if (!strcmp(argv[i], "--font-dir") && i + 1 < argc) font_dir = argv[++i];
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -299,7 +321,7 @@ int main(int argc, char **argv)
 	double tb = mono_us();
 	draw_background(&v->cv, (struct rect){ 0, 0, 1, 1 });        /* works out the whole slant once */
 	fprintf(stderr, "vcomp: background worked out in %.0f ms\n", (mono_us() - tb) / 1000);
-	sprite_arrow(&v->cursor, v->scale);
+	for (int k = 0; k < CUR_COUNT; k++) sprite_cursor(&v->cursors[k], v->scale, k);
 	v->px = v->lw / 2.0; v->py = v->lh / 2.0;
 	v->cursor_rect = cursor_box(v);
 	v->deadline_ms = mono_ms() + seconds * 1000L;
@@ -309,7 +331,7 @@ int main(int argc, char **argv)
 		.refresh_mhz = (int)v->kms.mode.vrefresh * 1000, .mm_w = v->kms.mm_w, .mm_h = v->kms.mm_h };
 	snprintf(so.name, sizeof so.name, "%s", v->kms.conn_name);
 	struct srv_hooks hooks = { v, srv_damaged, srv_changed_hook };
-	v->srv = srv_create(&so, &hooks, socket_dir);
+	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
 	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); kms_close(&v->kms, 1); return 1; }
 	fprintf(stderr, "vcomp: Wayland socket %s (in %s)\n", srv_socket_name(v->srv), getenv("XDG_RUNTIME_DIR"));
 	if (v->test && !v->nobox) refresh_box(v, mono_ms());

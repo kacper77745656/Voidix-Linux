@@ -25,33 +25,15 @@
 
 static struct window *window_of(struct surface *sf) { return sf ? surface_window(sf) : NULL; }
 
-/* Which surface is under a point (logical), and the point in that surface's coordinates. */
+/* Which app surface is under a point (logical), and the point in that surface's coordinates. The title bar,
+   border and resize edges of a window belong to the compositor (wm_hit), so they give NULL. */
 struct surface *seat_pick(struct srv *s, double lx, double ly, double *sx, double *sy)
 {
-	struct surface *found = NULL;
-	struct popup *p;
-	wl_list_for_each(p, &s->popups, link) {                 /* topmost first */
-		if (!p->mapped || !p->surf || !p->xs) continue;
-		struct rect g = xdgs_geometry(p->xs);
-		int gx, gy;
-		popup_global_origin(p, &gx, &gy);
-		if (lx >= gx && ly >= gy && lx < gx + g.w && ly < gy + g.h) { found = p->surf; break; }
-	}
-	if (!found) {
-		struct window *w;
-		wl_list_for_each(w, &s->windows, link) {
-			if (!w->mapped || !w->surf || !w->xs) continue;
-			struct rect g = xdgs_geometry(w->xs);
-			if (lx >= w->x && ly >= w->y && lx < w->x + g.w && ly < w->y + g.h) { found = w->surf; break; }
-		}
-	}
-	if (found && (sx || sy)) {
-		int ox, oy;
-		surface_origin(s, found, &ox, &oy);
-		if (sx) *sx = lx - ox;
-		if (sy) *sy = ly - oy;
-	}
-	return found;
+	struct hit h = wm_hit(s, lx, ly);
+	if (h.zone != Z_CONTENT) return NULL;
+	if (sx) *sx = h.sx;
+	if (sy) *sy = h.sy;
+	return h.surf;
 }
 
 #define FOR_CLIENT(res, list, cl) wl_resource_for_each(res, list) if (wl_resource_get_client(res) == (cl))
@@ -83,6 +65,8 @@ static void set_ptr_focus(struct srv *s, struct surface *sf, double sx, double s
 	}
 	srv_changed(s);
 }
+
+void seat_pointer_leave(struct srv *s) { set_ptr_focus(s, NULL, 0, 0); }
 
 void seat_repick(struct srv *s, uint32_t time_ms)
 {
@@ -144,6 +128,8 @@ void seat_focus_window(struct srv *s, struct window *w)
 	struct window *prev = s->active;
 	if (prev == w && s->seat.kb_focus == (w ? w->surf : NULL)) return;
 	s->active = w;
+	if (prev && prev != w) window_focus_changed(prev);          /* the title bars change colour */
+	if (w) window_focus_changed(w);
 	if (prev && prev != w && prev->mapped) window_configure(prev, prev->cfg_w, prev->cfg_h);
 	if (w) {
 		window_raise(w);
@@ -171,13 +157,21 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 {
 	struct seat *st = &s->seat;
 	st->px = lx; st->py = ly;
+	if (st->wm_grab) {                                      /* moving, resizing or pressing a title-bar button */
+		wm_pointer_motion(s, lx, ly);
+		srv_flush(s);
+		return;
+	}
 	double sx = 0, sy = 0;
 	struct surface *under;
 	if (st->buttons_down > 0 && st->ptr_focus) {
 		under = st->ptr_focus;
 		to_surface(s, under, lx, ly, &sx, &sy);
 	} else {
-		under = seat_pick(s, lx, ly, &sx, &sy);
+		struct hit h = wm_hit(s, lx, ly);
+		wm_hover(s, &h);
+		under = h.zone == Z_CONTENT ? h.surf : NULL;
+		if (under) { sx = h.sx; sy = h.sy; }
 		set_ptr_focus(s, under, sx, sy);
 	}
 	if (under) {
@@ -193,11 +187,22 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time_ms)
 {
 	struct seat *st = &s->seat;
+	if (st->wm_grab) {                                      /* the compositor has the pointer: only its own button ends it */
+		if (!pressed && code == st->wm_grab) {
+			wm_pointer_release(s);
+			struct hit h = wm_hit(s, st->px, st->py);
+			wm_hover(s, &h);
+			srv_flush(s);
+		}
+		return;
+	}
 	if (pressed) {
+		st->last_button = code;
+		struct hit h = { .zone = Z_NONE };
 		if (st->buttons_down == 0) {
-			double sx = 0, sy = 0;
-			struct surface *under = seat_pick(s, st->px, st->py, &sx, &sy);
-			set_ptr_focus(s, under, sx, sy);
+			h = wm_hit(s, st->px, st->py);
+			struct surface *under = h.zone == Z_CONTENT ? h.surf : NULL;
+			set_ptr_focus(s, under, h.sx, h.sy);
 		}
 		struct surface *target = st->ptr_focus;
 		/* A press outside the app that has a popup open closes the popups, and goes no further. */
@@ -209,6 +214,9 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 				srv_flush(s);
 				return;
 			}
+		}
+		if (st->buttons_down == 0 && h.zone != Z_CONTENT && h.zone != Z_NONE) {   /* title bar, buttons, edges: ours */
+			if (wm_pointer_press(s, &h, code)) { srv_flush(s); return; }
 		}
 		if (st->buttons_down == 0) {
 			struct window *w = window_of(target);
@@ -295,6 +303,7 @@ int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms)
 	if (pressed && code == KEY_CAPSLOCK) st->mods_locked ^= 2;
 	if (pressed && code == KEY_NUMLOCK) st->mods_locked ^= 16;
 	int mods_changed = before != (st->mods_depressed | st->mods_locked);
+	if (wm_key(s, code, pressed)) { srv_flush(s); return 1; }      /* a window-management shortcut: the app does not see it */
 	struct surface *f = st->kb_focus;
 	if (!f) return 0;
 	uint32_t serial = srv_next_serial(s);

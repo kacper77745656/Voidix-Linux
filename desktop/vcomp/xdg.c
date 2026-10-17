@@ -1,10 +1,11 @@
 /* xdg.c: xdg-shell, the standard way apps get windows: xdg_wm_base,
-   xdg_surface, xdg_toplevel (windows), xdg_popup and xdg_positioner (menus).
+   xdg_surface, xdg_toplevel (windows), xdg_popup and xdg_positioner (menus),
+   and xdg-decoration (vcomp always draws the title bar itself).
 
-   Step 4 gives windows a place on the screen (cascaded), a stacking order
-   and the activated state. Title bars, moving, resizing, snapping, minimise
-   and the other window management come in step 5; until then the requests
-   for them (move, resize, minimise, window menu) are accepted and ignored. */
+   What a window looks like and how it is moved, resized, snapped, minimised
+   and closed is in wm.c; this file is the protocol side: it passes the apps'
+   requests on and sends them the configure events. The window menu request
+   is accepted and ignored. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <stdio.h>
@@ -66,6 +67,10 @@ void window_configure(struct window *w, int width, int height)
 	if (w->maximized && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_MAXIMIZED;
 	if (w->fullscreen && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_FULLSCREEN;
 	if (s->active == w && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_ACTIVATED;
+	if (w->resizing && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_RESIZING;
+	if (w->snap && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION) {
+		if ((st = wl_array_add(&states, sizeof *st))) *st = w->snap == SNAP_LEFT ? XDG_TOPLEVEL_STATE_TILED_LEFT : XDG_TOPLEVEL_STATE_TILED_RIGHT;
+	}
 	w->cfg_w = width;
 	w->cfg_h = height;
 	xdg_toplevel_send_configure(w->res, width, height, &states);
@@ -79,30 +84,43 @@ void window_raise(struct window *w)
 	if (!w->mapped || !w->linked || s->windows.next == &w->link) return;
 	wl_list_remove(&w->link);
 	wl_list_insert(&s->windows, &w->link);
-	if (w->surf) srv_damage_surface_all(s, w->surf);
+	srv_damage_window(s, w);
 	seat_repick(s, seat_now());
+}
+
+void window_send_close(struct window *w)
+{
+	if (w->res) xdg_toplevel_send_close(w->res);
+	srv_flush(w->srv);
 }
 
 static void popup_unmap(struct popup *p);
 
-void window_unmap(struct window *w)
+/* Close every popup (menu) that belongs to the window. */
+void window_dismiss_popups(struct window *w)
 {
 	struct srv *s = w->srv;
-	if (!w->mapped) return;
-	struct rect was = w->surf ? surface_phys_rect(s, w->surf) : (struct rect){ 0, 0, 0, 0 };
-	/* Popups of this window go with it. */
 	struct popup *p, *tmp;
 	wl_list_for_each_safe(p, tmp, &s->popups, link)
 		if (p->surf && surface_window(p->surf) == w) {
 			if (p->res) xdg_popup_send_popup_done(p->res);
 			popup_unmap(p);
 		}
+}
+
+void window_unmap(struct window *w)
+{
+	struct srv *s = w->srv;
+	if (!w->mapped) return;
+	window_dismiss_popups(w);                           /* the window's popups go with it */
 	w->mapped = 0;
+	w->minimized = 0;
+	wm_window_gone(s, w);
 	if (w->linked) { wl_list_remove(&w->link); w->linked = 0; }
-	srv_damage_phys(s, was);
+	srv_damage_window(s, w);
 	if (s->active == w) {
 		struct window *next = NULL, *c;
-		wl_list_for_each(c, &s->windows, link) if (c->mapped && c->surf) { next = c; break; }
+		wl_list_for_each(c, &s->windows, link) if (c->mapped && c->surf && !c->minimized) { next = c; break; }
 		s->active = NULL;
 		if (next) seat_focus_window(s, next);
 		else seat_set_kb_focus(s, NULL);
@@ -118,25 +136,14 @@ void window_map_toplevel(struct window *w)
 	struct surface *sf = w->surf;
 	if (!xs || !sf) return;
 	struct rect g = xdgs_geometry(xs);
-	int lw = s->out.width / s->out.scale, lh = s->out.height / s->out.scale;
-	if (w->maximized || w->fullscreen) {
-		w->x = w->y = 0;
-	} else {                          /* the first window in the middle, each new one a little down and to the right */
-		int step = 40, n = s->cascade++ % 8;
-		w->x = (lw - g.w) / 2 + n * step;
-		w->y = (lh - g.h) / 2 + n * step;
-		if (w->x + g.w > lw) w->x = lw - g.w;
-		if (w->y + g.h > lh) w->y = lh - g.h;
-		if (w->x < 0) w->x = 0;
-		if (w->y < 0) w->y = 0;
-	}
+	window_place_new(w);              /* in the middle, each new floating window a little down and to the right */
 	w->mapped = 1;
 	wl_list_insert(&s->windows, &w->link);
 	w->linked = 1;
 	char t[64];
 	clean_copy(t, sizeof t, w->title);
 	fprintf(stderr, "vcomp: window mapped at %d,%d size %dx%d title \"%s\"\n", w->x, w->y, g.w, g.h, t);
-	srv_damage_surface_all(s, sf);
+	srv_damage_window(s, w);
 	seat_focus_window(s, w);
 	seat_repick(s, seat_now());
 	srv_changed(s);
@@ -157,7 +164,7 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 	(void)c;
 	struct window *w = wl_resource_get_user_data(r);
 	snprintf(w->title, sizeof w->title, "%s", title);
-	srv_changed(w->srv);
+	window_title_changed(w);
 }
 
 static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, const char *id)
@@ -170,14 +177,31 @@ static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, cons
 static void toplevel_show_window_menu(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y)
 { (void)c; (void)r; (void)seat; (void)serial; (void)x; (void)y; }
 
+/* A move or resize the app asks for is only done while a pointer button is held down over that app's own window
+   (the serial is not checked further: an app cannot start a move out of the blue). */
+static int app_holds_button(const struct window *w)
+{
+	const struct seat *st = &w->srv->seat;
+	return st->buttons_down > 0 && st->ptr_focus && surface_window(st->ptr_focus) == w && !st->wm_grab;
+}
+
 static void toplevel_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial)
-{ (void)c; (void)r; (void)seat; (void)serial; }
+{
+	(void)c; (void)seat; (void)serial;
+	struct window *w = wl_resource_get_user_data(r);
+	if (w->mapped && app_holds_button(w)) wm_start_move(w->srv, w);
+}
 
 static void toplevel_resize(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial, uint32_t edges)
 {
 	(void)c; (void)seat; (void)serial;
 	static const uint32_t ok[] = { 0, 1, 2, 4, 5, 6, 8, 9, 10 };
-	for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) if (edges == ok[i]) return;
+	struct window *w = wl_resource_get_user_data(r);
+	for (size_t i = 0; i < sizeof ok / sizeof *ok; i++)
+		if (edges == ok[i]) {
+			if (edges && w->mapped && app_holds_button(w)) wm_start_resize(w->srv, w, edges);
+			return;
+		}
 	wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_RESIZE_EDGE, "invalid resize edge %u", edges);
 }
 
@@ -200,50 +224,32 @@ static void toplevel_set_min_size(struct wl_client *c, struct wl_resource *r, in
 static void toplevel_set_maximized(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c;
-	struct window *w = wl_resource_get_user_data(r);
-	struct srv *s = w->srv;
-	if (w->maximized || !w->xs) return;
-	struct rect g = xdgs_geometry(w->xs);
-	if (!w->fullscreen) { w->restore_w = g.w; w->restore_h = g.h; }
-	w->maximized = 1;
-	if (w->mapped) w->x = w->y = 0;
-	window_configure(w, s->out.width / s->out.scale, s->out.height / s->out.scale);
+	window_set_maximized(wl_resource_get_user_data(r), 1);
 }
 
 static void toplevel_unset_maximized(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c;
-	struct window *w = wl_resource_get_user_data(r);
-	if (!w->maximized) return;
-	w->maximized = 0;
-	if (!w->fullscreen) window_configure(w, w->restore_w, w->restore_h);
+	window_set_maximized(wl_resource_get_user_data(r), 0);
 }
 
 static void toplevel_set_fullscreen(struct wl_client *c, struct wl_resource *r, struct wl_resource *output)
 {
 	(void)c; (void)output;
-	struct window *w = wl_resource_get_user_data(r);
-	struct srv *s = w->srv;
-	if (w->fullscreen || !w->xs) return;
-	struct rect g = xdgs_geometry(w->xs);
-	if (!w->maximized) { w->restore_w = g.w; w->restore_h = g.h; }
-	w->fullscreen = 1;
-	if (w->mapped) w->x = w->y = 0;
-	window_configure(w, s->out.width / s->out.scale, s->out.height / s->out.scale);
+	window_set_fullscreen(wl_resource_get_user_data(r), 1);
 }
 
 static void toplevel_unset_fullscreen(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c;
-	struct window *w = wl_resource_get_user_data(r);
-	struct srv *s = w->srv;
-	if (!w->fullscreen) return;
-	w->fullscreen = 0;
-	if (w->maximized) window_configure(w, s->out.width / s->out.scale, s->out.height / s->out.scale);
-	else window_configure(w, w->restore_w, w->restore_h);
+	window_set_fullscreen(wl_resource_get_user_data(r), 0);
 }
 
-static void toplevel_set_minimized(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
+static void toplevel_set_minimized(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	window_minimize(wl_resource_get_user_data(r));
+}
 
 static const struct xdg_toplevel_interface toplevel_impl = {
 	.destroy = toplevel_destroy_req, .set_parent = toplevel_set_parent, .set_title = toplevel_set_title,
@@ -257,6 +263,12 @@ static const struct xdg_toplevel_interface toplevel_impl = {
 static void toplevel_resource_destroy(struct wl_resource *res)
 {
 	struct window *w = wl_resource_get_user_data(res);
+	if (w->deco) {                       /* the decoration object has to be destroyed first */
+		struct wl_resource *d = w->deco;
+		w->deco = NULL;
+		wl_resource_set_user_data(d, NULL);
+		wl_resource_post_error(d, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED, "xdg_toplevel destroyed before its decoration object");
+	}
 	window_unmap(w);
 	if (w->linked) { wl_list_remove(&w->link); w->linked = 0; }
 	if (w->xs) {
@@ -595,6 +607,7 @@ static void xdgs_ack_configure(struct wl_client *c, struct wl_resource *r, uint3
 			memmove(xs->serials, xs->serials + i + 1, (size_t)(xs->nserials - i - 1) * sizeof xs->serials[0]);
 			xs->nserials -= i + 1;
 			xs->acked = 1;
+			if (xs->win) wm_after_ack(xs->win);
 			return;
 		}
 	wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SERIAL, "configure serial %u was never sent", serial);
@@ -631,12 +644,12 @@ int xdg_precommit(struct surface *sf)
 			struct window *w = xs->win;
 			struct srv *s = xs->srv;
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION)
-				xdg_toplevel_send_configure_bounds(w->res, s->out.width / s->out.scale, s->out.height / s->out.scale);
+				xdg_toplevel_send_configure_bounds(w->res, s->work.w - 2 * FR_BORDER, s->work.h - FR_TITLE_H - 2 * FR_BORDER);
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
 				struct wl_array caps;
 				wl_array_init(&caps);
-				uint32_t *c = wl_array_add(&caps, 2 * sizeof *c);
-				if (c) { c[0] = XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE; c[1] = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN; }
+				uint32_t *c = wl_array_add(&caps, 3 * sizeof *c);
+				if (c) { c[0] = XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE; c[1] = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN; c[2] = XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE; }
 				xdg_toplevel_send_wm_capabilities(w->res, &caps);
 				wl_array_release(&caps);
 			}
@@ -667,6 +680,8 @@ void xdg_postcommit(struct surface *sf, int has_content)
 			}
 		} else if (!w->mapped && xs->acked) {
 			window_map_toplevel(w);
+		} else if (w->mapped) {
+			wm_commit(w);
 		}
 	} else if (xs->pop) {
 		struct popup *p = xs->pop;
@@ -762,7 +777,66 @@ static void wm_bind(struct wl_client *client, void *data, uint32_t version, uint
 	wl_resource_set_implementation(r, &wm_impl, data, NULL);
 }
 
+/* ---- xdg-decoration ------------------------------------------------------------------------
+   An app may ask who draws its title bar. We always do: whatever it asks for, the answer is
+   "server side", and the app is expected to draw only its own contents. */
+
+static void deco_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+
+static void deco_answer(struct wl_resource *d)
+{
+	struct window *w = wl_resource_get_user_data(d);
+	zxdg_toplevel_decoration_v1_send_configure(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	if (w && w->xs && w->xs->sent_first_configure) window_configure(w, w->cfg_w, w->cfg_h);   /* the answer travels in a configure */
+}
+
+static void deco_set_mode(struct wl_client *c, struct wl_resource *r, uint32_t mode)
+{
+	(void)c;
+	if (mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE && mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
+		wl_resource_post_error(r, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE, "unknown decoration mode %u", mode);
+		return;
+	}
+	deco_answer(r);
+}
+
+static void deco_unset_mode(struct wl_client *c, struct wl_resource *r) { (void)c; deco_answer(r); }
+
+static const struct zxdg_toplevel_decoration_v1_interface deco_impl = { deco_destroy_req, deco_set_mode, deco_unset_mode };
+
+static void deco_resource_destroy(struct wl_resource *res)
+{
+	struct window *w = wl_resource_get_user_data(res);
+	if (w && w->deco == res) w->deco = NULL;
+}
+
+static void decomgr_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+
+static void decomgr_get(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *toplevel)
+{
+	struct window *w = wl_resource_get_user_data(toplevel);
+	if (w->deco) {
+		wl_resource_post_error(res, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED, "the window already has a decoration object");
+		return;
+	}
+	struct wl_resource *d = wl_resource_create(client, &zxdg_toplevel_decoration_v1_interface, wl_resource_get_version(res), id);
+	if (!d) { wl_client_post_no_memory(client); return; }
+	wl_resource_set_implementation(d, &deco_impl, w, deco_resource_destroy);
+	w->deco = d;
+	deco_answer(d);
+}
+
+static const struct zxdg_decoration_manager_v1_interface decomgr_impl = { decomgr_destroy_req, decomgr_get };
+
+static void decomgr_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+	struct wl_resource *r = wl_resource_create(client, &zxdg_decoration_manager_v1_interface, MIN(version, 1), id);
+	if (!r) { wl_client_post_no_memory(client); return; }
+	wl_resource_set_implementation(r, &decomgr_impl, data, NULL);
+}
+
 int xdg_init(struct srv *s)
 {
-	return wl_global_create(s->display, &xdg_wm_base_interface, 7, s, wm_bind) ? 0 : -1;
+	if (!wl_global_create(s->display, &xdg_wm_base_interface, 7, s, wm_bind)) return -1;
+	return wl_global_create(s->display, &zxdg_decoration_manager_v1_interface, 1, s, decomgr_bind) ? 0 : -1;
 }

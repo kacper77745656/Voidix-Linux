@@ -19,7 +19,7 @@ PASS1="linux-headers pkgconf glibc binutils gcc m4 ncurses bash coreutils diffut
 # Pass 2 rebuilds the basic tools first: the cross-built temporary gawk
 # produced broken output for GCC's option scripts (2026-10-15), so nothing
 # important is built with temporary tools that have a native replacement.
-PASS2="linux-headers gmp mpfr gawk m4 ncurses bash coreutils diffutils file findutils grep gzip make patch sed tar xz bzip2 bison perl zlib python glibc binutils gcc readline zstd cmake mbedtls ca-certificates curl nano pkgconf procps-ng util-linux e2fsprogs dosfstools tzdata vx ninja meson libffi expat libwayland libevdev mtdev libudev-zero libinput freetype harfbuzz"
+PASS2="linux-headers gmp mpfr gawk m4 ncurses bash coreutils diffutils file findutils grep gzip make patch sed tar xz bzip2 bison perl zlib python glibc binutils gcc readline zstd cmake mbedtls ca-certificates curl nano pkgconf procps-ng util-linux e2fsprogs dosfstools tzdata vx ninja meson libffi expat libwayland libevdev mtdev libudev-zero libinput freetype harfbuzz inter-font"
 
 if [ "$PASS" = 1 ]; then LIST=${*:-$PASS1}; OUT=$TEMP; MODE="--bootstrap $WORK/sysroot --repo $TEMP"
 else LIST=${*:-$PASS2}; OUT=$FINAL; MODE="--repo $FINAL:$TEMP"; fi

@@ -1,17 +1,24 @@
 /* wltest: a small Wayland client for testing vcomp's server (milestone 7,
-   step 4). It makes a window with a known picture, reports everything the
-   server sends it on stdout (lines the bench reads), and has a few keys that
-   exercise the clipboard, popups and maximising. Written with the plain
-   libwayland client library and our xdg-shell file, like any real app.
+   steps 4 and 5). It makes a window with a known picture, reports everything
+   the server sends it on stdout (lines the bench reads), and has a few keys
+   that exercise the clipboard, popups, maximising, minimising and moving.
+   Written with the plain libwayland client library and our xdg-shell and
+   xdg-decoration files, like any real app.
 
      wltest win NAME W H COLOR [options]   window of logical size W x H, filled with COLOR (rrggbb)
         --secs N      stop after N seconds (default 40)
         --anim        move a small box with frame callbacks, 60 frames, then print ANIM
         --scale1      draw at buffer scale 1 (an app that knows nothing about scale)
         --snoop SEC   keep every clipboard offer, try to read the last one after SEC seconds
+        --title TEXT  window title (default: NAME)
+        --min W H     smallest size the app can work at (xdg_toplevel.set_min_size)
+        --max W H     largest size (xdg_toplevel.set_max_size)
+        --csd         ask for client-side decorations (the server answers server-side anyway)
+        --nodeco      do not use the decoration protocol at all
      wltest abuse CASE                     do something a good app would not; expect to be thrown out
    Keys in the window: Q quit, C copy "voidix-clipboard-test", V print the clipboard,
-   P open a popup, M maximise or restore. */
+   P open a popup, M maximise or restore, F full screen or back, N minimise,
+   D start a move and R a resize (from the bottom right corner) while a button is held. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -27,6 +34,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 
 static const char CLIP_TEXT[] = "voidix-clipboard-test";
 
@@ -40,6 +48,10 @@ struct app {
 	struct wl_seat *seat;
 	struct wl_output *out;
 	struct wl_data_device_manager *ddm;
+	struct zxdg_decoration_manager_v1 *dm;
+	struct zxdg_toplevel_decoration_v1 *deco;
+	const char *title;
+	int min_w, min_h, max_w, max_h, want_csd, no_deco, fullscreen;
 	struct wl_surface *surf;
 	struct xdg_surface *xs;
 	struct xdg_toplevel *top;
@@ -196,7 +208,7 @@ static void xs_configure(void *data, struct xdg_surface *xs, uint32_t serial)
 		commit_full(a);
 		LOG(a, "mapped-request %dx%d scale %d", a->lw, a->lh, a->scale);
 		a->mapped = 1;
-	} else if (a->mapped && a->buf_w != a->lw * a->scale) {
+	} else if (a->mapped && (a->buf_w != a->lw * a->scale || a->buf_h != a->lh * a->scale)) {
 		commit_full(a);
 	}
 }
@@ -210,7 +222,8 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	uint32_t *s;
 	wl_array_for_each(s, states) {
 		const char *n = *s == XDG_TOPLEVEL_STATE_MAXIMIZED ? "maximized" : *s == XDG_TOPLEVEL_STATE_FULLSCREEN ? "fullscreen" :
-			*s == XDG_TOPLEVEL_STATE_ACTIVATED ? "activated" : "other";
+			*s == XDG_TOPLEVEL_STATE_ACTIVATED ? "activated" : *s == XDG_TOPLEVEL_STATE_RESIZING ? "resizing" :
+			*s == XDG_TOPLEVEL_STATE_TILED_LEFT ? "tiled_left" : *s == XDG_TOPLEVEL_STATE_TILED_RIGHT ? "tiled_right" : "other";
 		strncat(st, st[0] ? "," : "", sizeof st - strlen(st) - 1);
 		strncat(st, n, sizeof st - strlen(st) - 1);
 	}
@@ -408,6 +421,18 @@ static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t
 	else if (key == KEY_M) {
 		if (a->maximized) xdg_toplevel_unset_maximized(a->top); else xdg_toplevel_set_maximized(a->top);
 		a->maximized = !a->maximized;
+	} else if (key == KEY_F) {
+		if (a->fullscreen) xdg_toplevel_unset_fullscreen(a->top); else xdg_toplevel_set_fullscreen(a->top, NULL);
+		a->fullscreen = !a->fullscreen;
+	} else if (key == KEY_N) {
+		LOG(a, "asking to be minimised");
+		xdg_toplevel_set_minimized(a->top);
+	} else if (key == KEY_D) {
+		LOG(a, "asking for a move");
+		xdg_toplevel_move(a->top, a->seat, a->last_serial);
+	} else if (key == KEY_R) {
+		LOG(a, "asking for a resize");
+		xdg_toplevel_resize(a->top, a->seat, a->last_serial, XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT);
 	}
 }
 static void k_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp)
@@ -445,6 +470,7 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
 	else if (!strcmp(iface, "wl_seat")) { a->seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 7 ? ver : 7); wl_seat_add_listener(a->seat, &seat_listener, a); }
 	else if (!strcmp(iface, "wl_output")) { a->out = wl_registry_bind(r, name, &wl_output_interface, ver < 4 ? ver : 4); wl_output_add_listener(a->out, &out_listener, a); }
 	else if (!strcmp(iface, "wl_data_device_manager")) a->ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, ver < 3 ? ver : 3);
+	else if (!strcmp(iface, "zxdg_decoration_manager_v1")) a->dm = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
@@ -464,6 +490,14 @@ static int connect_app(struct app *a)
 	return 0;
 }
 
+static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, uint32_t mode)
+{
+	struct app *a = data;
+	(void)d;
+	LOG(a, "decoration mode %s", mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "server_side" : "client_side");
+}
+static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { deco_configure };
+
 static void make_window(struct app *a, const char *title)
 {
 	a->surf = wl_compositor_create_surface(a->comp);
@@ -471,8 +505,15 @@ static void make_window(struct app *a, const char *title)
 	xdg_surface_add_listener(a->xs, &xs_listener, a);
 	a->top = xdg_surface_get_toplevel(a->xs);
 	xdg_toplevel_add_listener(a->top, &top_listener, a);
-	xdg_toplevel_set_title(a->top, title);
+	xdg_toplevel_set_title(a->top, a->title ? a->title : title);
 	xdg_toplevel_set_app_id(a->top, "voidix.wltest");
+	if (a->min_w || a->min_h) xdg_toplevel_set_min_size(a->top, a->min_w, a->min_h);
+	if (a->max_w || a->max_h) xdg_toplevel_set_max_size(a->top, a->max_w, a->max_h);
+	if (a->dm && !a->no_deco) {
+		a->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(a->dm, a->top);
+		zxdg_toplevel_decoration_v1_add_listener(a->deco, &deco_listener, a);
+		zxdg_toplevel_decoration_v1_set_mode(a->deco, a->want_csd ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
 }
 
 /* ---- the normal client --------------------------------------------------------------------------------- */
@@ -599,7 +640,7 @@ int main(int argc, char **argv)
 		if (connect_app(&a)) return 2;
 		return abuse(&a, argv[2]);
 	}
-	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] | abuse CASE\n"); return 2; }
+	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--min W H] [--max W H] [--csd] [--nodeco] | abuse CASE\n"); return 2; }
 	a.name = argv[2];
 	a.lw = atoi(argv[3]); a.lh = atoi(argv[4]);
 	a.color = strtoul(argv[5], NULL, 16);
@@ -609,6 +650,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--anim")) a.anim = 1;
 		else if (!strcmp(argv[i], "--scale1")) force_scale1 = 1;
 		else if (!strcmp(argv[i], "--snoop") && i + 1 < argc) a.snoop_after = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--title") && i + 1 < argc) a.title = argv[++i];
+		else if (!strcmp(argv[i], "--min") && i + 2 < argc) { a.min_w = atoi(argv[i + 1]); a.min_h = atoi(argv[i + 2]); i += 2; }
+		else if (!strcmp(argv[i], "--max") && i + 2 < argc) { a.max_w = atoi(argv[i + 1]); a.max_h = atoi(argv[i + 2]); i += 2; }
+		else if (!strcmp(argv[i], "--csd")) a.want_csd = 1;
+		else if (!strcmp(argv[i], "--nodeco")) a.no_deco = 1;
 	}
 	if (connect_app(&a)) return 2;
 	if (force_scale1) a.scale = 1;

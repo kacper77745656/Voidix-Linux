@@ -41,7 +41,7 @@ void srv_damage_phys(struct srv *s, struct rect r)
 
 int surface_visible(const struct surface *sf)
 {
-	return sf->pix && ((sf->win && sf->win->mapped) || (sf->pop && sf->pop->mapped));
+	return sf->pix && ((sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped));
 }
 
 /* Logical position of the surface's top-left corner (windows and popups
@@ -100,14 +100,23 @@ static uint32_t blend(uint32_t d, uint32_t sp)   /* sp: premultiplied ARGB over 
 	return out;
 }
 
-static void paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r)
+/* Draw a surface's picture, but only inside `only` (physical pixels): a window's picture is cut to its geometry.
+   `corner` (physical pixels, 0: none) rounds the bottom corners of `only`, blending with what is already there. */
+static void paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner)
 {
 	struct rect pr = surface_phys_rect(s, sf);
 	struct rect c = rect_clip(r, cv->w, cv->h);
 	int x0 = c.x > pr.x ? c.x : pr.x, y0 = c.y > pr.y ? c.y : pr.y;
 	int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w;
 	int y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
+	if (x0 < only.x) x0 = only.x;
+	if (y0 < only.y) y0 = only.y;
+	if (x1 > only.x + only.w) x1 = only.x + only.w;
+	if (y1 > only.y + only.h) y1 = only.y + only.h;
 	if (x1 <= x0 || y1 <= y0) return;
+	if (corner > only.w / 2) corner = only.w / 2;
+	if (corner > only.h) corner = only.h;
+	if (corner > 64) corner = 64;
 	long os = s->out.scale, bs = sf->scale;
 	int n = x1 - x0;
 	int direct = bs == os;
@@ -129,6 +138,15 @@ static void paint_surface(struct srv *s, struct canvas *cv, const struct surface
 		if (sy >= sf->bh) sy = sf->bh - 1;
 		const uint32_t *src = sf->pix + (size_t)sy * sf->bw;
 		uint32_t *dst = cv->pix + (size_t)y * cv->w + x0;
+		int round_row = corner > 0 && y >= only.y + only.h - corner;
+		uint32_t keep_l[64], keep_r[64];
+		int l0 = 0, l1 = 0, r0 = 0, r1 = 0;
+		if (round_row) {                                  /* the pixels under the corners, to blend with afterwards */
+			l0 = x0 > only.x ? x0 : only.x; l1 = x1 < only.x + corner ? x1 : only.x + corner;
+			r0 = x0 > only.x + only.w - corner ? x0 : only.x + only.w - corner; r1 = x1 < only.x + only.w ? x1 : only.x + only.w;
+			for (int x = l0; x < l1; x++) keep_l[x - only.x] = dst[x - x0];
+			for (int x = r0; x < r1; x++) keep_r[x - (only.x + only.w - corner)] = dst[x - x0];
+		}
 		if (direct && !sf->has_alpha) {
 			memcpy(dst, src + (x0 - pr.x), (size_t)n * 4);
 		} else if (direct) {
@@ -139,17 +157,30 @@ static void paint_surface(struct srv *s, struct canvas *cv, const struct surface
 		} else {
 			for (int i = 0; i < n; i++) dst[i] = blend(dst[i], src[xmap[i]]);
 		}
+		if (round_row) {
+			int jj = only.y + only.h - 1 - y;
+			for (int x = l0; x < l1; x++)
+				dst[x - x0] = draw_mix(keep_l[x - only.x], dst[x - x0] & 0xffffff, draw_corner_alpha(x - only.x, jj, corner));
+			for (int x = r0; x < r1; x++)
+				dst[x - x0] = draw_mix(keep_r[x - (only.x + only.w - corner)], dst[x - x0] & 0xffffff, draw_corner_alpha(only.x + only.w - 1 - x, jj, corner));
+		}
 	}
 }
 
 void srv_paint(struct srv *s, struct canvas *cv, struct rect r)
 {
 	struct window *w;
-	wl_list_for_each_reverse(w, &s->windows, link)          /* bottom first */
-		if (w->mapped && w->surf) paint_surface(s, cv, w->surf, r);
+	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first */
+		if (!w->mapped || !w->surf || w->minimized || !w->surf->pix) continue;
+		wm_paint_window(s, cv, w, r);                          /* border, title bar and the body behind the picture */
+		struct rect cp = window_content_rect(w);
+		struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
+		paint_surface(s, cv, w->surf, r, only, window_corner_phys(s, w));
+	}
 	struct popup *p;
 	wl_list_for_each_reverse(p, &s->popups, link)
-		if (p->mapped && p->surf) paint_surface(s, cv, p->surf, r);
+		if (p->mapped && p->surf) paint_surface(s, cv, p->surf, r, surface_phys_rect(s, p->surf), 0);
+	wm_paint_overlays(s, cv, r);
 }
 
 /* ---- frame callbacks ------------------------------------------------------ */
@@ -502,7 +533,7 @@ static void output_bind(struct wl_client *client, void *data, uint32_t version, 
 
 /* ---- the server ----------------------------------------------------------------- */
 
-struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hooks, const char *socket_dir)
+struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hooks, const char *socket_dir, const char *font_dir)
 {
 	struct srv *s = calloc(1, sizeof *s);
 	if (!s) return NULL;
@@ -537,6 +568,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 		free(s);
 		return NULL;
 	}
+	wm_init(s, font_dir);
 	return s;
 }
 
@@ -544,6 +576,7 @@ void srv_destroy(struct srv *s)
 {
 	if (!s) return;
 	wl_display_destroy_clients(s->display);
+	wm_finish(s);
 	seat_finish(s);
 	wl_display_destroy(s->display);
 	free(s->xmap);

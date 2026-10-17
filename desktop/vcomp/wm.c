@@ -1,0 +1,1044 @@
+/* wm.c: window management (milestone 7, step 5): the frame around each window
+   (title bar, border, rounded corners, the three buttons), where the pointer
+   is in terms of frames, moving, resizing, snapping to half or the whole
+   screen, minimising, maximising, closing, Alt+Tab, Alt+F4 and Windows key +
+   arrows. The look is the mock-up's (see BLUEPRINT.md); windows open, close,
+   snap and minimise at once (decision: "for now, instant").
+
+   Geometry: w->x, w->y is the top-left corner of the app's window geometry
+   (the "content"). The frame is drawn around it: a title bar FR_TITLE_H high
+   above, and a border FR_BORDER wide (none when maximised or full screen,
+   none and no title bar when full screen). Floating windows have rounded
+   corners; maximised and snapped windows have square ones. All numbers here
+   are logical pixels unless the name says phys. */
+#define _GNU_SOURCE
+#include "srv_priv.h"
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+static int screen_w(const struct srv *s) { return s->out.width / s->out.scale; }
+static int screen_h(const struct srv *s) { return s->out.height / s->out.scale; }
+
+static struct rect phys(const struct srv *s, struct rect r)
+{
+	int k = s->out.scale;
+	return (struct rect){ r.x * k, r.y * k, r.w * k, r.h * k };
+}
+
+/* One line on stderr when a window changes where it is or what state it is in (the bench reads these). */
+static void wm_log(const struct window *w, const char *why)
+{
+	char t[48];
+	size_t n = 0;
+	for (; w->title[n] && n + 1 < sizeof t; n++) {
+		unsigned char ch = (unsigned char)w->title[n];
+		t[n] = ch >= 32 && ch < 127 && ch != '"' ? (char)ch : '?';
+	}
+	t[n] = 0;
+	struct rect c = window_content_rect(w);
+	const char *st = w->fullscreen ? "fullscreen" : w->maximized ? "maximized" : w->snap == SNAP_LEFT ? "left" : w->snap == SNAP_RIGHT ? "right" : "floating";
+	fprintf(stderr, "vcomp: wm %s \"%s\" at %d,%d size %dx%d state=%s%s active=%d\n", why, t, w->x, w->y, c.w, c.h, st,
+		w->minimized ? ",minimized" : "", w->srv->active == w);
+}
+
+/* ---- the frame's measurements ---------------------------------------------------- */
+
+static void metrics_for(int fullscreen, int maximized, int snap, int *b, int *t, int *r)
+{
+	if (fullscreen) { *b = 0; *t = 0; *r = 0; }
+	else if (maximized) { *b = 0; *t = FR_TITLE_H; *r = 0; }
+	else if (snap) { *b = FR_BORDER; *t = FR_TITLE_H; *r = 0; }
+	else { *b = FR_BORDER; *t = FR_TITLE_H; *r = FR_RADIUS; }
+}
+
+void window_metrics(const struct window *w, int *border, int *title, int *radius)
+{
+	metrics_for(w->fullscreen, w->maximized, w->snap, border, title, radius);
+}
+
+struct rect window_content_rect(const struct window *w)
+{
+	if (!w->xs) return (struct rect){ 0, 0, 0, 0 };
+	struct rect g = xdgs_geometry(w->xs);
+	return (struct rect){ w->x, w->y, g.w, g.h };
+}
+
+struct rect window_frame_rect(const struct window *w)
+{
+	int b, t, r;
+	window_metrics(w, &b, &t, &r);
+	struct rect c = window_content_rect(w);
+	return (struct rect){ c.x - b, c.y - t - b, c.w + 2 * b, c.h + t + 2 * b };
+}
+
+struct rect window_frame_phys(const struct srv *s, const struct window *w)
+{
+	if (!w->mapped || w->minimized || !w->xs || !w->surf || !w->surf->pix) return (struct rect){ 0, 0, 0, 0 };
+	return phys(s, window_frame_rect(w));
+}
+
+/* Repaint the frame where it was and where it is now (nothing if the window is not shown any more). */
+void srv_damage_window(struct srv *s, struct window *w)
+{
+	struct rect now = window_frame_phys(s, w);
+	srv_damage_phys(s, w->shown);
+	srv_damage_phys(s, now);
+	w->shown = now;
+}
+
+int window_corner_phys(const struct srv *s, const struct window *w)
+{
+	int b, t, r;
+	window_metrics(w, &b, &t, &r);
+	return r > b ? (r - b) * s->out.scale : 0;
+}
+
+static struct rect title_rect(const struct window *w)
+{
+	int b, t, r;
+	window_metrics(w, &b, &t, &r);
+	struct rect f = window_frame_rect(w);
+	return (struct rect){ f.x + b, f.y + b, f.w - 2 * b, t };
+}
+
+/* The button rectangles (logical), 0 minimise, 1 maximise, 2 close. */
+static void button_rects(struct rect tr, struct rect out[3])
+{
+	out[2] = (struct rect){ tr.x + tr.w - FR_BTN_W, tr.y, FR_BTN_W, tr.h };
+	out[1] = (struct rect){ tr.x + tr.w - 2 * FR_BTN_W, tr.y, FR_BTN_W, tr.h };
+	out[0] = (struct rect){ tr.x + tr.w - 3 * FR_BTN_W, tr.y, FR_BTN_W, tr.h };
+}
+
+static void damage_logical(struct srv *s, struct rect r) { srv_damage_phys(s, phys(s, r)); }
+
+static void damage_button(struct srv *s, const struct window *w, int zone)
+{
+	if (zone < Z_BTN_MIN || zone > Z_BTN_CLOSE || !w || !w->mapped || w->minimized) return;
+	struct rect br[3];
+	button_rects(title_rect(w), br);
+	damage_logical(s, br[zone - Z_BTN_MIN]);
+}
+
+void window_title_changed(struct window *w)
+{
+	if (w->mapped && !w->minimized && w->xs && w->surf && w->surf->pix) damage_logical(w->srv, title_rect(w));
+	srv_changed(w->srv);
+}
+
+void window_focus_changed(struct window *w)
+{
+	if (w && w->mapped && !w->minimized && w->xs && w->surf && w->surf->pix) damage_logical(w->srv, title_rect(w));
+}
+
+/* ---- painting -------------------------------------------------------------------- */
+
+static void fill_rect(struct canvas *cv, struct rect r, struct rect clip, uint32_t rgb)
+{
+	int x0 = MAX(r.x, clip.x), y0 = MAX(r.y, clip.y), x1 = MIN(r.x + r.w, clip.x + clip.w), y1 = MIN(r.y + r.h, clip.y + clip.h);
+	if (x1 > x0 && y1 > y0) draw_fill(cv, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, rgb);
+}
+
+/* A square outline `stroke` pixels wide. */
+static void outline(struct canvas *cv, struct rect r, int stroke, struct rect clip, uint32_t rgb)
+{
+	fill_rect(cv, (struct rect){ r.x, r.y, r.w, stroke }, clip, rgb);
+	fill_rect(cv, (struct rect){ r.x, r.y + r.h - stroke, r.w, stroke }, clip, rgb);
+	fill_rect(cv, (struct rect){ r.x, r.y + stroke, stroke, r.h - 2 * stroke }, clip, rgb);
+	fill_rect(cv, (struct rect){ r.x + r.w - stroke, r.y + stroke, stroke, r.h - 2 * stroke }, clip, rgb);
+}
+
+static void paint_buttons(struct srv *s, struct canvas *cv, const struct window *w, int ri, struct rect clip)
+{
+	int sc = s->out.scale;
+	struct wm *m = &s->wm;
+	int focused = s->active == w;
+	uint32_t fg = focused ? COL_TEXT : COL_TEXT_IDLE;
+	struct rect tl = title_rect(w), br[3];
+	button_rects(tl, br);
+	for (int i = 0; i < 3; i++) {
+		int zone = Z_BTN_MIN + i;
+		struct rect b = phys(s, br[i]);
+		int hover = m->hover_win == w && m->btn_hover == zone && (m->mode == WM_IDLE || (m->mode == WM_PRESS_BTN && m->btn_down == zone));
+		int down = m->mode == WM_PRESS_BTN && m->grab == w && m->btn_down == zone && m->btn_hover == zone && m->hover_win == w;
+		if (hover || down) {
+			uint32_t col = down ? COL_ACCENT : COL_SELECT;
+			draw_fill_rrect(cv, b, col, 0, i == 2 ? ri : 0, 0, 0, clip);
+		}
+		int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+		switch (i) {
+		case 0:
+			fill_rect(cv, (struct rect){ cx - 5 * sc, cy - sc / 2, 10 * sc, sc }, clip, fg);
+			break;
+		case 1:
+			if (!w->maximized) {
+				outline(cv, (struct rect){ cx - 5 * sc, cy - 5 * sc, 10 * sc, 10 * sc }, sc, clip, fg);
+			} else {                              /* two squares, one behind the other */
+				struct rect back = { cx - 3 * sc, cy - 5 * sc, 8 * sc, 8 * sc }, front = { cx - 5 * sc, cy - 3 * sc, 8 * sc, 8 * sc };
+				fill_rect(cv, (struct rect){ back.x, back.y, back.w, sc }, clip, fg);
+				fill_rect(cv, (struct rect){ back.x + back.w - sc, back.y, sc, back.h }, clip, fg);
+				fill_rect(cv, (struct rect){ back.x, back.y + sc, sc, 2 * sc }, clip, fg);
+				fill_rect(cv, (struct rect){ front.x + front.w, back.y + back.h - sc, back.x + back.w - front.x - front.w, sc }, clip, fg);
+				outline(cv, front, sc, clip, fg);
+			}
+			break;
+		default:
+			draw_line_aa(cv, cx - 5 * sc, cy - 5 * sc, cx + 5 * sc, cy + 5 * sc, (float)sc, fg, clip);
+			draw_line_aa(cv, cx - 5 * sc, cy + 5 * sc, cx + 5 * sc, cy - 5 * sc, (float)sc, fg, clip);
+		}
+	}
+}
+
+void wm_paint_window(struct srv *s, struct canvas *cv, const struct window *w, struct rect r)
+{
+	if (!w->mapped || w->minimized || !w->xs || !w->surf || !w->surf->pix) return;
+	int b, t, rad, sc = s->out.scale;
+	window_metrics(w, &b, &t, &rad);
+	struct rect F = window_frame_phys(s, w);
+	struct rect clip = rect_clip(r, cv->w, cv->h);
+	if (clip.x >= F.x + F.w || clip.y >= F.y + F.h || clip.x + clip.w <= F.x || clip.y + clip.h <= F.y) return;
+	int B = b * sc, T = t * sc, R = rad * sc;
+	if (B > 0 || R > 0) draw_ring(cv, F, B, R, COL_BORDER, clip);
+	/* Behind the app's picture: only needed where the picture might not cover the window (transparent, or smaller). */
+	{
+		struct rect cp = phys(s, window_content_rect(w)), pr = surface_phys_rect(s, w->surf);
+		int covered = !w->surf->has_alpha && pr.x <= cp.x && pr.y <= cp.y && pr.x + pr.w >= cp.x + cp.w && pr.y + pr.h >= cp.y + cp.h;
+		int rb = window_corner_phys(s, w);
+		if (!covered || rb) draw_fill_rrect(cv, cp, COL_BODY, 0, 0, rb, rb, clip);
+	}
+	if (T <= 0) return;
+	struct rect tr = { F.x + B, F.y + B, F.w - 2 * B, T };
+	int ri = R > B ? R - B : 0;
+	int focused = s->active == w;
+	draw_fill_rrect(cv, tr, focused ? COL_TITLE_FOCUS : COL_TITLE_IDLE, ri, ri, 0, 0, clip);
+	struct rect tclip = rect_clip(tr, cv->w, cv->h);
+	int ax = MAX(tclip.x, clip.x), ay = MAX(tclip.y, clip.y);
+	int bx = MIN(tclip.x + tclip.w, clip.x + clip.w), by = MIN(tclip.y + tclip.h, clip.y + clip.h);
+	if (bx <= ax || by <= ay) return;
+	struct rect inside = { ax, ay, bx - ax, by - ay };
+	paint_buttons(s, cv, w, ri, inside);
+	if (s->wm.text) {
+		const char *title = w->title[0] ? w->title : w->app_id;
+		int px = 13 * sc;
+		int tx = tr.x + 12 * sc;
+		int avail = tr.w - 3 * FR_BTN_W * sc - 12 * sc - 8 * sc;
+		int base = tr.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, px, tr.h);
+		text_draw(s->wm.text, cv, TEXT_SEMIBOLD, px, tx, base, title, focused ? COL_TEXT : COL_TEXT_IDLE, inside, avail);
+	}
+}
+
+/* ---- the overlays: snap preview and the Alt+Tab list --------------------------------- */
+
+static struct rect snap_rect(const struct srv *s, int cand)
+{
+	struct rect k = s->work;
+	int hw = k.w / 2;
+	if (cand == 1) return (struct rect){ k.x, k.y, hw, k.h };
+	if (cand == 2) return (struct rect){ k.x + k.w - hw, k.y, hw, k.h };
+	return k;
+}
+
+#define ALT_ITEM_W 200
+#define ALT_ITEM_H 56
+#define ALT_GAP 4
+#define ALT_PAD 8
+
+/* The Alt+Tab list: the visible entries and the panel, in logical pixels. */
+static void alt_layout(const struct srv *s, struct rect *panel, int *first, int *nvis)
+{
+	const struct wm *m = &s->wm;
+	int fit = (screen_w(s) - 64 - 2 * ALT_PAD + ALT_GAP) / (ALT_ITEM_W + ALT_GAP);
+	if (fit < 1) fit = 1;
+	int n = m->alt_n;
+	*nvis = MIN(n, fit);
+	int f = m->alt_sel - *nvis / 2;
+	if (f > n - *nvis) f = n - *nvis;
+	if (f < 0) f = 0;
+	*first = f;
+	int w = *nvis * ALT_ITEM_W + (*nvis - 1) * ALT_GAP + 2 * ALT_PAD, h = ALT_ITEM_H + 2 * ALT_PAD;
+	*panel = (struct rect){ (screen_w(s) - w) / 2, (screen_h(s) - h) / 2, w, h };
+}
+
+static void damage_overlays(struct srv *s)
+{
+	struct wm *m = &s->wm;
+	if (m->alt_active && m->alt_n) {
+		struct rect panel;
+		int f, n;
+		alt_layout(s, &panel, &f, &n);
+		damage_logical(s, panel);
+	}
+	if (m->snap_cand) damage_logical(s, snap_rect(s, m->snap_cand));
+}
+
+static const char *window_label(const struct window *w)
+{
+	return w->title[0] ? w->title : w->app_id[0] ? w->app_id : "Untitled";
+}
+
+void wm_paint_overlays(struct srv *s, struct canvas *cv, struct rect r)
+{
+	struct wm *m = &s->wm;
+	int sc = s->out.scale;
+	struct rect clip = rect_clip(r, cv->w, cv->h);
+	if (m->snap_cand && m->mode == WM_MOVE && m->moved) {
+		struct rect o = snap_rect(s, m->snap_cand);
+		o.x += 4; o.y += 4; o.w -= 8; o.h -= 8;
+		outline(cv, phys(s, o), sc, clip, COL_ACCENT);
+	}
+	if (m->alt_active && m->alt_n) {
+		struct rect panel;
+		int first, nvis;
+		alt_layout(s, &panel, &first, &nvis);
+		struct rect pp = phys(s, panel);
+		if (pp.x >= clip.x + clip.w || pp.y >= clip.y + clip.h || pp.x + pp.w <= clip.x || pp.y + pp.h <= clip.y) return;
+		draw_ring(cv, pp, sc, 14 * sc, COL_BORDER, clip);
+		draw_fill_rrect(cv, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, COL_PANEL, 13 * sc, 13 * sc, 13 * sc, 13 * sc, clip);
+		for (int i = 0; i < nvis; i++) {
+			struct window *w = m->alt_list[first + i];
+			struct rect item = phys(s, (struct rect){ panel.x + ALT_PAD + i * (ALT_ITEM_W + ALT_GAP), panel.y + ALT_PAD, ALT_ITEM_W, ALT_ITEM_H });
+			int sel = first + i == m->alt_sel;
+			if (sel) {
+				draw_ring(cv, item, sc, 10 * sc, COL_ACCENT, clip);
+				draw_fill_rrect(cv, (struct rect){ item.x + sc, item.y + sc, item.w - 2 * sc, item.h - 2 * sc }, COL_SELECT, 9 * sc, 9 * sc, 9 * sc, 9 * sc, clip);
+			}
+			struct rect icon = { item.x + 12 * sc, item.y + 12 * sc, 32 * sc, 32 * sc };
+			draw_fill_rrect(cv, icon, COL_TILE, 8 * sc, 8 * sc, 8 * sc, 8 * sc, clip);
+			if (!s->wm.text) continue;
+			const char *label = window_label(w);
+			char letter[8] = { 0 };
+			size_t n = 1;
+			unsigned char c0 = (unsigned char)label[0];
+			if (c0 >= 0xf0) n = 4; else if (c0 >= 0xe0) n = 3; else if (c0 >= 0xc0) n = 2;
+			if (strnlen(label, 4) >= n) memcpy(letter, label, n);
+			if (letter[0] >= 'a' && letter[0] <= 'z') letter[0] -= 32;
+			int lpx = 15 * sc, lwid = text_width(s->wm.text, TEXT_SEMIBOLD, lpx, letter);
+			text_draw(s->wm.text, cv, TEXT_SEMIBOLD, lpx, icon.x + (icon.w - lwid) / 2, icon.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, lpx, icon.h), letter, COL_TEXT, clip, icon.w);
+			uint32_t col = w->minimized ? 0x5f6677 : sel ? COL_TEXT : COL_TEXT_IDLE;
+			int px = 13 * sc, tx = item.x + 56 * sc;
+			text_draw(s->wm.text, cv, TEXT_REGULAR, px, tx, item.y + text_baseline(s->wm.text, TEXT_REGULAR, px, item.h), label, col, clip, item.w - 56 * sc - 12 * sc);
+		}
+	}
+}
+
+/* ---- window states: maximised, snapped, full screen, restore ------------------------------ */
+
+/* Where the content goes in the current state, and how big it is. Returns 0 for a plain floating window. */
+static int layout_target(const struct window *w, int *x, int *y, int *cw, int *ch)
+{
+	const struct srv *s = w->srv;
+	struct rect k = s->work;
+	if (w->fullscreen) { *x = 0; *y = 0; *cw = screen_w(s); *ch = screen_h(s); return 1; }
+	if (w->maximized) { *x = k.x; *y = k.y + FR_TITLE_H; *cw = k.w; *ch = k.h - FR_TITLE_H; return 1; }
+	if (w->snap) {
+		int hw = k.w / 2, fx = w->snap == SNAP_LEFT ? k.x : k.x + k.w - hw;
+		*x = fx + FR_BORDER;
+		*y = k.y + FR_BORDER + FR_TITLE_H;
+		*cw = hw - 2 * FR_BORDER;
+		*ch = k.h - FR_TITLE_H - 2 * FR_BORDER;
+		return 1;
+	}
+	return 0;
+}
+
+static int in_state(const struct window *w) { return w->maximized || w->fullscreen || w->snap; }
+
+/* Remember where a floating window is, before it changes state. */
+static void save_restore(struct window *w)
+{
+	if (in_state(w) || w->restore_set) return;
+	struct rect g = w->xs ? xdgs_geometry(w->xs) : (struct rect){ 0, 0, 0, 0 };
+	w->rx = w->x; w->ry = w->y;
+	w->restore_w = g.w; w->restore_h = g.h;
+	w->restore_set = 1;
+}
+
+/* Ask the app for a size; before the first configure it is only remembered (the first configure carries it). */
+static void request_size(struct window *w, int cw, int ch)
+{
+	if (w->xs && w->xs->sent_first_configure) window_configure(w, cw, ch);
+	else { w->cfg_w = cw; w->cfg_h = ch; }
+}
+
+static void set_position(struct window *w, int x, int y)
+{
+	struct srv *s = w->srv;
+	if (x == w->x && y == w->y) return;
+	if (w->mapped) window_dismiss_popups(w);
+	w->x = x; w->y = y;
+	if (w->mapped) srv_damage_window(s, w);
+}
+
+void window_layout(struct window *w, int send_configure)
+{
+	int x, y, cw, ch;
+	if (!layout_target(w, &x, &y, &cw, &ch)) return;
+	set_position(w, x, y);
+	if (send_configure) request_size(w, cw, ch);
+	else { w->cfg_w = cw; w->cfg_h = ch; }
+}
+
+/* A floating window must keep enough of its title bar on the screen to be grabbed. */
+static void clamp_visible(const struct srv *s, int *x, int *y, int cw, int cheight)
+{
+	int lw = screen_w(s), lh = screen_h(s);
+	int fw = cw + 2 * FR_BORDER;
+	int fx = *x - FR_BORDER, fy = *y - FR_TITLE_H - FR_BORDER;
+	(void)cheight;
+	if (fx > lw - 80) fx = lw - 80;
+	if (fx < 80 - fw) fx = 80 - fw;
+	if (fy > lh - FR_TITLE_H - 8) fy = lh - FR_TITLE_H - 8;
+	if (fy < s->work.y) fy = s->work.y;
+	*x = fx + FR_BORDER;
+	*y = fy + FR_TITLE_H + FR_BORDER;
+}
+
+/* The state flags are already cleared: put the window back where and how big it was. */
+static void restore_geometry(struct window *w)
+{
+	if (w->restore_set) {
+		int x = w->rx, y = w->ry;
+		clamp_visible(w->srv, &x, &y, w->restore_w, w->restore_h);
+		set_position(w, x, y);
+		request_size(w, w->restore_w, w->restore_h);
+		w->restore_set = 0;
+	} else {
+		if (w->mapped) srv_damage_window(w->srv, w);
+		request_size(w, 0, 0);
+	}
+	if (w->mapped) srv_damage_window(w->srv, w);
+	srv_changed(w->srv);
+	wm_log(w, "restore");
+}
+
+void window_restore(struct window *w)
+{
+	if (!in_state(w)) return;
+	w->maximized = w->fullscreen = 0;
+	w->snap = SNAP_NONE;
+	restore_geometry(w);
+}
+
+void window_set_maximized(struct window *w, int on)
+{
+	if (on) {
+		if (w->maximized) return;
+		save_restore(w);
+		w->maximized = 1;
+		w->snap = SNAP_NONE;
+		window_layout(w, 1);
+	} else {
+		if (!w->maximized) return;
+		w->maximized = 0;
+		if (in_state(w)) window_layout(w, 1);
+		else restore_geometry(w);
+		if (w->mapped) srv_damage_window(w->srv, w);
+		srv_changed(w->srv);
+		return;
+	}
+	if (w->mapped) srv_damage_window(w->srv, w);
+	srv_changed(w->srv);
+	wm_log(w, "maximize");
+}
+
+void window_set_fullscreen(struct window *w, int on)
+{
+	if (on) {
+		if (w->fullscreen) return;
+		save_restore(w);
+		w->fullscreen = 1;
+		window_layout(w, 1);
+		if (w->mapped) window_raise(w);
+		wm_log(w, "fullscreen");
+	} else {
+		if (!w->fullscreen) return;
+		w->fullscreen = 0;
+		if (in_state(w)) window_layout(w, 1);
+		else restore_geometry(w);
+		if (w->mapped) srv_damage_window(w->srv, w);
+		srv_changed(w->srv);
+		return;
+	}
+	if (w->mapped) srv_damage_window(w->srv, w);
+	srv_changed(w->srv);
+}
+
+void window_snap(struct window *w, int side)
+{
+	if (w->fullscreen) return;
+	if (w->snap == side && !w->maximized) return;
+	save_restore(w);
+	w->maximized = 0;
+	w->snap = side;
+	window_layout(w, 1);
+	if (w->mapped) srv_damage_window(w->srv, w);
+	srv_changed(w->srv);
+	wm_log(w, "snap");
+}
+
+/* ---- minimise, activate, close ------------------------------------------------------------- */
+
+void window_minimize(struct window *w)
+{
+	struct srv *s = w->srv;
+	if (!w->mapped || w->minimized) return;
+	window_dismiss_popups(w);
+	w->minimized = 1;
+	srv_damage_window(s, w);
+	if (w->linked) {                          /* to the bottom of the stack: the next window to switch to is the one above */
+		wl_list_remove(&w->link);
+		wl_list_insert(s->windows.prev, &w->link);
+	}
+	wm_window_gone(s, w);
+	if (s->active == w) {
+		struct window *next = NULL, *c;
+		wl_list_for_each(c, &s->windows, link) if (c->mapped && c->surf && !c->minimized) { next = c; break; }
+		s->active = NULL;
+		window_configure(w, w->cfg_w, w->cfg_h);            /* no longer the active window */
+		if (next) seat_focus_window(s, next);
+		else seat_set_kb_focus(s, NULL);
+	}
+	seat_repick(s, seat_now());
+	srv_changed(s);
+	wm_log(w, "minimize");
+}
+
+void window_activate(struct window *w)
+{
+	struct srv *s = w->srv;
+	if (!w->mapped || !w->surf) return;
+	if (w->minimized) {
+		w->minimized = 0;
+		if (w->linked) { wl_list_remove(&w->link); wl_list_insert(&s->windows, &w->link); }
+		srv_damage_window(s, w);
+		if (!w->surf->entered) surface_send_enter(s, w->surf);
+	}
+	window_raise(w);
+	seat_focus_window(s, w);
+	seat_repick(s, seat_now());
+	srv_changed(s);
+	wm_log(w, "activate");
+}
+
+void window_close(struct window *w) { window_send_close(w); }
+
+/* ---- pointer: where it is, and what it does ------------------------------------------------- */
+
+struct hit wm_hit(struct srv *s, double lx, double ly)
+{
+	struct hit h = { .zone = Z_NONE };
+	struct popup *p;
+	wl_list_for_each(p, &s->popups, link) {                 /* topmost first */
+		if (!p->mapped || !p->surf || !p->xs) continue;
+		struct rect g = xdgs_geometry(p->xs);
+		int gx, gy;
+		popup_global_origin(p, &gx, &gy);
+		if (lx >= gx && ly >= gy && lx < gx + g.w && ly < gy + g.h) {
+			int ox, oy;
+			surface_origin(s, p->surf, &ox, &oy);
+			h.zone = Z_CONTENT; h.surf = p->surf; h.win = surface_window(p->surf);
+			h.sx = lx - ox; h.sy = ly - oy;
+			return h;
+		}
+	}
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->mapped || w->minimized || !w->surf || !w->xs) continue;
+		struct rect f = window_frame_rect(w), c = window_content_rect(w), tr = title_rect(w);
+		int fixed = w->max_w > 0 && w->max_h > 0 && w->min_w == w->max_w && w->min_h == w->max_h;
+		int resizable = !in_state(w) && !fixed;
+		int m = resizable ? FR_RESIZE_MARGIN : 0;
+		if (lx < f.x - m || ly < f.y - m || lx >= f.x + f.w + m || ly >= f.y + f.h + m) continue;
+		h.win = w;
+		if (lx >= c.x && ly >= c.y && lx < c.x + c.w && ly < c.y + c.h) {
+			int ox, oy;
+			surface_origin(s, w->surf, &ox, &oy);
+			h.zone = Z_CONTENT; h.surf = w->surf; h.sx = lx - ox; h.sy = ly - oy;
+			return h;
+		}
+		if (tr.h > 0 && lx >= tr.x && ly >= tr.y && lx < tr.x + tr.w && ly < tr.y + tr.h) {
+			struct rect br[3];
+			button_rects(tr, br);
+			h.zone = Z_TITLE;
+			for (int i = 0; i < 3; i++)
+				if (lx >= br[i].x && lx < br[i].x + br[i].w) h.zone = Z_BTN_MIN + i;
+			return h;
+		}
+		if (!resizable) { h.zone = Z_NONE; return h; }     /* the thin border of a snapped window: part of it, but nothing to grab */
+		int left = lx < f.x + FR_BORDER, right = lx >= f.x + f.w - FR_BORDER;
+		int top = ly < f.y + FR_BORDER, bottom = ly >= f.y + f.h - FR_BORDER;
+		if ((left || right) && !(top || bottom)) {
+			if (ly < f.y + FR_RESIZE_CORNER) top = 1;
+			else if (ly >= f.y + f.h - FR_RESIZE_CORNER) bottom = 1;
+		} else if ((top || bottom) && !(left || right)) {
+			if (lx < f.x + FR_RESIZE_CORNER) left = 1;
+			else if (lx >= f.x + f.w - FR_RESIZE_CORNER) right = 1;
+		}
+		h.zone = Z_RESIZE;
+		h.edges = (top ? 1u : 0) | (bottom ? 2u : 0) | (left ? 4u : 0) | (right ? 8u : 0);
+		return h;
+	}
+	return h;
+}
+
+static int cursor_for_edges(uint32_t e)
+{
+	int t = e & 1, b = e & 2, l = e & 4, r = e & 8;
+	if ((t && l) || (b && r)) return CUR_NWSE;
+	if ((t && r) || (b && l)) return CUR_NESW;
+	if (l || r) return CUR_EW;
+	if (t || b) return CUR_NS;
+	return CUR_ARROW;
+}
+
+int srv_cursor_kind(const struct srv *s) { return s->wm.cursor; }
+
+void wm_hover(struct srv *s, const struct hit *h)
+{
+	struct wm *m = &s->wm;
+	if (m->mode != WM_IDLE) return;
+	struct window *w = h->zone >= Z_TITLE ? h->win : NULL;
+	int zone = h->zone >= Z_BTN_MIN && h->zone <= Z_BTN_CLOSE ? h->zone : Z_NONE;
+	if (w != m->hover_win || zone != m->btn_hover) {
+		damage_button(s, m->hover_win, m->btn_hover);
+		m->hover_win = w;
+		m->btn_hover = zone;
+		damage_button(s, w, zone);
+		srv_changed(s);
+	}
+	int kind = h->zone == Z_RESIZE ? cursor_for_edges(h->edges) : CUR_ARROW;
+	if (kind != m->cursor) { m->cursor = kind; srv_changed(s); }
+}
+
+static void begin_grab(struct srv *s, struct window *w, enum wm_mode mode, unsigned button)
+{
+	struct wm *m = &s->wm;
+	struct seat *st = &s->seat;
+	window_dismiss_popups(w);
+	m->mode = mode;
+	m->grab = w;
+	m->gx = st->px; m->gy = st->py;
+	struct rect c = window_content_rect(w);
+	m->ox = c.x; m->oy = c.y; m->ow = c.w; m->oh = c.h;
+	m->moved = 0;
+	m->snap_cand = 0;
+	st->wm_grab = button;
+	st->buttons_down = 0;
+	seat_pointer_leave(s);                      /* an app that was under the pointer is told it left */
+}
+
+static void end_grab(struct srv *s)
+{
+	struct wm *m = &s->wm;
+	m->mode = WM_IDLE;
+	m->grab = NULL;
+	m->btn_down = Z_NONE;
+	s->seat.wm_grab = 0;
+}
+
+static void toggle_maximize(struct window *w)
+{
+	if (w->maximized || w->snap) window_restore(w);
+	else window_set_maximized(w, 1);
+}
+
+int wm_pointer_press(struct srv *s, const struct hit *h, unsigned code)
+{
+	struct wm *m = &s->wm;
+	struct window *w = h->win;
+	if (!w || h->zone == Z_NONE || h->zone == Z_CONTENT) return 0;
+	if (s->active != w || w->minimized) window_activate(w);
+	if (code != BTN_LEFT) { begin_grab(s, w, WM_IDLE, code); return 1; }          /* other buttons: taken, nothing happens */
+	switch (h->zone) {
+	case Z_TITLE: {
+		uint32_t now = seat_now();
+		int dbl = m->last_click_win == w && now - m->last_click_ms < 400 &&
+		          fabs(s->seat.px - m->last_click_x) <= 4 && fabs(s->seat.py - m->last_click_y) <= 4;
+		if (dbl) {
+			m->last_click_win = NULL;
+			begin_grab(s, w, WM_IDLE, code);
+			toggle_maximize(w);
+		} else {
+			m->last_click_win = w; m->last_click_ms = now;
+			m->last_click_x = s->seat.px; m->last_click_y = s->seat.py;
+			begin_grab(s, w, WM_PRESS_TITLE, code);
+		}
+		break;
+	}
+	case Z_BTN_MIN: case Z_BTN_MAX: case Z_BTN_CLOSE:
+		begin_grab(s, w, WM_PRESS_BTN, code);
+		m->btn_down = h->zone;
+		m->btn_hover = h->zone;
+		m->hover_win = w;
+		damage_button(s, w, h->zone);
+		break;
+	case Z_RESIZE:
+		wm_start_resize(s, w, h->edges);
+		if (m->mode != WM_RESIZE) return 0;
+		break;
+	default:
+		return 0;
+	}
+	srv_changed(s);
+	return 1;
+}
+
+void wm_start_move(struct srv *s, struct window *w)
+{
+	struct wm *m = &s->wm;
+	if (m->mode != WM_IDLE || !w->mapped || w->minimized || w->fullscreen) return;
+	begin_grab(s, w, WM_MOVE, s->seat.last_button ? s->seat.last_button : BTN_LEFT);
+	m->moved = 1;
+}
+
+void wm_start_resize(struct srv *s, struct window *w, uint32_t edges)
+{
+	struct wm *m = &s->wm;
+	if (m->mode != WM_IDLE || !w->mapped || w->minimized || in_state(w) || !edges) return;
+	int fixed = w->max_w > 0 && w->max_h > 0 && w->min_w == w->max_w && w->min_h == w->max_h;
+	if (fixed) return;
+	begin_grab(s, w, WM_RESIZE, s->seat.last_button ? s->seat.last_button : BTN_LEFT);
+	m->edges = edges;
+	m->want_w = m->ow; m->want_h = m->oh;
+	m->cursor = cursor_for_edges(edges);
+	w->resizing = 1;
+	request_size(w, m->ow, m->oh);              /* announces the "resizing" state to the app */
+	srv_changed(s);
+}
+
+static void clamp_move(const struct srv *s, struct window *w, int *x, int *y)
+{
+	struct rect c = window_content_rect(w);
+	clamp_visible(s, x, y, c.w, c.h);
+}
+
+static void update_snap_candidate(struct srv *s, double lx, double ly)
+{
+	struct wm *m = &s->wm;
+	int cand = 0;
+	if (ly < 1) cand = 3;
+	else if (lx < 1) cand = 1;
+	else if (lx >= screen_w(s) - 2) cand = 2;
+	if (cand != m->snap_cand) {
+		damage_overlays(s);
+		m->snap_cand = cand;
+		damage_overlays(s);
+		srv_changed(s);
+	}
+}
+
+/* The pointer grabs a snapped or maximised window by its title bar: it gets its old size back,
+   under the pointer, and the move goes on from there. */
+static void unsnap_for_drag(struct srv *s, struct window *w, double lx, double ly)
+{
+	struct wm *m = &s->wm;
+	if (!in_state(w)) return;
+	struct rect f = window_frame_rect(w);
+	double frac = f.w > 0 ? (lx - f.x) / f.w : 0.5;
+	int known = w->restore_set;
+	int rw = known ? w->restore_w : m->ow, rh = known ? w->restore_h : m->oh;
+	w->maximized = w->fullscreen = 0;
+	w->snap = SNAP_NONE;
+	w->restore_set = 0;
+	int fx = (int)(lx - frac * (rw + 2 * FR_BORDER));
+	int x = fx + FR_BORDER, y = (int)ly - FR_TITLE_H / 2 + FR_TITLE_H + FR_BORDER;
+	srv_damage_window(s, w);
+	clamp_move(s, w, &x, &y);
+	w->x = x; w->y = y;
+	if (known) request_size(w, rw, rh);
+	else request_size(w, 0, 0);                                  /* no size remembered: the app picks its own */
+	m->ox = x; m->oy = y; m->ow = rw; m->oh = rh;
+	m->gx = lx; m->gy = ly;
+	srv_damage_window(s, w);
+}
+
+static void resize_pump(struct window *w)
+{
+	struct srv *s = w->srv;
+	struct wm *m = &s->wm;
+	if (m->mode != WM_RESIZE || m->grab != w || !w->xs) return;
+	if (w->xs->nserials || !w->xs->sent_first_configure) return;      /* the last configure has not been answered yet */
+	if (m->want_w == w->cfg_w && m->want_h == w->cfg_h) return;
+	window_configure(w, m->want_w, m->want_h);
+}
+
+void wm_after_ack(struct window *w) { resize_pump(w); }
+
+/* The app committed a picture of a mapped window. While it is being resized from its left or top edge the
+   opposite edge stays put, whatever size the app has actually reached; the frame is repainted if it changed. */
+void wm_commit(struct window *w)
+{
+	struct srv *s = w->srv;
+	struct wm *m = &s->wm;
+	if (!w->mapped || w->minimized || !w->xs) return;
+	if (m->mode == WM_RESIZE && m->grab == w && (m->edges & 5)) {
+		struct rect c = window_content_rect(w);
+		int nx = m->edges & 4 ? m->ox + m->ow - c.w : w->x;
+		int ny = m->edges & 1 ? m->oy + m->oh - c.h : w->y;
+		w->x = nx; w->y = ny;
+	}
+	struct rect now = window_frame_phys(s, w);
+	if (now.x != w->shown.x || now.y != w->shown.y || now.w != w->shown.w || now.h != w->shown.h) {
+		srv_damage_window(s, w);
+		wm_log(w, "frame");
+	}
+}
+
+int wm_pointer_motion(struct srv *s, double lx, double ly)
+{
+	struct wm *m = &s->wm;
+	struct window *w = m->grab;
+	if (m->mode == WM_IDLE || !w) return 0;
+	switch (m->mode) {
+	case WM_PRESS_TITLE: {
+		if (hypot(lx - m->gx, ly - m->gy) < 4) return 1;
+		m->mode = WM_MOVE;
+		m->moved = 1;
+		unsnap_for_drag(s, w, lx, ly);
+	}
+	/* fall through */
+	case WM_MOVE: {
+		int x = m->ox + (int)lround(lx - m->gx), y = m->oy + (int)lround(ly - m->gy);
+		clamp_move(s, w, &x, &y);
+		if (x != w->x || y != w->y) set_position(w, x, y);
+		update_snap_candidate(s, lx, ly);
+		return 1;
+	}
+	case WM_RESIZE: {
+		int dx = (int)lround(lx - m->gx), dy = (int)lround(ly - m->gy);
+		int nw = m->ow, nh = m->oh;
+		if (m->edges & 8) nw = m->ow + dx;
+		if (m->edges & 4) nw = m->ow - dx;
+		if (m->edges & 2) nh = m->oh + dy;
+		if (m->edges & 1) nh = m->oh - dy;
+		int minw = MAX(w->min_w, FR_MIN_W), minh = MAX(w->min_h, FR_MIN_H);
+		int maxw = w->max_w > 0 ? w->max_w : 16384, maxh = w->max_h > 0 ? w->max_h : 16384;
+		nw = MIN(MAX(nw, minw), MAX(maxw, minw));
+		nh = MIN(MAX(nh, minh), MAX(maxh, minh));
+		m->want_w = nw; m->want_h = nh;           /* the window follows when the app has really changed its size (wm_commit) */
+		resize_pump(w);
+		return 1;
+	}
+	case WM_PRESS_BTN: {
+		struct hit h = wm_hit(s, lx, ly);
+		int over = h.win == w ? h.zone : Z_NONE;
+		if (over != m->btn_hover) {
+			damage_button(s, w, m->btn_hover);
+			m->btn_hover = over;
+			damage_button(s, w, over);
+		}
+		return 1;
+	}
+	default:
+		return 1;
+	}
+}
+
+void wm_pointer_release(struct srv *s)
+{
+	struct wm *m = &s->wm;
+	struct window *w = m->grab;
+	if (w) {
+		switch (m->mode) {
+		case WM_PRESS_BTN: {
+			int zone = m->btn_down, over = m->btn_hover == zone;
+			damage_button(s, w, zone);
+			m->btn_down = Z_NONE;
+			if (over) {
+				if (zone == Z_BTN_MIN) window_minimize(w);
+				else if (zone == Z_BTN_MAX) toggle_maximize(w);
+				else if (zone == Z_BTN_CLOSE) window_close(w);
+			}
+			break;
+		}
+		case WM_MOVE:
+			if (m->snap_cand) {
+				int cand = m->snap_cand;
+				damage_overlays(s);
+				m->snap_cand = 0;
+				if (cand == 3) window_set_maximized(w, 1);
+				else window_snap(w, cand);
+			}
+			break;
+		case WM_RESIZE:
+			w->resizing = 0;
+			window_configure(w, m->want_w, m->want_h);          /* the last size, without the "resizing" state */
+			break;
+		default:
+			break;
+		}
+	}
+	end_grab(s);
+	m->cursor = CUR_ARROW;
+	m->hover_win = NULL;
+	m->btn_hover = Z_NONE;
+	seat_repick(s, seat_now());
+	srv_changed(s);
+	if (w && w->mapped) wm_log(w, "release");
+}
+
+void wm_window_gone(struct srv *s, struct window *w)
+{
+	struct wm *m = &s->wm;
+	if (m->grab == w) {
+		w->resizing = 0;
+		damage_overlays(s);
+		m->snap_cand = 0;
+		end_grab(s);
+		m->cursor = CUR_ARROW;
+	}
+	if (m->hover_win == w) { m->hover_win = NULL; m->btn_hover = Z_NONE; }
+	if (m->last_click_win == w) m->last_click_win = NULL;
+	for (int i = 0; i < m->alt_n; i++)
+		if (m->alt_list[i] == w) {
+			damage_overlays(s);
+			memmove(&m->alt_list[i], &m->alt_list[i + 1], (size_t)(m->alt_n - i - 1) * sizeof m->alt_list[0]);
+			m->alt_n--;
+			if (m->alt_sel > i || m->alt_sel >= m->alt_n) m->alt_sel = m->alt_sel > 0 ? m->alt_sel - 1 : 0;
+			if (m->alt_n == 0) m->alt_active = 0;
+			damage_overlays(s);
+		}
+}
+
+/* ---- keyboard shortcuts ------------------------------------------------------------------------ */
+
+static int held(const struct srv *s, unsigned code)
+{
+	for (int i = 0; i < s->seat.nkeys; i++) if (s->seat.keys[i] == code) return 1;
+	return 0;
+}
+
+static void consume_add(struct wm *m, unsigned code)
+{
+	for (int i = 0; i < m->nconsumed; i++) if (m->consumed[i] == code) return;
+	if (m->nconsumed < (int)(sizeof m->consumed / sizeof m->consumed[0])) m->consumed[m->nconsumed++] = code;
+}
+
+static int consume_take(struct wm *m, unsigned code)
+{
+	for (int i = 0; i < m->nconsumed; i++)
+		if (m->consumed[i] == code) { m->consumed[i] = m->consumed[--m->nconsumed]; return 1; }
+	return 0;
+}
+
+static void alt_open(struct srv *s, int dir)
+{
+	struct wm *m = &s->wm;
+	m->alt_n = 0;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link)
+		if (w->mapped && w->surf && m->alt_n < (int)(sizeof m->alt_list / sizeof m->alt_list[0])) m->alt_list[m->alt_n++] = w;
+	if (m->alt_n == 0) return;
+	m->alt_active = 1;
+	m->alt_sel = m->alt_n > 1 ? (dir > 0 ? 1 : m->alt_n - 1) : 0;
+	damage_overlays(s);
+	srv_changed(s);
+}
+
+static void alt_step(struct srv *s, int dir)
+{
+	struct wm *m = &s->wm;
+	if (m->alt_n == 0) return;
+	damage_overlays(s);
+	m->alt_sel = (m->alt_sel + dir + m->alt_n) % m->alt_n;
+	damage_overlays(s);
+	srv_changed(s);
+}
+
+static void alt_close(struct srv *s, int commit)
+{
+	struct wm *m = &s->wm;
+	struct window *pick = commit && m->alt_sel < m->alt_n ? m->alt_list[m->alt_sel] : NULL;
+	damage_overlays(s);
+	m->alt_active = 0;
+	m->alt_n = 0;
+	if (pick && (pick != s->active || pick->minimized)) window_activate(pick);
+	srv_changed(s);
+}
+
+int wm_key(struct srv *s, unsigned code, int pressed)
+{
+	struct wm *m = &s->wm;
+	if (!pressed) {
+		if (consume_take(m, code)) return 1;
+		if (code == KEY_LEFTALT && m->alt_active) alt_close(s, 1);       /* the app still gets the release of its Alt */
+		return 0;
+	}
+	int alt = held(s, KEY_LEFTALT);
+	int meta = held(s, KEY_LEFTMETA) || held(s, KEY_RIGHTMETA);
+	int shift = held(s, KEY_LEFTSHIFT) || held(s, KEY_RIGHTSHIFT);
+	if (m->alt_active) {                                  /* the list is open: it takes the keys */
+		if (code == KEY_TAB) alt_step(s, shift ? -1 : 1);
+		else if (code == KEY_RIGHT) alt_step(s, 1);
+		else if (code == KEY_LEFT) alt_step(s, -1);
+		else if (code == KEY_ESC) alt_close(s, 0);
+		consume_add(m, code);
+		return 1;
+	}
+	if (alt && !meta && code == KEY_TAB) {
+		alt_open(s, shift ? -1 : 1);
+		if (m->alt_active) { consume_add(m, code); return 1; }
+		return 0;
+	}
+	if (alt && code == KEY_F4) {
+		if (s->active) window_close(s->active);
+		consume_add(m, code);
+		return 1;
+	}
+	if (meta && !alt && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN)) {
+		struct window *w = s->active;
+		if (w && w->mapped && !w->minimized && !w->fullscreen) {
+			if (code == KEY_LEFT) { if (w->snap == SNAP_RIGHT) window_restore(w); else window_snap(w, SNAP_LEFT); }
+			else if (code == KEY_RIGHT) { if (w->snap == SNAP_LEFT) window_restore(w); else window_snap(w, SNAP_RIGHT); }
+			else if (code == KEY_UP) window_set_maximized(w, 1);
+			else {
+				if (in_state(w)) window_restore(w);
+				else window_minimize(w);
+			}
+		}
+		consume_add(m, code);
+		return 1;
+	}
+	return 0;
+}
+
+/* ---- new windows ------------------------------------------------------------------------------ */
+
+void window_place_new(struct window *w)
+{
+	struct srv *s = w->srv;
+	int x, y, cw, ch;
+	if (layout_target(w, &x, &y, &cw, &ch)) { w->x = x; w->y = y; return; }
+	struct rect g = xdgs_geometry(w->xs);
+	int lw = screen_w(s), lh = screen_h(s);
+	int fw = g.w + 2 * FR_BORDER, fh = g.h + FR_TITLE_H + 2 * FR_BORDER;
+	int step = 40, n = s->cascade++ % 8;
+	int fx = (lw - fw) / 2 + n * step, fy = (lh - fh) / 2 + n * step;
+	if (fx + fw > lw) fx = lw - fw;
+	if (fy + fh > lh) fy = lh - fh;
+	if (fx < 0) fx = 0;
+	if (fy < 0) fy = 0;
+	w->x = fx + FR_BORDER;
+	w->y = fy + FR_TITLE_H + FR_BORDER;
+}
+
+/* ---- set-up ------------------------------------------------------------------------------------ */
+
+void wm_init(struct srv *s, const char *font_dir)
+{
+	s->work = (struct rect){ 0, 0, screen_w(s), screen_h(s) };
+	s->wm.cursor = CUR_ARROW;
+	s->wm.text = text_open(font_dir ? font_dir : "/usr/share/fonts/inter");
+	if (!s->wm.text) fprintf(stderr, "vcomp: no font: title bars will have no text\n");
+}
+
+void wm_finish(struct srv *s)
+{
+	text_close(s->wm.text);
+	s->wm.text = NULL;
+}

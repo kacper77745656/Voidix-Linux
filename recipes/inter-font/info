@@ -1,0 +1,12 @@
+name        = inter-font
+version     = 4.1
+release     = 1
+description = The Inter font (Regular and SemiBold): the one typeface of the Voidix desktop
+license     = SIL Open Font License 1.1
+url         = https://rsms.me/inter/
+# Release zip from the upstream GitHub page (rsms/inter). Only the two static
+# TrueType files we use and the licence are installed.
+source      = https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+sha256      = 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+build-needs = python zlib bzip2-libs xz-libs
+strip       = no

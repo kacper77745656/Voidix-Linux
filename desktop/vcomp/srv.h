@@ -6,8 +6,10 @@
    wl_shm (ARGB8888 and XRGB8888), wl_output, wl_seat (pointer and keyboard,
    no touch), the clipboard (wl_data_device; only the app that has the
    keyboard focus may set or read it), and xdg-shell (windows and popups).
-   Not supported yet: sub-surfaces, GPU buffers, client-drawn cursors, drag
-   and drop, title bars and window moving (step 5). */
+   Window management (step 5, wm.c): title bars drawn by vcomp, moving,
+   resizing, snapping, minimise, maximise, close, Alt+Tab, Alt+F4 and Windows
+   key + arrows. Not supported yet: sub-surfaces, GPU buffers, client-drawn
+   cursors, drag and drop. */
 #ifndef VCOMP_SRV_H
 #define VCOMP_SRV_H
 #include <stdint.h>
@@ -31,8 +33,9 @@ struct srv_hooks {
 };
 
 /* Start the server and its socket (named in `socket_dir`; NULL: $XDG_RUNTIME_DIR,
-   else /run/vcomp). NULL if it cannot start. */
-struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hooks, const char *socket_dir);
+   else /run/vcomp). `font_dir` holds Inter-Regular.ttf and Inter-SemiBold.ttf for the title bars
+   (NULL: /usr/share/fonts/inter). NULL if it cannot start. */
+struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hooks, const char *socket_dir, const char *font_dir);
 void srv_destroy(struct srv *s);
 const char *srv_socket_name(const struct srv *s);
 
@@ -54,6 +57,8 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 void srv_pointer_axis(struct srv *s, double h, double v, int wheel, uint32_t time_ms);
 int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
 int srv_has_keyboard_focus(const struct srv *s);
+/* Which pointer shape to show now: CUR_ARROW, or a double arrow over a window edge (draw.h). */
+int srv_cursor_kind(const struct srv *s);
 
 /* For the test box and the tests. */
 int srv_window_count(const struct srv *s);

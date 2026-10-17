@@ -23,4 +23,5 @@ recipes/voidix-desktop/voidix-desktop-*.tar.gz
 desktop/vcomp/vcomp
 __pycache__/
 desktop/vcomp/xdg-shell-*
+desktop/vcomp/xdg-decoration-*
 tests/wl/build/

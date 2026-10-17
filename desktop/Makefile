@@ -1,7 +1,7 @@
 # Voidix desktop programs (milestone 7): vcomp (compositor), later vshell
-# and vkit. Needs libinput, libevdev, mtdev, libudev-zero and libwayland (with
-# libffi; wayland-scanner and expat at build time) from the Voidix packages;
-# later also FreeType and HarfBuzz.
+# and vkit. Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
+# libffi; wayland-scanner and expat at build time), FreeType and HarfBuzz from
+# the Voidix packages. The Inter font files are the package inter-font.
 #   make                      build with the system compiler
 #   make DESTDIR=... install
 #   make dist                 reproducible source archive for recipes/voidix-desktop
@@ -11,7 +11,7 @@ DEPS    ?= /usr
 # The Spleen font comes from core/lib (in the source archive: ./lib).
 CORELIB := $(firstword $(wildcard ../core/lib lib))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
-CPPFLAGS += -I$(DEPS)/include -I$(CORELIB) -Ivcomp
+CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
 PROGS = vcomp/vcomp
@@ -28,27 +28,35 @@ vcomp/xdg-shell-protocol.c: protocol/xdg-shell.xml
 	$(SCANNER) private-code $< $@
 vcomp/xdg-shell-protocol.o: vcomp/xdg-shell-protocol.c vcomp/xdg-shell-server-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/main.o: vcomp/xdg-shell-server-protocol.h
+# The window-decoration protocol (who draws the title bar), also a copy of the published file.
+vcomp/xdg-decoration-server-protocol.h: protocol/xdg-decoration-unstable-v1.xml
+	$(SCANNER) server-header $< $@
+vcomp/xdg-decoration-protocol.c: protocol/xdg-decoration-unstable-v1.xml
+	$(SCANNER) private-code $< $@
+vcomp/xdg-decoration-protocol.o: vcomp/xdg-decoration-protocol.c vcomp/xdg-decoration-server-protocol.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/main.o: vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h
 
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
-vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/input.o vcomp/draw.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o \
-		vcomp/xdg-shell-protocol.o vcomp/spleen.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lm
+vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/input.o vcomp/draw.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o \
+		vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/spleen.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lm
 
 install: all
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
 	install -Dm644 $(CORELIB)/LICENSE.spleen $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.spleen
 	install -Dm644 protocol/LICENSE.xdg-shell $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-shell
+	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
 
 clean:
-	rm -f $(PROGS) */*.o vcomp/xdg-shell-protocol.c vcomp/xdg-shell-server-protocol.h
+	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h
 
-VERSION = 0.2
+VERSION = 0.3
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile vcomp protocol -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz

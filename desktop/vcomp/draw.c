@@ -14,6 +14,92 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb)
 	}
 }
 
+/* ---- rounded rectangles, rings and lines ---- */
+
+/* How much of the pixel (ii, jj) of a corner box is inside the corner's circle (0 to 255).
+   ii and jj count from the outer corner of the box; the circle's centre is at (R, R). */
+static unsigned corner_alpha(int ii, int jj, int R)
+{
+	float dx = R - (ii + 0.5f), dy = R - (jj + 0.5f);
+	float cov = R - sqrtf(dx * dx + dy * dy) + 0.5f;
+	return cov <= 0 ? 0 : cov >= 1 ? 255 : (unsigned)(cov * 255 + 0.5f);
+}
+
+unsigned draw_corner_alpha(int ii, int jj, int R) { return corner_alpha(ii, jj, R); }
+
+static inline void put(struct canvas *c, struct rect k, int x, int y, uint32_t rgb, unsigned a)
+{
+	if (x < k.x || y < k.y || x >= k.x + k.w || y >= k.y + k.h) return;
+	uint32_t *p = c->pix + (size_t)y * c->w + x;
+	*p = draw_mix(*p, rgb, a);
+}
+
+static void span(struct canvas *c, struct rect k, int y, int x0, int x1, uint32_t rgb)   /* [x0, x1) solid */
+{
+	if (y < k.y || y >= k.y + k.h) return;
+	if (x0 < k.x) x0 = k.x;
+	if (x1 > k.x + k.w) x1 = k.x + k.w;
+	uint32_t *row = c->pix + (size_t)y * c->w;
+	for (int x = x0; x < x1; x++) row[x] = rgb;
+}
+
+void draw_fill_rrect(struct canvas *c, struct rect r, uint32_t rgb, int tl, int tr, int br, int bl, struct rect clip)
+{
+	clip = rect_clip(clip, c->w, c->h);
+	for (int y = r.y; y < r.y + r.h; y++) {
+		if (y < clip.y || y >= clip.y + clip.h) continue;
+		int jt = y - r.y, jb = r.y + r.h - 1 - y;
+		int lr = jt < tl ? tl : jb < bl ? bl : 0, lj = jt < tl ? jt : jb;
+		int rr = jt < tr ? tr : jb < br ? br : 0, rj = jt < tr ? jt : jb;
+		span(c, clip, y, r.x + lr, r.x + r.w - rr, rgb);
+		for (int i = 0; i < lr; i++) put(c, clip, r.x + i, y, rgb, corner_alpha(i, lj, lr));
+		for (int i = 0; i < rr; i++) put(c, clip, r.x + r.w - 1 - i, y, rgb, corner_alpha(i, rj, rr));
+	}
+}
+
+void draw_ring(struct canvas *c, struct rect r, int border, int radius, uint32_t rgb, struct rect clip)
+{
+	clip = rect_clip(clip, c->w, c->h);
+	for (int y = r.y; y < r.y + r.h; y++) {
+		if (y < clip.y || y >= clip.y + clip.h) continue;
+		int jt = y - r.y, jb = r.y + r.h - 1 - y;
+		int band = jt < radius || jb < radius, j = jt < radius ? jt : jb;
+		int edge = jt < border || jb < border;
+		if (band) {
+			for (int i = 0; i < radius; i++) {
+				unsigned a = corner_alpha(i, j, radius);
+				put(c, clip, r.x + i, y, rgb, a);
+				put(c, clip, r.x + r.w - 1 - i, y, rgb, a);
+			}
+			if (edge) span(c, clip, y, r.x + radius, r.x + r.w - radius, rgb);
+		} else if (edge) {
+			span(c, clip, y, r.x, r.x + r.w, rgb);
+		} else {
+			span(c, clip, y, r.x, r.x + border, rgb);
+			span(c, clip, y, r.x + r.w - border, r.x + r.w, rgb);
+		}
+	}
+}
+
+void draw_line_aa(struct canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t rgb, struct rect clip)
+{
+	clip = rect_clip(clip, c->w, c->h);
+	float h = thick / 2 + 0.5f;
+	int ax = (int)floorf((x0 < x1 ? x0 : x1) - h), bx = (int)ceilf((x0 > x1 ? x0 : x1) + h);
+	int ay = (int)floorf((y0 < y1 ? y0 : y1) - h), by = (int)ceilf((y0 > y1 ? y0 : y1) + h);
+	float ex = x1 - x0, ey = y1 - y0, len2 = ex * ex + ey * ey;
+	for (int y = ay; y < by; y++)
+		for (int x = ax; x < bx; x++) {
+			float px = x + 0.5f - x0, py = y + 0.5f - y0;
+			float t = len2 > 0 ? (px * ex + py * ey) / len2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			float dx = px - t * ex, dy = py - t * ey;
+			float cov = h - sqrtf(dx * dx + dy * dy);
+			if (cov <= 0) continue;
+			put(c, clip, x, y, rgb, cov >= 1 ? 255 : (unsigned)(cov * 255 + 0.5f));
+		}
+}
+
 /* ---- background: CSS "linear-gradient(160deg, #0b1220 0%, #05070c 55%, #000000 100%)" ---- */
 
 #define LUT 4096
@@ -122,61 +208,98 @@ int draw_text16(struct canvas *c, int x, int y, const char *t, uint32_t fg, uint
 	return x - x0;
 }
 
-/* ---- the pointer arrow ---- */
+/* ---- the pointer shapes ---- */
 
-/* Logical shape, tip at (0,0). */
+/* Shapes in logical pixels. The arrow's tip is at (0,0); the resize shapes are centred on (0,0). */
 static const float arrow[][2] = { { 0, 0 }, { 0, 16.5f }, { 3.9f, 12.9f }, { 6.6f, 19.3f },
                                   { 9.1f, 18.2f }, { 6.4f, 12.0f }, { 11.6f, 12.0f } };
-#define NA 7
+/* A double-headed arrow pointing left and right. */
+static const float dbl[][2] = { { -9, 0 }, { -3.5f, -5.5f }, { -3.5f, -2 }, { 3.5f, -2 }, { 3.5f, -5.5f },
+                                { 9, 0 }, { 3.5f, 5.5f }, { 3.5f, 2 }, { -3.5f, 2 }, { -3.5f, 5.5f } };
 #define OUTLINE 1.0f
 
-static int inside(float x, float y)
+struct shape { float (*p)[2]; int n; };
+
+static int inside(const struct shape *sh, float x, float y)
 {
 	int in = 0;
-	for (int i = 0, j = NA - 1; i < NA; j = i++)
-		if ((arrow[i][1] > y) != (arrow[j][1] > y) &&
-		    x < (arrow[j][0] - arrow[i][0]) * (y - arrow[i][1]) / (arrow[j][1] - arrow[i][1]) + arrow[i][0])
+	for (int i = 0, j = sh->n - 1; i < sh->n; j = i++)
+		if ((sh->p[i][1] > y) != (sh->p[j][1] > y) &&
+		    x < (sh->p[j][0] - sh->p[i][0]) * (y - sh->p[i][1]) / (sh->p[j][1] - sh->p[i][1]) + sh->p[i][0])
 			in = !in;
 	return in;
 }
 
-static float edge_dist(float x, float y)
+static float edge_dist(const struct shape *sh, float x, float y)
 {
 	float best = 1e9f;
-	for (int i = 0, j = NA - 1; i < NA; j = i++) {
-		float ex = arrow[i][0] - arrow[j][0], ey = arrow[i][1] - arrow[j][1];
-		float t = ((x - arrow[j][0]) * ex + (y - arrow[j][1]) * ey) / (ex * ex + ey * ey);
+	for (int i = 0, j = sh->n - 1; i < sh->n; j = i++) {
+		float ex = sh->p[i][0] - sh->p[j][0], ey = sh->p[i][1] - sh->p[j][1];
+		float t = ((x - sh->p[j][0]) * ex + (y - sh->p[j][1]) * ey) / (ex * ex + ey * ey);
 		t = t < 0 ? 0 : t > 1 ? 1 : t;
-		float dx = x - (arrow[j][0] + t * ex), dy = y - (arrow[j][1] + t * ey);
+		float dx = x - (sh->p[j][0] + t * ex), dy = y - (sh->p[j][1] + t * ey);
 		float d = sqrtf(dx * dx + dy * dy);
 		if (d < best) best = d;
 	}
 	return best;
 }
 
-void sprite_arrow(struct sprite *s, int scale)
+/* White shape with a near-black outline, drawn at `scale` times its logical size; the hot spot is the shape's (0,0). */
+static void sprite_shape(struct sprite *s, int scale, const struct shape *sh)
 {
+	float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+	for (int i = 0; i < sh->n; i++) {
+		if (sh->p[i][0] < minx) minx = sh->p[i][0];
+		if (sh->p[i][0] > maxx) maxx = sh->p[i][0];
+		if (sh->p[i][1] < miny) miny = sh->p[i][1];
+		if (sh->p[i][1] > maxy) maxy = sh->p[i][1];
+	}
 	int pad = (int)ceilf(OUTLINE * scale) + 1;
-	s->w = (int)ceilf(11.6f * scale) + 2 * pad;
-	s->h = (int)ceilf(19.3f * scale) + 2 * pad;
-	s->hot_x = s->hot_y = pad;
+	s->w = (int)ceilf((maxx - minx) * scale) + 2 * pad;
+	s->h = (int)ceilf((maxy - miny) * scale) + 2 * pad;
+	s->hot_x = pad + (int)lroundf(-minx * scale);
+	s->hot_y = pad + (int)lroundf(-miny * scale);
 	s->argb = calloc((size_t)s->w * s->h, 4);
+	if (!s->argb) { s->w = s->h = 0; return; }
 	for (int y = 0; y < s->h; y++)
 		for (int x = 0; x < s->w; x++) {
 			int fill = 0, line = 0;
 			for (int sy = 0; sy < 4; sy++)
 				for (int sx = 0; sx < 4; sx++) {
-					float fx = (x - pad + (sx + 0.5f) / 4) / scale, fy = (y - pad + (sy + 0.5f) / 4) / scale;
-					if (inside(fx, fy)) fill++;
-					else if (edge_dist(fx, fy) <= OUTLINE) line++;
+					float fx = (x - s->hot_x + (sx + 0.5f) / 4) / scale, fy = (y - s->hot_y + (sy + 0.5f) / 4) / scale;
+					if (inside(sh, fx, fy)) fill++;
+					else if (edge_dist(sh, fx, fy) <= OUTLINE) line++;
 				}
 			int n = fill + line;
 			if (!n) continue;
-			uint32_t v = (255 * fill + 16 * line) / n;      /* white fill, near-black outline */
+			uint32_t v = (255 * fill + 16 * line) / n;
 			uint32_t a = (n * 255 + 8) / 16;
 			s->argb[(size_t)y * s->w + x] = a << 24 | v << 16 | v << 8 | v;
 		}
 }
+
+void sprite_cursor(struct sprite *s, int scale, int kind)
+{
+	float pts[10][2];
+	struct shape sh = { pts, 0 };
+	if (kind == CUR_ARROW) {
+		sh.n = 7;
+		memcpy(pts, arrow, sizeof arrow);
+	} else {
+		sh.n = 10;
+		for (int i = 0; i < 10; i++) {
+			float x = dbl[i][0], y = dbl[i][1];
+			float rx = x, ry = y, k = 0.70710678f;
+			if (kind == CUR_NS) { rx = y; ry = x; }
+			else if (kind == CUR_NWSE) { rx = k * (x - y); ry = k * (x + y); }      /* turned 45 degrees: top left to bottom right */
+			else if (kind == CUR_NESW) { rx = k * (x + y); ry = k * (y - x); }      /* turned back 45 degrees: top right to bottom left */
+			pts[i][0] = rx; pts[i][1] = ry;
+		}
+	}
+	sprite_shape(s, scale, &sh);
+}
+
+void sprite_arrow(struct sprite *s, int scale) { sprite_cursor(s, scale, CUR_ARROW); }
 
 void sprite_free(struct sprite *s)
 {

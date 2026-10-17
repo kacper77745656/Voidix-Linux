@@ -16,12 +16,36 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
 void draw_background(struct canvas *c, struct rect r);
 /* Put a sprite with its hot spot at (x, y), only inside `clip`. */
 void draw_sprite(struct canvas *c, const struct sprite *s, int x, int y, struct rect clip);
+/* Put `rgb` over what is there with `alpha` (0 to 255). */
+static inline uint32_t draw_mix(uint32_t dst, uint32_t rgb, unsigned alpha)
+{
+	if (alpha >= 255) return rgb;
+	if (!alpha) return dst;
+	uint32_t out = 0;
+	for (int sh = 0; sh <= 16; sh += 8)
+		out |= ((((dst >> sh) & 255) * (255 - alpha) + ((rgb >> sh) & 255) * alpha + 127) / 255) << sh;
+	return out;
+}
+/* A rectangle with rounded corners (radii in pixels, top left, top right, bottom right, bottom left),
+   smooth edges, only inside `clip`. */
+void draw_fill_rrect(struct canvas *c, struct rect r, uint32_t rgb, int tl, int tr, int br, int bl, struct rect clip);
+/* Only the frame of a rounded rectangle: strips `border` wide along the edges, and the whole of each
+   rounded corner (the inside of the frame is drawn over it afterwards). */
+void draw_ring(struct canvas *c, struct rect r, int border, int radius, uint32_t rgb, struct rect clip);
+/* How much of the pixel (ii, jj) of a rounded corner's R x R box is inside the corner (0 to 255);
+   ii and jj count from the outer corner of the box. */
+unsigned draw_corner_alpha(int ii, int jj, int R);
+/* A smooth line of the given thickness (pixels), only inside `clip`. */
+void draw_line_aa(struct canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t rgb, struct rect clip);
 /* Debug text in the 16 x 32 Spleen font; returns the width drawn. */
 int draw_text16(struct canvas *c, int x, int y, const char *utf8, uint32_t fg, uint32_t bg);
 
 /* The mouse pointer: an arrow, white with a dark outline, drawn at
    `scale` times its logical size (tip at the hot spot). */
 void sprite_arrow(struct sprite *s, int scale);
+/* Pointer shapes: the arrow, and the double arrows shown over a window's edges (hot spot in the middle). */
+enum { CUR_ARROW, CUR_EW, CUR_NS, CUR_NWSE, CUR_NESW, CUR_COUNT };
+void sprite_cursor(struct sprite *s, int scale, int kind);
 void sprite_free(struct sprite *s);
 
 #endif

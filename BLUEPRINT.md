@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: step 5 start, window-behaviour answers
+Milestone 7 step 5 (work in progress): window frames and management in vcomp

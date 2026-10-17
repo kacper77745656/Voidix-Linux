@@ -8,3 +8,7 @@ The tarball it came from: wayland-protocols_1.49.orig.tar.xz, SHA-256
 ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14 (Debian mirror).
 
 The build runs wayland-scanner (from our libwayland package) on it to produce the C code.
+
+xdg-decoration-unstable-v1.xml: lets an app say who draws its title bar. vcomp always draws it (server side),
+whatever the app asks for. Also copied unchanged from wayland-protocols 1.49 (unstable/xdg-decoration/, the
+same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.xdg-decoration).
