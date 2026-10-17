@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: lid always sleeps, even with a screen plugged in
+BLUEPRINT: Wi-Fi reconnects only after unlocking
