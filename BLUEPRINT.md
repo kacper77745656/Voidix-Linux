@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: media keys work on the lock screen
+BLUEPRINT: on-screen level bar for volume and brightness
