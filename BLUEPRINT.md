@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 18: windows open and close instantly for now; only the pill animates
+BLUEPRINT: Milestone 7 decision 19: home menu has all apps list, power buttons and a search box; corrected the Windows-key search wording
