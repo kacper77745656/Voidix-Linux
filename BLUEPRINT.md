@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 55: notification cards close with an x on each card only
+BLUEPRINT: Milestone 7 decision 56: no notification history or do-not-disturb for now
