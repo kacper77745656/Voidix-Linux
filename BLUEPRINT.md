@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 41: text sizes and weights from the preview
+BLUEPRINT: Milestone 7 decision 42: desktop mock-up accepted as the reference look
