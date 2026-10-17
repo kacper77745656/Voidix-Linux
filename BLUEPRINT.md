@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 5: compositor runs as root and hands the screen over directly
+BLUEPRINT: Milestone 7 decision 6: compositor drops special rights after start-up, stays root
