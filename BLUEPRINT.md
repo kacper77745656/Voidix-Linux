@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 47: animations widened (cards slide, minimise, full-screen), rest of the list to be asked
+BLUEPRINT: Milestone 7 decision 48: all four extra animations picked
