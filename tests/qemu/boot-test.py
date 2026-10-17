@@ -8,6 +8,7 @@ Usage: python3 -I tests/qemu/boot-test.py IMAGE OUTDIR [--steps NAME]
          update                in-place update like maintainer: new boot file + package copied
                                to the boot partition (UPDATE_EFI, UPDATE_PKG), installed
                                with vx from inside Voidix, then a restart into version 2
+                               (UPDATE_PKG empty: boot file only, one boot, no install)
          rollback              versions: vx remove makes version 2, Shift+Enter boots the
                                previous one, a broken version 3 fails twice and the third
                                start goes back automatically (use a cheap-Argon2 image)
@@ -285,8 +286,9 @@ elif STEPS == 'rollback':
     stop(q, m, 'E')
 
 elif STEPS == 'update':
-    # UPDATE_PKG: one package, or several separated by ':'.
-    efi, pkgs = os.environ['UPDATE_EFI'], os.environ['UPDATE_PKG'].split(':')
+    # UPDATE_PKG: one package, or several separated by ':'. Empty = a new boot file only
+    # (no install, no first restart): the stick is copied, the boot file replaced, one boot.
+    efi, pkgs = os.environ['UPDATE_EFI'], [p for p in os.environ.get('UPDATE_PKG', '').split(':') if p]
     stick = OUT + '/stick.img'
     subprocess.run(['cp', '--sparse=always', IMG, stick], check=True)
     # What maintainer does in Arch: new boot file and the packages onto the boot partition.
@@ -313,18 +315,19 @@ elif STEPS == 'update':
         time.sleep(12)
         return q, m
 
-    q, m = start('U1')
-    type_text(m, 'mount /dev/sda1 /boot\n')
-    time.sleep(4)
-    type_text(m, 'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs) + '; echo INSTALL-DONE\n')
-    time.sleep(45)                           # many packages: give vx time before typing on
-    type_text(m, 'umount /boot\n')
-    time.sleep(4)
-    type_text(m, 'vx gen list\n')
-    time.sleep(6)
-    shot(m, 'U1-4-terminal')
-    type_text(m, 'reboot\n')
-    say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
+    if pkgs:
+        q, m = start('U1')
+        type_text(m, 'mount /dev/sda1 /boot\n')
+        time.sleep(4)
+        type_text(m, 'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs) + '; echo INSTALL-DONE\n')
+        time.sleep(45)                           # many packages: give vx time before typing on
+        type_text(m, 'umount /boot\n')
+        time.sleep(4)
+        type_text(m, 'vx gen list\n')
+        time.sleep(6)
+        shot(m, 'U1-4-terminal')
+        type_text(m, 'reboot\n')
+        say('U1: reboot %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     q, m = start('U2')
     run_commands(m, 'U2-', ['vx gen list; vx list | grep voidix-core', 'vinit status',
                             'wifi status; tail -4 /etc/passwd', 'ls -ld /var/lib/voidix/wifi /run/vwifi; ls -l /dev/rtc0']
