@@ -1,3 +1,3 @@
 # Development notes
 
-M7 step 1: recipes for Ninja, Meson, libffi, expat, libwayland, libevdev, mtdev, libudev-zero, libinput, FreeType, HarfBuzz
+BLUEPRINT: point the libudev-zero note at the decision by name
