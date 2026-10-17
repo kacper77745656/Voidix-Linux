@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 1: compositor and shell are two programs
+BLUEPRINT: Milestone 7 decision 2: our own DRM/KMS code, no libdrm
