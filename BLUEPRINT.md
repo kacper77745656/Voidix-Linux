@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 7: rescue screen with countdown after a compositor crash, then auto-restart
+BLUEPRINT: Milestone 7 decision 8: Ctrl+Alt+F2 rescue terminal watched by vpower (works when frozen)
