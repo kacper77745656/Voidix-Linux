@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: palette is dark grey, dark blue and black (notes point 2 settled)
+BLUEPRINT: notes point 3 settled: Auto Download for known file types, no question, sandboxed
