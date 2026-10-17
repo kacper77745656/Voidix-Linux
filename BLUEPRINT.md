@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 36: proportional font everywhere (overrides bitmap-only title bars)
+BLUEPRINT: Milestone 7 decision 37: terminal, lock screen and start-up screen keep Spleen
