@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 61: own apps placed as milestone 9b, after sandboxing
+BLUEPRINT: Milestone 7 decision 62: settings stay fixed until the Settings app exists
