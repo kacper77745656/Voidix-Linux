@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 54: one pill icon per app, windows listed in right-click
+BLUEPRINT: Milestone 7 decision 55: notification cards close with an x on each card only
