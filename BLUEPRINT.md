@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 46: level bar on top of the notification cards; slide versus jump flagged
+BLUEPRINT: Milestone 7 decision 47: animations widened (cards slide, minimise, full-screen), rest of the list to be asked
