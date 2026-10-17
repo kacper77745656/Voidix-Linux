@@ -1,0 +1,10 @@
+xdg-shell.xml: the standard Wayland protocol that every normal application window uses.
+
+It is copied unchanged from wayland-protocols 1.49 (stable/xdg-shell/xdg-shell.xml, file
+SHA-256 in SHA256SUM here). The wayland-protocols package itself is not used (decided
+2026-10-17): the apps expect the protocol to match the published text exactly, so we keep
+the published file, with its licence notice (LICENSE.xdg-shell), in our own repository.
+The tarball it came from: wayland-protocols_1.49.orig.tar.xz, SHA-256
+ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14 (Debian mirror).
+
+The build runs wayland-scanner (from our libwayland package) on it to produce the C code.

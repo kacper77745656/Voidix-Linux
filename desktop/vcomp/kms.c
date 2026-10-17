@@ -88,6 +88,12 @@ static int pick_output(struct kms *k)
 				k->mode = *m;
 				k->crtc_id = crtc;
 				k->conn_id = c.connector_id;
+				k->mm_w = c.mm_width;
+				k->mm_h = c.mm_height;
+				static const char *const names[] = { "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
+					"Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB" };
+				snprintf(k->conn_name, sizeof k->conn_name, "%s-%u",
+					c.connector_type < sizeof names / sizeof *names ? names[c.connector_type] : "Unknown", c.connector_type_id);
 				ok = 0;
 			}
 			free(modes); free(cencs);

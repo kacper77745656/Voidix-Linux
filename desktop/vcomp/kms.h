@@ -22,6 +22,8 @@ struct kbuf {
 struct kms {
 	int fd;
 	char driver[32], path[32];
+	char conn_name[32];    /* like "eDP-1" */
+	int mm_w, mm_h;        /* physical size of the screen, millimetres (0: unknown) */
 	int width, height;     /* pixels */
 	struct drm_mode_modeinfo mode;
 	uint32_t crtc_id, conn_id;

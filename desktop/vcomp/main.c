@@ -1,11 +1,15 @@
-/* vcomp: the Voidix compositor. Milestone 7, step 3: the screen and the
-   input only. It shows the desktop background and a pointer you move with
-   the mouse or touchpad; windows come in the next steps.
+/* vcomp: the Voidix compositor. Milestone 7, step 4: the screen, the input
+   and the Wayland server. It shows the desktop background, the windows apps
+   open (step 5 adds window management and title bars) and a pointer you
+   move with the mouse or touchpad.
 
-     vcomp [--test] [--scale N] [--seconds N] [--trace]
+     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR]
 
    --test     show a status box with what it sees (devices, pointer, keys),
-              end when Esc is pressed or after --seconds (default 300)
+              end when Esc is pressed (and no app has the keyboard) or after
+              --seconds (default 300)
+   --no-box   with --test: do not draw the status box (the QEMU tests of windows)
+   --socket-dir DIR  where the Wayland socket goes (default $XDG_RUNTIME_DIR, else /run/vcomp)
    --scale N  whole-number scale (default 2: the panel is 2880 x 1800 and
               the desktop works as 1440 x 900; decided 2026-10-17); only the
               QEMU tests use another value
@@ -15,6 +19,7 @@
 #include "draw.h"
 #include "input.h"
 #include "kms.h"
+#include "srv.h"
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
@@ -29,6 +34,7 @@
 struct vcomp {
 	struct kms kms;
 	struct input input;
+	struct srv *srv;
 	int scale;
 	int lw, lh;                    /* logical size (physical / scale) */
 	struct canvas cv;              /* the shadow picture, physical pixels */
@@ -38,7 +44,7 @@ struct vcomp {
 	struct rect cursor_rect;       /* where the pointer sprite is drawn now (physical) */
 	struct region dmg;
 
-	int test, trace, stress;
+	int test, trace, stress, nobox;
 	double paint_ms, show_ms, show_worst_ms;
 	int stress_x;
 	long deadline_ms;
@@ -50,7 +56,7 @@ struct vcomp {
 	int last_key_down;
 	double wheel_h, wheel_v;
 	int changed, dirty_box;
-	long last_trace_ms, fps_ms;
+	long last_trace_ms, fps_ms, last_cb_ms;
 	unsigned long fps_frames;
 	double fps;
 	int quit;
@@ -81,6 +87,7 @@ static struct rect cursor_box(const struct vcomp *v)
 static void paint(struct vcomp *v, struct rect r)
 {
 	draw_background(&v->cv, r);
+	if (v->srv) srv_paint(v->srv, &v->cv, r);
 	if (v->box.w > 0 && rect_touch(r, v->box)) {
 		int pad = 16;
 		draw_fill(&v->cv, v->box, RGB(0x14, 0x23, 0x3a));
@@ -119,6 +126,7 @@ static void refresh_box(struct vcomp *v, long now)
 		snprintf(L[n++], 96, "%.30s [%s%s%s%s]", d->name, d->keyboard ? "key " : "", d->touchpad ? "touchpad " : d->pointer ? "mouse " : "",
 			d->touch ? "touch(off) " : "", "");
 	}
+	snprintf(L[n++], 96, "wayland: %s, %d apps, %d windows", srv_socket_name(v->srv), srv_client_count(v->srv), srv_window_count(v->srv));
 	snprintf(L[n++], 96, "pointer %.1f, %.1f  buttons %c%c%c", v->px, v->py,
 		v->buttons & 1 ? 'L' : '-', v->buttons & 2 ? 'R' : '-', v->buttons & 4 ? 'M' : '-');
 	snprintf(L[n++], 96, "scroll %.1f, %.1f  last key %u %s", v->wheel_h, v->wheel_v, v->last_key, v->last_key_down ? "down" : "up");
@@ -151,8 +159,21 @@ static void move_to(struct vcomp *v, double x, double y)
 	v->changed = 1;
 }
 
-static void on_motion(void *ctx, double dx, double dy) { struct vcomp *v = ctx; v->events++; move_to(v, v->px + dx, v->py + dy); }
-static void on_motion_abs(void *ctx, double fx, double fy) { struct vcomp *v = ctx; v->events++; move_to(v, fx * (v->lw - 1), fy * (v->lh - 1)); }
+static void on_motion(void *ctx, double dx, double dy)
+{
+	struct vcomp *v = ctx;
+	v->events++;
+	move_to(v, v->px + dx, v->py + dy);
+	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
+}
+
+static void on_motion_abs(void *ctx, double fx, double fy)
+{
+	struct vcomp *v = ctx;
+	v->events++;
+	move_to(v, fx * (v->lw - 1), fy * (v->lh - 1));
+	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
+}
 
 static void on_button(void *ctx, unsigned code, int pressed)
 {
@@ -162,6 +183,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 	if (pressed) { v->buttons |= bit; v->presses++; } else v->buttons &= ~bit;
 	v->dirty_box = v->test;
 	v->changed = 1;
+	srv_pointer_button(v->srv, code, pressed, (uint32_t)mono_ms());
 }
 
 static void on_scroll(void *ctx, double h, double vv, int wheel)
@@ -172,6 +194,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel)
 	v->wheel_h += h; v->wheel_v += vv;
 	v->dirty_box = v->test;
 	v->changed = 1;
+	srv_pointer_axis(v->srv, h, vv, wheel, (uint32_t)mono_ms());
 }
 
 static void on_key(void *ctx, unsigned code, int pressed)
@@ -180,8 +203,10 @@ static void on_key(void *ctx, unsigned code, int pressed)
 	v->events++;
 	if (pressed) v->keys++;
 	v->last_key = code; v->last_key_down = pressed;
-	if (pressed && code == KEY_ESC && v->test) v->quit = 1;
-	if (pressed && code == KEY_SPACE && v->test) { v->stress = !v->stress; v->show_worst_ms = 0; }
+	int to_app = srv_has_keyboard_focus(v->srv);       /* an app has the keyboard: the keys are its own */
+	srv_key(v->srv, code, pressed, (uint32_t)mono_ms());
+	if (!to_app && pressed && code == KEY_ESC && v->test) v->quit = 1;
+	if (!to_app && pressed && code == KEY_SPACE && v->test) { v->stress = !v->stress; v->show_worst_ms = 0; }
 	v->dirty_box = v->test;
 	v->changed = 1;
 }
@@ -203,7 +228,7 @@ static void frame(struct vcomp *v, long now)
 		region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
 		v->dirty_box = 1;
 	}
-	if (v->dirty_box && v->test) refresh_box(v, now);
+	if (v->dirty_box && v->test && !v->nobox) refresh_box(v, now);
 	if (!v->dmg.n) return;
 	double t0 = mono_us();
 	for (int i = 0; i < v->dmg.n; i++) {
@@ -222,6 +247,21 @@ static void frame(struct vcomp *v, long now)
 	region_clear(&v->dmg);
 	v->frames++;
 	v->fps_frames++;
+	srv_frame_done(v->srv, (uint32_t)now);
+	v->last_cb_ms = now;
+}
+
+static void srv_damaged(void *ctx, struct rect phys)
+{
+	struct vcomp *v = ctx;
+	region_add(&v->dmg, rect_clip(phys, v->cv.w, v->cv.h));
+}
+
+static void srv_changed_hook(void *ctx)
+{
+	struct vcomp *v = ctx;
+	v->dirty_box = v->test;
+	v->changed = 1;
 }
 
 int main(int argc, char **argv)
@@ -229,12 +269,15 @@ int main(int argc, char **argv)
 	struct vcomp *v = calloc(1, sizeof *v);
 	v->scale = 2;
 	int seconds = 300;
+	const char *socket_dir = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
+		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
+		else if (!strcmp(argv[i], "--socket-dir") && i + 1 < argc) socket_dir = argv[++i];
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--scale N] [--seconds N] [--trace]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -262,7 +305,14 @@ int main(int argc, char **argv)
 	v->deadline_ms = mono_ms() + seconds * 1000L;
 	v->dirty_box = v->test;
 	region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
-	if (v->test) refresh_box(v, mono_ms());
+	struct srv_output so = { .width = v->kms.width, .height = v->kms.height, .scale = v->scale,
+		.refresh_mhz = (int)v->kms.mode.vrefresh * 1000, .mm_w = v->kms.mm_w, .mm_h = v->kms.mm_h };
+	snprintf(so.name, sizeof so.name, "%s", v->kms.conn_name);
+	struct srv_hooks hooks = { v, srv_damaged, srv_changed_hook };
+	v->srv = srv_create(&so, &hooks, socket_dir);
+	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); kms_close(&v->kms, 1); return 1; }
+	fprintf(stderr, "vcomp: Wayland socket %s (in %s)\n", srv_socket_name(v->srv), getenv("XDG_RUNTIME_DIR"));
+	if (v->test && !v->nobox) refresh_box(v, mono_ms());
 	frame(v, mono_ms());
 	fprintf(stderr, "vcomp: first picture shown (%s)\n", mode_name(v));
 
@@ -273,13 +323,16 @@ int main(int argc, char **argv)
 
 	while (!v->quit) {
 		long now = mono_ms();
-		struct pollfd p[4] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN } };
+		struct pollfd p[5] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN } };
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : 500;
-		poll(p, 4, timeout);
+		int frame_ms = v->kms.mode.vrefresh ? 1000 / (int)v->kms.mode.vrefresh : 16;
+		if (srv_wants_frame(v->srv) && timeout > frame_ms) timeout = frame_ms;
+		poll(p, 5, timeout);
 		now = mono_ms();
 		if (p[0].revents) kms_events(&v->kms);
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
+		if (p[4].revents) srv_dispatch(v->srv);
 		if (p[3].revents) {
 			struct signalfd_siginfo si;
 			while (read(sfd, &si, sizeof si) == sizeof si) {
@@ -295,6 +348,10 @@ int main(int argc, char **argv)
 			if (v->test) v->dirty_box = 1;   /* clock and frame rate in the box */
 		}
 		frame(v, now);
+		if (!v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
+			srv_frame_done(v->srv, (uint32_t)now);          /* apps waiting for a frame that has nothing to show */
+			v->last_cb_ms = now;
+		}
 		if (v->trace && v->changed && now - v->last_trace_ms >= 100 && !v->dmg.n && !v->kms.flip_pending) {
 			state_line(v, "change");
 			v->changed = 0;
@@ -303,6 +360,7 @@ int main(int argc, char **argv)
 	}
 	if (v->trace) state_line(v, "final");
 	fprintf(stderr, "vcomp: bye (%lu frames shown)\n", v->frames);
+	srv_destroy(v->srv);
 	input_close(&v->input);
 	kms_close(&v->kms, 1);
 	return 0;

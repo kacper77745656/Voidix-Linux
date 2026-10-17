@@ -1,0 +1,62 @@
+/* The Wayland server inside vcomp (milestone 7, step 4): what the rest of
+   vcomp sees of it. Apps connect over a socket, hand over their window
+   pictures in shared memory, and get the pointer and the keyboard.
+
+   Supported: wl_compositor (surfaces, frame callbacks, buffer scale),
+   wl_shm (ARGB8888 and XRGB8888), wl_output, wl_seat (pointer and keyboard,
+   no touch), the clipboard (wl_data_device; only the app that has the
+   keyboard focus may set or read it), and xdg-shell (windows and popups).
+   Not supported yet: sub-surfaces, GPU buffers, client-drawn cursors, drag
+   and drop, title bars and window moving (step 5). */
+#ifndef VCOMP_SRV_H
+#define VCOMP_SRV_H
+#include <stdint.h>
+#include "draw.h"
+#include "region.h"
+
+struct srv;
+
+struct srv_output {
+	int width, height;      /* physical pixels */
+	int scale;              /* whole number: logical = physical / scale */
+	int refresh_mhz;        /* 0: unknown */
+	int mm_w, mm_h;         /* physical size, millimetres (0: unknown) */
+	char name[32];          /* like "eDP-1" */
+};
+
+struct srv_hooks {
+	void *ctx;
+	void (*damage)(void *ctx, struct rect phys);   /* this screen area must be drawn again */
+	void (*changed)(void *ctx);                    /* something to show in the test box */
+};
+
+/* Start the server and its socket (named in `socket_dir`; NULL: $XDG_RUNTIME_DIR,
+   else /run/vcomp). NULL if it cannot start. */
+struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hooks, const char *socket_dir);
+void srv_destroy(struct srv *s);
+const char *srv_socket_name(const struct srv *s);
+
+int srv_fd(struct srv *s);          /* poll this for readable, then call srv_dispatch */
+void srv_dispatch(struct srv *s);
+void srv_flush(struct srv *s);      /* send what is queued to the apps */
+
+/* Draw the windows (and popups) into the part `r` of the picture (physical pixels). */
+void srv_paint(struct srv *s, struct canvas *cv, struct rect r);
+
+/* A picture has just been shown: answer the apps' frame requests. */
+void srv_frame_done(struct srv *s, uint32_t time_ms);
+int srv_wants_frame(const struct srv *s);   /* apps are waiting for a frame callback */
+
+/* Input, as libinput reports it. The pointer position is in logical pixels.
+   srv_key returns 1 if an app has the keyboard focus (the key went to it). */
+void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms);
+void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
+void srv_pointer_axis(struct srv *s, double h, double v, int wheel, uint32_t time_ms);
+int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
+int srv_has_keyboard_focus(const struct srv *s);
+
+/* For the test box and the tests. */
+int srv_window_count(const struct srv *s);
+int srv_client_count(const struct srv *s);
+
+#endif
