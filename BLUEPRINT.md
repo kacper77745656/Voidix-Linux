@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7: key-press level bar shows only while the value is being changed
+BLUEPRINT: Milestone 7 decision 24: pill returns with the Windows key only
