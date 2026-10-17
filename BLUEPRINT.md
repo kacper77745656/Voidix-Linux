@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 4: libevdev and mtdev approved; upstream list updated
+BLUEPRINT: Milestone 7 decision 5: compositor runs as root and hands the screen over directly
