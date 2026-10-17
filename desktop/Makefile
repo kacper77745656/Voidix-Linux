@@ -45,7 +45,7 @@ install: all
 clean:
 	rm -f $(PROGS) */*.o vcomp/xdg-shell-protocol.c vcomp/xdg-shell-server-protocol.h
 
-VERSION = 0.1
+VERSION = 0.2
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' \

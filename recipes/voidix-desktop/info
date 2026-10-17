@@ -1,8 +1,8 @@
 name        = voidix-desktop
-version     = 0.1
+version     = 0.2
 release     = 1
-description = Voidix desktop programs: vcomp (compositor: screen, mouse, touchpad and keyboard; windows come next)
+description = Voidix desktop programs: vcomp (compositor: screen, mouse, touchpad, keyboard and a Wayland server for apps; window frames and moving come next)
 license     = TBD (Voidix); Spleen font BSD-2-Clause
-source      = voidix-desktop-0.1.tar.gz
-sha256      = ad0451279f5f91c25340b510ffc6a7cebad347c3ab40579c12344aa0962264aa
-build-needs = libinput libevdev mtdev libudev-zero
+source      = voidix-desktop-0.2.tar.gz
+sha256      = d3054a6ad6f549a9d047933af4a09bda747b09e78d3c2514f9459fe7448a0fb3
+build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat

@@ -1,5 +1,6 @@
 [ -n "$VX_HOST" ] && { echo "voidix-desktop is built in normal mode only"; exit 1; }
-# libinput (with libevdev, mtdev and libudev-zero) links dynamically; every
-# other part of the desktop is our own code.
+# libinput (with libevdev, mtdev and libudev-zero) and libwayland (with libffi)
+# link dynamically; wayland-scanner (with expat) only runs at build time.
+# Every other part of the desktop is our own code.
 make DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS"
 make DESTDIR="$DEST" install
