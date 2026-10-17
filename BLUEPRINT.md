@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 design round paused at decision 62, open items listed
+BLUEPRINT: Milestone 7 pre-build check: Meson and Ninja missing, QEMU bench needs display and mouse, names and plan still to do
