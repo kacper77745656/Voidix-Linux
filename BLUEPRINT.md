@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: brightness 16 steps
+BLUEPRINT: volume 5% steps
