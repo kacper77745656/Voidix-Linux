@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 58: screenshot key Windows+Shift+S
+BLUEPRINT: Milestone 7 decision 59: screenshots go to the clipboard only
