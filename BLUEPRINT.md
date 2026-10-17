@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 57: notification card look accepted
+BLUEPRINT: Milestone 7 decision 58: screenshot key Windows+Shift+S
