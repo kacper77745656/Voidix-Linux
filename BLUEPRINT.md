@@ -1,3 +1,3 @@
 # Development notes
 
-Update desktop and system design notes
+BLUEPRINT: point the open apps item to the transcribed notes
