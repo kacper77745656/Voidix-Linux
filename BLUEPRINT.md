@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 59: screenshots go to the clipboard only
+BLUEPRINT: Milestone 7 decision 60: screenshot feedback is a brief flash
