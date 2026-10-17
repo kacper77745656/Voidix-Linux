@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 50: animations on/off switch in Settings
+BLUEPRINT: Milestone 7 decision 51: pill click focuses, second click minimises
