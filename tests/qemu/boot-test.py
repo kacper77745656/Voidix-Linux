@@ -127,6 +127,7 @@ def boot():
                           '-drive', 'if=none,id=stick,format=raw,file=' + stick,
                           '-device', 'usb-storage,bus=xhci.0,drive=stick,bootindex=1',
                           '-device', 'usb-kbd,bus=xhci.0',
+                          '-device', 'usb-mouse,bus=xhci.0',
                           '-display', 'none', '-monitor', 'unix:' + MON + ',server,nowait', '-no-reboot'],
                          stdout=open(OUT + '/qemu.log', 'a'), stderr=subprocess.STDOUT)
     return q, Monitor(MON)
@@ -364,6 +365,38 @@ elif STEPS == 'update':
         m.cmd('sendkey volumedown')
         time.sleep(0.4)
         shot(m, 'U2b-5-level-bar')
+    if os.environ.get('UPDATE_DESKTOP'):
+        # The desktop test hook (milestone 7): vterm-session runs vcomp once, with the arguments
+        # in /run/vcomp-test, and vterm comes back when vcomp ends. The firmware screen
+        # (simpledrm) is the driver here; the real Xe driver is only on the laptop.
+        def box(im):
+            return im is not None and im.convert('RGB').getpixel((34, 34)) == (0x14, 0x23, 0x3a)
+        type_text(m, 'echo "--test --trace --scale 1 --seconds 100" > /run/vcomp-test; vinit restart vterm\n')
+        up = None
+        for i in range(10):
+            time.sleep(4)
+            up = shot(m, 'U2-8-vcomp')
+            if box(up):
+                break
+        say('desktop test: status box %s' % ('shown' if box(up) else 'NOT shown'))
+        before = shot(m, 'U2-8a-vcomp-before-move')
+        m.cmd('mouse_move 100 60')
+        time.sleep(0.4)
+        m.cmd('mouse_move 60 40')
+        time.sleep(3)
+        after = shot(m, 'U2-8b-vcomp-moved')
+        from PIL import ImageChops
+        moved = before is not None and after is not None and ImageChops.difference(before.convert('RGB'), after.convert('RGB')).getbbox()
+        say('desktop test: after moving the mouse the picture %s' % ('changed' if moved else 'did NOT change'))
+        m.cmd('sendkey esc')
+        back = None
+        for i in range(10):
+            time.sleep(3)
+            back = shot(m, 'U2-9-after-esc')
+            if has_text(back) and not box(back):
+                break
+        say('desktop test: after Esc the terminal is %s' % ('back' if has_text(back) and not box(back) else 'NOT back'))
+        run_commands(m, 'U2c-', ['vinit status', 'echo shell works again'])
     type_text(m, 'poweroff\n')
     say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     read_logs('U2')

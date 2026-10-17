@@ -83,6 +83,7 @@ install: all
 	ln -sf vinit $(DESTDIR)/usr/bin/reboot
 	install -Dm755 vlog/vlog $(DESTDIR)/usr/bin/vlog
 	install -Dm755 vterm/vterm $(DESTDIR)/usr/bin/vterm
+	install -Dm755 vterm/vterm-session $(DESTDIR)/usr/bin/vterm-session
 	install -Dm644 services/vlog $(DESTDIR)/usr/lib/voidix/services/vlog
 	install -Dm644 services/vterm $(DESTDIR)/usr/lib/voidix/services/vterm
 	install -Dm755 wifi/vwifi $(DESTDIR)/usr/bin/vwifi
@@ -106,7 +107,7 @@ clean:
 	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.6
+VERSION = 0.7
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=sound/vsound --exclude=power/vpower \

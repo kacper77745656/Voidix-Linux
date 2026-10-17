@@ -1,3 +1,3 @@
 # Development notes
 
-M7 step 2: QEMU display bench (screen, mouse, keyboard) with pixel-exact screenshot check
+M7 step 3: vcomp core (own DRM/KMS with page flips, libinput, software pointer), tests, voidix-desktop 0.1, voidix-core 0.7 with the vterm-session test hook

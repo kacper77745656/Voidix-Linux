@@ -1,0 +1,8 @@
+name        = voidix-desktop
+version     = 0.1
+release     = 1
+description = Voidix desktop programs: vcomp (compositor: screen, mouse, touchpad and keyboard; windows come next)
+license     = TBD (Voidix); Spleen font BSD-2-Clause
+source      = voidix-desktop-0.1.tar.gz
+sha256      = ad0451279f5f91c25340b510ffc6a7cebad347c3ab40579c12344aa0962264aa
+build-needs = libinput libevdev mtdev libudev-zero

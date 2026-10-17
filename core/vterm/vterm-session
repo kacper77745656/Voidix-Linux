@@ -1,0 +1,14 @@
+#!/usr/bin/bash
+# Starts vterm. Test hook for the desktop (milestone 7): if /run/vcomp-test
+# exists, the compositor runs first, with the arguments written in that file
+# (empty: --test --seconds 120), and vterm starts when it ends. /run is
+# emptied at every start, so the hook lasts for one boot at most.
+#   echo --test > /run/vcomp-test; vinit restart vterm
+flag=/run/vcomp-test
+if [ -e "$flag" ]; then
+	args=$(cat "$flag")
+	rm -f "$flag"
+	[ -n "$args" ] || args="--test --seconds 120"
+	[ -x /usr/bin/vcomp ] && /usr/bin/vcomp $args
+fi
+exec /usr/bin/vterm
