@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Milestone 7 decision 43: notifications from Voidix's own programs only, for now
+BLUEPRINT: Milestone 7 decision 44: notification pop-ups stay until dismissed
