@@ -77,7 +77,7 @@ install: all
 clean:
 	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.4
+VERSION = 0.5
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' \

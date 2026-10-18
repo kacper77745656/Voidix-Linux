@@ -462,7 +462,7 @@ elif STEPS == 'update':
         # three stops within a minute: the third is not restarted by itself
         m.cmd('sendkey ctrl-alt-f2')
         wait_kind('H8a-rescue', 'term', 10, 2)
-        type_text(m, '(for i in 1 2 3; do while ! pgrep -x vcomp > /dev/null; do sleep 1; done; sleep 8; kill -9 $(pgrep -x vcomp); done) > /dev/null 2>&1 &\n')
+        type_text(m, '(for i in 1 2 3; do until pgrep -x vcomp > /dev/null; do sleep 1; done; sleep 8; kill -9 $(pgrep -x vcomp); done) > /dev/null 2>&1 &\n')
         time.sleep(1)
         m.cmd('sendkey ctrl-alt-f1')
         seq = []

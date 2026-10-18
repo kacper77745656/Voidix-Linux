@@ -480,11 +480,12 @@ result(d.get('ctx_open') == 0 and d.get('home_open') == 0, 'a click on something
 # the menu of a row of the home menu
 d = open_home()
 hx, hy, hh = home_geom(7)
-rclick(hx + 100, row_y(hy, 6) + 20)
+st = rclick(hx + 100, row_y(hy, 6) + 20)
 d = until(lambda d: d.get('ctx_open') == 1)
 result(d['ctx'] == ['Pin to bar'], 'right-click on a row of the home menu offers Pin to bar: %s' % (d['ctx'],))
 x, y, w, h = d['ctxrect']
-result(abs(x - (hx + 100)) <= 1 and abs(y - (row_y(hy, 6) + 20)) <= 1, 'it opens at the pointer: %s' % ((x, y),))
+# goto() leaves the pointer within 2 px of the target, so the menu is compared with where the pointer really was
+result(abs(x - st['px']) <= 1 and abs(y - st['py']) <= 1, 'it opens at the pointer: menu %s, pointer (%d, %d)' % ((x, y), st['px'], st['py']))
 key('esc', 1.0)
 d = until(lambda d: d.get('ctx_open') == 0)
 result(d.get('ctx_open') == 0 and d.get('home_open') == 1, 'Esc closes only the small menu; the home menu stays')

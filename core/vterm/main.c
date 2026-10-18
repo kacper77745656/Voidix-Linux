@@ -529,7 +529,8 @@ int main(void)
 				}
 			}
 		}
-		if (fw && ((have_screen && screen_upgrade_ready(&scr)) || !have_screen)) {
+		/* (hidden may have changed above: "hide" closes the display and it must stay closed) */
+		if (fw && !hidden && ((have_screen && screen_upgrade_ready(&scr)) || !have_screen)) {
 			if (have_screen) screen_close(&scr, 0);
 			if (open_display(5000) == 0) {
 				fprintf(stderr, "display now %s (%s)\n", scr.path, scr.driver);
