@@ -252,6 +252,19 @@ struct seat {
 	struct data_source *selection;
 };
 
+/* One xdg_wm_base binding (one per app, mostly): is the app still answering? A ping goes out now and then; an app that has
+   not answered one for a while is marked, and closing one of its windows then ends the app (see window_close). */
+struct wmbase {
+	struct wl_list link;
+	struct srv *srv;
+	struct wl_resource *res;
+	uint32_t serial;                        /* the ping that is out */
+	int pinging;
+	uint32_t sent_ms;                       /* when it went out */
+	uint32_t next_ms;                       /* when the next one may go */
+	int stuck;                              /* did not answer in time: the title bars say so */
+};
+
 struct srv {
 	struct srv_output out;
 	struct srv_hooks hooks;
@@ -262,6 +275,10 @@ struct srv {
 	struct wl_list surfaces;                /* struct surface */
 	struct wl_list windows;                 /* topmost first */
 	struct wl_list popups;                  /* topmost first */
+	struct wl_list wmbases;                 /* struct wmbase */
+	uint32_t ping_every_ms, ping_stuck_ms;  /* how often apps are pinged, and how long without an answer is "not responding" */
+	uint32_t ping_serial;
+	int shell_uid;                          /* only this user may bind the shell protocol (-1: anyone) */
 	struct window *active;                  /* the window that has the keyboard focus */
 	struct seat seat;
 	struct wm wm;
@@ -361,6 +378,8 @@ void wm_paint_overlays(struct srv *s, struct canvas *cv, struct rect r);
 
 /* xdg.c */
 int xdg_init(struct srv *s);
+void xdg_ping_tick(struct srv *s, uint32_t now);            /* send pings, mark apps that do not answer */
+int window_unresponsive(const struct window *w);
 int xdg_precommit(struct surface *sf);                  /* 1: the commit was refused (error sent) */
 void xdg_postcommit(struct surface *sf, int has_content);
 void xdg_surface_gone(struct surface *sf);

@@ -365,6 +365,143 @@ elif STEPS == 'update':
         m.cmd('sendkey volumedown')
         time.sleep(0.4)
         shot(m, 'U2b-5-level-bar')
+    if os.environ.get('UPDATE_HANDOVER'):
+        # Milestone 7 step 7: the real services. vinit starts vcomp and vshell, vpower hands the screen over:
+        # rescue terminal by hand, Windows+L, a crash (countdown, restart), a key during the countdown, three
+        # crashes in a minute, a frozen desktop. What is on the screen is told from pixels.
+        def near(c, t, d=8):
+            return all(abs(a - b) <= d for a, b in zip(c, t))
+
+        def count(im, colour, bx):
+            rgb = im.convert('RGB')
+            return sum(1 for x in range(bx[0], bx[2], 3) for y in range(bx[1], bx[3], 3) if near(rgb.getpixel((x, y)), colour, 3))
+
+        def kind(im):
+            """banner (the bar of the rescue terminal), desk (the pill), term (text), blank (lock screen or nothing)."""
+            if im is None:
+                return 'none'
+            W, H = im.size
+            rgb = im.convert('RGB')
+            if near(rgb.getpixel((5, 5)), (0x3a, 0x2a, 0x1a), 6) and near(rgb.getpixel((5, 46)), (0xd0, 0x9a, 0x4a), 6):
+                return 'banner'
+            if count(im, (0x12, 0x14, 0x1a), (W // 2 - 120, H - 90, W // 2 + 120, H - 10)) > 100:
+                return 'desk'
+            return 'term' if has_text(im) else 'blank'
+
+        def wait_kind(name, want, tries=20, step=2.0):
+            got = None
+            for i in range(tries):
+                time.sleep(step)
+                im = shot(m, name)
+                got = kind(im)
+                if got == want:
+                    break
+            say('handover: %s: wanted %s, saw %s%s' % (name, want, got, '' if got == want else '   <-- NOT AS EXPECTED'))
+            return got == want
+
+        run_commands(m, 'H0-', ['vinit status | grep -E "vcomp|vshell|vpower|vterm"; ls /etc/voidix; ls /usr/lib/voidix/services'])
+        say('handover: before anything is started the screen is the terminal: %s' % kind(shot(m, 'H0-terminal')))
+        type_text(m, 'vinit restart vcomp; vinit restart vshell\n')
+        wait_kind('H1-desktop', 'desk', 25, 2)
+        time.sleep(3)
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H2-rescue-terminal', 'term', 10, 2)
+        type_text(m, 'echo rescue-ok > /tmp/rescue.txt; vinit status | grep -E "vcomp|vshell"; cat /tmp/rescue.txt\n')
+        time.sleep(4)
+        say('handover: typing in the rescue terminal: %s' % ('terminal shows it' if kind(shot(m, 'H2b-rescue-typed')) == 'term' else 'NOT shown'))
+        m.cmd('sendkey ctrl-alt-f1')
+        wait_kind('H3-desktop-again', 'desk', 10, 2)
+        # Windows+L: the lock screen (no terminal text, no pill), the right password brings the desktop back
+        m.cmd('sendkey meta_l-l')
+        wait_kind('H4-locked', 'blank', 10, 2)
+        m.cmd('sendkey ctrl-alt-f2')                      # ignored while locked
+        time.sleep(3)
+        say('handover: Ctrl+Alt+F2 while locked is ignored: %s' % ('yes' if kind(shot(m, 'H4b-locked-f2')) == 'blank' else 'NO'))
+        type_text(m, 'voidix')
+        m.cmd('sendkey ret')
+        wait_kind('H5-after-unlock', 'desk', 30, 3)
+        # a crash with the desktop on the screen: a job in the terminal kills vcomp in a few seconds
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H6a-rescue', 'term', 10, 2)
+        type_text(m, '(sleep 10; kill -SEGV $(pgrep -x vcomp)) > /dev/null 2>&1 &\n')
+        time.sleep(1)
+        m.cmd('sendkey ctrl-alt-f1')
+        wait_kind('H6b-desktop-before-crash', 'desk', 10, 2)
+        seen = False
+        for i in range(40):
+            time.sleep(1)
+            im = shot(m, 'H6c-crash')
+            if kind(im) == 'banner':
+                seen = True
+                break
+        say('handover: after the crash the rescue terminal shows the countdown bar: %s' % ('yes' if seen else 'NO'))
+        wait_kind('H6d-restarted', 'desk', 25, 3)
+        # a crash and a key during the countdown: the desktop stays away until started by hand
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H7a-rescue', 'term', 10, 2)
+        type_text(m, '(sleep 10; kill -9 $(pgrep -x vcomp)) > /dev/null 2>&1 &\n')
+        time.sleep(1)
+        m.cmd('sendkey ctrl-alt-f1')
+        seen = False
+        for i in range(40):
+            time.sleep(1)
+            im = shot(m, 'H7b-crash')
+            if kind(im) == 'banner':
+                seen = True
+                break
+        say('handover: second crash, countdown bar: %s' % ('yes' if seen else 'NO'))
+        m.cmd('sendkey a')
+        time.sleep(2)
+        shot(m, 'H7c-after-key')
+        time.sleep(14)
+        stay = kind(shot(m, 'H7d-stays'))
+        say('handover: a key during the countdown keeps the desktop away: %s' % ('yes (screen is %s)' % stay if stay in ('banner', 'term') else 'NO (screen is %s)' % stay))
+        m.cmd('sendkey ret')
+        type_text(m, 'vinit restart vcomp; vinit restart vshell\n')
+        wait_kind('H7e-started-by-hand', 'desk', 25, 3)
+        # three stops within a minute: the third is not restarted by itself
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H8a-rescue', 'term', 10, 2)
+        type_text(m, '(for i in 1 2 3; do while ! pgrep -x vcomp > /dev/null; do sleep 1; done; sleep 8; kill -9 $(pgrep -x vcomp); done) > /dev/null 2>&1 &\n')
+        time.sleep(1)
+        m.cmd('sendkey ctrl-alt-f1')
+        seq = []
+        for i in range(45):                               # about 90 seconds: three stops and what follows
+            time.sleep(2)
+            k = kind(shot(m, 'H8b-sequence'))
+            if not seq or seq[-1] != k:
+                seq.append(k)
+        say('handover: what the screen showed over about 90 s (first to last): %s' % ' -> '.join(seq))
+        last = kind(shot(m, 'H8c-stopped'))
+        say('handover: after the third stop in a minute the screen stays the terminal (with the bar): %s' % last)
+        time.sleep(20)
+        say('handover: ... and 20 seconds later still: %s' % kind(shot(m, 'H8d-still-stopped')))
+        m.cmd('sendkey ret')
+        type_text(m, 'vinit status | grep -E "vcomp|vshell"; vinit restart vcomp\n')
+        wait_kind('H8e-started-by-hand-again', 'desk', 25, 3)
+        # a frozen desktop: Ctrl+Alt+F2 stops it after two seconds and the terminal appears
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H9a-rescue', 'term', 10, 2)
+        type_text(m, '(sleep 10; kill -STOP $(pgrep -x vcomp)) > /dev/null 2>&1 &\n')
+        time.sleep(1)
+        m.cmd('sendkey ctrl-alt-f1')
+        wait_kind('H9b-desktop-before-freeze', 'desk', 10, 2)
+        time.sleep(14)
+        m.cmd('sendkey ctrl-alt-f2')
+        seen = False
+        for i in range(30):
+            time.sleep(1)
+            im = shot(m, 'H9c-frozen')
+            if kind(im) in ('banner', 'term'):
+                seen = True
+                say('handover: the frozen desktop was replaced by the terminal after %d s (%s)' % (i + 1, kind(im)))
+                break
+        if not seen:
+            say('handover: the frozen desktop was NOT replaced   <-- NOT AS EXPECTED')
+        wait_kind('H9d-restarted', 'desk', 30, 3)
+        m.cmd('sendkey ctrl-alt-f2')
+        wait_kind('H10-rescue-final', 'term', 10, 2)
+        run_commands(m, 'H10-', ['vinit status | grep -E "vcomp|vshell|vpower|vterm"'])
     if os.environ.get('UPDATE_DESKTOP'):
         # The desktop test hook (milestone 7): vterm-session runs vcomp once, with the arguments
         # in /run/vcomp-test, and vterm comes back when vcomp ends. The firmware screen

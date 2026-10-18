@@ -13,11 +13,14 @@
    are logical pixels unless the name says phys. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -224,6 +227,11 @@ void wm_paint_window(struct srv *s, struct canvas *cv, const struct window *w, s
 	paint_buttons(s, cv, w, ri, inside);
 	if (s->wm.text) {
 		const char *title = w->title[0] ? w->title : w->app_id;
+		char marked[300];
+		if (window_unresponsive(w)) {
+			snprintf(marked, sizeof marked, "(not responding) %s", title);
+			title = marked;
+		}
 		int px = 13 * sc;
 		int tx = tr.x + 12 * sc;
 		int avail = tr.w - 3 * FR_BTN_W * sc - 12 * sc - 8 * sc;
@@ -533,7 +541,24 @@ void window_activate(struct window *w)
 	wm_log(w, "activate");
 }
 
-void window_close(struct window *w) { window_send_close(w); }
+/* The close button, Alt+F4 and the shell's close all end up here. A window of an app that does not answer cannot be asked
+   to close: the app is ended (decided 2026-10-18; the title bar has told the user that it is not responding). */
+void window_close(struct window *w)
+{
+	if (!window_unresponsive(w)) { window_send_close(w); return; }
+	struct wl_client *c = w->res ? wl_resource_get_client(w->res) : NULL;
+	if (!c) return;
+	struct srv *s = w->srv;
+	pid_t pid = 0;
+	uid_t uid;
+	gid_t gid;
+	wl_client_get_credentials(c, &pid, &uid, &gid);
+	fprintf(stderr, "vcomp: ending the app \"%s\" (process %d): it did not answer\n", w->app_id[0] ? w->app_id : w->title, (int)pid);
+	if (pid > 1 && pid != getpid() && kill(pid, SIGKILL))
+		fprintf(stderr, "vcomp: cannot end process %d: %s; cutting its connection instead\n", (int)pid, strerror(errno));
+	wl_client_destroy(c);                             /* its windows go now, not when the process has been cleaned up (w is gone) */
+	srv_changed(s);
+}
 
 /* ---- pointer: where it is, and what it does ------------------------------------------------- */
 

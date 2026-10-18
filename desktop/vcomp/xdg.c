@@ -731,7 +731,7 @@ void xdg_surface_gone(struct surface *sf)
 static void wm_destroy_req(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c;
-	struct srv *s = wl_resource_get_user_data(r);
+	struct srv *s = ((struct wmbase *)wl_resource_get_user_data(r))->srv;
 	struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link)
 		if (sf->xs && sf->xs->wm_base == r) {
@@ -752,7 +752,7 @@ static void wm_create_positioner(struct wl_client *client, struct wl_resource *r
 
 static void wm_get_xdg_surface(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *surface)
 {
-	struct srv *s = wl_resource_get_user_data(res);
+	struct srv *s = ((struct wmbase *)wl_resource_get_user_data(res))->srv;
 	struct surface *sf = wl_resource_get_user_data(surface);
 	if (sf->xs || sf->role != ROLE_NONE) { wl_resource_post_error(res, XDG_WM_BASE_ERROR_ROLE, "the surface already has a role"); return; }
 	if (sf->pix || (sf->p.has_buffer && sf->p.buffer)) {
@@ -770,15 +770,84 @@ static void wm_get_xdg_surface(struct wl_client *client, struct wl_resource *res
 	sf->xs = xs;
 }
 
-static void wm_pong(struct wl_client *c, struct wl_resource *r, uint32_t serial) { (void)c; (void)r; (void)serial; }
+/* ---- is the app alive? -------------------------------------------------------------------------------------------------------- */
+
+static void wmbase_titles(struct wmbase *b)
+{
+	struct window *w;
+	wl_list_for_each(w, &b->srv->windows, link)
+		if (w->xs && w->xs->wm_base == b->res) window_title_changed(w);
+}
+
+static void wm_pong(struct wl_client *c, struct wl_resource *r, uint32_t serial)
+{
+	(void)c;
+	struct wmbase *b = wl_resource_get_user_data(r);
+	if (!b->pinging || serial != b->serial) return;
+	b->pinging = 0;
+	b->next_ms = seat_now() + b->srv->ping_every_ms;
+	if (b->stuck) {
+		b->stuck = 0;
+		fprintf(stderr, "vcomp: the app answers again\n");
+		wmbase_titles(b);
+		srv_changed(b->srv);
+	}
+}
+
+void xdg_ping_tick(struct srv *s, uint32_t now)
+{
+	struct wmbase *b;
+	int sent = 0;
+	wl_list_for_each(b, &s->wmbases, link) {
+		if (!b->pinging) {
+			if ((int32_t)(now - b->next_ms) < 0) continue;
+			b->serial = ++s->ping_serial;
+			b->pinging = 1;
+			b->sent_ms = now;
+			xdg_wm_base_send_ping(b->res, b->serial);
+			sent = 1;
+		} else if (!b->stuck && (uint32_t)(now - b->sent_ms) >= s->ping_stuck_ms) {
+			b->stuck = 1;
+			pid_t pid = 0;
+			uid_t uid;
+			gid_t gid;
+			wl_client_get_credentials(wl_resource_get_client(b->res), &pid, &uid, &gid);
+			fprintf(stderr, "vcomp: an app does not answer (process %d): not responding\n", (int)pid);
+			wmbase_titles(b);
+			srv_changed(s);
+		}
+	}
+	if (sent) wl_display_flush_clients(s->display);
+}
+
+/* The window belongs to an app that does not answer. */
+int window_unresponsive(const struct window *w)
+{
+	if (!w->xs || !w->xs->wm_base) return 0;
+	struct wmbase *b = wl_resource_get_user_data(w->xs->wm_base);
+	return b ? b->stuck : 0;
+}
 
 static const struct xdg_wm_base_interface wm_impl = { wm_destroy_req, wm_create_positioner, wm_get_xdg_surface, wm_pong };
 
+static void wmbase_destroy(struct wl_resource *res)
+{
+	struct wmbase *b = wl_resource_get_user_data(res);
+	wl_list_remove(&b->link);
+	free(b);
+}
+
 static void wm_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
-	struct wl_resource *r = wl_resource_create(client, &xdg_wm_base_interface, MIN(version, 7), id);
-	if (!r) { wl_client_post_no_memory(client); return; }
-	wl_resource_set_implementation(r, &wm_impl, data, NULL);
+	struct srv *s = data;
+	struct wmbase *b = calloc(1, sizeof *b);
+	if (!b) { wl_client_post_no_memory(client); return; }
+	b->res = wl_resource_create(client, &xdg_wm_base_interface, MIN(version, 7), id);
+	if (!b->res) { free(b); wl_client_post_no_memory(client); return; }
+	b->srv = s;
+	b->next_ms = seat_now() + s->ping_every_ms;
+	wl_list_insert(&s->wmbases, &b->link);
+	wl_resource_set_implementation(b->res, &wm_impl, b, wmbase_destroy);
 }
 
 /* ---- xdg-decoration ------------------------------------------------------------------------

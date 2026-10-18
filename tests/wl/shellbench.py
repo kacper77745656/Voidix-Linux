@@ -55,6 +55,12 @@ time.sleep(1)
 bg = background()
 st = last_state()
 
+# A program that is not the trusted user cannot take the shell role, not even when nobody has it yet.
+pu = mark()
+guest('chmod 777 /run/wl/wayland-0; mkfifo -m 666 /tmp/sh0.cmd; shelltest /tmp/sh0.cmd --uid 1000 > /dev/console 2>&1 &')
+result(said(r'PROTOCOL ERROR voidix_shell code 3', pu, 20) is not None, 'a program running as another user is thrown out when it binds voidix_shell (not_allowed)')
+result(wait_re(r'vcomp: process \d+ \(user 1000\) tried to be the desktop shell: refused', pu, 5) is not None, 'and vcomp says who tried')
+
 p0 = mark()
 guest('mkfifo %s; shelltest %s > /dev/console 2>&1 &' % (FIFO, FIFO))
 result(said(r'output %dx%d scale %d' % (LW, LH, S), p0, 30) is not None, 'the shell binds voidix_shell and is told the screen: %dx%d scale %d' % (LW, LH, S))

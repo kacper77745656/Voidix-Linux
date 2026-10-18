@@ -52,6 +52,11 @@ void srv_paint(struct srv *s, struct canvas *cv, struct rect r);
    is true the next frame should come in about 1/60 s. */
 void srv_set_animation_ms(struct srv *s, int ms);
 void srv_tick(struct srv *s);
+/* Apps are pinged every `every_ms` (default 5000); one that has not answered after `stuck_ms` (default 5000) is "not
+   responding": its title bar says so, and the close button (or Alt+F4) ends the app instead of asking it. */
+void srv_set_ping(struct srv *s, unsigned every_ms, unsigned stuck_ms);
+/* Only a program running as this user may bind the shell protocol (the desktop shell); -1: anyone. */
+void srv_set_shell_uid(struct srv *s, int uid);
 int srv_animating(const struct srv *s);
 
 /* A picture has just been shown: answer the apps' frame requests. */

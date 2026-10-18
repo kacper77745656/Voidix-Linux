@@ -193,6 +193,10 @@ static void command(char *line)
 int main(int argc, char **argv)
 {
 	const char *fifo = argc > 1 ? argv[1] : NULL;
+	if (argc > 3 && !strcmp(argv[2], "--uid")) {            /* run as another user (the server must refuse it) */
+		int u = atoi(argv[3]);
+		if (setgid((gid_t)u) || setuid((uid_t)u)) { perror("shelltest: setuid"); return 1; }
+	}
 	dpy = wl_display_connect(NULL);
 	if (!dpy) { fprintf(stderr, "shelltest: no display\n"); return 1; }
 	struct wl_registry *reg = wl_display_get_registry(dpy);

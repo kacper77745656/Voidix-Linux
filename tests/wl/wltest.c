@@ -16,6 +16,7 @@
         --max W H     largest size (xdg_toplevel.set_max_size)
         --csd         ask for client-side decorations (the server answers server-side anyway)
         --nodeco      do not use the decoration protocol at all
+        --no-pong SEC do not answer the compositor's pings for SEC seconds (then answer the last one)
      wltest abuse CASE                     do something a good app would not; expect to be thrown out
    Keys in the window: Q quit, C copy "voidix-clipboard-test", V print the clipboard,
    P open a popup, M maximise or restore, F full screen or back, N minimise,
@@ -67,6 +68,9 @@ struct app {
 	int lw, lh;                        /* logical size drawn */
 	int scale;
 	int configured, mapped, quit, maximized, snoop_after;
+	long mute_until_ms;           /* --no-pong: do not answer pings until then */
+	uint32_t held_serial;
+	int held;                     /* a ping is waiting for an answer */
 	uint32_t last_serial;              /* newest input serial */
 	struct wl_buffer *buf;
 	void *map; size_t map_size; int buf_w, buf_h;
@@ -196,7 +200,13 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t time)
 
 /* ---- xdg-shell ------------------------------------------------------------------------------ */
 
-static void wm_ping(void *d, struct xdg_wm_base *wm, uint32_t serial) { (void)d; xdg_wm_base_pong(wm, serial); }
+/* --no-pong SEC: for the first SEC seconds the app does not answer pings (as if stuck); the last ping is answered afterwards. */
+static void wm_ping(void *d, struct xdg_wm_base *wm, uint32_t serial)
+{
+	struct app *a = d;
+	if (a->mute_until_ms && ms_now() < a->mute_until_ms) { a->held_serial = serial; a->held = 1; LOG(a, "PING held (not answering)"); return; }
+	xdg_wm_base_pong(wm, serial);
+}
 static const struct xdg_wm_base_listener wm_listener = { wm_ping };
 
 static void xs_configure(void *data, struct xdg_surface *xs, uint32_t serial)
@@ -536,6 +546,11 @@ static int run_window(struct app *a, int secs)
 			LOG(a, "disconnected: protocol error %d on %s", code, iface ? iface->name : "?");
 			return 1;
 		}
+		if (a->held && ms_now() >= a->mute_until_ms) {
+			a->held = 0;
+			xdg_wm_base_pong(a->wm, a->held_serial);
+			LOG(a, "PING answered late");
+		}
 		if (snoop_at && ms_now() >= snoop_at) {
 			snoop_at = 0;
 			const char *t = read_offer(a, a->kept);
@@ -667,6 +682,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--anim")) a.anim = 1;
 		else if (!strcmp(argv[i], "--scale1")) force_scale1 = 1;
 		else if (!strcmp(argv[i], "--snoop") && i + 1 < argc) a.snoop_after = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--no-pong") && i + 1 < argc) a.mute_until_ms = ms_now() + atoi(argv[++i]) * 1000L;
 		else if (!strcmp(argv[i], "--title") && i + 1 < argc) a.title = argv[++i];
 		else if (!strcmp(argv[i], "--app-id") && i + 1 < argc) a.app_id = argv[++i];
 		else if (!strcmp(argv[i], "--min") && i + 2 < argc) { a.min_w = atoi(argv[i + 1]); a.min_h = atoi(argv[i + 2]); i += 2; }

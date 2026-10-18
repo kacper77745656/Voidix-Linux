@@ -561,6 +561,10 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 	wl_list_init(&s->outputs);
 	wl_list_init(&s->surfaces);
 	wl_list_init(&s->windows);
+	wl_list_init(&s->wmbases);
+	s->ping_every_ms = 5000;
+	s->ping_stuck_ms = 5000;
+	s->shell_uid = 0;
 	wl_list_init(&s->popups);
 	s->display = wl_display_create();
 	if (!s->display) { free(s); return NULL; }

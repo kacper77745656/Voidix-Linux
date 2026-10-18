@@ -73,6 +73,8 @@ void anim_finish(struct srv *s)
 }
 
 void srv_set_animation_ms(struct srv *s, int ms) { s->anim_ms = ms < 0 ? 0 : ms; }
+void srv_set_ping(struct srv *s, unsigned every_ms, unsigned stuck_ms) { s->ping_every_ms = every_ms; s->ping_stuck_ms = stuck_ms; }
+void srv_set_shell_uid(struct srv *s, int uid) { s->shell_uid = uid; }
 
 int srv_animating(const struct srv *s)
 {
@@ -182,6 +184,7 @@ void srv_tick(struct srv *s)
 {
 	uint32_t now = seat_now();
 	s->anim_now = now;
+	xdg_ping_tick(s, now);
 	shell_sync(s);                                    /* the shell hears what the windows did since the last round */
 	panel_animate(s, now);
 	struct window *w;

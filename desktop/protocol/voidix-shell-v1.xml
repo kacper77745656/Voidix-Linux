@@ -8,7 +8,9 @@
   <interface name="voidix_shell" version="1">
     <description summary="the desktop shell's connection to the compositor">
       Only one program may use this global: the first client that binds it. A second bind is a
-      protocol error (in_use). Later (step 7) the compositor also checks who the client is.
+      protocol error (in_use). The compositor also checks who the client is: the kernel reports the
+      user of the connection, and only the user the compositor was told to trust (root, for now)
+      may bind it; any other client gets the error not_allowed.
 
       The compositor tells the shell about the screen and about every window, and the shell tells the
       compositor which of its own surfaces are panels (pill, menus, level bar, cards), where they
@@ -20,6 +22,7 @@
       <entry name="in_use" value="0" summary="another client already uses this global"/>
       <entry name="role" value="1" summary="the surface already has a role or a buffer was attached before"/>
       <entry name="bad_layer" value="2" summary="no such layer"/>
+      <entry name="not_allowed" value="3" summary="this client may not be the desktop shell"/>
     </enum>
 
     <enum name="layer">

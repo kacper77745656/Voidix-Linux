@@ -15,7 +15,7 @@ export XDG_RUNTIME_DIR=/run/wl
 SCALE=$(cat /scale)
 ANIMMS=$(cat /animms)
 echo "==== devices"; ls /dev/dri /dev/input /dev/ttyS* 2>&1
-vcomp --test --no-box --trace --scale "$SCALE" --anim-ms "$ANIMMS" --seconds 2300 --socket-dir /run/wl 2>&1 &
+vcomp --test --no-box --trace --scale "$SCALE" --anim-ms "$ANIMMS" --ping-ms 1000 2500 --seconds 2300 --socket-dir /run/wl 2>&1 &
 VPID=$!
 i=0
 while [ ! -S /run/wl/wayland-0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done

@@ -5,7 +5,7 @@
    touchpad.
 
      vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]
-           [--power SOCKET]
+           [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]
 
    --test     show a status box with what it sees (devices, pointer, keys),
               end when Esc is pressed (and no app has the keyboard) or after
@@ -21,6 +21,8 @@
    --power SOCKET  vpower's socket for the desktop (default /run/vpower/desktop; "none" for no link): vpower
               gives the screen to this program and takes it back for the rescue terminal and the lock screen
               (link.h). Without vpower the screen is simply taken at start-up.
+   --ping-ms EVERY STUCK  how often apps are pinged and how long without an answer is "not responding" (default 5000 5000)
+   --shell-uid N  only a program running as this user may be the desktop shell (default 0; -1: anyone, for the tests)
    --trace    print a STATE line when something changed (for the tests)
    SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program. */
 #define _GNU_SOURCE
@@ -375,6 +377,8 @@ int main(int argc, char **argv)
 	const char *socket_dir = NULL, *font_dir = NULL;
 	int anim_ms = -1;
 	const char *power_path = "/run/vpower/desktop";
+	unsigned ping_every = 5000, ping_stuck = 5000;
+	int shell_uid = 0;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
 		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
@@ -382,10 +386,12 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--font-dir") && i + 1 < argc) font_dir = argv[++i];
 		else if (!strcmp(argv[i], "--anim-ms") && i + 1 < argc) anim_ms = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--power") && i + 1 < argc) power_path = argv[++i];
+		else if (!strcmp(argv[i], "--ping-ms") && i + 2 < argc) { ping_every = (unsigned)atoi(argv[i + 1]); ping_stuck = (unsigned)atoi(argv[i + 2]); i += 2; }
+		else if (!strcmp(argv[i], "--shell-uid") && i + 1 < argc) shell_uid = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -437,6 +443,8 @@ int main(int argc, char **argv)
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
 	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; kms_close(&v->kms, 1); return 1; }
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
+	srv_set_ping(v->srv, ping_every, ping_stuck);
+	srv_set_shell_uid(v->srv, shell_uid);
 	fprintf(stderr, "vcomp: Wayland socket %s (in %s)\n", srv_socket_name(v->srv), getenv("XDG_RUNTIME_DIR"));
 	if (v->test && !v->nobox) refresh_box(v, mono_ms());
 	frame(v, mono_ms());

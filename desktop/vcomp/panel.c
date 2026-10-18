@@ -318,6 +318,18 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version, u
 	struct srv *s = data;
 	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, 1, id);
 	if (!r) { wl_client_post_no_memory(client); return; }
+	if (s->shell_uid >= 0) {
+		pid_t pid;
+		uid_t uid;
+		gid_t gid;
+		wl_client_get_credentials(client, &pid, &uid, &gid);
+		if ((int)uid != s->shell_uid) {
+			fprintf(stderr, "vcomp: process %d (user %d) tried to be the desktop shell: refused\n", (int)pid, (int)uid);
+			wl_resource_set_implementation(r, &shell_impl, NULL, NULL);
+			wl_resource_post_error(r, VOIDIX_SHELL_ERROR_NOT_ALLOWED, "this client may not be the desktop shell");
+			return;
+		}
+	}
 	if (s->shell.res) {
 		wl_resource_set_implementation(r, &shell_impl, NULL, NULL);
 		wl_resource_post_error(r, VOIDIX_SHELL_ERROR_IN_USE, "the desktop shell is already running");
