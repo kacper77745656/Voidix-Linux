@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: step 6 start, ten decisions recorded
+Update milestone 7 planning notes
