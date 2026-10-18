@@ -3,7 +3,7 @@
 # an emulated standard VGA card and a USB keyboard and mouse, starts vcomp
 # with the test client wltest in the image, and lets bench.py start clients,
 # move the mouse, press keys and check screenshots and what the clients saw.
-# Usage: [VCOMP=binary] [FONTS=dir] [BENCH=script] [ANIMMS=n] tests/wl/run.sh OUTDIR [WIDTHxHEIGHT [SCALE]]   (default 1440x900, scale 1)
+# Usage: [VCOMP=binary] [VSHELL=binary] [FONTS=dir] [BENCH=script] [ANIMMS=n] tests/wl/run.sh OUTDIR [WIDTHxHEIGHT [SCALE]]   (default 1440x900, scale 1)
 # BENCH is the script in tests/wl that does the testing (default bench.py); ANIMMS is the length of vcomp's animations
 # in milliseconds (default 0: everything instant, which the position and picture checks of bench.py rely on).
 set -eu
@@ -53,7 +53,7 @@ LIST=$OUT/initramfs.list
 	echo "file /usr/bin/wltest $REPO/tests/wl/build/wltest 0755 0 0"
 	echo "file /usr/bin/shelltest $REPO/tests/wl/build/shelltest 0755 0 0"
 	echo "file /usr/bin/fakesrv $REPO/tests/wl/build/fakesrv 0755 0 0"
-	[ -x "$REPO/desktop/vshell/vshell" ] && echo "file /usr/bin/vshell $REPO/desktop/vshell/vshell 0755 0 0"
+	[ -x "${VSHELL:-$REPO/desktop/vshell/vshell}" ] && echo "file /usr/bin/vshell ${VSHELL:-$REPO/desktop/vshell/vshell} 0755 0 0"
 	for f in "$REPO"/tests/wl/vshell-data/apps/*.app; do echo "file /usr/share/apps/$(basename "$f") $f 0644 0 0"; done
 	for f in "$REPO"/tests/wl/vshell-data/icons/*.png; do echo "file /usr/share/icons/$(basename "$f") $f 0644 0 0"; done
 	for l in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libinput.so.10 libevdev.so.2 libmtdev.so.1 libudev.so.1 libffi.so.8 libwayland-server.so.0 libwayland-client.so.0 libfreetype.so.6 libharfbuzz.so.0 libz.so.1 libbz2.so.1.0; do

@@ -559,6 +559,13 @@ int main(int argc, char **argv)
 		cards_tick(sh, now);
 		repeat_tick(sh, now);
 	}
-	if (wl_display_get_error(sh->dpy)) shell_log("lost the compositor (protocol error %d)", wl_display_get_error(sh->dpy));
+	int err = wl_display_get_error(sh->dpy);
+	if (err == EPROTO) {
+		const struct wl_interface *itf = NULL;
+		uint32_t id = 0, code = wl_display_get_protocol_error(sh->dpy, &itf, &id);
+		shell_log("the compositor refused something: protocol error %u on %s", code, itf ? itf->name : "?");
+		return 1;
+	}
+	if (err) shell_log("the compositor went away (%s)", strerror(err));       /* it ended: nothing wrong on this side */
 	return 0;
 }
