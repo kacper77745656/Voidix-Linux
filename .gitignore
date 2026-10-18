@@ -24,4 +24,5 @@ desktop/vcomp/vcomp
 __pycache__/
 desktop/vcomp/xdg-shell-*
 desktop/vcomp/xdg-decoration-*
+desktop/vcomp/voidix-shell-v1-*
 tests/wl/build/

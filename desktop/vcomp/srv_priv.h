@@ -15,7 +15,7 @@
 #define SRV_MAX_MIMES 64                    /* clipboard formats one source may offer */
 #define SRV_MAX_KEYS 32                     /* keys held down that are tracked */
 
-enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP };
+enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 
 /* Window frames (step 5), in logical pixels; the colours are the mock-up's. */
 #define FR_TITLE_H 32                       /* title bar height */
@@ -38,6 +38,27 @@ enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP };
 #define COL_BODY 0x1c1e24                    /* behind an app's picture, where it does not cover the window */
 
 enum snap { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT };
+
+/* Animations (step 6, anim.c): about 0.2 s, one style, a fade plus a small movement. */
+#define ANIM_DEFAULT_MS 200
+#define ANIM_RISE 12                        /* logical pixels a window moves while it fades in or out */
+#define ANIM_GHOSTS 8                       /* pictures of windows that are going away, shown at the same time */
+struct anim {
+	int active;
+	uint32_t t0;                            /* when it began (milliseconds, seat_now) */
+	int dur;                                /* how long it takes (milliseconds) */
+	int a0, a1;                             /* opacity at the start and the end: 0 to 256 */
+	int dx0, dx1, dy0, dy1;                 /* offset from the real place at the start and the end (logical pixels) */
+	int ease_in;                            /* 0: fast at first, slow at the end (things appearing); 1: the other way round */
+};
+/* A snapshot of a window that has gone (closed, minimised, or about to change shape), fading out. */
+struct ghost {
+	int active;
+	struct rect r;                          /* where it was (physical) */
+	uint32_t *pix;                          /* r.w x r.h, 0x00RRGGBB */
+	struct anim an;
+	struct rect shown;                      /* where it was drawn last */
+};
 
 struct frame_cb { struct wl_resource *res; struct wl_list link; };
 
@@ -68,6 +89,7 @@ struct surface {
 	struct xdgs *xs;
 	struct window *win;
 	struct popup *pop;
+	struct panel *panel;                    /* a surface of the desktop shell (panel.c) */
 	int entered;                            /* wl_surface.enter was sent */
 };
 
@@ -116,6 +138,38 @@ struct window {
 	struct rect shown;                      /* the frame as last drawn (physical), so a move or resize repaints the old place too */
 	struct wl_resource *deco;               /* zxdg_toplevel_decoration_v1, if the app asked for one */
 	struct window *parent;
+	uint32_t id;                            /* the number the shell knows it by (never used twice) */
+	uint32_t sent_flags; int sent_valid;    /* what the shell was last told about it */
+	char sent_title[256], sent_app_id[128];
+	struct anim an;                         /* appearing, restoring or changing shape */
+	struct rect an_shown;                   /* the frame as last drawn while animating (physical) */
+};
+
+/* A surface of the desktop shell: a pill, a menu, the level bar or a card (panel.c). */
+struct panel {
+	struct srv *srv;
+	struct wl_resource *res;                /* voidix_panel */
+	struct surface *surf;
+	struct wl_list link;                    /* srv->shell.panels, bottom first */
+	int layer;                              /* 0 bar, 1 menu, 2 toast */
+	int x, y;                               /* top-left corner of the surface (logical) */
+	int pend_set, pend_x, pend_y, pend_animate;   /* set_position, applied at the next commit */
+	int shown;                              /* asked to be on the screen */
+	int visible;                            /* drawn: shown, or still fading out */
+	int hiding;                             /* the animation is a hide: at its end the panel is gone */
+	struct anim an;
+	struct rect an_shown;                   /* where it was drawn last while animating (physical) */
+};
+
+struct shell {
+	struct wl_global *global;
+	struct wl_resource *res;                /* the shell's voidix_shell object, NULL if none runs */
+	struct wl_client *client;
+	uint32_t next_window_id;
+	struct wl_list panels;
+	struct panel *grab;                     /* the panel that has the keyboard and is told about clicks elsewhere */
+	int super_clean;                        /* the Windows key is down and nothing else was pressed meanwhile */
+	int fs_sent;                            /* the last "fullscreen" value the shell was told */
 };
 
 struct popup {
@@ -215,6 +269,13 @@ struct srv {
 	int cascade;
 	int *xmap; size_t xmap_cap;
 	int ncallbacks;
+	int anim_ms;                            /* length of every animation; 0: all changes are instant */
+	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
+	struct shell shell;
+	struct ghost ghosts[ANIM_GHOSTS];
+	uint32_t *under;                        /* what was on the screen before an animated window was drawn over it */
+	size_t under_cap;
+	int plain_paint;                        /* drawing without animation (making a snapshot) */
 };
 
 /* srv.c */
@@ -226,6 +287,41 @@ void surface_origin(const struct srv *s, const struct surface *sf, int *ox, int 
 int surface_visible(const struct surface *sf);
 void surface_send_enter(struct srv *s, struct surface *sf);
 void srv_changed(struct srv *s);
+
+void srv_paint_window_plain(struct srv *s, struct canvas *cv, struct window *w, struct rect r);   /* frame and picture, no animation */
+void srv_paint_stack(struct srv *s, struct canvas *cv, struct rect r, const struct window *stop);  /* windows bottom to top, up to and including `stop` (NULL: all) */
+
+void srv_paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner);
+
+/* panel.c: the desktop shell (voidix_shell, voidix_panel) */
+int panel_init(struct srv *s);
+void panel_finish(struct srv *s);
+void panel_paint(struct srv *s, struct canvas *cv, struct rect r);                    /* all visible panels, bottom first */
+int panel_hit(struct srv *s, double lx, double ly, struct hit *h);                    /* 1: a panel's visible pixel is under the point */
+void panel_postcommit(struct surface *sf);                                            /* a panel surface was committed: apply set_position */
+void panel_surface_gone(struct surface *sf);
+void panel_animate(struct srv *s, uint32_t now);
+int panel_animating(const struct srv *s);
+int panel_click_outside(struct srv *s, const struct surface *target);                 /* 1: a grabbed panel was told, the click ends here */
+void panel_dismiss(struct srv *s);                                                    /* tell the grabbed panel (focus moved elsewhere) */
+void shell_sync(struct srv *s);                                                       /* tell the shell about changed windows and full screen */
+void shell_window_gone(struct srv *s, struct window *w);
+void shell_super_key(struct srv *s);
+void wm_work_changed(struct srv *s);                                                  /* the free area changed: move maximised and snapped windows */
+
+/* anim.c */
+int anim_eval(const struct anim *a, uint32_t now, int *alpha, int *dx, int *dy);    /* 1: finished */
+uint32_t anim_mix(uint32_t under, uint32_t over, unsigned alpha);                    /* alpha 0 to 256 */
+void anim_init(struct srv *s);
+void anim_finish(struct srv *s);
+void anim_window_in(struct window *w);       /* it has just appeared or come back: fade in and rise */
+void anim_window_out(struct window *w);      /* call BEFORE it disappears (close, minimise): fade out and sink */
+void anim_window_change(struct window *w);   /* call BEFORE its shape changes (maximise, snap, restore, full screen) */
+typedef void (*anim_paint_fn)(struct srv *s, struct canvas *cv, struct rect clip, void *ctx);
+/* Draw with `fn` into `area` (physical, inside the screen) as if it were mixed with what is there by `alpha` (0 to 256). */
+void anim_paint_mixed(struct srv *s, struct canvas *cv, struct rect area, int alpha, anim_paint_fn fn, void *ctx);
+void anim_paint_window(struct srv *s, struct canvas *cv, struct window *w, struct rect r);
+void anim_paint_ghosts(struct srv *s, struct canvas *cv, struct rect r);
 
 /* wm.c: window frames and window management */
 void wm_init(struct srv *s, const char *font_dir);

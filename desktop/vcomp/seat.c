@@ -127,6 +127,7 @@ void seat_focus_window(struct srv *s, struct window *w)
 {
 	struct window *prev = s->active;
 	if (prev == w && s->seat.kb_focus == (w ? w->surf : NULL)) return;
+	panel_dismiss(s);                                           /* a menu of the shell that had the keyboard loses it */
 	s->active = w;
 	if (prev && prev != w) window_focus_changed(prev);          /* the title bars change colour */
 	if (w) window_focus_changed(w);
@@ -205,6 +206,12 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 			set_ptr_focus(s, under, h.sx, h.sy);
 		}
 		struct surface *target = st->ptr_focus;
+		/* A press outside the shell, while one of its panels has the grab, tells the panel and goes no further. */
+		if (st->buttons_down == 0 && panel_click_outside(s, target)) {
+			st->suppress_release = 1;
+			srv_flush(s);
+			return;
+		}
 		/* A press outside the app that has a popup open closes the popups, and goes no further. */
 		if (popup_grab_active(s)) {
 			struct surface *kf = st->kb_focus;

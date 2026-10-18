@@ -4,7 +4,7 @@
    minimise, maximise and close) and a pointer you move with the mouse or
    touchpad.
 
-     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR]
+     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]
 
    --test     show a status box with what it sees (devices, pointer, keys),
               end when Esc is pressed (and no app has the keyboard) or after
@@ -15,6 +15,8 @@
    --scale N  whole-number scale (default 2: the panel is 2880 x 1800 and
               the desktop works as 1440 x 900; decided 2026-10-17); only the
               QEMU tests use another value
+   --anim-ms N  length of every animation in milliseconds (default 200; 0 turns them off, which the
+              QEMU tests of window positions use; longer values let a test look at a half-way picture)
    --trace    print a STATE line when something changed (for the tests)
    SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program. */
 #define _GNU_SOURCE
@@ -291,15 +293,17 @@ int main(int argc, char **argv)
 	v->scale = 2;
 	int seconds = 300;
 	const char *socket_dir = NULL, *font_dir = NULL;
+	int anim_ms = -1;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
 		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
 		else if (!strcmp(argv[i], "--socket-dir") && i + 1 < argc) socket_dir = argv[++i];
 		else if (!strcmp(argv[i], "--font-dir") && i + 1 < argc) font_dir = argv[++i];
+		else if (!strcmp(argv[i], "--anim-ms") && i + 1 < argc) anim_ms = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -333,6 +337,7 @@ int main(int argc, char **argv)
 	struct srv_hooks hooks = { v, srv_damaged, srv_changed_hook };
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
 	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); kms_close(&v->kms, 1); return 1; }
+	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	fprintf(stderr, "vcomp: Wayland socket %s (in %s)\n", srv_socket_name(v->srv), getenv("XDG_RUNTIME_DIR"));
 	if (v->test && !v->nobox) refresh_box(v, mono_ms());
 	frame(v, mono_ms());
@@ -348,7 +353,7 @@ int main(int argc, char **argv)
 		struct pollfd p[5] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN } };
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : 500;
 		int frame_ms = v->kms.mode.vrefresh ? 1000 / (int)v->kms.mode.vrefresh : 16;
-		if (srv_wants_frame(v->srv) && timeout > frame_ms) timeout = frame_ms;
+		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && timeout > frame_ms) timeout = frame_ms;
 		poll(p, 5, timeout);
 		now = mono_ms();
 		if (p[0].revents) kms_events(&v->kms);
@@ -369,6 +374,7 @@ int main(int argc, char **argv)
 			v->fps_frames = 0; v->fps_ms = now;
 			if (v->test) v->dirty_box = 1;   /* clock and frame rate in the box */
 		}
+		srv_tick(v->srv);                       /* animations move on (what changed is damaged); the shell hears about the windows */
 		frame(v, now);
 		if (!v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
 			srv_frame_done(v->srv, (uint32_t)now);          /* apps waiting for a frame that has nothing to show */

@@ -41,7 +41,7 @@ void srv_damage_phys(struct srv *s, struct rect r)
 
 int surface_visible(const struct surface *sf)
 {
-	return sf->pix && ((sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped));
+	return sf->pix && ((sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped) || (sf->panel && sf->panel->visible));
 }
 
 /* Logical position of the surface's top-left corner (windows and popups
@@ -50,7 +50,10 @@ void surface_origin(const struct srv *s, const struct surface *sf, int *ox, int 
 {
 	(void)s;
 	*ox = *oy = 0;
-	if (sf->win && sf->xs) {
+	if (sf->panel) {
+		*ox = sf->panel->x;
+		*oy = sf->panel->y;
+	} else if (sf->win && sf->xs) {
 		struct rect g = xdgs_geometry(sf->xs);
 		*ox = sf->win->x - g.x;
 		*oy = sf->win->y - g.y;
@@ -102,7 +105,7 @@ static uint32_t blend(uint32_t d, uint32_t sp)   /* sp: premultiplied ARGB over 
 
 /* Draw a surface's picture, but only inside `only` (physical pixels): a window's picture is cut to its geometry.
    `corner` (physical pixels, 0: none) rounds the bottom corners of `only`, blending with what is already there. */
-static void paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner)
+void srv_paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner)
 {
 	struct rect pr = surface_phys_rect(s, sf);
 	struct rect c = rect_clip(r, cv->w, cv->h);
@@ -167,19 +170,33 @@ static void paint_surface(struct srv *s, struct canvas *cv, const struct surface
 	}
 }
 
-void srv_paint(struct srv *s, struct canvas *cv, struct rect r)
+void srv_paint_window_plain(struct srv *s, struct canvas *cv, struct window *w, struct rect r)
+{
+	wm_paint_window(s, cv, w, r);                          /* border, title bar and the body behind the picture */
+	struct rect cp = window_content_rect(w);
+	struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
+	srv_paint_surface(s, cv, w->surf, r, only, window_corner_phys(s, w));
+}
+
+void srv_paint_stack(struct srv *s, struct canvas *cv, struct rect r, const struct window *stop)
 {
 	struct window *w;
 	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first */
 		if (!w->mapped || !w->surf || w->minimized || !w->surf->pix) continue;
-		wm_paint_window(s, cv, w, r);                          /* border, title bar and the body behind the picture */
-		struct rect cp = window_content_rect(w);
-		struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
-		paint_surface(s, cv, w->surf, r, only, window_corner_phys(s, w));
+		if (w->an.active && !s->plain_paint) anim_paint_window(s, cv, w, r);
+		else srv_paint_window_plain(s, cv, w, r);
+		if (w == stop) break;
 	}
+}
+
+void srv_paint(struct srv *s, struct canvas *cv, struct rect r)
+{
+	srv_paint_stack(s, cv, r, NULL);
+	anim_paint_ghosts(s, cv, r);                              /* windows that are going away, fading out on top */
 	struct popup *p;
 	wl_list_for_each_reverse(p, &s->popups, link)
-		if (p->mapped && p->surf) paint_surface(s, cv, p->surf, r, surface_phys_rect(s, p->surf), 0);
+		if (p->mapped && p->surf) srv_paint_surface(s, cv, p->surf, r, surface_phys_rect(s, p->surf), 0);
+	panel_paint(s, cv, r);                                    /* the desktop shell: above windows and their menus */
 	wm_paint_overlays(s, cv, r);
 }
 
@@ -411,6 +428,7 @@ static void surface_commit(struct wl_client *client, struct wl_resource *res)
 	}
 
 	xdg_postcommit(s, s->pix != NULL);
+	panel_postcommit(s);
 
 	struct rect neu = surface_phys_rect(srv, s);
 	if (!rect_eq(old, neu)) {
@@ -453,6 +471,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	struct rect was = surface_phys_rect(srv, s);
 	seat_surface_gone(srv, s);
 	xdg_surface_gone(s);
+	panel_surface_gone(s);
 	srv_damage_phys(srv, was);
 	struct frame_cb *cb, *tmp;
 	wl_list_for_each_safe(cb, tmp, &s->frames, link) wl_resource_destroy(cb->res);
@@ -562,13 +581,14 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s)) {
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
 		free(s);
 		return NULL;
 	}
 	wm_init(s, font_dir);
+	anim_init(s);
 	return s;
 }
 
@@ -576,7 +596,9 @@ void srv_destroy(struct srv *s)
 {
 	if (!s) return;
 	wl_display_destroy_clients(s->display);
+	panel_finish(s);
 	wm_finish(s);
+	anim_finish(s);
 	seat_finish(s);
 	wl_display_destroy(s->display);
 	free(s->xmap);

@@ -1,0 +1,494 @@
+/* panel.c: the desktop shell's side of the compositor (milestone 7, step 6).
+   The shell (vshell) is an ordinary Wayland client that also binds the private global voidix_shell
+   (desktop/protocol/voidix-shell-v1.xml). Through it:
+   - its surfaces become panels (the pills, the home menu, the quick panel, the level bar, the notification
+     cards): the compositor puts them where the shell says, draws them above all windows, fades and moves them
+     when they show, hide or move (the same animation engine as for windows, anim.c) and gives them the pointer
+     where they have visible pixels;
+   - it learns about every window (to draw the pill) and can raise, minimise and close them;
+   - it can reserve a strip at the bottom of the screen for maximised and snapped windows;
+   - it is told when the Windows key is tapped, and when a window covers the whole screen;
+   - a panel can grab the keyboard (for typing in the home menu); a click anywhere that is not a surface of
+     the shell then goes to nobody and the panel is told it was dismissed.
+   Only one client can use the shell global. Who that client may be is checked in step 7. */
+#define _GNU_SOURCE
+#include "srv_priv.h"
+#include "voidix-shell-v1-server-protocol.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+static struct rect isect(struct rect a, struct rect b)
+{
+	int x0 = MAX(a.x, b.x), y0 = MAX(a.y, b.y), x1 = MIN(a.x + a.w, b.x + b.w), y1 = MIN(a.y + a.h, b.y + b.h);
+	if (x1 <= x0 || y1 <= y0) return (struct rect){ 0, 0, 0, 0 };
+	return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/* ---- where a panel is -------------------------------------------------------------------------- */
+
+static struct rect panel_phys(const struct panel *p, int dx, int dy)
+{
+	const struct srv *s = p->srv;
+	if (!p->visible || !p->surf || !p->surf->pix) return (struct rect){ 0, 0, 0, 0 };
+	struct rect r = surface_phys_rect(s, p->surf);          /* panels are "visible" to surface_visible while p->visible */
+	r.x += dx * s->out.scale;
+	r.y += dy * s->out.scale;
+	return r;
+}
+
+static void panel_damage_now(struct panel *p)
+{
+	srv_damage_phys(p->srv, p->an_shown);
+	p->an_shown = (struct rect){ 0, 0, 0, 0 };
+	srv_damage_phys(p->srv, panel_phys(p, 0, 0));
+}
+
+/* ---- starting animations ------------------------------------------------------------------------- */
+
+/* How far below (+) or above (-) its place a panel is when it is not there yet, or when it has just gone:
+   rise comes up from below and goes back down, drop comes down from above and goes back up. */
+static int effect_dy(uint32_t effect)
+{
+	return effect == VOIDIX_PANEL_EFFECT_RISE ? ANIM_RISE : effect == VOIDIX_PANEL_EFFECT_DROP ? -ANIM_RISE : 0;
+}
+
+/* Where the panel is drawn now relative to its place, from its running animation (0, 0 if none). */
+static void current_offset(const struct panel *p, int *alpha, int *dx, int *dy)
+{
+	*alpha = 256; *dx = *dy = 0;
+	if (p->an.active) anim_eval(&p->an, seat_now(), alpha, dx, dy);
+}
+
+static void begin_anim(struct panel *p, int a0, int a1, int dx0, int dy0, int dx1, int dy1, int ease_in)
+{
+	struct srv *s = p->srv;
+	srv_damage_phys(s, p->an_shown);
+	p->an = (struct anim){ .active = 1, .t0 = seat_now(), .dur = s->anim_ms, .a0 = a0, .a1 = a1, .dx0 = dx0, .dx1 = dx1, .dy0 = dy0, .dy1 = dy1, .ease_in = ease_in };
+	p->an_shown = panel_phys(p, dx0, dy0);
+	srv_damage_phys(s, p->an_shown);
+}
+
+static void panel_show_now(struct panel *p, uint32_t effect)
+{
+	struct srv *s = p->srv;
+	int a, dx, dy;
+	if (p->shown) return;
+	current_offset(p, &a, &dx, &dy);
+	int was_visible = p->visible;
+	p->shown = 1;
+	p->hiding = 0;
+	p->visible = 1;
+	if (!s->anim_ms) {
+		p->an.active = 0;
+		panel_damage_now(p);
+		srv_changed(s);
+		return;
+	}
+	begin_anim(p, was_visible ? a : 0, 256, was_visible ? dx : 0, was_visible ? dy : effect_dy(effect), 0, 0, 0);
+	srv_changed(s);
+}
+
+static void panel_hide_now(struct panel *p, uint32_t effect)
+{
+	struct srv *s = p->srv;
+	if (!p->shown) return;
+	p->shown = 0;
+	if (!p->visible) return;
+	if (!s->anim_ms || !p->surf || !p->surf->pix) {
+		p->visible = 0;
+		p->an.active = 0;
+		panel_damage_now(p);
+		srv_changed(s);
+		return;
+	}
+	int a, dx, dy;
+	current_offset(p, &a, &dx, &dy);
+	p->hiding = 1;
+	begin_anim(p, a, 0, dx, dy, 0, dy + effect_dy(effect), 1);
+	srv_changed(s);
+}
+
+/* ---- voidix_panel -------------------------------------------------------------------------------- */
+
+static void panel_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+
+static void panel_set_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, uint32_t animate)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (!p) return;
+	p->pend_set = 1; p->pend_x = x; p->pend_y = y; p->pend_animate = animate != 0;
+	if (!p->surf || !p->surf->pix) { p->x = x; p->y = y; p->pend_set = 0; }     /* no picture yet: nothing to slide */
+}
+
+static void panel_show_req(struct wl_client *c, struct wl_resource *r, uint32_t effect)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (p) panel_show_now(p, effect);
+}
+
+static void panel_hide_req(struct wl_client *c, struct wl_resource *r, uint32_t effect)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (p) panel_hide_now(p, effect);
+}
+
+static void panel_grab_req(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (!p || !p->surf) return;
+	struct srv *s = p->srv;
+	s->shell.grab = p;
+	seat_set_kb_focus(s, p->surf);
+}
+
+static void ungrab(struct srv *s, struct panel *p)
+{
+	if (s->shell.grab != p) return;
+	s->shell.grab = NULL;
+	seat_set_kb_focus(s, s->active && s->active->mapped && !s->active->minimized ? s->active->surf : NULL);
+}
+
+static void panel_ungrab_req(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (p) ungrab(p->srv, p);
+}
+
+static const struct voidix_panel_interface panel_impl = {
+	.destroy = panel_destroy_req, .set_position = panel_set_position, .show = panel_show_req, .hide = panel_hide_req,
+	.grab = panel_grab_req, .ungrab = panel_ungrab_req,
+};
+
+static void panel_resource_destroy(struct wl_resource *res)
+{
+	struct panel *p = wl_resource_get_user_data(res);
+	if (!p) return;
+	struct srv *s = p->srv;
+	if (s->shell.grab == p) ungrab(s, p);
+	srv_damage_phys(s, p->an_shown);
+	srv_damage_phys(s, panel_phys(p, 0, 0));
+	wl_list_remove(&p->link);
+	if (p->surf) { p->surf->panel = NULL; p->surf->role = ROLE_NONE; }
+	p->visible = 0;
+	free(p);
+	srv_changed(s);
+}
+
+/* The surface was committed: a new position takes effect (sliding if asked and the panel is on the screen). */
+void panel_postcommit(struct surface *sf)
+{
+	struct panel *p = sf->panel;
+	if (!p || !p->pend_set) return;
+	struct srv *s = p->srv;
+	p->pend_set = 0;
+	if (p->pend_x == p->x && p->pend_y == p->y) return;
+	int ox = p->x, oy = p->y;
+	int a, dx, dy;
+	current_offset(p, &a, &dx, &dy);
+	p->x = p->pend_x; p->y = p->pend_y;
+	if (p->pend_animate && p->visible && !p->hiding && s->anim_ms) {
+		int na = p->an.active ? a : 256;
+		begin_anim(p, na, 256, dx + ox - p->x, dy + oy - p->y, 0, 0, 0);
+	}
+}
+
+void panel_surface_gone(struct surface *sf)
+{
+	struct panel *p = sf->panel;
+	if (!p) return;
+	struct srv *s = p->srv;
+	if (s->shell.grab == p) s->shell.grab = NULL;
+	srv_damage_phys(s, p->an_shown);
+	p->an_shown = (struct rect){ 0, 0, 0, 0 };
+	p->an.active = 0;
+	p->surf = NULL;
+	sf->panel = NULL;
+	p->visible = 0;
+}
+
+/* ---- voidix_shell -------------------------------------------------------------------------------- */
+
+static struct window *window_by_id(struct srv *s, uint32_t id)
+{
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) if (w->id == id && w->mapped) return w;
+	return NULL;
+}
+
+static void shell_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+
+static void shell_get_panel(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *surface, uint32_t layer)
+{
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	struct surface *sf = wl_resource_get_user_data(surface);
+	if (layer > 2) { wl_resource_post_error(res, VOIDIX_SHELL_ERROR_BAD_LAYER, "no such layer"); return; }
+	if (sf->role != ROLE_NONE || sf->xs || sf->pix || sf->p.has_buffer) {
+		wl_resource_post_error(res, VOIDIX_SHELL_ERROR_ROLE, "the surface already has a role or a picture");
+		return;
+	}
+	struct panel *p = calloc(1, sizeof *p);
+	if (!p) { wl_client_post_no_memory(client); return; }
+	p->res = wl_resource_create(client, &voidix_panel_interface, 1, id);
+	if (!p->res) { free(p); wl_client_post_no_memory(client); return; }
+	p->srv = s;
+	p->surf = sf;
+	p->layer = (int)layer;
+	wl_resource_set_implementation(p->res, &panel_impl, p, panel_resource_destroy);
+	sf->role = ROLE_PANEL;
+	sf->panel = p;
+	/* Bottom first: after the last panel whose layer is not above this one. */
+	struct wl_list *at = &s->shell.panels;
+	struct panel *q;
+	wl_list_for_each_reverse(q, &s->shell.panels, link)
+		if (q->layer <= p->layer) { at = &q->link; break; }
+	wl_list_insert(at, &p->link);
+}
+
+static void shell_set_reserved(struct wl_client *c, struct wl_resource *res, uint32_t bottom)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	int h = s->out.height / s->out.scale;
+	if (bottom > (uint32_t)h / 2) bottom = (uint32_t)h / 2;      /* never take more than half the screen */
+	s->work = (struct rect){ 0, 0, s->out.width / s->out.scale, h - (int)bottom };
+	wm_work_changed(s);
+}
+
+static void shell_activate_window(struct wl_client *c, struct wl_resource *res, uint32_t id)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	struct window *w = window_by_id(s, id);
+	if (w) window_activate(w);
+}
+
+static void shell_minimize_window(struct wl_client *c, struct wl_resource *res, uint32_t id)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	struct window *w = window_by_id(s, id);
+	if (w) window_minimize(w);
+}
+
+static void shell_close_window(struct wl_client *c, struct wl_resource *res, uint32_t id)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	struct window *w = window_by_id(s, id);
+	if (w) window_close(w);
+}
+
+static const struct voidix_shell_interface shell_impl = {
+	.destroy = shell_destroy_req, .get_panel = shell_get_panel, .set_reserved = shell_set_reserved,
+	.activate_window = shell_activate_window, .minimize_window = shell_minimize_window, .close_window = shell_close_window,
+};
+
+static void shell_resource_destroy(struct wl_resource *res)
+{
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	s->shell.res = NULL;
+	s->shell.client = NULL;
+	s->shell.grab = NULL;
+	s->shell.fs_sent = 0;
+	s->work = (struct rect){ 0, 0, s->out.width / s->out.scale, s->out.height / s->out.scale };   /* the whole screen again */
+	wm_work_changed(s);
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) w->sent_valid = 0;
+}
+
+static void shell_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+	(void)version;
+	struct srv *s = data;
+	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, 1, id);
+	if (!r) { wl_client_post_no_memory(client); return; }
+	if (s->shell.res) {
+		wl_resource_set_implementation(r, &shell_impl, NULL, NULL);
+		wl_resource_post_error(r, VOIDIX_SHELL_ERROR_IN_USE, "the desktop shell is already running");
+		return;
+	}
+	wl_resource_set_implementation(r, &shell_impl, s, shell_resource_destroy);
+	s->shell.res = r;
+	s->shell.client = client;
+	voidix_shell_send_output(r, s->out.width / s->out.scale, s->out.height / s->out.scale, s->out.scale);
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) w->sent_valid = 0;
+	s->shell.fs_sent = -1;                               /* tell it, whatever the value is */
+	shell_sync(s);
+}
+
+int panel_init(struct srv *s)
+{
+	wl_list_init(&s->shell.panels);
+	s->shell.global = wl_global_create(s->display, &voidix_shell_interface, 1, s, shell_bind);
+	return s->shell.global ? 0 : -1;
+}
+
+void panel_finish(struct srv *s)
+{
+	(void)s;      /* clients (and with them the panels) are destroyed before this */
+}
+
+/* ---- telling the shell what the windows are doing ------------------------------------------------------ */
+
+static uint32_t window_flags(const struct srv *s, const struct window *w)
+{
+	return (w->minimized ? VOIDIX_SHELL_WINDOW_FLAG_MINIMIZED : 0) | (s->active == w ? VOIDIX_SHELL_WINDOW_FLAG_ACTIVE : 0) |
+	       (w->fullscreen ? VOIDIX_SHELL_WINDOW_FLAG_FULLSCREEN : 0) | (w->maximized ? VOIDIX_SHELL_WINDOW_FLAG_MAXIMIZED : 0);
+}
+
+/* Call once in every round of the main loop, after input and app requests were handled. */
+void shell_sync(struct srv *s)
+{
+	struct shell *sh = &s->shell;
+	if (!sh->res) return;
+	struct window *w;
+	wl_list_for_each_reverse(w, &s->windows, link) {                    /* bottom first, so the oldest are announced first */
+		if (!w->mapped || !w->surf || !w->surf->pix) continue;
+		if (!w->id) w->id = ++sh->next_window_id;
+		uint32_t fl = window_flags(s, w);
+		const char *title = w->title, *app = w->app_id;
+		if (w->sent_valid && w->sent_flags == fl && !strcmp(w->sent_title, title) && !strcmp(w->sent_app_id, app)) continue;
+		voidix_shell_send_window(sh->res, w->id, app, title, fl);
+		w->sent_valid = 1;
+		w->sent_flags = fl;
+		snprintf(w->sent_title, sizeof w->sent_title, "%s", title);
+		snprintf(w->sent_app_id, sizeof w->sent_app_id, "%s", app);
+	}
+	/* Full screen: the topmost window that is on the screen covers it. */
+	int fs = 0;
+	wl_list_for_each(w, &s->windows, link)
+		if (w->mapped && w->surf && w->surf->pix && !w->minimized) { fs = w->fullscreen; break; }
+	if (fs != sh->fs_sent) {
+		sh->fs_sent = fs;
+		voidix_shell_send_fullscreen(sh->res, (uint32_t)fs);
+	}
+	wl_display_flush_clients(s->display);
+}
+
+void shell_window_gone(struct srv *s, struct window *w)
+{
+	if (!s->shell.res || !w->id || !w->sent_valid) return;
+	voidix_shell_send_window_closed(s->shell.res, w->id);
+	w->sent_valid = 0;
+}
+
+void shell_super_key(struct srv *s)
+{
+	if (s->shell.res) voidix_shell_send_super_key(s->shell.res);
+}
+
+/* ---- the pointer ------------------------------------------------------------------------------------------ */
+
+int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
+{
+	struct panel *p;
+	wl_list_for_each_reverse(p, &s->shell.panels, link) {                /* topmost first */
+		if (!p->shown || !p->surf || !p->surf->pix) continue;
+		const struct surface *sf = p->surf;
+		int w = (int)(((long)sf->bw + sf->scale - 1) / sf->scale), hh = (int)(((long)sf->bh + sf->scale - 1) / sf->scale);
+		if (lx < p->x || ly < p->y || lx >= p->x + w || ly >= p->y + hh) continue;
+		double sx = lx - p->x, sy = ly - p->y;
+		if (sf->has_alpha) {
+			long bx = (long)(sx * sf->scale), by = (long)(sy * sf->scale);
+			if (bx >= sf->bw) bx = sf->bw - 1;
+			if (by >= sf->bh) by = sf->bh - 1;
+			if (!(sf->pix[(size_t)by * sf->bw + bx] >> 24)) continue;   /* a transparent pixel: the pointer goes through */
+		}
+		h->zone = Z_CONTENT;
+		h->surf = p->surf;
+		h->win = NULL;
+		h->sx = sx; h->sy = sy;
+		return 1;
+	}
+	return 0;
+}
+
+/* A button was pressed on `target` (NULL: nothing of an app). If a panel has the grab and the click is not
+   on a surface of the shell, the panel is told and the click is consumed. */
+int panel_click_outside(struct srv *s, const struct surface *target)
+{
+	struct panel *g = s->shell.grab;
+	if (!g) return 0;
+	if (target && s->shell.client && target->client == s->shell.client) return 0;
+	if (g->res) voidix_panel_send_dismissed(g->res);
+	wl_display_flush_clients(s->display);
+	return 1;
+}
+
+/* The compositor moved the keyboard focus to a window: the grabbing panel loses its grab. */
+void panel_dismiss(struct srv *s)
+{
+	struct panel *g = s->shell.grab;
+	if (!g) return;
+	s->shell.grab = NULL;
+	if (g->res) voidix_panel_send_dismissed(g->res);
+}
+
+/* ---- drawing and animation ------------------------------------------------------------------------------------ */
+
+static void paint_panel_fn(struct srv *s, struct canvas *cv, struct rect clip, void *ctx)
+{
+	struct panel *p = ctx;
+	srv_paint_surface(s, cv, p->surf, clip, surface_phys_rect(s, p->surf), 0);
+}
+
+void panel_paint(struct srv *s, struct canvas *cv, struct rect r)
+{
+	struct panel *p;
+	wl_list_for_each(p, &s->shell.panels, link) {
+		if (!p->visible || !p->surf || !p->surf->pix) continue;
+		int a = 256, dx = 0, dy = 0;
+		if (p->an.active) anim_eval(&p->an, s->anim_now, &a, &dx, &dy);
+		if (a <= 0) continue;
+		struct rect f = panel_phys(p, dx, dy);
+		struct rect c = isect(isect(f, r), (struct rect){ 0, 0, cv->w, cv->h });
+		if (rect_empty(c)) continue;
+		int ox = p->x, oy = p->y;
+		p->x += dx; p->y += dy;
+		anim_paint_mixed(s, cv, c, a, paint_panel_fn, p);
+		p->x = ox; p->y = oy;
+	}
+}
+
+int panel_animating(const struct srv *s)
+{
+	const struct panel *p;
+	wl_list_for_each(p, &s->shell.panels, link) if (p->an.active) return 1;
+	return 0;
+}
+
+void panel_animate(struct srv *s, uint32_t now)
+{
+	struct panel *p;
+	wl_list_for_each(p, &s->shell.panels, link) {
+		if (!p->an.active) continue;
+		int a, dx, dy;
+		int done = anim_eval(&p->an, now, &a, &dx, &dy);
+		srv_damage_phys(s, p->an_shown);
+		if (done) {
+			p->an.active = 0;
+			p->an_shown = (struct rect){ 0, 0, 0, 0 };
+			if (p->hiding) { p->hiding = 0; p->visible = 0; }
+			srv_damage_phys(s, panel_phys(p, 0, 0));
+			continue;
+		}
+		p->an_shown = panel_phys(p, dx, dy);
+		srv_damage_phys(s, p->an_shown);
+	}
+}

@@ -3,7 +3,9 @@
 # an emulated standard VGA card and a USB keyboard and mouse, starts vcomp
 # with the test client wltest in the image, and lets bench.py start clients,
 # move the mouse, press keys and check screenshots and what the clients saw.
-# Usage: [VCOMP=binary] [FONTS=dir] tests/wl/run.sh OUTDIR [WIDTHxHEIGHT [SCALE]]   (default 1440x900, scale 1)
+# Usage: [VCOMP=binary] [FONTS=dir] [BENCH=script] [ANIMMS=n] tests/wl/run.sh OUTDIR [WIDTHxHEIGHT [SCALE]]   (default 1440x900, scale 1)
+# BENCH is the script in tests/wl that does the testing (default bench.py); ANIMMS is the length of vcomp's animations
+# in milliseconds (default 0: everything instant, which the position and picture checks of bench.py rely on).
 set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=${WORK:-/home/claude/build}
@@ -35,6 +37,7 @@ fi
 "$WORK/bin/dr" "mkdir -p /src/tests/wl/build && cd /src/tests/wl/build && wayland-scanner client-header /src/desktop/protocol/xdg-shell.xml xdg-shell-client-protocol.h && wayland-scanner private-code /src/desktop/protocol/xdg-shell.xml xdg-shell-protocol.c && wayland-scanner client-header /src/desktop/protocol/xdg-decoration-unstable-v1.xml xdg-decoration-unstable-v1-client-protocol.h && wayland-scanner private-code /src/desktop/protocol/xdg-decoration-unstable-v1.xml xdg-decoration-protocol.c && gcc $FLAGS -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-result -std=gnu11 -I. -o wltest /src/tests/wl/wltest.c xdg-shell-protocol.c xdg-decoration-protocol.c -lwayland-client -Wl,-z,relro,-z,now"
 
 echo "$SCALE" > "$OUT/scale"
+echo "${ANIMMS:-0}" > "$OUT/animms"
 LIST=$OUT/initramfs.list
 {
 	for d in /bin /dev /proc /sys /tmp /run /usr /usr/bin /usr/lib /usr/share /usr/share/libinput /usr/share/fonts /usr/share/fonts/inter; do echo "dir $d 0755 0 0"; done
@@ -43,6 +46,7 @@ LIST=$OUT/initramfs.list
 	echo "slink /lib64 usr/lib 0777 0 0"
 	echo "file /init $REPO/tests/wl/init.sh 0755 0 0"
 	echo "file /scale $OUT/scale 0644 0 0"
+	echo "file /animms $OUT/animms 0644 0 0"
 	echo "file /bin/busybox $UB/usr/bin/busybox 0755 0 0"
 	echo "file /usr/bin/vcomp $VCOMP 0755 0 0"
 	echo "file /usr/bin/wltest $REPO/tests/wl/build/wltest 0755 0 0"
@@ -54,7 +58,7 @@ LIST=$OUT/initramfs.list
 } > "$LIST"
 "$GEN" "$LIST" > "$OUT/initramfs.cpio"
 
-python3 -I "$REPO/tests/wl/bench.py" "$OUT/serial.log" "$MON" "$CTL" "$OUT" "$SIZE" "$SCALE" "$QMP" > "$OUT/results.txt" &
+python3 -I "$REPO/tests/wl/${BENCH:-bench.py}" "$OUT/serial.log" "$MON" "$CTL" "$OUT" "$SIZE" "$SCALE" "$QMP" > "$OUT/results.txt" &
 DRV=$!
 timeout 2400 "$QEMU" -machine q35 -cpu max -smp 2 -m 1024 -display none -vga none \
 	-device "VGA,edid=on,xres=${SIZE%x*},yres=${SIZE#*x},vgamem_mb=64" \

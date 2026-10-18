@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- voidix-shell-v1: the private protocol between vcomp (the compositor) and vshell (the desktop shell:
+     the pills, the home menu, the quick panel, the level bar and the notification cards).
+     This file is ours (Voidix, milestone 7 step 6), not a copy of a published one. Positions and sizes are in logical pixels, like the rest
+     of Wayland; the shell draws its surfaces at buffer scale equal to the output's scale. -->
+<protocol name="voidix_shell_v1">
+
+  <interface name="voidix_shell" version="1">
+    <description summary="the desktop shell's connection to the compositor">
+      Only one program may use this global: the first client that binds it. A second bind is a
+      protocol error (in_use). Later (step 7) the compositor also checks who the client is.
+
+      The compositor tells the shell about the screen and about every window, and the shell tells the
+      compositor which of its own surfaces are panels (pill, menus, level bar, cards), where they
+      are, and when they show and hide. Windows of other programs are changed only on the shell's
+      request: raise, minimise, close.
+    </description>
+
+    <enum name="error">
+      <entry name="in_use" value="0" summary="another client already uses this global"/>
+      <entry name="role" value="1" summary="the surface already has a role or a buffer was attached before"/>
+      <entry name="bad_layer" value="2" summary="no such layer"/>
+    </enum>
+
+    <enum name="layer">
+      <description summary="which panels are drawn on top of which">
+        From the bottom: the pills, the menus, then the level bar and the cards. All of them are above
+        windows and the menus of apps, and below the compositor's own Alt+Tab list and snap outline.
+        Inside a layer, the panel that was made later is on top.
+      </description>
+      <entry name="bar" value="0"/>
+      <entry name="menu" value="1"/>
+      <entry name="toast" value="2"/>
+    </enum>
+
+    <enum name="window_flag" bitfield="true">
+      <entry name="minimized" value="1"/>
+      <entry name="active" value="2" summary="has the keyboard focus"/>
+      <entry name="fullscreen" value="4"/>
+      <entry name="maximized" value="8"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="get_panel">
+      <description summary="make a surface a panel">
+        The surface gets the panel role. It is not on the screen until `show` is called.
+      </description>
+      <arg name="id" type="new_id" interface="voidix_panel"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="layer" type="uint" enum="layer"/>
+    </request>
+
+    <request name="set_reserved">
+      <description summary="keep the bottom strip free of maximised and snapped windows">
+        `bottom` logical pixels at the bottom of the screen are not used for maximised and snapped
+        windows (so they stop above the pills). 0 gives the whole screen back. Windows that are
+        already maximised or snapped are moved at once.
+      </description>
+      <arg name="bottom" type="uint"/>
+    </request>
+
+    <request name="activate_window">
+      <description summary="bring a window to the front with the keyboard focus (also when minimised)"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="minimize_window">
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="close_window">
+      <description summary="ask a window to close, as the close button does"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <event name="output">
+      <description summary="the screen, sent when the shell binds">
+        The size in logical pixels and the scale (physical = logical times scale).
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="scale" type="uint"/>
+    </event>
+
+    <event name="window">
+      <description summary="a window appeared or changed">
+        Sent when a window is first shown (also to a shell that binds later, once for each window)
+        and whenever its title, app id or flags change. The text comes from the app and is not
+        trusted. `id` is never used for another window while the compositor runs.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="app_id" type="string"/>
+      <arg name="title" type="string"/>
+      <arg name="flags" type="uint" enum="window_flag"/>
+    </event>
+
+    <event name="window_closed">
+      <arg name="id" type="uint"/>
+    </event>
+
+    <event name="fullscreen">
+      <description summary="a full-screen window covers the screen (or no longer does)">
+        The shell hides its bar panels and closes its menus while this is 1.
+      </description>
+      <arg name="active" type="uint"/>
+    </event>
+
+    <event name="super_key">
+      <description summary="the Windows key was pressed and let go on its own">
+        Not sent when another key was pressed in between (Windows + arrows and the like).
+      </description>
+    </event>
+  </interface>
+
+  <interface name="voidix_panel" version="1">
+    <description summary="a surface of the shell that sits on top of the windows">
+      The panel is where the shell says (set_position) and is drawn when shown. Pointer and keyboard
+      events go to the panel's wl_surface through the shell's wl_seat objects, like for any surface;
+      the compositor treats fully transparent pixels of the panel as not there for the pointer.
+    </description>
+
+    <enum name="effect">
+      <description summary="how a panel appears or goes away">
+        All of them fade (about 0.2 s, or not at all when animations are off); `rise` and `drop`
+        also move a little: `rise` comes up from below and goes down again, `drop` the other way.
+      </description>
+      <entry name="fade" value="0"/>
+      <entry name="rise" value="1"/>
+      <entry name="drop" value="2"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="set_position">
+      <description summary="where the top-left corner of the surface is, in logical pixels">
+        Takes effect with the next commit of the surface. With animate = 1 a panel that is shown
+        slides from its old place to the new one.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="animate" type="uint"/>
+    </request>
+
+    <request name="show">
+      <arg name="effect" type="uint" enum="effect"/>
+    </request>
+
+    <request name="hide">
+      <arg name="effect" type="uint" enum="effect"/>
+    </request>
+
+    <request name="grab">
+      <description summary="take the keyboard, and be told when the user clicks elsewhere">
+        The panel's surface gets the keyboard focus (the window that had it keeps it as the active
+        window and gets it back after `ungrab`). While grabbed, a click that is not on a surface of
+        the shell is not passed on: the shell gets `dismissed` instead.
+      </description>
+    </request>
+
+    <request name="ungrab"/>
+
+    <event name="dismissed">
+      <description summary="the user clicked outside the shell's surfaces while this panel was grabbed"/>
+    </event>
+  </interface>
+
+</protocol>

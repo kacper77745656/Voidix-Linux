@@ -419,6 +419,7 @@ static void restore_geometry(struct window *w)
 void window_restore(struct window *w)
 {
 	if (!in_state(w)) return;
+	anim_window_change(w);
 	w->maximized = w->fullscreen = 0;
 	w->snap = SNAP_NONE;
 	restore_geometry(w);
@@ -428,12 +429,14 @@ void window_set_maximized(struct window *w, int on)
 {
 	if (on) {
 		if (w->maximized) return;
+		anim_window_change(w);
 		save_restore(w);
 		w->maximized = 1;
 		w->snap = SNAP_NONE;
 		window_layout(w, 1);
 	} else {
 		if (!w->maximized) return;
+		anim_window_change(w);
 		w->maximized = 0;
 		if (in_state(w)) window_layout(w, 1);
 		else restore_geometry(w);
@@ -450,6 +453,7 @@ void window_set_fullscreen(struct window *w, int on)
 {
 	if (on) {
 		if (w->fullscreen) return;
+		anim_window_change(w);
 		save_restore(w);
 		w->fullscreen = 1;
 		window_layout(w, 1);
@@ -457,6 +461,7 @@ void window_set_fullscreen(struct window *w, int on)
 		wm_log(w, "fullscreen");
 	} else {
 		if (!w->fullscreen) return;
+		anim_window_change(w);
 		w->fullscreen = 0;
 		if (in_state(w)) window_layout(w, 1);
 		else restore_geometry(w);
@@ -472,6 +477,7 @@ void window_snap(struct window *w, int side)
 {
 	if (w->fullscreen) return;
 	if (w->snap == side && !w->maximized) return;
+	anim_window_change(w);
 	save_restore(w);
 	w->maximized = 0;
 	w->snap = side;
@@ -488,6 +494,7 @@ void window_minimize(struct window *w)
 	struct srv *s = w->srv;
 	if (!w->mapped || w->minimized) return;
 	window_dismiss_popups(w);
+	anim_window_out(w);
 	w->minimized = 1;
 	srv_damage_window(s, w);
 	if (w->linked) {                          /* to the bottom of the stack: the next window to switch to is the one above */
@@ -516,6 +523,7 @@ void window_activate(struct window *w)
 		w->minimized = 0;
 		if (w->linked) { wl_list_remove(&w->link); wl_list_insert(&s->windows, &w->link); }
 		srv_damage_window(s, w);
+		anim_window_in(w);
 		if (!w->surf->entered) surface_send_enter(s, w->surf);
 	}
 	window_raise(w);
@@ -532,6 +540,7 @@ void window_close(struct window *w) { window_send_close(w); }
 struct hit wm_hit(struct srv *s, double lx, double ly)
 {
 	struct hit h = { .zone = Z_NONE };
+	if (panel_hit(s, lx, ly, &h)) return h;                  /* the desktop shell is above everything */
 	struct popup *p;
 	wl_list_for_each(p, &s->popups, link) {                 /* topmost first */
 		if (!p->mapped || !p->surf || !p->xs) continue;
@@ -964,6 +973,13 @@ static void alt_close(struct srv *s, int commit)
 int wm_key(struct srv *s, unsigned code, int pressed)
 {
 	struct wm *m = &s->wm;
+	/* The Windows key pressed and let go on its own tells the shell (the home menu); the key still goes to the app. */
+	if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
+		if (pressed) s->shell.super_clean = 1;
+		else if (s->shell.super_clean) { s->shell.super_clean = 0; shell_super_key(s); }
+	} else if (pressed) {
+		s->shell.super_clean = 0;
+	}
 	if (!pressed) {
 		if (consume_take(m, code)) return 1;
 		if (code == KEY_LEFTALT && m->alt_active) alt_close(s, 1);       /* the app still gets the release of its Alt */
@@ -1005,6 +1021,19 @@ int wm_key(struct srv *s, unsigned code, int pressed)
 		return 1;
 	}
 	return 0;
+}
+
+/* The area for maximised and snapped windows changed (the shell keeps a strip free): move them. */
+void wm_work_changed(struct srv *s)
+{
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link)
+		if (w->mapped && !w->fullscreen && (w->maximized || w->snap)) {
+			window_layout(w, 1);
+			if (!w->minimized) srv_damage_window(s, w);
+		}
+	damage_overlays(s);
+	srv_changed(s);
 }
 
 /* ---- new windows ------------------------------------------------------------------------------ */

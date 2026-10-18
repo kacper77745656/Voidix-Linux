@@ -46,6 +46,14 @@ void srv_flush(struct srv *s);      /* send what is queued to the apps */
 /* Draw the windows (and popups) into the part `r` of the picture (physical pixels). */
 void srv_paint(struct srv *s, struct canvas *cv, struct rect r);
 
+/* Animations (about 0.2 s, a fade plus a small movement). `ms` is the length of every animation, 0 turns
+   them off (default 200). srv_tick moves them on and damages what changed, and tells the desktop shell
+   what the windows did: call it once in every round of the main loop before drawing. While srv_animating
+   is true the next frame should come in about 1/60 s. */
+void srv_set_animation_ms(struct srv *s, int ms);
+void srv_tick(struct srv *s);
+int srv_animating(const struct srv *s);
+
 /* A picture has just been shown: answer the apps' frame requests. */
 void srv_frame_done(struct srv *s, uint32_t time_ms);
 int srv_wants_frame(const struct srv *s);   /* apps are waiting for a frame callback */

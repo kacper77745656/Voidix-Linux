@@ -113,6 +113,8 @@ void window_unmap(struct window *w)
 	struct srv *s = w->srv;
 	if (!w->mapped) return;
 	window_dismiss_popups(w);                           /* the window's popups go with it */
+	anim_window_out(w);                                 /* a snapshot of it fades out where it was */
+	shell_window_gone(s, w);
 	w->mapped = 0;
 	w->minimized = 0;
 	wm_window_gone(s, w);
@@ -144,6 +146,7 @@ void window_map_toplevel(struct window *w)
 	clean_copy(t, sizeof t, w->title);
 	fprintf(stderr, "vcomp: window mapped at %d,%d size %dx%d title \"%s\"\n", w->x, w->y, g.w, g.h, t);
 	srv_damage_window(s, w);
+	anim_window_in(w);
 	seat_focus_window(s, w);
 	seat_repick(s, seat_now());
 	srv_changed(s);

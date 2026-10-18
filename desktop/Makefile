@@ -35,13 +35,20 @@ vcomp/xdg-decoration-protocol.c: protocol/xdg-decoration-unstable-v1.xml
 	$(SCANNER) private-code $< $@
 vcomp/xdg-decoration-protocol.o: vcomp/xdg-decoration-protocol.c vcomp/xdg-decoration-server-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/main.o: vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h
+# The desktop shell's private protocol (ours), see protocol/voidix-shell-v1.xml.
+vcomp/voidix-shell-v1-server-protocol.h: protocol/voidix-shell-v1.xml
+	$(SCANNER) server-header $< $@
+vcomp/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
+	$(SCANNER) private-code $< $@
+vcomp/voidix-shell-v1-protocol.o: vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o vcomp/main.o: vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h vcomp/voidix-shell-v1-server-protocol.h
 
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
-vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/input.o vcomp/draw.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o \
-		vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/spleen.o
+vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/input.o vcomp/draw.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
+		vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lm
 
 install: all
@@ -51,7 +58,7 @@ install: all
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
 
 clean:
-	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h
+	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h
 
 VERSION = 0.3
 dist:
