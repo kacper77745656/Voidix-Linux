@@ -1,0 +1,487 @@
+/* What the shell knows: the apps (description files), the windows (from vcomp), the pinned apps, the battery, the clock,
+   the link to vpower (volume, brightness, Wi-Fi, power) and starting apps through vinit. See shell.h. */
+#define _GNU_SOURCE
+#include "shell.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* ---- the app description files ----------------------------------------------------------------------------------------- */
+
+static void trim(char *s)
+{
+	size_t n = strlen(s);
+	while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+	char *p = s;
+	while (*p && isspace((unsigned char)*p)) p++;
+	if (p != s) memmove(s, p, strlen(p) + 1);
+}
+
+static int yes(const char *v) { return !strcasecmp(v, "yes") || !strcasecmp(v, "true") || !strcmp(v, "1"); }
+
+static int valid_id(const char *s)
+{
+	size_t n = strlen(s);
+	if (!n || n > 63 || s[0] == '.') return 0;
+	for (size_t i = 0; i < n; i++)
+		if (!(isalnum((unsigned char)s[i]) || s[i] == '-' || s[i] == '_' || s[i] == '.')) return 0;
+	return 1;
+}
+
+static int parse_app(struct shell *sh, const char *dir, const char *file, struct app *a)
+{
+	char path[600];
+	snprintf(path, sizeof path, "%s/%s", dir, file);
+	FILE *f = fopen(path, "r");
+	if (!f) return -1;
+	memset(a, 0, sizeof *a);
+	a->vk_icon = VK_ICON_NONE;
+	snprintf(a->id, sizeof a->id, "%.*s", (int)(strlen(file) - 4), file);
+	char line[600];
+	int lines = 0;
+	while (fgets(line, sizeof line, f) && lines++ < 64) {
+		char *hash = strchr(line, '#');
+		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;     /* a comment */
+		char *eq = strchr(line, '=');
+		if (!eq) continue;
+		*eq = 0;
+		char *key = line, *val = eq + 1;
+		trim(key);
+		trim(val);
+		if (!strcmp(key, "name")) snprintf(a->name, sizeof a->name, "%s", val);
+		else if (!strcmp(key, "command")) snprintf(a->command, sizeof a->command, "%s", val);
+		else if (!strcmp(key, "icon")) snprintf(a->icon, sizeof a->icon, "%s", val);
+		else if (!strcmp(key, "trusted")) a->trusted = yes(val);
+		else if (!strcmp(key, "network")) a->network = yes(val);
+		else if (!strcmp(key, "windows")) a->many = !strcmp(val, "many");
+	}
+	fclose(f);
+	if (!valid_id(a->id) || !a->command[0]) { shell_log("app file %s ignored (%s)", file, !valid_id(a->id) ? "bad name" : "no command"); return -1; }
+	if (!a->name[0]) snprintf(a->name, sizeof a->name, "%s", a->id);
+	if (!strncmp(a->icon, "vk:", 3)) a->vk_icon = vk_icon_by_name(a->icon + 3);
+	(void)sh;
+	return 0;
+}
+
+static int by_name(const void *x, const void *y)
+{
+	return strcasecmp(((const struct app *)x)->name, ((const struct app *)y)->name);
+}
+
+void data_load_apps(struct shell *sh)
+{
+	for (int i = 0; i < sh->napps; i++) vk_image_free(sh->apps[i].img);
+	sh->napps = 0;
+	DIR *d = opendir(sh->apps_dir);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d)) && sh->napps < MAX_APPS) {
+		size_t n = strlen(e->d_name);
+		if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
+		if (parse_app(sh, sh->apps_dir, e->d_name, &sh->apps[sh->napps]) == 0) sh->napps++;
+	}
+	closedir(d);
+	qsort(sh->apps, (size_t)sh->napps, sizeof sh->apps[0], by_name);
+}
+
+int app_index(struct shell *sh, const char *id)
+{
+	for (int i = 0; i < sh->napps; i++) if (!strcmp(sh->apps[i].id, id)) return i;
+	return -1;
+}
+
+struct app *app_by_id(struct shell *sh, const char *id)
+{
+	int i = app_index(sh, id);
+	return i < 0 ? NULL : &sh->apps[i];
+}
+
+/* ---- pinned apps -------------------------------------------------------------------------------------------------------- */
+
+static void pins_path(struct shell *sh, char *out, size_t n) { snprintf(out, n, "%s/pinned", sh->state_dir); }
+
+static void pins_load(struct shell *sh)
+{
+	char path[400];
+	pins_path(sh, path, sizeof path);
+	FILE *f = fopen(path, "r");
+	sh->npinned = 0;
+	if (!f) return;
+	char line[128];
+	while (fgets(line, sizeof line, f) && sh->npinned < MAX_PINNED) {
+		trim(line);
+		if (valid_id(line)) snprintf(sh->pinned[sh->npinned++], sizeof sh->pinned[0], "%.63s", line);
+	}
+	fclose(f);
+}
+
+static void pins_save(struct shell *sh)
+{
+	char path[400], tmp[420];
+	pins_path(sh, path, sizeof path);
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	mkdir(sh->state_dir, 0700);
+	FILE *f = fopen(tmp, "w");
+	if (!f) { shell_log("cannot save the pinned apps: %s", strerror(errno)); return; }
+	for (int i = 0; i < sh->npinned; i++) fprintf(f, "%s\n", sh->pinned[i]);
+	if (fclose(f) || rename(tmp, path)) shell_log("cannot save the pinned apps: %s", strerror(errno));
+}
+
+int is_pinned(struct shell *sh, const char *id)
+{
+	for (int i = 0; i < sh->npinned; i++) if (!strcmp(sh->pinned[i], id)) return 1;
+	return 0;
+}
+
+void pin_app(struct shell *sh, const char *id)
+{
+	if (is_pinned(sh, id) || sh->npinned >= MAX_PINNED || !valid_id(id)) return;
+	snprintf(sh->pinned[sh->npinned++], sizeof sh->pinned[0], "%s", id);
+	pins_save(sh);
+	bar_rebuild(sh, 0);
+}
+
+void unpin_app(struct shell *sh, const char *id)
+{
+	for (int i = 0; i < sh->npinned; i++)
+		if (!strcmp(sh->pinned[i], id)) {
+			memmove(sh->pinned[i], sh->pinned[i + 1], (size_t)(sh->npinned - i - 1) * sizeof sh->pinned[0]);
+			sh->npinned--;
+			pins_save(sh);
+			bar_rebuild(sh, 0);
+			return;
+		}
+}
+
+/* ---- icons -------------------------------------------------------------------------------------------------------------- */
+
+static void letter_tile(struct shell *sh, struct vk_canvas *c, const char *name, int x, int y, int size)
+{
+	vk_rrect(c, (float)x, (float)y, (float)size, (float)size, (float)size * 0.3f, C_TILE);
+	char l[8] = "?";
+	if (name && name[0]) {
+		unsigned char ch = (unsigned char)name[0];
+		int n = ch < 0x80 ? 1 : ch < 0xe0 ? 2 : ch < 0xf0 ? 3 : 4;
+		if (n >= (int)sizeof l) n = 1;
+		memcpy(l, name, (size_t)n);
+		l[n] = 0;
+		if (n == 1) l[0] = (char)toupper(ch);
+	}
+	int px = size * 11 / 20;                         /* the letter is 55 % of the tile */
+	int w = vk_text_width(sh->font, VK_SEMIBOLD, px, l);
+	vk_text(c, sh->font, VK_SEMIBOLD, px, x + (size - w) / 2, y, size, l, C_TEXT, size);
+}
+
+void draw_app_icon(struct shell *sh, struct vk_canvas *c, struct app *a, const char *fallback_name, int x, int y, int size)
+{
+	if (!a) { letter_tile(sh, c, fallback_name, x, y, size); return; }
+	if (a->vk_icon != VK_ICON_NONE) { vk_icon(c, a->vk_icon, x, y, size, C_TEXT); return; }
+	if (a->icon[0] && (!a->img || a->img_px != size) && !(a->img_tried && a->img_px == size)) {
+		char err[128] = "";
+		struct vk_image *im = vk_png_load(a->icon, err, sizeof err);
+		a->img_tried = 1;
+		a->img_px = size;
+		vk_image_free(a->img);
+		a->img = NULL;
+		if (!im) shell_log("icon of %s: %s: %s", a->id, a->icon, err);
+		else {
+			a->img = vk_image_scaled(im, size, size);
+			vk_image_free(im);
+		}
+	}
+	if (a->img) vk_image_draw(c, a->img, x, y);
+	else letter_tile(sh, c, a->name, x, y, size);
+}
+
+/* ---- windows ------------------------------------------------------------------------------------------------------------ */
+
+struct win *window_find(struct shell *sh, uint32_t id)
+{
+	for (int i = 0; i < MAX_WINDOWS; i++) if (sh->wins[i].used && sh->wins[i].id == id) return &sh->wins[i];
+	return NULL;
+}
+
+void window_event(struct shell *sh, uint32_t id, const char *app_id, const char *title, uint32_t flags)
+{
+	struct win *w = window_find(sh, id);
+	if (!w) {
+		for (int i = 0; i < MAX_WINDOWS && !w; i++) if (!sh->wins[i].used) w = &sh->wins[i];
+		if (!w) return;
+		memset(w, 0, sizeof *w);
+		w->used = 1;
+		w->id = id;
+		w->stamp = ++sh->stamp;
+	}
+	snprintf(w->app_id, sizeof w->app_id, "%s", app_id ? app_id : "");
+	snprintf(w->title, sizeof w->title, "%s", title ? title : "");
+	if ((flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE) && !(w->flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) w->stamp = ++sh->stamp;
+	w->flags = flags;
+	bar_rebuild(sh, 0);
+}
+
+void window_closed(struct shell *sh, uint32_t id)
+{
+	struct win *w = window_find(sh, id);
+	if (w) w->used = 0;
+	bar_rebuild(sh, 0);
+}
+
+struct win *window_active(struct shell *sh)
+{
+	for (int i = 0; i < MAX_WINDOWS; i++)
+		if (sh->wins[i].used && (sh->wins[i].flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) return &sh->wins[i];
+	return NULL;
+}
+
+struct win *window_latest_of(struct shell *sh, const char *app_id)
+{
+	struct win *best = NULL;
+	for (int i = 0; i < MAX_WINDOWS; i++) {
+		struct win *w = &sh->wins[i];
+		if (w->used && !strcmp(w->app_id, app_id) && (!best || w->stamp > best->stamp)) best = w;
+	}
+	return best;
+}
+
+int windows_of(struct shell *sh, const char *app_id)
+{
+	int n = 0;
+	for (int i = 0; i < MAX_WINDOWS; i++) if (sh->wins[i].used && !strcmp(sh->wins[i].app_id, app_id)) n++;
+	return n;
+}
+
+/* ---- clock and battery -------------------------------------------------------------------------------------------------- */
+
+void clock_update(struct shell *sh, long long now)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+	localtime_r(&t, &tm);
+	int h = tm.tm_hour % 12;
+	if (h == 0) h = 12;
+	char a[32], b[48];
+	snprintf(a, sizeof a, "%d:%02d %s", h, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+	snprintf(b, sizeof b, "%02d/%02d/%04d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
+	int changed = strcmp(a, sh->clock_time) || strcmp(b, sh->clock_date);
+	snprintf(sh->clock_time, sizeof sh->clock_time, "%.15s", a);
+	snprintf(sh->clock_date, sizeof sh->clock_date, "%.15s", b);
+	sh->clock_at = now + (60 - tm.tm_sec) * 1000LL;
+	if (changed) bar_redraw(sh);
+}
+
+static int read_text(const char *path, char *out, size_t n)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return -1;
+	if (!fgets(out, (int)n, f)) { fclose(f); return -1; }
+	fclose(f);
+	trim(out);
+	return 0;
+}
+
+void battery_update(struct shell *sh)
+{
+	char dir[300], p[640], v[64];
+	snprintf(dir, sizeof dir, "%s/class/power_supply", sh->sys_dir);
+	DIR *d = opendir(dir);
+	int found = 0, pct = 0, charging = 0;
+	struct dirent *e;
+	while (d && (e = readdir(d)) && !found) {
+		if (e->d_name[0] == '.') continue;
+		snprintf(p, sizeof p, "%s/%s/type", dir, e->d_name);
+		if (read_text(p, v, sizeof v) || strcmp(v, "Battery")) continue;
+		snprintf(p, sizeof p, "%s/%s/capacity", dir, e->d_name);
+		if (read_text(p, v, sizeof v)) continue;
+		pct = atoi(v);
+		if (pct < 0) pct = 0;
+		if (pct > 100) pct = 100;
+		snprintf(p, sizeof p, "%s/%s/status", dir, e->d_name);
+		charging = !read_text(p, v, sizeof v) && !strcmp(v, "Charging");
+		found = 1;
+	}
+	if (d) closedir(d);
+	if (found != sh->have_battery || pct != sh->battery_pct || charging != sh->battery_charging) {
+		sh->have_battery = found;
+		sh->battery_pct = pct;
+		sh->battery_charging = charging;
+		bar_rebuild(sh, 1);
+		quick_state_changed(sh);
+	}
+	sh->battery_at = now_ms() + 30000;
+}
+
+/* ---- vpower -------------------------------------------------------------------------------------------------------------- */
+
+static int unix_connect(const char *path, int nonblock)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | (nonblock ? SOCK_NONBLOCK : 0), 0);
+	if (fd < 0) return -1;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	if (strlen(path) >= sizeof a.sun_path) { close(fd); return -1; }
+	strcpy(a.sun_path, path);
+	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
+	return fd;
+}
+
+void power_connect(struct shell *sh)
+{
+	if (sh->power_fd >= 0) return;
+	sh->power_fd = unix_connect(sh->power_path, 1);
+	sh->power_inlen = 0;
+	sh->have_power = sh->power_fd >= 0;
+	if (sh->power_fd < 0) sh->power_retry_at = now_ms() + 2000;
+	else quick_state_changed(sh);
+}
+
+void power_send(struct shell *sh, const char *fmt, ...)
+{
+	if (sh->power_fd < 0) return;
+	char b[200];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(b, sizeof b - 1, fmt, ap);
+	va_end(ap);
+	if (n <= 0) return;
+	b[n++] = '\n';
+	if (send(sh->power_fd, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) {
+		close(sh->power_fd);
+		sh->power_fd = -1;
+		sh->have_power = 0;
+		sh->power_retry_at = now_ms() + 2000;
+	}
+}
+
+static void power_line(struct shell *sh, char *line)
+{
+	int a, b;
+	char word[32];
+	if (sscanf(line, "volume %d %d", &a, &b) == 2) {
+		sh->volume = a < 0 ? 0 : a > 100 ? 100 : a;
+		sh->muted = b != 0;
+	} else if (sscanf(line, "brightness %d %d", &a, &b) == 2 && b > 0) {
+		sh->bright_steps = b;
+		sh->bright = a < 0 ? 0 : a > b ? b : a;
+	} else if (sscanf(line, "airplane %d", &a) == 1) {
+		sh->airplane = a != 0;
+	} else if (!strncmp(line, "wifi ", 5)) {
+		char ssid[80] = "";
+		if (sscanf(line + 5, "%31s", word) == 1) {
+			const char *rest = line + 5 + strlen(word);
+			while (*rest == ' ') rest++;
+			snprintf(ssid, sizeof ssid, "%s", strcmp(rest, "-") ? rest : "");
+			snprintf(sh->wifi_state, sizeof sh->wifi_state, "%s", word);
+			snprintf(sh->wifi_ssid, sizeof sh->wifi_ssid, "%s", ssid);
+		}
+	} else if (!strncmp(line, "osd ", 4)) {
+		char text[64];
+		int v, m;
+		const char *p = line + 4;
+		const char *bar1 = strchr(p, '|');
+		if (bar1 && sscanf(bar1 + 1, "%d|%d", &v, &m) == 2) {
+			snprintf(text, sizeof text, "%.*s", (int)(bar1 - p) < 63 ? (int)(bar1 - p) : 63, p);
+			cards_level(sh, text, v, m);
+		}
+		return;
+	} else return;
+	bar_redraw(sh);
+	quick_state_changed(sh);
+}
+
+void power_read(struct shell *sh)
+{
+	if (sh->power_fd < 0) return;
+	ssize_t n = recv(sh->power_fd, sh->power_in + sh->power_inlen, sizeof sh->power_in - 1 - sh->power_inlen, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+		close(sh->power_fd);
+		sh->power_fd = -1;
+		sh->have_power = 0;
+		sh->power_retry_at = now_ms() + 2000;
+		return;
+	}
+	if (n < 0) return;
+	sh->power_inlen += (size_t)n;
+	sh->power_in[sh->power_inlen] = 0;
+	char *nl;
+	while ((nl = memchr(sh->power_in, '\n', sh->power_inlen))) {
+		*nl = 0;
+		power_line(sh, sh->power_in);
+		size_t used = (size_t)(nl - sh->power_in) + 1;
+		memmove(sh->power_in, sh->power_in + used, sh->power_inlen - used);
+		sh->power_inlen -= used;
+		sh->power_in[sh->power_inlen] = 0;
+	}
+	if (sh->power_inlen >= sizeof sh->power_in - 1) sh->power_inlen = 0;     /* a line that is far too long */
+}
+
+/* ---- starting an app ----------------------------------------------------------------------------------------------------- */
+
+/* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". Returns 0 or -1. */
+int launch_app(struct shell *sh, struct app *a)
+{
+	int fd = unix_connect(sh->launch_path, 0);
+	if (fd < 0) { shell_log("cannot start %s: no connection to vinit (%s)", a->id, strerror(errno)); return -1; }
+	struct timeval tv = { 0, 400000 };
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+	char msg[100];
+	int n = snprintf(msg, sizeof msg, "launch %s\n", a->id);
+	char buf[200] = "";
+	int ok = -1;
+	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL) == n) {
+		ssize_t r = recv(fd, buf, sizeof buf - 1, 0);
+		if (r > 0) { buf[r] = 0; ok = !strncmp(buf, "ok", 2) ? 0 : -1; }
+	}
+	close(fd);
+	if (ok) {
+		char *nl = strchr(buf, '\n');
+		if (nl) *nl = 0;
+		shell_log("cannot start %s: %s", a->id, buf[0] ? buf : "no answer");
+	}
+	return ok;
+}
+
+/* ---- timers --------------------------------------------------------------------------------------------------------------- */
+
+void data_init(struct shell *sh)
+{
+	sh->power_fd = -1;
+	snprintf(sh->wifi_state, sizeof sh->wifi_state, "unknown");
+	sh->bright_steps = 16;
+	data_load_apps(sh);
+	pins_load(sh);
+	long long now = now_ms();
+	clock_update(sh, now);
+	battery_update(sh);
+}
+
+long long data_next_deadline(struct shell *sh)
+{
+	long long d = sh->clock_at;
+	if (sh->battery_at < d) d = sh->battery_at;
+	if (sh->power_fd < 0 && sh->power_retry_at < d) d = sh->power_retry_at;
+	return d;
+}
+
+void data_tick(struct shell *sh, long long now)
+{
+	if (now >= sh->clock_at) clock_update(sh, now);
+	if (now >= sh->battery_at) battery_update(sh);
+	if (sh->power_fd < 0 && now >= sh->power_retry_at) power_connect(sh);
+}

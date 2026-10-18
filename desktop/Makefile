@@ -1,5 +1,5 @@
-# Voidix desktop programs (milestone 7): vcomp (compositor), later vshell
-# and vkit. Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
+# Voidix desktop programs (milestone 7): vcomp (the compositor) and vshell (the desktop shell; its drawing library is vkit).
+# Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
 # libffi; wayland-scanner and expat at build time), FreeType and HarfBuzz from
 # the Voidix packages. The Inter font files are the package inter-font.
 #   make                      build with the system compiler
@@ -11,14 +11,14 @@ DEPS    ?= /usr
 # The Spleen font comes from core/lib (in the source archive: ./lib).
 CORELIB := $(firstword $(wildcard ../core/lib lib))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
-CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp
+CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp
+PROGS = vcomp/vcomp vshell/vshell
 
 all: $(PROGS)
 
-%.o: %.c $(wildcard vcomp/*.h)
+%.o: %.c $(wildcard vcomp/*.h vkit/*.h vshell/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 # The xdg-shell protocol file is ours (a copy of the published one); the C code for it is made at build time.
@@ -44,6 +44,17 @@ vcomp/voidix-shell-v1-protocol.o: vcomp/voidix-shell-v1-protocol.c vcomp/voidix-
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o vcomp/main.o: vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h vcomp/voidix-shell-v1-server-protocol.h
 
+# The same protocol seen from the client side: vshell.
+vshell/voidix-shell-v1-client-protocol.h: protocol/voidix-shell-v1.xml
+	$(SCANNER) client-header $< $@
+vshell/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
+	$(SCANNER) private-code $< $@
+vshell/voidix-shell-v1-protocol.o: vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+VSHELL_OBJS = vshell/main.o vshell/panel.o vshell/data.o vshell/bar.o vshell/home.o vshell/quick.o vshell/cards.o vshell/ctx.o
+VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_text.o vkit/vk_key.o
+$(VSHELL_OBJS) $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
+
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
@@ -51,21 +62,25 @@ vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/input.o vcomp/draw.o vcomp/text.o vc
 		vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lm
 
+vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/spleen.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+
 install: all
+	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
 	install -Dm644 $(CORELIB)/LICENSE.spleen $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.spleen
 	install -Dm644 protocol/LICENSE.xdg-shell $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-shell
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
 
 clean:
-	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h
+	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
 VERSION = 0.3
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp protocol -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
+		-cf - Makefile vcomp vkit vshell protocol -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all install clean dist

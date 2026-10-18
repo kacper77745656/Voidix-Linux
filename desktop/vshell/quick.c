@@ -1,0 +1,259 @@
+/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles above the brightness and volume sliders, 360 wide, above the right
+   pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
+   See shell.h. */
+#include "shell.h"
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define QW 360
+#define QH 214                /* 1 + 16 + 84 + 16 + 40 + 40 + 16 + 1 */
+#define INNER_X 17
+#define INNER_W 326
+#define TILE_H 84
+#define TILE_W ((INNER_W - 16) / 3.0f)
+#define TRACK_X 47            /* 17 + icon 18 + gap 12 */
+#define TRACK_W 256           /* up to 12 before the value box (28 wide) */
+#define SLIDER_Y0 117         /* 17 + 84 + 16 */
+#define ROW_H 40
+
+static struct quick *Q(struct shell *sh) { return &sh->quick; }
+
+static int bright_pct(struct shell *sh)
+{
+	return sh->bright_steps > 0 ? (sh->bright * 100 + sh->bright_steps / 2) / sh->bright_steps : 0;
+}
+
+static int wifi_on(struct shell *sh)
+{
+	return strcmp(sh->wifi_state, "off") && strcmp(sh->wifi_state, "paused") && strcmp(sh->wifi_state, "unknown");
+}
+
+static const char *wifi_status(struct shell *sh, char *buf, size_t n)
+{
+	const char *s = sh->wifi_state;
+	if (!strcmp(s, "connected")) { snprintf(buf, n, "%s", sh->wifi_ssid[0] ? sh->wifi_ssid : "Connected"); return buf; }
+	if (!strcmp(s, "connecting") || !strcmp(s, "scanning")) return "Connecting";
+	if (!strcmp(s, "idle") || !strcmp(s, "waiting")) return "Not connected";
+	if (!strcmp(s, "unknown")) return "Not available";
+	return "Off";
+}
+
+static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const char *label, const char *status, int on, int disabled)
+{
+	struct quick *q = Q(sh);
+	int sc = sh->scale;
+	float x = (float)INNER_X + (float)i * (TILE_W + 8), y = 17;
+	uint32_t fill = disabled ? C_TILE_OFF : on ? C_ACTIVE : C_TILE;
+	if (!disabled && q->hover == i) fill = q->down == i ? C_PRESSED : on ? C_PRESSED : C_ACTIVE;
+	vk_rrect(c, x * (float)sc, y * (float)sc, TILE_W * (float)sc, (float)(TILE_H * sc), (float)(12 * sc), fill);
+	uint32_t fg = disabled ? C_DISABLED : C_TEXT;
+	vk_icon(c, icon, (int)((x + 12) * (float)sc), (int)((y + 12) * (float)sc), 18 * sc, fg);
+	float maxw = TILE_W - 24;
+	draw_text(sh, c, VK_REGULAR, 14, x + 12, y + 12 + 18 + 8, 17, label, fg, maxw);
+	draw_text(sh, c, VK_REGULAR, 12, x + 12, y + 12 + 18 + 8 + 17, 15, status, disabled ? C_DISABLED : on ? C_ON_TEXT2 : C_TEXT2, maxw);
+}
+
+static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int pct)
+{
+	int sc = sh->scale;
+	float y = (float)(SLIDER_Y0 + row * ROW_H);
+	vk_icon(c, icon, INNER_X * sc, (int)((y + 11) * (float)sc), 18 * sc, C_TEXT2);
+	float ty = y + 18;                                   /* the track is 4 high, in the middle of the row */
+	vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, (float)(TRACK_W * sc), (float)(4 * sc), (float)(2 * sc), C_BORDER);
+	float fw = (float)TRACK_W * (float)pct / 100.0f;
+	if (fw > 0) vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, fw * (float)sc, (float)(4 * sc), (float)(2 * sc), C_ACCENT);
+	float kx = (float)TRACK_X + fw, ky = ty + 2;
+	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(8 * sc), C_ACCENT);
+	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(5 * sc), C_TEXT);
+	char v[8];
+	snprintf(v, sizeof v, "%d", pct);
+	int w = text_w(sh, VK_REGULAR, 12, v);
+	draw_text(sh, c, VK_REGULAR, 12, (float)(INNER_X + INNER_W) - (float)w, y, ROW_H, v, C_TEXT2, 28);
+}
+
+static void quick_draw(struct panel *p, struct vk_canvas *c)
+{
+	struct shell *sh = p->data;
+	int sc = sh->scale;
+	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(16 * sc), (float)sc, C_MENU, C_BORDER);
+	char st[96];
+	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
+	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
+	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available yet", 0, 1);
+	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh));
+	slider(sh, c, 1, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, sh->muted ? 0 : sh->volume);
+}
+
+/* ---- the pointer ------------------------------------------------------------------------------------------------------------- */
+
+static int tile_at(int x, int y)
+{
+	if (y < 17 || y >= 17 + TILE_H) return -1;
+	for (int i = 0; i < 2; i++) {                          /* the Bluetooth tile is not a button */
+		float bx = (float)INNER_X + (float)i * (TILE_W + 8);
+		if ((float)x >= bx && (float)x < bx + TILE_W) return i;
+	}
+	return -1;
+}
+
+static int slider_at(int x, int y)
+{
+	if (x < INNER_X || x >= INNER_X + INNER_W) return -1;
+	for (int r = 0; r < 2; r++)
+		if (y >= SLIDER_Y0 + r * ROW_H && y < SLIDER_Y0 + (r + 1) * ROW_H) return 3 + r;
+	return -1;
+}
+
+static void set_slider(struct shell *sh, int which, int x)
+{
+	int pct = (x - TRACK_X) * 100 / TRACK_W;
+	if (pct < 0) pct = 0;
+	if (pct > 100) pct = 100;
+	if (which == 3) {
+		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16;
+		int step = (pct * steps + 50) / 100;
+		if (step < 1) step = 1;
+		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }
+	} else {
+		if (pct != sh->volume || sh->muted) { sh->volume = pct; sh->muted = 0; power_send(sh, "volume %d", pct); }
+	}
+	panel_damage(Q(sh)->p);
+	bar_redraw(sh);
+}
+
+static void quick_motion(struct panel *p, int x, int y)
+{
+	struct shell *sh = p->data;
+	struct quick *q = Q(sh);
+	if (q->dragging) { set_slider(sh, q->dragging, x); return; }
+	int h = tile_at(x, y);
+	if (h < 0) h = slider_at(x, y);
+	if (h != q->hover) { q->hover = h; panel_damage(p); }
+}
+
+static void quick_leave(struct panel *p)
+{
+	struct shell *sh = p->data;
+	struct quick *q = Q(sh);
+	if (q->dragging) return;                                /* the pointer stays with the panel while a button is held */
+	if (q->hover != -1 || q->down != -1) { q->hover = -1; q->down = -1; panel_damage(p); }
+}
+
+static void quick_button(struct panel *p, int x, int y, unsigned button, int down)
+{
+	struct shell *sh = p->data;
+	struct quick *q = Q(sh);
+	if (button != BTN_LEFT) return;
+	int t = tile_at(x, y), s = slider_at(x, y);
+	if (down) {
+		if (s >= 0 && x >= INNER_X + 18 + 12 - 8 && x < TRACK_X + TRACK_W + 8) {
+			q->dragging = s;
+			q->down = s;
+			set_slider(sh, s, x);
+		} else if (s == 4 && x < INNER_X + 18 + 4) {            /* the speaker: mute or not */
+			sh->muted = !sh->muted;
+			power_send(sh, "mute %d", sh->muted);
+			panel_damage(p);
+			bar_redraw(sh);
+		} else { q->down = t; panel_damage(p); }
+		return;
+	}
+	int was = q->down, drag = q->dragging;
+	q->dragging = 0;
+	q->down = -1;
+	panel_damage(p);
+	if (drag) return;
+	if (t >= 0 && t == was) {
+		if (t == 0) power_send(sh, "wifi %s", wifi_on(sh) ? "off" : "on");
+		else if (t == 1) power_send(sh, "airplane %d", !sh->airplane);
+	}
+}
+
+static void quick_axis(struct panel *p, int x, int y, double v)
+{
+	(void)x;
+	struct shell *sh = p->data;
+	int s = slider_at(INNER_X, y);
+	if (s < 0 || v == 0) return;
+	int dir = v > 0 ? -1 : 1;                               /* scrolling down lowers */
+	if (s == 3) {
+		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16, step = sh->bright + dir;
+		if (step < 1) step = 1;
+		if (step > steps) step = steps;
+		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }
+	} else {
+		int vol = sh->volume + dir * 5;
+		if (vol < 0) vol = 0;
+		if (vol > 100) vol = 100;
+		if (vol != sh->volume) { sh->volume = vol; sh->muted = 0; power_send(sh, "volume %d", vol); }
+	}
+	panel_damage(p);
+	bar_redraw(sh);
+}
+
+static void quick_key(struct panel *p, unsigned code, int down)
+{
+	struct shell *sh = p->data;
+	if (down && code == KEY_ESC) quick_close(sh);
+}
+
+static void quick_dismissed(struct panel *p)
+{
+	struct shell *sh = p->data;
+	if (Q(sh)->open) quick_close(sh);
+}
+
+static const struct panel_ops quick_ops = {
+	.draw = quick_draw, .motion = quick_motion, .enter = quick_motion, .leave = quick_leave, .button = quick_button,
+	.axis = quick_axis, .key = quick_key, .dismissed = quick_dismissed,
+};
+
+/* ---- opening and closing ------------------------------------------------------------------------------------------------------ */
+
+void quick_init(struct shell *sh)
+{
+	struct quick *q = Q(sh);
+	q->hover = q->down = -1;
+	q->p = panel_new(sh, VOIDIX_SHELL_LAYER_MENU, &quick_ops, sh);
+	panel_resize(q->p, QW, QH);
+	panel_move(q->p, sh->W - PILL_MARGIN - QW, sh->H - RESERVED_BOTTOM - QH, 0);
+	panel_damage(q->p);
+}
+
+void quick_open(struct shell *sh)
+{
+	struct quick *q = Q(sh);
+	if (q->open) return;
+	shell_close_menus(sh, q->p);
+	q->open = 1;
+	q->hover = q->down = -1;
+	q->dragging = 0;
+	battery_update(sh);
+	panel_damage(q->p);
+	panel_show(q->p, VOIDIX_PANEL_EFFECT_RISE);
+	panel_grab(q->p);
+	bar_redraw(sh);
+}
+
+void quick_close(struct shell *sh)
+{
+	struct quick *q = Q(sh);
+	if (!q->open) return;
+	q->open = 0;
+	q->dragging = 0;
+	panel_ungrab(q->p);
+	panel_hide(q->p, VOIDIX_PANEL_EFFECT_RISE);
+	bar_redraw(sh);
+}
+
+void quick_toggle(struct shell *sh)
+{
+	if (Q(sh)->open) quick_close(sh); else quick_open(sh);
+}
+
+void quick_state_changed(struct shell *sh)
+{
+	if (Q(sh)->p && Q(sh)->open) panel_damage(Q(sh)->p);
+}

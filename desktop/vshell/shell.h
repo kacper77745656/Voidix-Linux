@@ -1,0 +1,303 @@
+/* vshell: the desktop shell (milestone 7, step 6): the pills at the bottom, the home menu, the quick panel, the level bar
+ * and the notification cards. An unprivileged Wayland client of vcomp; its surfaces are "panels" (voidix-shell-v1).
+ * Everything is drawn with vkit. Sizes below are LOGICAL pixels; the drawing code multiplies them by the screen scale.
+ *
+ * Files: main.c (start, event loop, Wayland input), panel.c (panels and their buffers), data.c (apps, windows, pins, battery,
+ * clock, the link to vpower, launching), bar.c (the pills), home.c (home menu), quick.c (quick panel), cards.c (level bar and
+ * cards), ctx.c (right-click menus).
+ */
+#ifndef VSHELL_SHELL_H
+#define VSHELL_SHELL_H
+#include <stdint.h>
+#include <stddef.h>
+#include <wayland-client.h>
+#include "voidix-shell-v1-client-protocol.h"
+#include "vk.h"
+
+/* ---- the mock-up's colours --------------------------------------------------------------------------------------------- */
+#define C_PILL      VK_RGB(0x12141a)   /* pills, level bar, cards */
+#define C_BORDER    VK_RGB(0x323642)
+#define C_QUIET     VK_RGB(0x262a34)   /* quiet borders, dividers inside menus */
+#define C_MENU      VK_RGB(0x181a20)   /* home menu, quick panel */
+#define C_ACTIVE    VK_RGB(0x1f3a5f)   /* selection, "active" fill, hover (Claude's reading) */
+#define C_PRESSED   VK_RGB(0x4a7ac4)   /* pressed (Claude's reading); also the slider and accent blue */
+#define C_ACCENT    VK_RGB(0x4a7ac4)
+#define C_LIGHT     VK_RGB(0x8fb4ee)   /* focused-app mark, card icons */
+#define C_TEXT      VK_RGB(0xe8eaf0)
+#define C_TEXT2     VK_RGB(0x8c93a3)   /* secondary text */
+#define C_DISABLED  VK_RGB(0x5f6677)
+#define C_TILE      VK_RGB(0x22252d)
+#define C_TILE_OFF  VK_RGB(0x1a1c21)   /* disabled tile */
+#define C_FIELD     VK_RGB(0x0d0e12)   /* search field */
+#define C_ON_TEXT2  VK_RGB(0xa9b8d4)   /* status text on a lit tile */
+
+#define PILL_H 56
+#define PILL_MARGIN 12
+#define RESERVED_BOTTOM (PILL_MARGIN + PILL_H + PILL_MARGIN)       /* 80: the strip kept free of maximised windows */
+#define MENU_GAP 12                                                 /* menus sit 12 above the pills: bottom 80 */
+
+#define MAX_APPS 128
+#define MAX_WINDOWS 128
+#define MAX_PINNED 32
+#define MAX_CARDS 32
+
+struct shell;
+struct panel;
+
+/* ---- panels (panel.c) -------------------------------------------------------------------------------------------------- */
+
+struct panel_ops {
+	void (*draw)(struct panel *p, struct vk_canvas *c);              /* draw everything (the canvas is cleared before) */
+	void (*enter)(struct panel *p, int x, int y);                    /* pointer positions in logical pixels of the panel */
+	void (*leave)(struct panel *p);
+	void (*motion)(struct panel *p, int x, int y);
+	void (*button)(struct panel *p, int x, int y, unsigned button, int down);
+	void (*axis)(struct panel *p, int x, int y, double value);       /* scrolling: positive = down */
+	void (*key)(struct panel *p, unsigned code, int down);           /* while the panel has the keyboard (grab) */
+	void (*dismissed)(struct panel *p);                              /* click outside the shell while grabbed */
+};
+
+struct pbuf { struct panel *p; struct wl_buffer *buf; uint32_t *pix; int busy; };
+
+struct panel {
+	struct shell *sh;
+	int layer;
+	struct wl_surface *surf;
+	struct voidix_panel *vp;
+	int x, y, w, h;                    /* where it is and its size, logical */
+	int pend_x, pend_y, pend_animate, pend_move;
+	int shown;                         /* show was asked for (and hide not yet) */
+	int dirty;
+	int bw, bh;                        /* size of the buffers made, physical */
+	void *map;
+	size_t map_size;
+	struct pbuf b[2];
+	const struct panel_ops *ops;
+	void *data;
+	int grabbed;
+	int ptr_in;                        /* the pointer is over it */
+};
+
+struct panel *panel_new(struct shell *sh, int layer, const struct panel_ops *ops, void *data);
+void panel_destroy(struct panel *p);
+void panel_resize(struct panel *p, int w, int h);
+void panel_move(struct panel *p, int x, int y, int animate);
+void panel_damage(struct panel *p);
+void panel_flush(struct panel *p);                 /* draw and commit now if it is dirty */
+void panel_flush_all(struct shell *sh);
+void panel_show(struct panel *p, unsigned effect);
+void panel_hide(struct panel *p, unsigned effect);
+void panel_grab(struct panel *p);
+void panel_ungrab(struct panel *p);
+
+/* ---- apps, windows ------------------------------------------------------------------------------------------------------ */
+
+struct app {
+	char id[64];                       /* the file name without ".app": also what windows report as app_id */
+	char name[96];
+	char command[256];
+	char icon[256];                    /* a PNG file, or "vk:NAME" for a drawing of vkit's */
+	int trusted, network, many;
+	int vk_icon;                       /* vkit icon, VK_ICON_NONE if it is a file */
+	struct vk_image *img;              /* the PNG at img_px (loaded when first drawn) */
+	int img_px, img_tried;
+};
+
+struct win {
+	int used;
+	uint32_t id;
+	char app_id[128];
+	char title[256];
+	uint32_t flags;                    /* voidix_shell window_flag bits */
+	unsigned stamp;                    /* larger = was active more recently */
+};
+
+/* ---- the parts ----------------------------------------------------------------------------------------------------------- */
+
+struct bar_item { int kind; int app; char app_id[128]; int nwin; int focused; int running; int pinned; int x, w; };
+enum { ITEM_HOME, ITEM_DIVIDER, ITEM_APP };
+
+struct bar {
+	struct panel *mid, *right;
+	struct bar_item items[MAX_APPS + MAX_WINDOWS + 4];
+	int nitems;
+	int mid_hover, mid_down;           /* item index or -1 */
+	int right_hover, right_down;       /* the status group */
+	int mid_w, right_w;
+	int group_w, clock_w;
+	int hidden;                        /* a full-screen window covers the screen */
+};
+
+struct home {
+	struct panel *p;
+	int open;
+	char query[128];
+	int sel, scroll;
+	int list[MAX_APPS], n;             /* indices of the apps shown */
+	int hover_btn, down_btn;           /* power buttons 0..3 or -1 */
+	int down_row;
+	int rows;                          /* rows shown at the moment (at least 1) */
+};
+
+struct quick {
+	struct panel *p;
+	int open;
+	int hover, down;                   /* 0..2 tiles, 3 brightness slider, 4 volume slider, -1 */
+	int dragging;                      /* 3 or 4 while a slider is dragged */
+};
+
+struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; int closing; long long destroy_at; int hover_close, down_close; };
+
+struct cards {
+	struct card c[MAX_CARDS];          /* newest first (index 0) */
+	int n;
+	int expanded;
+	struct panel *more;                /* the "+ N more" bar */
+	int more_hover, more_down;
+	struct panel *level;
+	char level_text[64];
+	int level_value, level_max, level_icon;
+	long long level_hide_at;
+	unsigned next_id;
+};
+
+struct ctx_item { char label[96]; int action; char arg[128]; uint32_t num; int separator, active; };
+enum { CTX_NONE, CTX_PIN, CTX_UNPIN, CTX_CLOSE_WINDOW, CTX_NEW_WINDOW, CTX_ACTIVATE };
+
+struct ctx {
+	struct panel *p;
+	int open;
+	struct ctx_item item[24];
+	int n, hover, down;
+	int return_to_home;                /* give the keyboard back to the home menu when it closes */
+};
+
+/* ---- the shell --------------------------------------------------------------------------------------------------------- */
+
+struct shell {
+	struct wl_display *dpy;
+	struct wl_registry *reg;
+	struct wl_compositor *comp;
+	struct wl_shm *shm;
+	struct wl_seat *seat;
+	struct wl_pointer *ptr;
+	struct wl_keyboard *kbd;
+	struct voidix_shell *vs;
+	int W, H, scale;                   /* the screen: logical size and scale */
+	struct vk_font *font;
+	int running, test;
+
+	/* configuration (command line) */
+	const char *font_dir, *apps_dir, *state_dir, *run_dir, *sys_dir, *power_path, *launch_path;
+
+	/* input */
+	struct panel *ptr_panel, *kbd_panel;
+	int mod_shift, mod_ctrl, mod_alt, mod_altgr, caps;
+	unsigned rep_code;
+	long long rep_at;
+	int rep_rate, rep_delay;
+	int ptr_x, ptr_y;
+
+	/* apps and windows */
+	struct app apps[MAX_APPS];
+	int napps;
+	struct win wins[MAX_WINDOWS];
+	unsigned stamp;
+	char pinned[MAX_PINNED][64];
+	int npinned;
+	int fullscreen;
+
+	/* the system */
+	int have_power, power_fd;
+	long long power_retry_at;
+	char power_in[512];
+	size_t power_inlen;
+	int volume, muted, bright, bright_steps, airplane;
+	char wifi_state[24], wifi_ssid[80];
+	int have_battery, battery_pct, battery_charging;
+	long long battery_at;
+	char clock_time[16], clock_date[16];
+	long long clock_at;
+	int ctl_fd;
+
+	struct bar bar;
+	struct home home;
+	struct quick quick;
+	struct cards cards;
+	struct ctx ctx;
+};
+
+long long now_ms(void);
+#define S(sh) ((sh)->scale)
+#define PX(sh, v) ((int)((v) * (sh)->scale))
+
+/* data.c */
+void data_init(struct shell *sh);
+void data_load_apps(struct shell *sh);
+struct app *app_by_id(struct shell *sh, const char *id);
+int app_index(struct shell *sh, const char *id);
+int is_pinned(struct shell *sh, const char *id);
+void pin_app(struct shell *sh, const char *id);
+void unpin_app(struct shell *sh, const char *id);
+void draw_app_icon(struct shell *sh, struct vk_canvas *c, struct app *a, const char *fallback_name, int x, int y, int size);
+void window_event(struct shell *sh, uint32_t id, const char *app_id, const char *title, uint32_t flags);
+void window_closed(struct shell *sh, uint32_t id);
+struct win *window_find(struct shell *sh, uint32_t id);
+struct win *window_active(struct shell *sh);
+struct win *window_latest_of(struct shell *sh, const char *app_id);
+int windows_of(struct shell *sh, const char *app_id);
+void clock_update(struct shell *sh, long long now);
+void battery_update(struct shell *sh);
+void power_connect(struct shell *sh);
+void power_read(struct shell *sh);
+void power_send(struct shell *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+int launch_app(struct shell *sh, struct app *a);
+long long data_next_deadline(struct shell *sh);
+void data_tick(struct shell *sh, long long now);
+
+/* bar.c */
+void bar_init(struct shell *sh);
+void bar_rebuild(struct shell *sh, int force);
+void bar_redraw(struct shell *sh);
+void bar_set_hidden(struct shell *sh, int hidden);
+void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h);  /* on screen, logical */
+void bar_activate_app(struct shell *sh, const char *app_id, int app);
+
+/* home.c */
+void home_init(struct shell *sh);
+void home_open(struct shell *sh);
+void home_close(struct shell *sh);
+void home_toggle(struct shell *sh);
+void home_refilter(struct shell *sh);
+void home_launch_selected(struct shell *sh);
+
+/* quick.c */
+void quick_init(struct shell *sh);
+void quick_open(struct shell *sh);
+void quick_close(struct shell *sh);
+void quick_toggle(struct shell *sh);
+void quick_state_changed(struct shell *sh);
+
+/* cards.c */
+void cards_init(struct shell *sh);
+void cards_notify(struct shell *sh, const char *icon, const char *title, const char *detail);
+void cards_level(struct shell *sh, const char *text, int value, int max);
+void cards_tick(struct shell *sh, long long now);
+long long cards_next_deadline(struct shell *sh);
+
+/* ctx.c */
+void ctx_init(struct shell *sh);
+void ctx_open_pill(struct shell *sh, int item, int x, int y);
+void ctx_open_home_row(struct shell *sh, int app, int x, int y);
+void ctx_close(struct shell *sh);
+
+/* main.c */
+void shell_close_menus(struct shell *sh, struct panel *except);
+void shell_fullscreen(struct shell *sh, int active);
+void shell_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* text helpers shared by the parts */
+int text_w(struct shell *sh, int weight, int px_logical, const char *s);
+int draw_text(struct shell *sh, struct vk_canvas *c, int weight, int px_logical, float x, float top, float box_h, const char *s, uint32_t col, float maxw);
+
+#endif
