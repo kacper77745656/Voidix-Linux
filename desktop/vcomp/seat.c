@@ -142,6 +142,22 @@ void seat_focus_window(struct srv *s, struct window *w)
 	srv_flush(s);
 }
 
+void srv_set_active(struct srv *s, int active)
+{
+	struct seat *st = &s->seat;
+	if (!active) {
+		panel_dismiss(s);
+		for (int guard = 0; st->nkeys > 0 && guard < SRV_MAX_KEYS + 1; guard++) srv_key(s, st->keys[0], 0, 0);
+		seat_set_kb_focus(s, NULL);
+		seat_pointer_leave(s);
+	} else {
+		seat_set_kb_focus(s, s->active ? s->active->surf : NULL);
+		seat_repick(s, 0);
+	}
+	srv_flush(s);
+	srv_changed(s);
+}
+
 int srv_has_keyboard_focus(const struct srv *s) { return s->seat.kb_focus != NULL; }
 
 /* ---- input from vcomp ------------------------------------------------------------------------ */

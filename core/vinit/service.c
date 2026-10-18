@@ -12,6 +12,8 @@
      state-dir     = /var/... or /run/...          (made and owned by the user first;
                                                     up to 4 lines)
      device        = /dev/...                      (given to the user, mode 600; up to 4)
+     only-if       = /path                         (started at boot only if the file exists; a
+                                                    `vinit restart NAME` starts it anyway)
      about         = one line description
 */
 #define _GNU_SOURCE
@@ -69,6 +71,10 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 		if (!strcmp(k, "run")) snprintf(s->run, sizeof s->run, "%s", v);
 		else if (!strcmp(k, "user")) snprintf(s->user, sizeof s->user, "%s", v);
 		else if (!strcmp(k, "about")) snprintf(s->about, sizeof s->about, "%s", v);
+		else if (!strcmp(k, "only-if")) {
+			if (v[0] != '/' || strstr(v, "..")) { snprintf(err, errlen, "%s line %d: only-if must be an absolute path", path, ln); fclose(f); return -1; }
+			snprintf(s->only_if, sizeof s->only_if, "%s", v);
+		}
 		else if (!strcmp(k, "device")) {
 			if (s->ndevices == MAX_STATE_DIRS || strncmp(v, "/dev/", 5) || strstr(v, "..")) {
 				snprintf(err, errlen, "%s line %d: device must be a /dev path (up to 4)", path, ln);

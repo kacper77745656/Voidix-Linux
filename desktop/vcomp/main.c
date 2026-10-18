@@ -5,6 +5,7 @@
    touchpad.
 
      vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]
+           [--power SOCKET]
 
    --test     show a status box with what it sees (devices, pointer, keys),
               end when Esc is pressed (and no app has the keyboard) or after
@@ -17,27 +18,37 @@
               QEMU tests use another value
    --anim-ms N  length of every animation in milliseconds (default 200; 0 turns them off, which the
               QEMU tests of window positions use; longer values let a test look at a half-way picture)
+   --power SOCKET  vpower's socket for the desktop (default /run/vpower/desktop; "none" for no link): vpower
+              gives the screen to this program and takes it back for the rescue terminal and the lock screen
+              (link.h). Without vpower the screen is simply taken at start-up.
    --trace    print a STATE line when something changed (for the tests)
    SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program. */
 #define _GNU_SOURCE
 #include "draw.h"
 #include "input.h"
 #include "kms.h"
+#include "link.h"
 #include "srv.h"
 #include <errno.h>
+#include <linux/capability.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/signalfd.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
 struct vcomp {
 	struct kms kms;
 	struct input input;
+	struct link link;              /* the connection to vpower */
+	int active;                    /* we have the screen (0: the terminal has it) */
+	int failed;                    /* ending because something went wrong (no "bye" to vpower) */
 	struct srv *srv;
 	int scale;
 	int lw, lh;                    /* logical size (physical / scale) */
@@ -181,6 +192,7 @@ static void move_to(struct vcomp *v, double x, double y)
 static void on_motion(void *ctx, double dx, double dy)
 {
 	struct vcomp *v = ctx;
+	if (!v->active) return;
 	v->events++;
 	move_to(v, v->px + dx, v->py + dy);
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
@@ -190,6 +202,7 @@ static void on_motion(void *ctx, double dx, double dy)
 static void on_motion_abs(void *ctx, double fx, double fy)
 {
 	struct vcomp *v = ctx;
+	if (!v->active) return;
 	v->events++;
 	move_to(v, fx * (v->lw - 1), fy * (v->lh - 1));
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
@@ -200,6 +213,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 {
 	struct vcomp *v = ctx;
 	unsigned bit = code == BTN_LEFT ? 1 : code == BTN_RIGHT ? 2 : code == BTN_MIDDLE ? 4 : 0;
+	if (!v->active) return;
 	v->events++;
 	if (pressed) { v->buttons |= bit; v->presses++; } else v->buttons &= ~bit;
 	v->dirty_box = v->test;
@@ -212,6 +226,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel)
 {
 	struct vcomp *v = ctx;
 	(void)wheel;
+	if (!v->active) return;
 	v->events++;
 	v->wheel_h += h; v->wheel_v += vv;
 	v->dirty_box = v->test;
@@ -222,6 +237,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel)
 static void on_key(void *ctx, unsigned code, int pressed)
 {
 	struct vcomp *v = ctx;
+	if (!v->active) return;
 	v->events++;
 	if (pressed) v->keys++;
 	v->last_key = code; v->last_key_down = pressed;
@@ -238,6 +254,70 @@ static void on_devices(void *ctx)
 	struct vcomp *v = ctx;
 	v->dirty_box = v->test;
 	v->changed = 1;
+}
+
+/* ---- the screen goes to the terminal and comes back --------------------------------------------- */
+
+/* Drop every special right: the screen, the input devices and the socket are open, and nothing else needs one. */
+static void drop_everything(void)
+{
+	prctl(PR_SET_DUMPABLE, 0);
+	for (int c = 0; c <= CAP_LAST_CAP + 8; c++) prctl(PR_CAPBSET_DROP, c, 0, 0, 0);
+	struct __user_cap_header_struct h = { .version = _LINUX_CAPABILITY_VERSION_3 };
+	struct __user_cap_data_struct d[2];
+	memset(d, 0, sizeof d);
+	if (syscall(SYS_capset, &h, d)) fprintf(stderr, "vcomp: dropping capabilities failed: %s\n", strerror(errno));
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	fprintf(stderr, "vcomp: all special rights given up\n");
+}
+
+static void give_up_screen(struct vcomp *v)
+{
+	if (v->active) {
+		/* Whatever is held down is let go, so no app is left thinking a button or a key is pressed. */
+		for (unsigned b = 1; b <= 4; b <<= 1)
+			if (v->buttons & b) srv_pointer_button(v->srv, b == 1 ? BTN_LEFT : b == 2 ? BTN_RIGHT : BTN_MIDDLE, 0, (uint32_t)mono_ms());
+		v->buttons = 0;
+		srv_set_active(v->srv, 0);
+		kms_release(&v->kms);
+		v->active = 0;
+		fprintf(stderr, "vcomp: the screen is handed over\n");
+	}
+	link_send(&v->link, "released");
+}
+
+static void take_screen(struct vcomp *v)
+{
+	if (!v->active) {
+		if (kms_take(&v->kms) < 0) {
+			fprintf(stderr, "vcomp: cannot take the screen back: %s\n", strerror(errno));
+			link_send(&v->link, "failed");
+			return;
+		}
+		v->active = 1;
+		region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
+		srv_set_active(v->srv, 1);
+		v->changed = 1;
+		v->dirty_box = v->test;
+		fprintf(stderr, "vcomp: the screen is back\n");
+	}
+	link_send(&v->link, "taken");
+}
+
+static void link_events(struct vcomp *v, long now)
+{
+	int c;
+	while ((c = link_next(&v->link)) != LINK_NONE) {
+		if (c == LINK_RELEASE) give_up_screen(v);
+		else if (c == LINK_TAKE) take_screen(v);
+		else if (c == LINK_GONE) fprintf(stderr, "vcomp: vpower went away\n");
+	}
+	/* vpower may restart: connect again and say what we have. */
+	if (v->link.fd < 0 && v->link.path[0] && now >= v->link.retry_at_ms) {
+		v->link.retry_at_ms = now + 2000;
+		if (link_expected(&v->link) && link_connect(&v->link, v->active ? "active" : "released") == 0)
+			fprintf(stderr, "vcomp: connected to vpower\n");
+	}
 }
 
 /* ---- main loop ------------------------------------------------------------ */
@@ -265,7 +345,7 @@ static void frame(struct vcomp *v, long now)
 	v->show_ms = (t2 - t1) / 1000;
 	if (v->show_ms > v->show_worst_ms) v->show_worst_ms = v->show_ms;
 	if (!v->frames) fprintf(stderr, "vcomp: first frame: paint %.1f ms, copy and show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
-	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; return; }
+	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
 	region_clear(&v->dmg);
 	v->frames++;
 	v->fps_frames++;
@@ -294,16 +374,18 @@ int main(int argc, char **argv)
 	int seconds = 300;
 	const char *socket_dir = NULL, *font_dir = NULL;
 	int anim_ms = -1;
+	const char *power_path = "/run/vpower/desktop";
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
 		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
 		else if (!strcmp(argv[i], "--socket-dir") && i + 1 < argc) socket_dir = argv[++i];
 		else if (!strcmp(argv[i], "--font-dir") && i + 1 < argc) font_dir = argv[++i];
 		else if (!strcmp(argv[i], "--anim-ms") && i + 1 < argc) anim_ms = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--power") && i + 1 < argc) power_path = argv[++i];
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -314,7 +396,21 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	int sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 
-	if (kms_open(&v->kms, 5000)) { fprintf(stderr, "vcomp: no display\n"); return 1; }
+	/* With vpower around, the terminal has the screen until vpower gives it to us. */
+	link_init(&v->link, power_path);
+	v->active = 1;
+	if (link_expected(&v->link)) {
+		for (long until = mono_ms() + 3000; link_connect(&v->link, "starting") && mono_ms() < until;) usleep(100000);
+		int got = v->link.fd < 0;
+		for (long until = mono_ms() + 10000; !got && v->link.fd >= 0 && mono_ms() < until;) {
+			struct pollfd pf = { v->link.fd, POLLIN, 0 };
+			poll(&pf, 1, 200);
+			for (int c; (c = link_next(&v->link)) != LINK_NONE;) if (c == LINK_TAKE) got = 1;
+		}
+		if (!got || v->link.fd < 0) fprintf(stderr, "vcomp: vpower did not give the screen over: taking it\n");
+		else fprintf(stderr, "vcomp: vpower gave the screen over\n");
+	}
+	if (kms_open(&v->kms, 5000)) { fprintf(stderr, "vcomp: no display\n"); v->failed = 1; return 1; }
 	v->lw = v->kms.width / v->scale;
 	v->lh = v->kms.height / v->scale;
 	fprintf(stderr, "vcomp: display %s (%s) %dx%d at %u Hz, scale %d: the desktop is %dx%d\n", v->kms.path, v->kms.driver,
@@ -336,7 +432,7 @@ int main(int argc, char **argv)
 	snprintf(so.name, sizeof so.name, "%s", v->kms.conn_name);
 	struct srv_hooks hooks = { v, srv_damaged, srv_changed_hook };
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
-	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); kms_close(&v->kms, 1); return 1; }
+	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; kms_close(&v->kms, 1); return 1; }
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	fprintf(stderr, "vcomp: Wayland socket %s (in %s)\n", srv_socket_name(v->srv), getenv("XDG_RUNTIME_DIR"));
 	if (v->test && !v->nobox) refresh_box(v, mono_ms());
@@ -344,18 +440,23 @@ int main(int argc, char **argv)
 	fprintf(stderr, "vcomp: first picture shown (%s)\n", mode_name(v));
 
 	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_key, on_devices };
-	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); kms_close(&v->kms, 1); return 1; }
+	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; kms_close(&v->kms, 1); return 1; }
 	fprintf(stderr, "vcomp: input ready, %d devices\n", v->input.ndev);
 	v->changed = 1;
+	link_send(&v->link, "taken");
+	drop_everything();
 
 	while (!v->quit) {
 		long now = mono_ms();
-		struct pollfd p[5] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN } };
+		struct pollfd p[6] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
+				       { v->link.fd, POLLIN } };
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : 500;
+		if (!v->active) timeout = 500;
 		int frame_ms = v->kms.mode.vrefresh ? 1000 / (int)v->kms.mode.vrefresh : 16;
 		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && timeout > frame_ms) timeout = frame_ms;
-		poll(p, 5, timeout);
+		poll(p, 6, timeout);
 		now = mono_ms();
+		link_events(v, now);
 		if (p[0].revents) kms_events(&v->kms);
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
@@ -375,8 +476,8 @@ int main(int argc, char **argv)
 			if (v->test) v->dirty_box = 1;   /* clock and frame rate in the box */
 		}
 		srv_tick(v->srv);                       /* animations move on (what changed is damaged); the shell hears about the windows */
-		frame(v, now);
-		if (!v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
+		if (v->active) frame(v, now);
+		if (v->active && !v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
 			srv_frame_done(v->srv, (uint32_t)now);          /* apps waiting for a frame that has nothing to show */
 			v->last_cb_ms = now;
 		}
@@ -388,8 +489,9 @@ int main(int argc, char **argv)
 	}
 	if (v->trace) state_line(v, "final");
 	fprintf(stderr, "vcomp: bye (%lu frames shown)\n", v->frames);
+	if (!v->failed) link_send(&v->link, "bye");                 /* an ending on purpose, not a crash */
 	srv_destroy(v->srv);
 	input_close(&v->input);
-	kms_close(&v->kms, 1);
-	return 0;
+	if (v->active) kms_close(&v->kms, 1);
+	return v->failed ? 1 : 0;
 }

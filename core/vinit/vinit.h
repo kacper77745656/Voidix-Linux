@@ -22,6 +22,7 @@ struct service {
 	uint64_t caps;              /* capabilities kept (bit = CAP_*) */
 	int boot_ok_after;          /* seconds; 0 = no */
 	char about[128];
+	char only_if[128];          /* start at boot only if this file exists ("" = always) */
 	char state_dir[MAX_STATE_DIRS][128];  /* made and given to the user before start */
 	int nstate_dirs;
 	char devices[MAX_STATE_DIRS][64];       /* device nodes handed to the user */

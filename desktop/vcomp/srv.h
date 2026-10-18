@@ -65,6 +65,11 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 void srv_pointer_axis(struct srv *s, double h, double v, int wheel, uint32_t time_ms);
 int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
 int srv_has_keyboard_focus(const struct srv *s);
+/* The screen was handed to another program (active = 0) or has come back (1). Going away: the keys that are down
+   are released, the apps and the shell lose the keyboard and the pointer, an open menu of the shell is closed.
+   Coming back: the window that was active gets the keyboard again and the pointer is looked up afresh. While away
+   the caller must not pass on any input. */
+void srv_set_active(struct srv *s, int active);
 /* Which pointer shape to show now: CUR_ARROW, or a double arrow over a window edge (draw.h). */
 int srv_cursor_kind(const struct srv *s);
 

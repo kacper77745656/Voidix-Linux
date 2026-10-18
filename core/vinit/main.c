@@ -337,7 +337,16 @@ static void start_ready(void)
 				int j = find(s->needs[k]);
 				if (j >= 0 && sv[j].state == S_WAITING) ok = 0;
 			}
-			if (ok) { start(s); any = 1; }
+			if (!ok) continue;
+			if (s->only_if[0] && access(s->only_if, F_OK)) {
+				logmsg("%s: not started (no %s); `vinit restart %s` starts it\n", s->name, s->only_if, s->name);
+				s->state = S_STOPPED;
+				write_status();
+				any = 1;
+				continue;
+			}
+			start(s);
+			any = 1;
 		}
 		if (!any) break;
 	}

@@ -3,8 +3,11 @@
    desktop exists it is the screen you work in; later it stays as a rescue
    screen. Shift+PgUp / Shift+PgDn scroll back; Ctrl+Alt+Delete restarts.
 
-   Also: vpower (lid, keys) can ask for the lock screen and for a small
-   level bar (volume, brightness) over a socket, /run/vpower/vterm. */
+   Also: vpower (lid, keys) talks to it over a socket, /run/vpower/vterm. It asks for the lock screen and for a small
+   level bar (volume, brightness) and it says who has the screen. When the desktop (vcomp) has it, vterm closes its
+   display ("hide") and sits idle, keeping the shell alive underneath, and it opens the display again on "show". When the
+   desktop stops by itself, vpower says "crash N SECONDS": vterm shows the terminal with a countdown bar; a key press
+   stays here ("stay"), no key lets the desktop start again ("restart"). */
 #define _GNU_SOURCE
 #include "font.h"
 #include "kbd.h"
@@ -47,6 +50,13 @@ static char osd_text[96];
 static int osd_value, osd_max;
 static long long osd_until;           /* 0 = no level bar showing */
 
+static int started;                   /* the terminal and its shell exist (not until the screen is first needed) */
+static int hidden;                    /* the desktop has the screen: our display is closed */
+static char banner[512];              /* a bar along the top ("" = none) */
+static long long countdown_end;       /* a crash countdown is running until then (0 = none) */
+static int countdown_shown;           /* seconds the bar shows now */
+static long long draw_hold_until;     /* after an unlock: do not redraw the terminal yet, the desktop may come right back */
+
 static long long now_ms(void)
 {
 	struct timespec ts;
@@ -54,6 +64,9 @@ static long long now_ms(void)
 	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
+#define BAN_BG    RGB(0x3a, 0x2a, 0x1a)
+#define BAN_EDGE  RGB(0xd0, 0x9a, 0x4a)
+#define BAN_TEXT  RGB(0xf4, 0xe6, 0xd0)
 #define OSD_BG    RGB(0x1b, 0x1f, 0x2a)
 #define OSD_EDGE  RGB(0x4a, 0x54, 0x68)
 #define OSD_TEXT  RGB(0xd6, 0xdb, 0xe6)
@@ -78,13 +91,35 @@ static void draw_osd(void)
 	}
 }
 
+/* The bar along the top: what happened to the desktop, and what to do. */
+static void draw_banner(void)
+{
+	int tw = text_width(banner), h = FONT_H + 16;
+	fill_rect(&scr, 0, 0, scr.width, h, BAN_EDGE);
+	fill_rect(&scr, 0, 0, scr.width, h - 3, BAN_BG);
+	draw_text(&scr, tw < (int)scr.width ? ((int)scr.width - tw) / 2 : 0, 8, banner, BAN_TEXT, NO_BG);
+}
+
+static void set_banner(const char *text)
+{
+	snprintf(banner, sizeof banner, "%s", text);
+	if (!banner[0] && started) term_mark_all(&t);
+}
+
 static void render(int all)
 {
 	if (!have_screen) return;
+	if (draw_hold_until) {
+		if (now_ms() < draw_hold_until) return;
+		draw_hold_until = 0;
+		term_mark_all(&t);
+		all = 1;
+	}
 	if (lk.active) {
 		if (all) lock_draw(&lk, &scr, &kb, 0, 1);
 	} else {
 		render_term(&scr, &t, ox, oy, all, &old_cx, &old_cy);
+		if (banner[0]) draw_banner();
 	}
 	if (osd_until) draw_osd();
 	if (screen_flush(&scr) < 0) have_screen = 0;
@@ -105,6 +140,33 @@ static void pwr_send(const char *s)
 	if (send(pwr_fd, s, strlen(s), MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) { close(pwr_fd); pwr_fd = -1; }
 }
 
+/* The crash countdown: the bar says how many seconds are left; at zero the desktop is asked to start again. */
+static void countdown_tick(void)
+{
+	if (!countdown_end) return;
+	long long left = countdown_end - now_ms();
+	if (left <= 0) {
+		countdown_end = 0;
+		set_banner("Restarting the desktop...");
+		pwr_send("restart\n");
+		return;
+	}
+	int secs = (int)((left + 999) / 1000);
+	if (secs == countdown_shown) return;
+	countdown_shown = secs;
+	char b[sizeof banner];
+	snprintf(b, sizeof b, "The desktop stopped. Restarting in %d s - press any key to stay here.", secs);
+	set_banner(b);
+}
+
+static void stay_here(void)
+{
+	/* A key during the countdown: the desktop is not restarted, and the terminal stays. */
+	countdown_end = 0;
+	set_banner("Not restarting the desktop. To start it again, type: vinit restart vcomp");
+	pwr_send("stay\n");
+}
+
 static void pwr_connect(void)
 {
 	pwr_retry_at = now_ms() + 1000;
@@ -116,16 +178,82 @@ static void pwr_connect(void)
 	pwr_inlen = 0;
 }
 
+static int open_display(int wait_ms);
+static int start_terminal(void);
+
+/* Get the screen (it may be closed because the desktop had it). Returns 1 if there is a display. */
+static int ensure_display(int wait_ms)
+{
+	hidden = 0;
+	if (!have_screen && open_display(wait_ms)) return 0;
+	if (!started && start_terminal()) exit(1);
+	return 1;
+}
+
+/* The desktop is taking the screen: leave the last picture on it for the desktop to paint over, and sit idle. */
+static void go_hidden(void)
+{
+	if (have_screen) screen_close(&scr, 1);
+	have_screen = 0;
+	hidden = 1;
+	lk.active = 0;
+	banner[0] = 0;
+	countdown_end = 0;
+	osd_until = 0;
+	draw_hold_until = 0;
+}
+
 static void pwr_line(char *line)
 {
-	if (!strcmp(line, "lock")) {
+	if (!strcmp(line, "hide")) {
+		go_hidden();
+		pwr_send("hidden\n");
+	} else if (!strcmp(line, "show")) {
+		banner[0] = 0;
+		countdown_end = 0;
+		draw_hold_until = 0;
+		if (ensure_display(5000) && started) { term_mark_all(&t); render(1); }
+		pwr_send(have_screen ? "shown\n" : "failed\n");
+	} else if (!strncmp(line, "crash ", 6)) {
+		int n = 0, secs = 0;
+		sscanf(line + 6, "%d %d", &n, &secs);
+		draw_hold_until = 0;
+		if (ensure_display(5000) && started) {
+			if (secs > 0) {
+				countdown_end = now_ms() + secs * 1000LL;
+				countdown_shown = -1;
+				countdown_tick();
+			} else {
+				countdown_end = 0;
+				set_banner("The desktop stopped 3 times in a minute. Start it again: vinit restart vcomp");
+			}
+			term_mark_all(&t);
+			render(1);
+		}
+	} else if (!strncmp(line, "banner ", 7)) {
+		draw_hold_until = 0;
+		countdown_end = 0;
+		if (ensure_display(5000) && started) {
+			set_banner(line + 7);
+			term_mark_all(&t);
+			render(1);
+		}
+		pwr_send(have_screen ? "shown\n" : "failed\n");
+	} else if (!strcmp(line, "lock")) {
+		/* A locked screen is never the desktop: take the screen if the desktop still had it. */
+		countdown_end = 0;
+		banner[0] = 0;
+		draw_hold_until = 0;
+		ensure_display(1000);
 		lock_show(&lk);
-		lock_redraw(0, 1);
+		if (have_screen) lock_redraw(0, 1);
 		pwr_send("locked\n");
 	} else if (!strcmp(line, "wake")) {
+		if (hidden || !have_screen) return;
 		if (lk.active) lock_redraw(0, 1);
 		else { term_mark_all(&t); render(1); }
 	} else if (!strncmp(line, "osd ", 4)) {
+		if (hidden || !have_screen) return;
 		char *sep = strchr(line + 4, '|');
 		if (!sep) return;
 		*sep = 0;
@@ -180,6 +308,9 @@ static void on_key(void *ctx, const struct kbd_event *e)
 	char b[32];
 	unsigned m = e->mods;
 	if ((m & MOD_CTRL) && (m & MOD_ALT) && e->key == KEY_DELETE) { kill(1, SIGTERM); return; }
+	if (hidden || !started) return;                       /* the desktop has the screen: these keys are not ours */
+	if (countdown_end) { stay_here(); term_mark_all(&t); render(1); return; }
+	if (banner[0] && !lk.active) { set_banner(""); render(1); return; }
 	if (lk.active) { lock_key(&lk, e); lock_redraw(0, 0); return; }
 	if ((m & MOD_SHIFT) && (e->key == KEY_PAGEUP || e->key == KEY_PAGEDOWN)) {
 		term_scroll_view(&t, e->key == KEY_PAGEUP ? t.rows / 2 : -t.rows / 2);
@@ -257,9 +388,9 @@ static void on_key(void *ctx, const struct kbd_event *e)
 	pty_send(b, n);
 }
 
-static int open_display(void)
+static int open_display(int wait_ms)
 {
-	have_screen = screen_open(&scr, 5000) == 0;
+	have_screen = screen_open(&scr, wait_ms) == 0;
 	if (!have_screen) return -1;
 	ox = (scr.width - (scr.width / FONT_W) * FONT_W) / 2;
 	oy = (scr.height - (scr.height / FONT_H) * FONT_H) / 2;
@@ -292,24 +423,38 @@ static pid_t start_shell(void)
 	_exit(127);
 }
 
-int main(void)
+/* The terminal and its shell, sized to the display we have. 0 on success. */
+static int start_terminal(void)
 {
-	signal(SIGPIPE, SIG_IGN);
-	if (open_display()) { fprintf(stderr, "vterm: no display\n"); return 1; }
 	int cols = scr.width / FONT_W, rows = scr.height / FONT_H;
-	if (term_init(&t, cols, rows, SCROLLBACK)) { fprintf(stderr, "vterm: out of memory\n"); return 1; }
+	if (term_init(&t, cols, rows, SCROLLBACK)) { fprintf(stderr, "vterm: out of memory\n"); return -1; }
 	fprintf(stderr, "display %s (%s) %ux%u, %d columns x %d rows\n", scr.path, scr.driver, scr.width, scr.height, cols, rows);
-	/* Not grabbed: vpower reads the same keyboards for the volume and
-	   brightness keys (nothing else in the system reads them). */
-	kbd_open(&kb, 0);
-	if (start_shell() < 0) { fprintf(stderr, "vterm: cannot start the shell\n"); return 1; }
+	if (start_shell() < 0) { fprintf(stderr, "vterm: cannot start the shell\n"); return -1; }
 	fcntl(master, F_SETFL, O_NONBLOCK);
+	started = 1;
 	struct timespec t0, t1;
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	render(1);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	fprintf(stderr, "timing: first screen drawn in %ld ms\n",
 		(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+	return 0;
+}
+
+int main(void)
+{
+	signal(SIGPIPE, SIG_IGN);
+	/* Not grabbed: vpower reads the same keyboards for the volume and
+	   brightness keys (nothing else in the system reads them). */
+	kbd_open(&kb, 0);
+	/* If vpower is there and the desktop has the screen, it says so at once ("hide"): then the display is not
+	   opened at all. Without vpower (early boot, or it is not running) we draw straight away. */
+	pwr_connect();
+	for (long long until = now_ms() + 300; pwr_fd >= 0 && !hidden && now_ms() < until;) {
+		struct pollfd pf = { .fd = pwr_fd, .events = POLLIN };
+		if (poll(&pf, 1, 50) > 0) pwr_read();
+	}
+	if (!hidden && ensure_display(5000) == 0) { fprintf(stderr, "vterm: no display\n"); return 1; }
 
 	static char buf[65536];
 	long long shake_start = 0;
@@ -319,15 +464,18 @@ int main(void)
 		int n = 1 + kbd_pollfds(&kb, p + 1, KBD_MAX + 1);
 		int pi = -1;
 		if (pwr_fd >= 0) { pi = n; p[n++] = (struct pollfd){ .fd = pwr_fd, .events = POLLIN }; }
-		int fw = !have_screen || !strcmp(scr.driver, "simpledrm");
+		int fw = !hidden && started && (!have_screen || !strcmp(scr.driver, "simpledrm"));
 		long long now = now_ms();
 		int timeout = fw ? 250 : -1;
+		if (countdown_end && (timeout < 0 || timeout > 200)) timeout = 200;
+		if (draw_hold_until) { long long d = draw_hold_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
 		if (pwr_fd < 0 && (timeout < 0 || timeout > 1000)) timeout = 1000;
 		if (osd_until) { long long d = osd_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
 		if (shake_start) timeout = 16;
 		poll(p, n, timeout);
 		if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) pwr_read();
 		if (pwr_fd < 0 && now_ms() >= pwr_retry_at) pwr_connect();
+		if (countdown_end && !hidden && started) countdown_tick();
 		if (osd_until && now_ms() >= osd_until) {
 			osd_until = 0;
 			if (lk.active) lock_redraw(0, 1);
@@ -365,6 +513,9 @@ int main(void)
 				lk.busy = 0;
 				if (ok) {
 					pwr_send("unlocked\n");
+					/* If vpower brings the desktop back it says "hide" in a moment: until then keep the lock
+					   picture instead of flashing the terminal. */
+					if (pwr_fd >= 0) draw_hold_until = now_ms() + 400;
 					term_mark_all(&t);
 					render(1);
 				} else if (!lk.msg) {
@@ -378,7 +529,7 @@ int main(void)
 		}
 		if (fw && ((have_screen && screen_upgrade_ready(&scr)) || !have_screen)) {
 			if (have_screen) screen_close(&scr, 0);
-			if (open_display() == 0) {
+			if (open_display(5000) == 0) {
 				fprintf(stderr, "display now %s (%s)\n", scr.path, scr.driver);
 				if ((int)(scr.width / FONT_W) != t.cols || (int)(scr.height / FONT_H) != t.rows)
 					fprintf(stderr, "display size changed; keeping %dx%d\n", t.cols, t.rows);

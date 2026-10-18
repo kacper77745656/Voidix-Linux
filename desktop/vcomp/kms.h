@@ -42,6 +42,12 @@ struct kms {
 int kms_open(struct kms *k, int wait_ms);
 /* keep_image: leave the last picture on screen for the next program. */
 void kms_close(struct kms *k, int keep_image);
+/* Hand the screen over (to the rescue terminal or the lock screen): stop being the master of the display. The buffers
+   stay, so kms_take can show the desktop again. Nothing may be shown between kms_release and kms_take. */
+void kms_release(struct kms *k);
+/* Take the screen back after kms_release: master again, and the next kms_present sets the video mode and the whole
+   picture again. 0 on success, -1 if the display is gone or the master role cannot be had. */
+int kms_take(struct kms *k);
 /* Show the shadow picture `pix` (width*height pixels, 0x00RRGGBB) where it
    changed. 0: done or flip queued; 1: a flip is still pending, try again
    when kms_events() says it landed; -1: display lost. */

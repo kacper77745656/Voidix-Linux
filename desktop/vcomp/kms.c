@@ -285,6 +285,28 @@ int kms_present(struct kms *k, const uint32_t *pix, const struct region *damage)
 	return 0;
 }
 
+void kms_release(struct kms *k)
+{
+	if (k->fd <= 0) return;
+	k->flip_pending = 0;                         /* a flip still on its way is of no interest any more */
+	xioctl(k->fd, DRM_IOCTL_DROP_MASTER, NULL);
+}
+
+int kms_take(struct kms *k)
+{
+	if (k->fd <= 0) return -1;
+	if (xioctl(k->fd, DRM_IOCTL_SET_MASTER, NULL)) return -1;
+	/* The other program set its own video mode and picture: start again from the whole picture. */
+	k->modeset_done = 0;
+	k->flip_pending = 0;
+	k->shown = 0;
+	k->blit_mode = 0;
+	k->buf[0].full = k->buf[1].full = 1;
+	region_clear(&k->buf[0].stale);
+	region_clear(&k->buf[1].stale);
+	return 0;
+}
+
 int kms_events(struct kms *k)
 {
 	char buf[1024];
