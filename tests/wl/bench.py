@@ -903,7 +903,7 @@ panel_w, panel_h = 3 * 200 + 2 * 4 + 16, 72
 pxl, pyl = (LW - panel_w) // 2, (LH - panel_h) // 2
 result(has(img, pxl + 3, pyl + panel_h // 2, COL_PANEL) or has(img, pxl + 9, pyl + 4, COL_PANEL), 'Alt+Tab shows a window list in the middle of the screen (panel #12141a)')
 result(has(img, pxl + 8 + 1 * 204 + 150, pyl + 14, COL_SELECT) and not has(img, pxl + 8 + 150, pyl + 14, COL_SELECT), 'the second window (the one used before) is highlighted (#1f3a5f)')
-light = bright_count(img, pxl + 8 + 56, pyl + 22, pxl + 8 + 190, pyl + 50)
+light = bright_count(img, pxl + 8 + 204 + 56, pyl + 22, pxl + 8 + 204 + 190, pyl + 50)      # the title of the highlighted entry (light text; the others are the secondary grey)
 result(light >= 20, 'window titles are written in the list (%d light pixels)' % light)
 qmp.keys(False, 'alt')                                 # let go of Alt
 time.sleep(2.0)
