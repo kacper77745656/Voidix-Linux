@@ -1,3 +1,3 @@
 # Development notes
 
-Step 8 start: voidix-desktop 0.6 with the test window (vtestwin) and two home-menu entries; delivery test; laptop checklist; ledger
+Step 8 laptop round log: install worked, acceleration off decided, false launch-failure card found
