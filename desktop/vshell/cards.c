@@ -54,7 +54,8 @@ static void wrap(struct shell *sh, struct card *c)
 	c->line_n = 0;
 	const char *p = c->detail;
 	char line[128] = "";
-	while (*p && c->line_n < 3) {
+	int more = 0;
+	while (*p) {
 		while (*p == ' ') p++;
 		if (!*p) break;
 		const char *e = strchr(p, ' ');
@@ -64,15 +65,24 @@ static void wrap(struct shell *sh, struct card *c)
 		char trial[256];
 		snprintf(trial, sizeof trial, "%s%s%s", line, line[0] ? " " : "", word);
 		if (line[0] && text_w(sh, VK_REGULAR, 12, trial) > TEXT_W) {
+			if (c->line_n == 2) { more = 1; break; }                 /* the third line is full and there is more */
 			snprintf(c->lines[c->line_n++], sizeof c->lines[0], "%s", line);
-			line[0] = 0;
-			if (c->line_n == 3) { snprintf(c->lines[2], sizeof c->lines[2], "%s", p); return; }     /* the rest, cut when drawn */
 			snprintf(line, sizeof line, "%s", word);
 		} else snprintf(line, sizeof line, "%.127s", trial);
 		p += wl;
 	}
-	if (line[0] && c->line_n < 3) snprintf(c->lines[c->line_n++], sizeof c->lines[0], "%s", line);
-	if (c->line_n == 0) c->line_n = 0;
+	if (line[0]) snprintf(c->lines[c->line_n++], sizeof c->lines[0], "%s", line);
+	if (more) {                                                      /* end the third line with an ellipsis */
+		char *l = c->lines[2];
+		for (;;) {
+			char t[140];
+			snprintf(t, sizeof t, "%s\xe2\x80\xa6", l);
+			if (text_w(sh, VK_REGULAR, 12, t) <= TEXT_W || !*l) { snprintf(l, sizeof c->lines[2], "%s", t); break; }
+			size_t n = strlen(l);
+			while (n > 1 && ((unsigned char)l[n - 1] & 0xc0) == 0x80) n--;      /* whole UTF-8 characters */
+			l[n - 1] = 0;
+		}
+	}
 	c->h = 2 + 28 + 19 + (c->line_n ? 2 + 16 * c->line_n : 0);
 }
 

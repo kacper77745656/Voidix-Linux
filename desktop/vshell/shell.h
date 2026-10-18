@@ -191,7 +191,7 @@ struct shell {
 	const char *font_dir, *apps_dir, *state_dir, *run_dir, *sys_dir, *power_path, *launch_path;
 
 	/* input */
-	struct panel *ptr_panel, *kbd_panel;
+	struct panel *ptr_panel, *kbd_panel, *grab_panel;     /* grab_panel: the one panel that has the keyboard grab */
 	int mod_shift, mod_ctrl, mod_alt, mod_altgr, caps;
 	unsigned rep_code;
 	long long rep_at;

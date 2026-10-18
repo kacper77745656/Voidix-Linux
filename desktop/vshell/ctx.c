@@ -121,7 +121,7 @@ static void ctx_key(struct panel *p, unsigned code, int down)
 	if (!down) return;
 	int dir = 0;
 	switch (code) {
-	case KEY_ESC: shell_close_menus(sh, NULL); return;
+	case KEY_ESC: ctx_close(sh); return;                 /* back to the home menu if the menu came from there */
 	case KEY_DOWN: dir = 1; break;
 	case KEY_UP: dir = -1; break;
 	case KEY_ENTER: case KEY_KPENTER: if (c->hover >= 0) run_item(sh, c->hover); return;

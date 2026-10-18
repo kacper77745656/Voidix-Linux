@@ -2,6 +2,7 @@
    A panel is drawn completely whenever it is dirty, at most once per turn of the event loop. */
 #define _GNU_SOURCE
 #include "shell.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -21,6 +22,7 @@ static void panel_dismissed(void *data, struct voidix_panel *vp)
 	(void)vp;
 	struct panel *p = data;
 	p->grabbed = 0;
+	if (p->sh->grab_panel == p) p->sh->grab_panel = NULL;
 	if (p->ops->dismissed) p->ops->dismissed(p);
 }
 
@@ -84,6 +86,7 @@ void panel_destroy(struct panel *p)
 	struct shell *sh = p->sh;
 	if (sh->ptr_panel == p) sh->ptr_panel = NULL;
 	if (sh->kbd_panel == p) { sh->kbd_panel = NULL; sh->rep_code = 0; }
+	if (sh->grab_panel == p) sh->grab_panel = NULL;
 	voidix_panel_destroy(p->vp);
 	wl_surface_destroy(p->surf);
 	free_buffers(p);
@@ -167,8 +170,10 @@ void panel_hide(struct panel *p, unsigned effect)
 void panel_grab(struct panel *p)
 {
 	if (p->grabbed) return;
+	if (p->sh->grab_panel && p->sh->grab_panel != p) p->sh->grab_panel->grabbed = 0;      /* the compositor has one grab: the new one replaces it */
 	voidix_panel_grab(p->vp);
 	p->grabbed = 1;
+	p->sh->grab_panel = p;
 }
 
 void panel_ungrab(struct panel *p)
@@ -176,6 +181,7 @@ void panel_ungrab(struct panel *p)
 	if (!p->grabbed) return;
 	voidix_panel_ungrab(p->vp);
 	p->grabbed = 0;
+	if (p->sh->grab_panel == p) p->sh->grab_panel = NULL;
 }
 
 /* ---- text in logical sizes ------------------------------------------------------------------------------------------------ */
@@ -186,10 +192,28 @@ int text_w(struct shell *sh, int weight, int px_logical, const char *s)
 	return (w + sh->scale - 1) / sh->scale;
 }
 
+/* The text, or the start of it with "..." (an ellipsis) when it is wider than maxw (logical). */
+static const char *fit(struct shell *sh, int weight, int px, const char *s, float maxw, char *tmp, size_t n)
+{
+	int lim = (int)(maxw * (float)sh->scale + 0.5f);
+	if (lim <= 0 || vk_text_width(sh->font, weight, px, s) <= lim) return s;
+	snprintf(tmp, n - 4, "%s", s);
+	size_t len = strlen(tmp);
+	while (len > 0) {
+		len--;
+		while (len > 0 && ((unsigned char)tmp[len] & 0xc0) == 0x80) len--;       /* whole UTF-8 characters */
+		memcpy(tmp + len, "\xe2\x80\xa6", 4);                                    /* the ellipsis and the end of the string */
+		if (vk_text_width(sh->font, weight, px, tmp) <= lim) return tmp;
+	}
+	return "\xe2\x80\xa6";
+}
+
 int draw_text(struct shell *sh, struct vk_canvas *c, int weight, int px_logical, float x, float top, float box_h, const char *s,
               uint32_t col, float maxw)
 {
 	int sc = sh->scale;
+	char tmp[512];
+	s = fit(sh, weight, px_logical * sc, s, maxw, tmp, sizeof tmp);
 	int w = vk_text(c, sh->font, weight, px_logical * sc, (int)(x * (float)sc + 0.5f), (int)(top * (float)sc + 0.5f),
 	                (int)(box_h * (float)sc + 0.5f), s, col, (int)(maxw * (float)sc + 0.5f));
 	return (w + sc - 1) / sc;

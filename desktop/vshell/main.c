@@ -356,6 +356,9 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 		}
 		reply(fd, "homeq [%s] rows %d sel %d n %d\n", sh->home.query, sh->home.rows, sh->home.sel, sh->home.n);
 		for (int i = 0; i < sh->home.n && i < 12; i++) reply(fd, "homerow %d %s\n", i, sh->apps[sh->home.list[i]].name);
+		if (sh->ctx.open) reply(fd, "ctxrect %d %d %d %d\n", sh->ctx.p->x, sh->ctx.p->y, sh->ctx.p->w, sh->ctx.p->h);
+		if (sh->home.open) reply(fd, "homerect %d %d %d %d\n", sh->home.p->x, sh->home.p->y, sh->home.p->w, sh->home.p->h);
+		if (sh->quick.open) reply(fd, "quickrect %d %d %d %d\n", sh->quick.p->x, sh->quick.p->y, sh->quick.p->w, sh->quick.p->h);
 		for (int i = 0; sh->ctx.open && i < sh->ctx.n; i++)
 			reply(fd, "ctxitem %d %s\n", i, sh->ctx.item[i].separator ? "-" : sh->ctx.item[i].label);
 		reply(fd, "cards %d expanded %d level %d [%s %d/%d] more %d\n", sh->cards.n, sh->cards.expanded, sh->cards.level && sh->cards.level->shown,
