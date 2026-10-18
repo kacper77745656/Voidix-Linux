@@ -492,7 +492,7 @@ p4 = mark()
 key('c')
 result('CLIENT A: clipboard set' in serial()[p4:], 'A copies')
 p5 = mark()
-spotB = (posB[0] + 100, posB[1] + BH - 5)      # a spot of B's picture that A does not cover (B sticks out below A)
+spotB = (posB[0] + 30, posB[1] + BH - 5)       # a spot of B's picture that neither A nor C (nor their grab margins) cover: B sticks out below A, C sits to the right
 click(*spotB)
 t5 = serial()[p5:]
 result('CLIENT B: keyboard enter' in t5, 'clicking B gives it the focus')
@@ -635,7 +635,9 @@ bad = differs(img, compose(bg, [Win(0, TITLE_H, LW, LH - TITLE_H, 0x30c030, None
 result(bad == 0, 'B maximised looks right (%d pixels off)' % bad)
 px_ = 400
 goto(px_, TITLE_H // 2)
-mc.cmd('mouse_button 1'); mc.cmd('mouse_button 0'); mc.cmd('mouse_button 1'); mc.cmd('mouse_button 0')     # a double click on the title bar
+for b_ in ('1', '0', '1', '0'):             # a double click on the title bar (a pause between the steps, or QEMU merges them into one click)
+    mc.cmd('mouse_button ' + b_)
+    time.sleep(0.12)
 time.sleep(1.5)
 mB2 = wm('Bravo window')
 result(mB2 is not None and mB2['state'] == 'floating' and (mB2['x'], mB2['y'], mB2['w'], mB2['h']) == (mB['x'], mB['y'], BW, BH),
@@ -700,7 +702,7 @@ a, b = drag(fxC - 3, fyC + fhC // 2, fxC - 3 - 60, fyC + fhC // 2)
 mC2 = wm('Charlie window', pr)
 ddx = round(b['px'] - a['px'])
 result(mC2 is not None and abs(mC2['w'] - (mC['w'] - ddx)) <= 1 and mC2['x'] + mC2['w'] == mC['x'] + mC['w'],
-       'dragging the left edge widens the window and the right edge stays where it was (now %s)' % ((mC2['x'], mC2['w']) if mC2 else None))
+       'dragging the left edge widens the window and the right edge stays where it was (now %s)' % (((mC2['x'], mC2['w']) if mC2 else None),))
 
 # -- sizes the app limits: --min and --max ---------------------------------------------------------------------------
 pe = mark()
@@ -712,12 +714,12 @@ fxE, fyE, fwE, fhE = frame_xywh(dict(mE, state='floating'))
 pr = mark()
 a, b = drag(fxE + fwE + 3, fyE + fhE + 3, fxE + fwE + 3 - 400, fyE + fhE + 3 - 260)
 mE2 = wm('Echo window', pr)
-result(mE2 is not None and (mE2['w'], mE2['h']) == (300, 200), 'shrinking E far stops at its smallest size 300x200 (%s)' % ((mE2['w'], mE2['h']) if mE2 else None))
+result(mE2 is not None and (mE2['w'], mE2['h']) == (300, 200), 'shrinking E far stops at its smallest size 300x200 (%s)' % (((mE2['w'], mE2['h']) if mE2 else None),))
 fxE, fyE, fwE, fhE = frame_xywh(mE2)
 pr = mark()
 a, b = drag(fxE + fwE + 3, fyE + fhE + 3, fxE + fwE + 3 + 500, fyE + fhE + 3 + 400)
 mE2 = wm('Echo window', pr)
-result(mE2 is not None and (mE2['w'], mE2['h']) == (700, 500), 'enlarging E far stops at its largest size 700x500 (%s)' % ((mE2['w'], mE2['h']) if mE2 else None))
+result(mE2 is not None and (mE2['w'], mE2['h']) == (700, 500), 'enlarging E far stops at its largest size 700x500 (%s)' % (((mE2['w'], mE2['h']) if mE2 else None),))
 
 # -- the title bar cannot be dragged off the screen -------------------------------------------------------------------------
 fxE, fyE, fwE, fhE = frame_xywh(mE2)
@@ -915,7 +917,7 @@ time.sleep(1)
 dE = wm('Echo window', pmv)
 b = last_state()
 result('CLIENT E: asking for a move' in serial()[pmv:] and dE is not None and abs(dE['x'] - (mE['x'] + round(b['px'] - a['px']))) <= 1,
-       'an app can start a move with the pointer button held (xdg_toplevel.move): window moved to %s' % ((dE['x'], dE['y']) if dE else None))
+       'an app can start a move with the pointer button held (xdg_toplevel.move): window moved to %s' % (((dE['x'], dE['y']) if dE else None),))
 mE = dE
 pmv = mark()
 goto(mE['x'] + 150, mE['y'] + 100)
@@ -929,7 +931,7 @@ hold(False)
 time.sleep(1)
 dE = wm('Echo window', pmv)
 b = last_state()
-result('CLIENT E: asking for a resize' in serial()[pmv:] and dE is not None and dE['w'] > mE['w'], 'an app can start a resize (xdg_toplevel.resize): size now %s' % ((dE['w'], dE['h']) if dE else None))
+result('CLIENT E: asking for a resize' in serial()[pmv:] and dE is not None and dE['w'] > mE['w'], 'an app can start a resize (xdg_toplevel.resize): size now %s' % (((dE['w'], dE['h']) if dE else None),))
 
 # -- an app asking for client-side decoration is still given a title bar ------------------------------------------------------------
 pf = mark()
