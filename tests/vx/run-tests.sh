@@ -36,6 +36,7 @@ check "reproducible: zstd rebuilt elsewhere is byte-identical" \
 R=$T/root
 mkdir -p "$R"
 check "install refuses missing dependencies" "! $VX --root $R install $X"
+check "install of a missing file fails and says why (no silent failure)" 'out=$($VX --root $R install --nodeps $T/nope.vx 2>&1); rc=$?; [ $rc -ne 0 ] && echo "$out" | grep -q "nope.vx: No such file or directory"'
 check "install with --nodeps (bootstrap test packages)" "$VX --root $R install --nodeps $Z $T/pkgs/zstd-libs-1.5.7-1.vx $M $X"
 check "list shows 4 packages" '[ "$($VX --root $R list | wc -l)" = 4 ]'
 check "owns finds the owner" "$VX --root $R owns /usr/bin/vx | grep -q 'owned by vx'"

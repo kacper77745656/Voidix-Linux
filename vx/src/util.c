@@ -144,6 +144,17 @@ int write_file(const char *path, const void *data, size_t len, unsigned mode)
 	return 0;
 }
 
+/* Write everything on the disk that holds dir to the device, once (instead of after every file). */
+int sync_fs(const char *dir)
+{
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) { warn("cannot open %s: %s", dir, strerror(errno)); return -1; }
+	int r = syncfs(fd);
+	if (r) warn("cannot write %s to the disk: %s", dir, strerror(errno));
+	close(fd);
+	return r ? -1 : 0;
+}
+
 int run(char *const argv[])
 {
 	pid_t pid = fork();

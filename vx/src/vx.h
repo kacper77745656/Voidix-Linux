@@ -6,11 +6,12 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define VX_VERSION "0.2"
+#define VX_VERSION "0.3"
 
 /* ---- util.c ---- */
 _Noreturn void die(const char *fmt, ...);
 void warn(const char *fmt, ...);
+int sync_fs(const char *dir);
 void info(const char *fmt, ...);
 void *xmalloc(size_t n);
 void *xrealloc(void *p, size_t n);

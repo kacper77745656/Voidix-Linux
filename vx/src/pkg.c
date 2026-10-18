@@ -190,7 +190,7 @@ int pkg_read(const char *path, struct pkg *p, const char *extract_root)
 	struct zr *r = xmalloc(sizeof *r);
 	memset(r, 0, sizeof *r);
 	r->fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (r->fd < 0) { free(r); return -1; }
+	if (r->fd < 0) { warn("%s: %s", path, strerror(errno)); free(r); return -1; }
 	r->dc = ZSTD_createDCtx();
 	int ret = -1;
 	unsigned char magic[8];
@@ -255,7 +255,9 @@ int pkg_read(const char *path, struct pkg *p, const char *extract_root)
 			}
 			unsigned char d[SHA256_LEN];
 			sha256_final(&h, d);
-			if (fchmod(fd, e->mode & 07777) || fsync(fd) || close(fd)) { free(dst); goto out; }
+			/* No fsync per file: vx_install writes everything to disk once at the end (sync_fs). */
+			if (fchmod(fd, e->mode & 07777)) { warn("cannot set permissions on %s: %s", dst, strerror(errno)); close(fd); free(dst); goto out; }
+			if (close(fd)) { warn("cannot write %s: %s", dst, strerror(errno)); free(dst); goto out; }
 			if (memcmp(d, e->hash, SHA256_LEN)) { warn("%s: checksum mismatch for %s", path, e->path); unlink(dst); free(dst); goto out; }
 			free(dst);
 		}

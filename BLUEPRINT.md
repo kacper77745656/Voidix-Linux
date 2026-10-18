@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: test stick system partition grown to 100 GiB
+vx 0.3: sync once per install, clear errors for silent failures; QEMU results; BLUEPRINT milestone 8 step 1 log

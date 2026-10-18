@@ -241,6 +241,8 @@ int vx_install(const struct install_opts *o, char **files, int nfiles)
 		if (install_one(o, files[i], &own)) rc = 1;
 		ownmap_free(&own);
 	}
+	/* One write to the disk for everything installed (files were not synced one by one). */
+	if (!rc && sync_fs(o->root)) rc = 1;
 	return rc;
 }
 

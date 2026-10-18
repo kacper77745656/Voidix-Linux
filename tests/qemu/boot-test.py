@@ -320,8 +320,8 @@ elif STEPS == 'update':
         q, m = start('U1')
         type_text(m, 'mount /dev/sda1 /boot\n')
         time.sleep(4)
-        type_text(m, 'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs) + '; echo INSTALL-DONE\n')
-        time.sleep(45)                           # many packages: give vx time before typing on
+        type_text(m, os.environ.get('UPDATE_INSTALL_PREFIX', '') + 'vx install ' + ' '.join('/boot/' + os.path.basename(p) for p in pkgs) + '; echo INSTALL-DONE\n')
+        time.sleep(int(os.environ.get('UPDATE_INSTALL_WAIT', '45')))   # many packages: give vx time before typing on
         type_text(m, 'umount /boot\n')
         time.sleep(4)
         type_text(m, 'vx gen list\n')

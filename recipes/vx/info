@@ -1,8 +1,8 @@
 name        = vx
-version     = 0.2
+version     = 0.3
 release     = 1
 description = The Voidix package tool
 license     = TBD
-source      = vx-0.2.tar.gz
-sha256      = 1bac85e836e38d1da7cf0bd17fa309a85fc0f944ee708012fe6c861afdf66ab2
+source      = vx-0.3.tar.gz
+sha256      = e89764df433f8db4523749359d4082221b5985186688e77bb3ed3b942bbe635f
 build-needs = zstd zstd-libs mbedtls
