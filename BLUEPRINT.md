@@ -1,3 +1,3 @@
 # Development notes
 
-Step 5 result in the BLUEPRINT; delivery test results saved
+BLUEPRINT: correct the step 5 note about animations (they are still owed)
