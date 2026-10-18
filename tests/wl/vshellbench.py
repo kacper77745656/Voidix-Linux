@@ -352,9 +352,13 @@ d = until(lambda d: d.get('home_open') == 0)
 result(d.get('home_open') == 0, 'the Windows key again closes it')
 
 fi0 = dump()['items'][0]
-click(cx(fi0), cy(fi0))
+goto(cx(fi0), cy(fi0))
+hold(True)                                   # the pill acts the moment the button is pressed (maintainer, 2026-10-18)
 d = until(lambda d: d.get('home_open') == 1)
-result(d.get('home_open') == 1, 'the home button opens the menu')
+result(d.get('home_open') == 1, 'the home button opens the menu on press, before the button is let go')
+hold(False)
+time.sleep(0.5)
+result(dump().get('home_open') == 1, 'and letting go does nothing more (the menu stays open)')
 time.sleep(1)
 goto(200, 200)
 img = shot('home-lit')
@@ -514,8 +518,13 @@ for i, (label, word) in enumerate((('Lock', 'lock'), ('Sleep', 'sleep'), ('Resta
 d = dump()
 rx, ry, rw, rh = d['right']
 gx = rx + 9 + 40
-click(gx, ry + 28)
+goto(gx, ry + 28)
+hold(True)                                   # the status group also acts on press
 d = until(lambda d: d.get('quick_open') == 1)
+result(d.get('quick_open') == 1, 'the status group opens the quick panel on press, before the button is let go')
+hold(False)
+time.sleep(0.5)
+result(dump().get('quick_open') == 1, 'and letting go does nothing more (the panel stays open)')
 QX, QY = LW - 12 - 360, LH - 80 - 214
 result(d.get('quickrect') == (QX, QY, 360, 214), 'clicking the status group opens the quick panel: 360x214, right 12, bottom 80 above the edge: %s' % (d.get('quickrect'),))
 goto(200, 200)

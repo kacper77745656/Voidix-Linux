@@ -106,6 +106,13 @@ static void configure(struct libinput_device *d)
 		libinput_device_config_dwt_set_enabled(d, LIBINPUT_CONFIG_DWT_DISABLED);
 	if (libinput_device_config_scroll_has_natural_scroll(d))
 		libinput_device_config_scroll_set_natural_scroll_enabled(d, 0);
+	/* Pointer acceleration off (maintainer, 2026-10-18): the flat profile, speed left at libinput's default (0). */
+	if (libinput_device_config_accel_is_available(d) &&
+	    (libinput_device_config_accel_get_profiles(d) & LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT)) {
+		libinput_device_config_accel_set_profile(d, LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT);
+		if (libinput_device_config_accel_get_profile(d) == LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT)
+			fprintf(stderr, "vcomp: %s: pointer acceleration off (flat profile)\n", libinput_device_get_name(d));
+	}
 }
 
 static void device_added(struct input *in, struct libinput_device *d)

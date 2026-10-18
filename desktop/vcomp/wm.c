@@ -705,11 +705,12 @@ int wm_pointer_press(struct srv *s, const struct hit *h, unsigned code)
 		break;
 	}
 	case Z_BTN_MIN: case Z_BTN_MAX: case Z_BTN_CLOSE:
-		begin_grab(s, w, WM_PRESS_BTN, code);
-		m->btn_down = h->zone;
-		m->btn_hover = h->zone;
-		m->hover_win = w;
-		damage_button(s, w, h->zone);
+		/* The title-bar buttons act the moment they are pressed (maintainer, 2026-10-18); the grab only takes the release.
+		   (window_close of a stuck app ends the connection and with it the window and the grab: nothing below uses w.) */
+		begin_grab(s, w, WM_IDLE, code);
+		if (h->zone == Z_BTN_MIN) window_minimize(w);
+		else if (h->zone == Z_BTN_MAX) toggle_maximize(w);
+		else window_close(w);
 		break;
 	case Z_RESIZE:
 		wm_start_resize(s, w, h->edges);

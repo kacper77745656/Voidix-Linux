@@ -266,21 +266,22 @@ static void mid_button(struct panel *p, int x, int y, unsigned button, int down)
 	struct bar *b = B(sh);
 	int h = mid_hit(sh, x, y);
 	if (button == BTN_LEFT && down) {
+		/* The left button acts the moment it is pressed (maintainer, 2026-10-18: on a clickpad, acting on release came
+		   100 to 200 ms later and the animations felt late). The release only ends the pressed look. */
 		b->mid_down = h;
 		panel_damage(p);
-		return;
-	}
-	if (down) return;
-	int was = b->mid_down;
-	b->mid_down = -1;
-	panel_damage(p);
-	if (h < 0) return;
-	if (button == BTN_LEFT && was == h) {
+		if (h < 0) return;
 		struct bar_item *it = &b->items[h];
 		if (it->kind == ITEM_HOME) { home_toggle(sh); return; }
 		shell_close_menus(sh, NULL);
 		bar_activate_app(sh, it->app_id, it->app);
-	} else if (button == BTN_RIGHT && b->items[h].kind == ITEM_APP) {
+		return;
+	}
+	if (down) return;
+	b->mid_down = -1;
+	panel_damage(p);
+	if (h < 0) return;
+	if (button == BTN_RIGHT && b->items[h].kind == ITEM_APP) {
 		ctx_open_pill(sh, h, x, y);
 	}
 }
@@ -306,11 +307,14 @@ static void right_button(struct panel *p, int x, int y, unsigned button, int dow
 	struct bar *b = B(sh);
 	int in = group_hit(sh, x, y);
 	if (button != BTN_LEFT) return;
-	if (down) { b->right_down = in; panel_damage(p); return; }
-	int was = b->right_down;
+	if (down) {                                  /* acts on press, like the pill (decision of 2026-10-18) */
+		b->right_down = in;
+		panel_damage(p);
+		if (in) quick_toggle(sh);          /* the clock and the date do nothing (decision of 2026-10-18) */
+		return;
+	}
 	b->right_down = 0;
 	panel_damage(p);
-	if (in && was) quick_toggle(sh);          /* the clock and the date do nothing (decision of 2026-10-18) */
 }
 
 static const struct panel_ops mid_ops = { .draw = mid_draw, .enter = mid_enter, .leave = mid_leave, .motion = mid_motion, .button = mid_button };

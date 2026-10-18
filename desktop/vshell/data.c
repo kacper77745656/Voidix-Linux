@@ -448,7 +448,7 @@ int launch_app(struct shell *sh, struct app *a)
 {
 	int fd = unix_connect(sh->launch_path, 0);
 	if (fd < 0) { shell_log("cannot start %s: no connection to vinit (%s)", a->id, strerror(errno)); return -1; }
-	struct timeval tv = { 0, 400000 };
+	struct timeval tv = { 1, 0 };            /* vinit answers within about 0.8 s even when the program starts slowly (cold stick) */
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 	char msg[100];
