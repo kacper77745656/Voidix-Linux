@@ -4,13 +4,13 @@ wltest inside the guest (commands go over the second serial line), moves the
 QEMU mouse and presses keys through the monitor, reads what vcomp and the
 clients print on the first serial line, and compares screenshots with the
 pictures the test windows must show, frames included.
-Usage: python3 -I tests/wl/bench.py SERIAL_LOG MONITOR_SOCKET CONTROL_SOCKET OUTDIR WIDTHxHEIGHT SCALE
+Usage: python3 -I tests/wl/bench.py SERIAL_LOG MONITOR_SOCKET CONTROL_SOCKET OUTDIR WIDTHxHEIGHT SCALE QMP_SOCKET
 Prints RESULT PASS|FAIL lines and a summary; exit status 0 when nothing failed."""
-import math, re, socket, sys, time
+import json, math, re, socket, sys, time
 import numpy as np
 from PIL import Image
 
-log, mon, ctlpath, out, size, scale = sys.argv[1:7]
+log, mon, ctlpath, out, size, scale, qmppath = sys.argv[1:8]
 W, H = (int(v) for v in size.split('x'))
 S = int(scale)
 LW, LH = W // S, H // S
@@ -55,6 +55,30 @@ class Monitor:
     def cmd(self, c):
         self.s.sendall(c.encode() + b'\n')
         return self.read()
+
+
+class Qmp:
+    """QEMU's machine protocol, used only to press and release single keys (the monitor cannot hold a key and look at the screen meanwhile)."""
+    def __init__(self, path):
+        self.s = connect(path)
+        self.s.settimeout(5)
+        self.f = self.s.makefile('rb')
+        self.f.readline()                                   # the greeting
+        self.cmd({'execute': 'qmp_capabilities'})
+
+    def cmd(self, c):
+        self.s.sendall(json.dumps(c).encode() + b'\n')
+        while True:
+            line = self.f.readline()
+            if not line:
+                return None
+            r = json.loads(line)
+            if 'return' in r or 'error' in r:
+                return r
+
+    def keys(self, down, *names):
+        evs = [{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': n}}} for n in names]
+        return self.cmd({'execute': 'input-send-event', 'arguments': {'events': evs}})
 
 
 def serial():
@@ -116,6 +140,7 @@ def settle(prev_events, timeout=10):
 
 
 mc = Monitor(mon)
+qmp = Qmp(qmppath)
 ctl = connect(ctlpath)
 
 
@@ -336,9 +361,16 @@ def hold(down):
     mc.cmd('mouse_button 1' if down else 'mouse_button 0')
 
 
-def push(dx, dy, times=6):
-    """Shove the pointer against a screen edge (it stops there)."""
+def push(dx, dy, times=40):
+    """Shove the pointer against a screen edge until it stops there (the pointer position comes from vcomp's STATE lines)."""
+    extra = 0
     for _ in range(times):
+        st = last_state()
+        at_edge = (dx < 0 and st['px'] <= 0.5) or (dx > 0 and st['px'] >= LW - 1.5) or (dy < 0 and st['py'] <= 0.5) or (dy > 0 and st['py'] >= LH - 1.5)
+        if at_edge:
+            extra += 1
+            if extra > 2:
+                break
         mc.cmd('mouse_move %d %d' % (dx, dy))
         time.sleep(0.1)
     time.sleep(0.8)
@@ -757,8 +789,10 @@ if all(bx.values()):
     names = list(shapes)
     same = [(a_, b_) for i, a_ in enumerate(names) for b_ in names[i + 1:] if np.array_equal(shapes[a_][1], shapes[b_][1])]
     result(not same, 'all five pointer pictures are different from each other (equal pairs: %s)' % (same,))
-    d_ = np.abs(shapes['nwse'][1][:, ::-1] - shapes['nesw'][1]).max(axis=2)
-    result(int((d_ > 40).sum()) < 120, 'the two diagonal arrows are mirror images of each other')
+    m1 = (shapes['nwse'][1].min(axis=2) >= 240)[:, ::-1]           # the light pixels of the pointer, one mirrored left to right
+    m2 = (shapes['nesw'][1].min(axis=2) >= 240)
+    off_ = int((m1 != m2).sum())
+    result(off_ <= max(20, int(m2.sum()) // 10), 'the two diagonal arrows are mirror images of each other (%d of %d light pixels differ)' % (off_, int(m2.sum())))
 goto(1000, 800)
 
 # -- snapping: the preview outline, then left, right, top ---------------------------------------------------------------------
@@ -860,8 +894,8 @@ result(bad == 0 and 'minimized' in dC['state'], 'a minimised window is gone from
 # -- Alt+Tab ------------------------------------------------------------------------------------------------------------------------------
 click(mE['x'] + 60, mE['y'] + 60)                      # E becomes the most recently used
 pat = mark()
-mc.cmd('sendkey alt-tab 4000')                         # hold both keys for four seconds
-time.sleep(1.8)
+qmp.keys(True, 'alt'); time.sleep(0.3); qmp.keys(True, 'tab'); time.sleep(0.2); qmp.keys(False, 'tab')       # hold Alt, tap Tab
+time.sleep(1.5)
 st = last_state()
 img = shot('alt-tab')
 panel_w, panel_h = 3 * 200 + 2 * 4 + 16, 72
@@ -870,20 +904,23 @@ result(has(img, pxl + 3, pyl + panel_h // 2, COL_PANEL) or has(img, pxl + 9, pyl
 result(has(img, pxl + 8 + 1 * 204 + 150, pyl + 14, COL_SELECT) and not has(img, pxl + 8 + 150, pyl + 14, COL_SELECT), 'the second window (the one used before) is highlighted (#1f3a5f)')
 light = bright_count(img, pxl + 8 + 56, pyl + 22, pxl + 8 + 190, pyl + 50)
 result(light >= 20, 'window titles are written in the list (%d light pixels)' % light)
-time.sleep(3.2)
+qmp.keys(False, 'alt')                                 # let go of Alt
+time.sleep(2.0)
 act = [m_ for m_ in WMLINE.finditer(serial()[pat:]) if m_.group(1) == 'activate']
 result(bool(act) and act[-1].group(2) != 'Echo window' and act[-1].group(8) == '1', 'letting go of Alt switches to the highlighted window (%s)' % (act[-1].group(2) if act else None))
 who = act[-1].group(2) if act else None
 cl = {'Charlie window': 'C', 'Bravo window': 'B'}.get(who)
 result(cl is not None and ('CLIENT %s: keyboard enter' % cl) in serial()[pat:], 'and that window got the keyboard')
 pat = mark()
-mc.cmd('sendkey shift-alt-tab 4000')                   # backwards: the last entry in the list, the minimised window
-time.sleep(1.8)
+qmp.keys(True, 'alt'); time.sleep(0.3); qmp.keys(True, 'shift'); time.sleep(0.2)
+qmp.keys(True, 'tab'); time.sleep(0.2); qmp.keys(False, 'tab')       # backwards: the last entry in the list, the minimised window
+time.sleep(1.5)
 img = shot('alt-tab-back')
 result(has(img, pxl + 8 + 2 * 204 + 150, pyl + 14, COL_SELECT) and not has(img, pxl + 8 + 1 * 204 + 150, pyl + 14, COL_SELECT), 'Shift+Alt+Tab highlights the last window (the minimised one) instead')
-time.sleep(3.2)
+qmp.keys(False, 'shift', 'alt')
+time.sleep(2.0)
 act = [m_ for m_ in WMLINE.finditer(serial()[pat:]) if m_.group(1) == 'activate']
-result(bool(act) and act[-1].group(2) == 'Charlie window' and 'minimized' not in act[-1].group(7), 'releasing brings the minimised window back: %s' % (act[-1].group(2, 7) if act else None))
+result(bool(act) and act[-1].group(2) == 'Charlie window' and 'minimized' not in act[-1].group(7), 'releasing brings the minimised window back: %s' % ((act[-1].group(2, 7) if act else None),))
 time.sleep(0.5)
 st = last_state()
 img = shot('C-back')

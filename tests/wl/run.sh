@@ -21,8 +21,9 @@ fi
 UB=$WORK/wifitest/ubuntu-root
 MON=/tmp/claude-0/wl-$$.sock
 CTL=/tmp/claude-0/wlctl-$$.sock
+QMP=/tmp/claude-0/wlqmp-$$.sock
 mkdir -p "$OUT" /tmp/claude-0
-rm -f "$OUT/serial.log" "$OUT"/*.png "$OUT"/*.ppm "$MON" "$CTL"
+rm -f "$OUT/serial.log" "$OUT"/*.png "$OUT"/*.ppm "$MON" "$CTL" "$QMP"
 
 FLAGS='-O2 -march=lunarlake -pipe -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fcf-protection=full'
 # VCOMP=path tests a finished binary (for example the one from the package);
@@ -53,12 +54,12 @@ LIST=$OUT/initramfs.list
 } > "$LIST"
 "$GEN" "$LIST" > "$OUT/initramfs.cpio"
 
-python3 -I "$REPO/tests/wl/bench.py" "$OUT/serial.log" "$MON" "$CTL" "$OUT" "$SIZE" "$SCALE" > "$OUT/results.txt" &
+python3 -I "$REPO/tests/wl/bench.py" "$OUT/serial.log" "$MON" "$CTL" "$OUT" "$SIZE" "$SCALE" "$QMP" > "$OUT/results.txt" &
 DRV=$!
 timeout 1700 "$QEMU" -machine q35 -cpu max -smp 2 -m 1024 -display none -vga none \
 	-device "VGA,edid=on,xres=${SIZE%x*},yres=${SIZE#*x},vgamem_mb=64" \
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
-	-monitor "unix:$MON,server,nowait" -no-reboot \
+	-monitor "unix:$MON,server,nowait" -qmp "unix:$QMP,server,nowait" -no-reboot \
 	-chardev "socket,id=ctl,path=$CTL,server=on,wait=off" \
 	-kernel "$KERNEL" -initrd "$OUT/initramfs.cpio" -append "console=ttyS0" \
 	-serial "file:$OUT/serial.log" -serial chardev:ctl || true
