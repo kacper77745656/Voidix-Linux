@@ -2,6 +2,7 @@
    small socket other Voidix programs use to show a notification. See shell.h for the parts.
      vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--test]
      vshell [--run DIR] --notify "ICON|TITLE|DETAIL"        show a card in the running shell
+     vshell [--run DIR] --ctl COMMAND                       send a line to the socket and print the answer (test commands need --test)
    --test adds commands to the socket that the bench uses (see handle_test). */
 #define _GNU_SOURCE
 #include "shell.h"
@@ -338,6 +339,9 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 		struct bar *b = &sh->bar;
 		reply(fd, "screen %d %d %d\nhome %d quick %d ctx %d fullscreen %d hidden %d\n", sh->W, sh->H, sh->scale, sh->home.open,
 		      sh->quick.open, sh->ctx.open, sh->fullscreen, b->hidden);
+		if (b->mid && b->right)
+			reply(fd, "bar mid %d %d %d %d right %d %d %d %d\n", b->mid->x, b->mid->y, b->mid->w, b->mid->h, b->right->x, b->right->y,
+			      b->right->w, b->right->h);
 		for (int i = 0; i < b->nitems; i++) {
 			struct bar_item *it = &b->items[i];
 			int x, y, w, h;
@@ -346,7 +350,21 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 			      it->pinned, x, y, w, h);
 		}
 		for (int i = 0; i < sh->npinned; i++) reply(fd, "pinned %s\n", sh->pinned[i]);
-		reply(fd, "cards %d expanded %d level %d\n", sh->cards.n, sh->cards.expanded, sh->cards.level && sh->cards.level->shown);
+		for (int i = 0; i < MAX_WINDOWS; i++) {
+			struct win *w = &sh->wins[i];
+			if (w->used) reply(fd, "win %u app %s flags %u title %s\n", w->id, w->app_id, w->flags, w->title);
+		}
+		reply(fd, "homeq [%s] rows %d sel %d n %d\n", sh->home.query, sh->home.rows, sh->home.sel, sh->home.n);
+		for (int i = 0; i < sh->home.n && i < 12; i++) reply(fd, "homerow %d %s\n", i, sh->apps[sh->home.list[i]].name);
+		for (int i = 0; sh->ctx.open && i < sh->ctx.n; i++)
+			reply(fd, "ctxitem %d %s\n", i, sh->ctx.item[i].separator ? "-" : sh->ctx.item[i].label);
+		reply(fd, "cards %d expanded %d level %d [%s %d/%d] more %d\n", sh->cards.n, sh->cards.expanded, sh->cards.level && sh->cards.level->shown,
+		      sh->cards.level_text, sh->cards.level_value, sh->cards.level_max, sh->cards.more && sh->cards.more->shown);
+		for (int i = 0; i < sh->cards.n; i++) {
+			struct card *c = &sh->cards.c[i];
+			reply(fd, "card %d %s | %s | %s shown %d at %d %d h %d\n", i, c->icon, c->title, c->detail, c->p && c->p->shown,
+			      c->p ? c->p->x : -1, c->p ? c->p->y : -1, c->h);
+		}
 		reply(fd, "power %d volume %d muted %d bright %d/%d airplane %d wifi %s\n", sh->have_power, sh->volume, sh->muted, sh->bright,
 		      sh->bright_steps, sh->airplane, sh->wifi_state);
 		reply(fd, "clock %s %s battery %d %d%%\n", sh->clock_time, sh->clock_date, sh->have_battery, sh->battery_pct);
@@ -396,9 +414,9 @@ static void cli_read(struct shell *sh, struct cli *c)
 
 /* ---- client mode: vshell --notify ----------------------------------------------------------------------------------------- */
 
-static int notify_client(const char *run_dir, const char *text)
+static int ctl_client(const char *run_dir, const char *line)
 {
-	char path[300], msg[700], ans[200] = "";
+	char path[300], msg[700], ans[1300];
 	snprintf(path, sizeof path, "%s/ctl", run_dir);
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
@@ -407,11 +425,20 @@ static int notify_client(const char *run_dir, const char *text)
 	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "vshell: no shell to talk to (%s)\n", strerror(errno)); return 1; }
 	struct timeval tv = { 2, 0 };
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-	int n = snprintf(msg, sizeof msg, "notify %.600s\n", text);
+	int n = snprintf(msg, sizeof msg, "%.600s\n", line);
 	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL) != n) return 1;
-	ssize_t r = recv(fd, ans, sizeof ans - 1, 0);
+	int bad = 1;
+	ssize_t r;
+	size_t total = 0;
+	while ((r = recv(fd, ans, sizeof ans - 1, 0)) > 0) {
+		ans[r] = 0;
+		if (!total) bad = !strncmp(ans, "error", 5);
+		total += (size_t)r;
+		fputs(ans, stdout);
+	}
 	close(fd);
-	return r > 0 && !strncmp(ans, "ok", 2) ? 0 : 1;
+	fflush(stdout);
+	return total && !bad ? 0 : 1;
 }
 
 /* ---- main ------------------------------------------------------------------------------------------------------------------- */
@@ -430,7 +457,7 @@ int main(int argc, char **argv)
 	sh->launch_path = "/run/vinit/apps";
 	sh->rep_rate = 25;
 	sh->rep_delay = 600;
-	const char *notify = NULL;
+	const char *notify = NULL, *ctl = NULL;
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];
 		int more = i + 1 < argc;
@@ -442,11 +469,17 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--power") && more) sh->power_path = argv[++i];
 		else if (!strcmp(a, "--launch") && more) sh->launch_path = argv[++i];
 		else if (!strcmp(a, "--notify") && more) notify = argv[++i];
+		else if (!strcmp(a, "--ctl") && more) ctl = argv[++i];
 		else if (!strcmp(a, "--test")) sh->test = 1;
 		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--test]\n"
-		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"\n"); return 2; }
+		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"       (with --ctl COMMAND: the bench's commands, shell started with --test)\n"); return 2; }
 	}
-	if (notify) return notify_client(sh->run_dir, notify);
+	if (notify) {
+		char line[700];
+		snprintf(line, sizeof line, "notify %.600s", notify);
+		return ctl_client(sh->run_dir, line);
+	}
+	if (ctl) return ctl_client(sh->run_dir, ctl);
 
 	signal(SIGPIPE, SIG_IGN);
 	struct sigaction sa = { .sa_handler = on_term };

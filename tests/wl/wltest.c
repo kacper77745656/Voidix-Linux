@@ -11,6 +11,7 @@
         --scale1      draw at buffer scale 1 (an app that knows nothing about scale)
         --snoop SEC   keep every clipboard offer, try to read the last one after SEC seconds
         --title TEXT  window title (default: NAME)
+        --app-id ID   application id (default voidix.wltest)
         --min W H     smallest size the app can work at (xdg_toplevel.set_min_size)
         --max W H     largest size (xdg_toplevel.set_max_size)
         --csd         ask for client-side decorations (the server answers server-side anyway)
@@ -50,7 +51,7 @@ struct app {
 	struct wl_data_device_manager *ddm;
 	struct zxdg_decoration_manager_v1 *dm;
 	struct zxdg_toplevel_decoration_v1 *deco;
-	const char *title;
+	const char *title, *app_id;
 	int min_w, min_h, max_w, max_h, want_csd, no_deco, fullscreen;
 	struct wl_surface *surf;
 	struct xdg_surface *xs;
@@ -506,7 +507,7 @@ static void make_window(struct app *a, const char *title)
 	a->top = xdg_surface_get_toplevel(a->xs);
 	xdg_toplevel_add_listener(a->top, &top_listener, a);
 	xdg_toplevel_set_title(a->top, a->title ? a->title : title);
-	xdg_toplevel_set_app_id(a->top, "voidix.wltest");
+	xdg_toplevel_set_app_id(a->top, a->app_id ? a->app_id : "voidix.wltest");
 	if (a->min_w || a->min_h) xdg_toplevel_set_min_size(a->top, a->min_w, a->min_h);
 	if (a->max_w || a->max_h) xdg_toplevel_set_max_size(a->top, a->max_w, a->max_h);
 	if (a->dm && !a->no_deco) {
@@ -656,7 +657,7 @@ int main(int argc, char **argv)
 		if (connect_app(&a)) return 2;
 		return abuse(&a, argv[2]);
 	}
-	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--min W H] [--max W H] [--csd] [--nodeco] | abuse CASE\n"); return 2; }
+	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] | abuse CASE\n"); return 2; }
 	a.name = argv[2];
 	a.lw = atoi(argv[3]); a.lh = atoi(argv[4]);
 	a.color = strtoul(argv[5], NULL, 16);
@@ -667,6 +668,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--scale1")) force_scale1 = 1;
 		else if (!strcmp(argv[i], "--snoop") && i + 1 < argc) a.snoop_after = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--title") && i + 1 < argc) a.title = argv[++i];
+		else if (!strcmp(argv[i], "--app-id") && i + 1 < argc) a.app_id = argv[++i];
 		else if (!strcmp(argv[i], "--min") && i + 2 < argc) { a.min_w = atoi(argv[i + 1]); a.min_h = atoi(argv[i + 2]); i += 2; }
 		else if (!strcmp(argv[i], "--max") && i + 2 < argc) { a.max_w = atoi(argv[i + 1]); a.max_h = atoi(argv[i + 2]); i += 2; }
 		else if (!strcmp(argv[i], "--csd")) a.want_csd = 1;

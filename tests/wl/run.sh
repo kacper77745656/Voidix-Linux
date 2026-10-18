@@ -34,13 +34,14 @@ if [ -z "${VCOMP:-}" ]; then
 	"$WORK/bin/dr" "cd /src/desktop && make -s CC=gcc CFLAGS='$FLAGS' LDFLAGS='-Wl,-z,relro,-z,now'"
 	VCOMP=$REPO/desktop/vcomp/vcomp
 fi
+"$WORK/bin/dr" "cd /src/tests/wl && mkdir -p build && gcc $FLAGS -Wall -Wextra -Wno-unused-result -std=gnu11 -o build/fakesrv fakesrv.c" || exit 1
 "$WORK/bin/dr" "mkdir -p /src/tests/wl/build && cd /src/tests/wl/build && wayland-scanner client-header /src/desktop/protocol/xdg-shell.xml xdg-shell-client-protocol.h && wayland-scanner private-code /src/desktop/protocol/xdg-shell.xml xdg-shell-protocol.c && wayland-scanner client-header /src/desktop/protocol/xdg-decoration-unstable-v1.xml xdg-decoration-unstable-v1-client-protocol.h && wayland-scanner private-code /src/desktop/protocol/xdg-decoration-unstable-v1.xml xdg-decoration-protocol.c && gcc $FLAGS -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-result -std=gnu11 -I. -o wltest /src/tests/wl/wltest.c xdg-shell-protocol.c xdg-decoration-protocol.c -lwayland-client -Wl,-z,relro,-z,now && wayland-scanner client-header /src/desktop/protocol/voidix-shell-v1.xml voidix-shell-v1-client-protocol.h && wayland-scanner private-code /src/desktop/protocol/voidix-shell-v1.xml voidix-shell-protocol.c && gcc $FLAGS -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-result -std=gnu11 -I. -o shelltest /src/tests/wl/shelltest.c voidix-shell-protocol.c -lwayland-client -Wl,-z,relro,-z,now"
 
 echo "$SCALE" > "$OUT/scale"
 echo "${ANIMMS:-0}" > "$OUT/animms"
 LIST=$OUT/initramfs.list
 {
-	for d in /bin /dev /proc /sys /tmp /run /usr /usr/bin /usr/lib /usr/share /usr/share/libinput /usr/share/fonts /usr/share/fonts/inter; do echo "dir $d 0755 0 0"; done
+	for d in /bin /dev /proc /sys /tmp /run /usr /usr/bin /usr/lib /usr/share /usr/share/libinput /usr/share/fonts /usr/share/fonts/inter /usr/share/apps /usr/share/icons /var /var/lib; do echo "dir $d 0755 0 0"; done
 	echo "nod /dev/console 0600 0 0 c 5 1"
 	echo "slink /lib usr/lib 0777 0 0"
 	echo "slink /lib64 usr/lib 0777 0 0"
@@ -51,6 +52,10 @@ LIST=$OUT/initramfs.list
 	echo "file /usr/bin/vcomp $VCOMP 0755 0 0"
 	echo "file /usr/bin/wltest $REPO/tests/wl/build/wltest 0755 0 0"
 	echo "file /usr/bin/shelltest $REPO/tests/wl/build/shelltest 0755 0 0"
+	echo "file /usr/bin/fakesrv $REPO/tests/wl/build/fakesrv 0755 0 0"
+	[ -x "$REPO/desktop/vshell/vshell" ] && echo "file /usr/bin/vshell $REPO/desktop/vshell/vshell 0755 0 0"
+	for f in "$REPO"/tests/wl/vshell-data/apps/*.app; do echo "file /usr/share/apps/$(basename "$f") $f 0644 0 0"; done
+	for f in "$REPO"/tests/wl/vshell-data/icons/*.png; do echo "file /usr/share/icons/$(basename "$f") $f 0644 0 0"; done
 	for l in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libinput.so.10 libevdev.so.2 libmtdev.so.1 libudev.so.1 libffi.so.8 libwayland-server.so.0 libwayland-client.so.0 libfreetype.so.6 libharfbuzz.so.0 libz.so.1 libbz2.so.1.0; do
 		echo "file /usr/lib/$l $(readlink -f "$DR/usr/lib/$l") 0755 0 0"
 	done
