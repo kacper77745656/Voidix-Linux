@@ -12,16 +12,21 @@
  *   (on again at every start).
  * - Sets the battery charge limit to 100% at start.
  * - Tells vterm what to show: the lock screen, and a small level bar.
+ * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
+ *   and take it back when asked, and vpower waits for their answers (with a time limit: a desktop that does not answer is
+ *   stopped). Ctrl+Alt+F2 asks for the rescue terminal and Ctrl+Alt+F1 for the desktop again; Windows+L locks. vpower
+ *   reads the keyboards itself for these, so they work even when the desktop is stuck. If the desktop stops by itself,
+ *   vterm shows a countdown and the desktop is started again (not after three stops within a minute).
  * - Is the hub of the desktop shell (vshell): a second socket,
  *   /run/vpower/shell, takes one client (root only for now). It is sent
  *   the volume, brightness, flight mode and Wi-Fi state and the level-bar
  *   requests, and may set volume, mute, brightness, flight mode and the Wi-Fi
- *   switch, and ask for power off or restart (lock and sleep come later).
+ *   switch, and ask for power off, restart, lock and sleep.
  *
  * Runs as root, but after start-up it gives up every capability: the
  * files it uses (input devices, sleep switch, backlight, sound controls)
  * are root's own. The only things it talks to are the kernel and three
- * local sockets (vterm's, the shell's, and vwifi's).
+ * local sockets (vterm's, the desktop's, the shell's, and vwifi's) and process 1 (to start the desktop again).
  *
  * `kill -USR1` (root only) locks the screen at once without sleeping,
  * which is how the lock screen can be tried (or tested) without the lid.
@@ -69,6 +74,8 @@ static char p_power_state[256] = "/sys/power/state";
 static char p_sock_dir[256] = "/run/vpower";
 static char p_sock[256] = "/run/vpower/vterm";
 static char p_shell[256] = "/run/vpower/shell";
+static char p_desk[256] = "/run/vpower/desktop";
+static char p_request[256] = "/run/vinit/request";
 static char p_wifi[256] = "/run/vwifi/control";
 static char p_state_dir[256] = "/var/lib/voidix/power";
 static char p_state[256] = "/var/lib/voidix/power/state";
@@ -172,7 +179,27 @@ static void vterm_send(const char *fmt, ...)
 	}
 }
 
-static void osd(const char *text, int value, int max) { vterm_send("osd %s|%d|%d", text, value, max); }
+/* Who has the screen, and what is going on with the desktop (vcomp). */
+enum { OWN_TERM, OWN_DESK };
+static int desk_listen_fd = -1, desk_fd = -1;
+static pid_t desk_pid;
+static char desk_in[128];
+static size_t desk_inlen;
+static int owner = OWN_TERM;
+static int desk_bye;                    /* the desktop said "bye": its ending is no crash */
+static int rescue;                      /* the user asked for the rescue terminal (Ctrl+Alt+F2) */
+static int crash_hold;                  /* the desktop stopped by itself and is not back yet */
+static int crash_count;                 /* stops within the last minute, as last counted */
+static long long crash_times[3];
+static long long crash_restart_at;      /* the countdown ends then and the desktop is started again (0: no countdown) */
+static int crash_restart_now;           /* vterm said the countdown ran out */
+static long long start_wait_until;      /* the desktop was asked to start: it must say hello before then */
+static int want_settle;                 /* look again at who should have the screen */
+static int announce_restart;            /* tell the shell that the desktop came back after a problem */
+/* Answers that are waited for (see wait_ack). */
+static int ack_locked, ack_hidden, ack_shown, ack_taken, ack_released;
+
+static void osd(const char *text, int value, int max) { if (owner != OWN_DESK) vterm_send("osd %s|%d|%d", text, value, max); }
 
 /* ---- the desktop shell's connection ------------------------------------- */
 
@@ -200,7 +227,7 @@ static void shell_send(const char *fmt, ...)
 }
 
 /* The level bar of the desktop: a label and a value out of max (nothing for messages without a bar). */
-static void shell_osd(const char *label, int value, int max) { if (max > 0) shell_send("osd %s|%d|%d", label, value, max); }
+static void shell_osd(const char *label, int value, int max) { if (max > 0 && owner == OWN_DESK) shell_send("osd %s|%d|%d", label, value, max); }
 static void shell_volume(void) { shell_send("volume %d %d", volume, muted); }
 static void shell_brightness(void) { if (bright_step) shell_send("brightness %d %d", bright_step, BRIGHT_STEPS); }
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
@@ -569,6 +596,9 @@ static void request_shutdown(int restart, const char *who)
 	if (!testing && kill(1, restart ? SIGTERM : SIGUSR2)) say("cannot ask init to %s: %s", restart ? "restart" : "power off", strerror(errno));
 }
 
+static void lock_screen(const char *why);
+static void sleep_now(int for_lid);
+
 static void handle_shell_line(char *line)
 {
 	int v;
@@ -600,7 +630,8 @@ static void handle_shell_line(char *line)
 		wifi_poll_at = 0;
 	} else if (!strcmp(line, "poweroff")) request_shutdown(0, "desktop shell");
 	else if (!strcmp(line, "reboot")) request_shutdown(1, "desktop shell");
-	else if (!strcmp(line, "lock") || !strcmp(line, "sleep")) say("the desktop shell asked for %s (not done yet)", line);
+	else if (!strcmp(line, "lock")) { if (!locked) lock_screen("desktop shell"); }
+	else if (!strcmp(line, "sleep")) sleep_now(0);
 }
 
 static void shell_read(void)
@@ -637,6 +668,7 @@ static void accept_shell(void)
 	shell_airplane();
 	wifi_publish(1);
 	wifi_poll_at = now_ms() + 2000;
+	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }
 }
 
 /* ---- sleep and lock -------------------------------------------------------- */
@@ -659,6 +691,15 @@ static void handle_vterm_line(char *line)
 		if (locked) say("unlocked");
 		locked = 0;
 		wifi_pause("sleep", 0);
+		want_settle = 1;                                /* the desktop may come back now */
+		if (crash_hold && !crash_restart_at && desk_fd < 0) vterm_send("crash %d 0", crash_count);
+	} else if (!strcmp(line, "locked")) ack_locked = 1;
+	else if (!strcmp(line, "hidden")) ack_hidden = 1;
+	else if (!strcmp(line, "shown") || !strcmp(line, "failed")) ack_shown = 1;
+	else if (!strcmp(line, "restart")) crash_restart_now = 1;
+	else if (!strcmp(line, "stay")) {
+		if (crash_restart_at) say("a key was pressed: the desktop stays stopped (vinit restart vcomp starts it)");
+		crash_restart_at = 0;
 	}
 }
 
@@ -681,6 +722,225 @@ static void vterm_read(void)
 	if (vterm_inlen == sizeof vterm_in - 1) vterm_inlen = 0;
 }
 
+/* ---- who has the screen ------------------------------------------------------------------------------ */
+
+static void desk_send(const char *word)
+{
+	if (desk_fd < 0) return;
+	char b[32];
+	int n = snprintf(b, sizeof b, "%s\n", word);
+	if (send(desk_fd, b, n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) say("cannot talk to the desktop: %s", strerror(errno));
+}
+
+/* Ask process 1 to start the desktop (again). */
+static void restart_desktop(void)
+{
+	crash_restart_at = 0;
+	crash_restart_now = 0;
+	say("starting the desktop again");
+	FILE *f = fopen(p_request, "w");
+	if (f) { fputs("restart vcomp\n", f); fclose(f); }
+	else say("cannot write %s: %s", p_request, strerror(errno));
+	if (!testing && kill(1, SIGHUP)) say("cannot ask init to start the desktop: %s", strerror(errno));
+	start_wait_until = now_ms() + 15000;
+	announce_restart = 1;
+}
+
+/* The desktop is gone: it said "bye" (clean), or it just vanished or was stopped (a crash). */
+static void desktop_gone(int clean, const char *why)
+{
+	if (desk_fd >= 0) close(desk_fd);
+	desk_fd = -1;
+	desk_pid = 0;
+	desk_inlen = 0;
+	int had_screen = owner == OWN_DESK;
+	owner = OWN_TERM;
+	if (clean) {
+		say("the desktop ended");
+		if (had_screen && !locked) vterm_send("show");
+		return;
+	}
+	long long t = now_ms();
+	int recent = 0;
+	for (int i = 0; i < 3; i++) {
+		if (crash_times[i] && t - crash_times[i] < 60000) recent++;
+		else crash_times[i] = 0;
+	}
+	crash_times[2] = crash_times[1];
+	crash_times[1] = crash_times[0];
+	crash_times[0] = t;
+	recent++;
+	crash_count = recent;
+	crash_hold = 1;
+	rescue = 0;
+	start_wait_until = 0;
+	say("the desktop %s (%d within a minute)", why, recent);
+	if (locked) {                                      /* nobody sees the screen: start it again at once; it waits for the unlock */
+		if (recent < 3) restart_desktop();
+		else crash_restart_at = 0;
+		return;
+	}
+	if (recent >= 3) {
+		crash_restart_at = 0;
+		say("not starting the desktop again by itself (vinit restart vcomp does)");
+		vterm_send("crash %d 0", recent);
+	} else {
+		crash_restart_at = now_ms() + 6500;
+		vterm_send("crash %d 5", recent);
+	}
+}
+
+static void handle_desk_line(char *line)
+{
+	if (!strncmp(line, "hello ", 6)) {
+		start_wait_until = 0;
+		crash_hold = 0;
+		crash_restart_at = 0;
+		desk_bye = 0;
+		if (!strcmp(line + 6, "active")) {               /* vpower started after the desktop did */
+			if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }
+		} else owner = OWN_TERM;
+		say("desktop says hello (%s)", line + 6);
+		want_settle = 1;
+	} else if (!strcmp(line, "taken")) {
+		ack_taken = 1;
+		if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }
+	} else if (!strcmp(line, "failed")) ack_taken = -1;
+	else if (!strcmp(line, "released")) ack_released = 1;
+	else if (!strcmp(line, "bye")) desk_bye = 1;
+}
+
+static void desk_read(void)
+{
+	if (desk_fd < 0) return;
+	ssize_t n = recv(desk_fd, desk_in + desk_inlen, sizeof desk_in - 1 - desk_inlen, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { desktop_gone(desk_bye, "stopped by itself"); return; }
+	if (n < 0) return;
+	desk_inlen += n;
+	char *nl;
+	while (desk_fd >= 0 && (nl = memchr(desk_in, '\n', desk_inlen))) {
+		*nl = 0;
+		handle_desk_line(desk_in);
+		size_t used = nl - desk_in + 1;
+		memmove(desk_in, desk_in + used, desk_inlen - used);
+		desk_inlen -= used;
+	}
+	if (desk_inlen == sizeof desk_in - 1) desk_inlen = 0;
+}
+
+/* Wait until *flag is set by an answer from vterm or the desktop, at most ms. Stops early if *conn (the connection
+   the answer should come on) closes. Returns 1 if the answer came. */
+static int wait_ack(int *flag, int *conn, int ms)
+{
+	long long until = now_ms() + ms;
+	while (!*flag && *conn >= 0) {
+		long long d = until - now_ms();
+		if (d <= 0) return 0;
+		struct pollfd p[2];
+		int n = 0;
+		if (vterm_fd >= 0) p[n++] = (struct pollfd){ .fd = vterm_fd, .events = POLLIN };
+		if (desk_fd >= 0) p[n++] = (struct pollfd){ .fd = desk_fd, .events = POLLIN };
+		if (!n) return 0;
+		poll(p, n, d > 100 ? 100 : (int)d);
+		vterm_read();
+		desk_read();
+	}
+	return *flag != 0;
+}
+
+/* A desktop that does not do what it is asked is stopped: a stuck desktop must never keep the screen or the keys. */
+static void kill_desktop(const char *why)
+{
+	if (desk_pid > 1 && desk_pid != getpid()) kill(desk_pid, SIGKILL);
+	desktop_gone(0, why);
+}
+
+/* Take the screen from the desktop (for the terminal, the lock screen): it lets go, or it is stopped. */
+static void release_desktop(void)
+{
+	if (owner != OWN_DESK) return;
+	if (desk_fd < 0) { owner = OWN_TERM; return; }
+	ack_released = 0;
+	desk_send("release");
+	if (!wait_ack(&ack_released, &desk_fd, 2000) && desk_fd >= 0) kill_desktop("did not give up the screen in time and was stopped");
+	owner = OWN_TERM;
+}
+
+/* The terminal closes its display, the desktop takes the screen. */
+static void give_to_desktop(void)
+{
+	say("giving the screen to the desktop");
+	if (vterm_fd >= 0) {
+		ack_hidden = 0;
+		vterm_send("hide");
+		if (!wait_ack(&ack_hidden, &vterm_fd, 1000)) say("vterm did not answer to hide: going on");
+	}
+	ack_taken = 0;
+	desk_send("take");
+	if (wait_ack(&ack_taken, &desk_fd, 10000) && ack_taken > 0) {
+		owner = OWN_DESK;
+		say("the desktop has the screen");
+	} else if (desk_fd >= 0) kill_desktop("did not take the screen and was stopped");
+	/* else it went away meanwhile: desktop_gone has told vterm */
+}
+
+/* Who should have the screen now? Called when something changed. */
+static void settle(void)
+{
+	static int busy;
+	if (busy) return;
+	busy = 1;
+	want_settle = 0;
+	if (desk_fd >= 0 && owner == OWN_TERM && !locked && !rescue && !crash_hold) give_to_desktop();
+	busy = 0;
+}
+
+/* Lock now: the desktop gives up the screen and vterm shows the lock screen. */
+static void lock_screen(const char *why)
+{
+	say("%s: locking", why);
+	locked = 1;
+	release_desktop();
+	ack_locked = 0;
+	vterm_send("lock");
+	wait_ack(&ack_locked, &vterm_fd, 1500);
+	wifi_pause("sleep", 1);
+}
+
+/* Ctrl+Alt+F2 (to_terminal) and Ctrl+Alt+F1: the rescue terminal by hand. Not while the screen is locked. */
+static void rescue_key(int to_terminal)
+{
+	if (locked) { say("screen is locked: the rescue keys are ignored"); return; }
+	if (to_terminal) {
+		if (rescue && owner == OWN_TERM) return;
+		say("rescue terminal asked for");
+		rescue = 1;
+		if (owner == OWN_DESK) {
+			release_desktop();
+			if (owner == OWN_TERM && !crash_hold) { ack_shown = 0; vterm_send("show"); wait_ack(&ack_shown, &vterm_fd, 1000); }
+		}
+	} else if (rescue) {
+		say("desktop asked for");
+		rescue = 0;
+		want_settle = 1;
+	}
+}
+
+static void accept_desktop(void)
+{
+	int fd = accept4(desk_listen_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	if (fd < 0) return;
+	struct ucred cr;
+	socklen_t l = sizeof cr;
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &l) || (!testing && cr.uid != 0)) { close(fd); return; }
+	if (desk_fd >= 0) close(desk_fd);                    /* a second desktop replaces the first */
+	desk_fd = fd;
+	desk_pid = cr.pid;
+	desk_inlen = 0;
+	desk_bye = 0;
+	say("desktop connected (process %d)", (int)cr.pid);
+}
+
 static void process_pending_input(void);
 
 static int freeze(void)
@@ -694,23 +954,11 @@ static int freeze(void)
 	return r;
 }
 
-static void lid_closed_sleep(void)
+/* Lock, then sleep. With the lid (for_lid) it goes back to sleep if something wakes it while the lid is still closed. */
+static void sleep_now(int for_lid)
 {
-	say("lid closed: locking and sleeping");
-	locked = 1;
-	vterm_send("lock");
+	lock_screen(for_lid ? "lid closed: locking and sleeping" : "sleep asked for: locking and sleeping");
 	/* Give vterm a moment to draw the lock screen before the screen goes. */
-	long long until = now_ms() + 1500;
-	while (vterm_fd >= 0 && now_ms() < until) {
-		struct pollfd p = { .fd = vterm_fd, .events = POLLIN };
-		if (poll(&p, 1, 100) > 0) {
-			char b[64];
-			ssize_t n = recv(vterm_fd, b, sizeof b - 1, MSG_DONTWAIT);
-			if (n > 0) { b[n] = 0; if (!strncmp(b, "locked\n", 7)) break; }
-			else if (n == 0) { close(vterm_fd); vterm_fd = -1; }
-		}
-	}
-	wifi_pause("sleep", 1);
 	struct timespec t = { 0, 150 * 1000 * 1000 };
 	nanosleep(&t, NULL);
 	for (;;) {
@@ -721,11 +969,13 @@ static void lid_closed_sleep(void)
 		process_pending_input();
 		vterm_send("wake");
 		bl_apply();
-		if (!lid_closed() || power_pressed_awake) break;
+		if (!for_lid || !lid_closed() || power_pressed_awake) break;
 		if (now_ms() - start < 1000) { struct timespec s = { 1, 0 }; nanosleep(&s, NULL); }
 		say("woken with the lid still closed: sleeping again");
 	}
 }
+
+static void lid_closed_sleep(void) { sleep_now(1); }
 
 /* ---- input ------------------------------------------------------------------ */
 
@@ -762,6 +1012,8 @@ static void add_input(const char *name)
 		for (int k = 0; k < KEY_MAX && !want; k++)
 			if (test_bit(keys, k) && wanted_key(k)) want = 1;
 	if (ioctl(fd, EVIOCGBIT(EV_SW, sizeof sws), sws) >= 0 && test_bit(sws, SW_LID)) lid = 1;
+	/* Keyboards too: the rescue keys and Windows+L are read here, not in the desktop, so they work when it is stuck. */
+	if (!want && test_bit(keys, KEY_LEFTCTRL) && test_bit(keys, KEY_F2) && test_bit(keys, KEY_L)) want = 1;
 	if (!want && !lid) { close(fd); return; }
 	char dev[80] = "?";
 	ioctl(fd, EVIOCGNAME(sizeof dev), dev);
@@ -813,10 +1065,29 @@ static void do_lid(int closed)
 	else say("lid opened");
 }
 
+/* Which keys are down, over all keyboards: for the combinations. */
+static unsigned char kdown[KEY_MAX + 1];
+
+/* Ctrl+Alt+F2: rescue terminal. Ctrl+Alt+F1: desktop again. Windows+L: lock. Only on the press, not on repeat. */
+static void hotkeys(int code, int value)
+{
+	if (code < 0 || code > KEY_MAX || value == 2) return;
+	kdown[code] = value != 0;
+	if (value != 1) return;
+	int ctrl = kdown[KEY_LEFTCTRL] || kdown[KEY_RIGHTCTRL];
+	int alt = kdown[KEY_LEFTALT];
+	int meta = kdown[KEY_LEFTMETA] || kdown[KEY_RIGHTMETA];
+	if (ctrl && alt && code == KEY_F2) rescue_key(1);
+	else if (ctrl && alt && code == KEY_F1) rescue_key(0);
+	else if (meta && !alt && !ctrl && code == KEY_L) { if (!locked) lock_screen("Windows+L"); }
+}
+
 static void handle_event(const struct input_event *ev, int dev)
 {
-	if (ev->type == EV_KEY && wanted_key(ev->code)) do_key(ev->code, ev->value, dev);
-	else if (ev->type == EV_SW && ev->code == SW_LID) do_lid(ev->value);
+	if (ev->type == EV_KEY) {
+		hotkeys(ev->code, ev->value);
+		if (wanted_key(ev->code)) do_key(ev->code, ev->value, dev);
+	} else if (ev->type == EV_SW && ev->code == SW_LID) do_lid(ev->value);
 }
 
 /* Returns 1 if the device went away (the list changed). */
@@ -842,6 +1113,7 @@ static int read_device(int i)
    reads the switch itself. */
 static void process_pending_input(void)
 {
+	memset(kdown, 0, sizeof kdown);                      /* keys may have been let go while asleep */
 	for (int i = 0; i < nin; i++) {
 		struct input_event ev[32];
 		for (;;) {
@@ -871,9 +1143,22 @@ static void read_fake(void)
 		};
 		char a[32], b[32];
 		if (sscanf(buf, "%31s %31s", a, b) == 2) {
-			if (!strcmp(a, "key"))
+			if (!strcmp(a, "key")) {
 				for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
 					if (!strcmp(b, names[i].n)) do_key(names[i].k, 1, 0);
+				/* combinations, typed as real key events */
+				static const struct { const char *n; int mods[2]; int k; } combos[] = {
+					{ "rescue", { KEY_LEFTCTRL, KEY_LEFTALT }, KEY_F2 }, { "desktop", { KEY_LEFTCTRL, KEY_LEFTALT }, KEY_F1 },
+					{ "lockkeys", { KEY_LEFTMETA, 0 }, KEY_L },
+				};
+				for (size_t i = 0; i < sizeof combos / sizeof combos[0]; i++)
+					if (!strcmp(b, combos[i].n)) {
+						for (int m = 0; m < 2; m++) if (combos[i].mods[m]) hotkeys(combos[i].mods[m], 1);
+						hotkeys(combos[i].k, 1);
+						hotkeys(combos[i].k, 0);
+						for (int m = 0; m < 2; m++) if (combos[i].mods[m]) hotkeys(combos[i].mods[m], 0);
+					}
+			}
 			if (!strcmp(a, "lid")) do_lid(!strcmp(b, "close"));
 		}
 		size_t u = nl - buf + 1;
@@ -904,6 +1189,8 @@ static void set_paths(const char *root)
 	snprintf(p_sock_dir, sizeof p_sock_dir, "%s/run/vpower", root);
 	snprintf(p_sock, sizeof p_sock, "%s/run/vpower/vterm", root);
 	snprintf(p_shell, sizeof p_shell, "%s/run/vpower/shell", root);
+	snprintf(p_desk, sizeof p_desk, "%s/run/vpower/desktop", root);
+	snprintf(p_request, sizeof p_request, "%s/run/vinit/request", root);
 	snprintf(p_wifi, sizeof p_wifi, "%s/run/vwifi/control", root);
 	snprintf(p_state_dir, sizeof p_state_dir, "%s/var/power", root);
 	snprintf(p_state, sizeof p_state, "%s/var/power/state", root);
@@ -921,6 +1208,7 @@ static void accept_vterm(void)
 	vterm_inlen = 0;
 	say("vterm connected");
 	if (locked) vterm_send("lock");        /* vterm restarted while locked */
+	else if (owner == OWN_DESK) vterm_send("hide");   /* ... or while the desktop has the screen */
 }
 
 static volatile sig_atomic_t lock_now;
@@ -965,6 +1253,17 @@ int main(int argc, char **argv)
 	}
 	chmod(p_shell, 0600);
 
+	desk_listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	struct sockaddr_un da = { .sun_family = AF_UNIX };
+	if (strlen(p_desk) >= sizeof da.sun_path) { say("socket path too long"); return 1; }
+	strcpy(da.sun_path, p_desk);
+	unlink(p_desk);
+	if (desk_listen_fd < 0 || bind(desk_listen_fd, (struct sockaddr *)&da, sizeof da) || listen(desk_listen_fd, 2)) {
+		say("socket %s: %s", p_desk, strerror(errno));
+		return 1;
+	}
+	chmod(p_desk, 0600);
+
 	scan_inputs();
 	inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (inotify_fd >= 0 && inotify_add_watch(inotify_fd, p_input, IN_CREATE) < 0) { close(inotify_fd); inotify_fd = -1; }
@@ -985,11 +1284,13 @@ int main(int argc, char **argv)
 	if (!testing) drop_everything();
 
 	for (;;) {
-		struct pollfd p[MAX_IN + 8];
-		int n = 0, idx_listen, idx_vterm = -1, idx_ino, idx_fake, idx_slisten, idx_shell = -1;
+		struct pollfd p[MAX_IN + 10];
+		int n = 0, idx_listen, idx_vterm = -1, idx_ino, idx_fake, idx_slisten, idx_shell = -1, idx_dlisten, idx_desk = -1;
 		for (int i = 0; i < nin; i++) p[n++] = (struct pollfd){ .fd = in_dev[i].fd, .events = POLLIN };
 		idx_listen = n; p[n++] = (struct pollfd){ .fd = listen_fd, .events = POLLIN };
 		if (vterm_fd >= 0) { idx_vterm = n; p[n++] = (struct pollfd){ .fd = vterm_fd, .events = POLLIN }; }
+		idx_dlisten = n; p[n++] = (struct pollfd){ .fd = desk_listen_fd, .events = POLLIN };
+		if (desk_fd >= 0) { idx_desk = n; p[n++] = (struct pollfd){ .fd = desk_fd, .events = POLLIN }; }
 		idx_slisten = n; p[n++] = (struct pollfd){ .fd = shell_listen_fd, .events = POLLIN };
 		if (shell_fd >= 0) { idx_shell = n; p[n++] = (struct pollfd){ .fd = shell_fd, .events = POLLIN }; }
 		idx_ino = n; p[n++] = (struct pollfd){ .fd = inotify_fd, .events = POLLIN };
@@ -1002,18 +1303,20 @@ int main(int argc, char **argv)
 			if (d < 0) d = 0;
 			if (wait < 0 || d < wait) wait = (int)d;
 		}
+		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
+		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
+		if (want_settle) wait = 0;
 		if (wait < 0 || wait > 5000) wait = 5000;      /* wake now and then (also covers a signal that came just before) */
 		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		if (lock_now) {
 			lock_now = 0;
-			say("lock requested (signal): locking without sleeping");
-			locked = 1;
-			vterm_send("lock");
-			wifi_pause("sleep", 1);
+			lock_screen("lock requested (signal): locking without sleeping");
 		}
 		for (int i = 0; i < idx_listen; i++)
 			if ((p[i].revents & (POLLIN | POLLERR | POLLHUP)) && read_device(i)) break;
 		if (p[idx_listen].revents & POLLIN) accept_vterm();
+		if (p[idx_dlisten].revents & POLLIN) accept_desktop();
+		if (idx_desk >= 0 && (p[idx_desk].revents & (POLLIN | POLLHUP | POLLERR))) desk_read();
 		if (p[idx_slisten].revents & POLLIN) accept_shell();
 		if (idx_shell >= 0 && (p[idx_shell].revents & (POLLIN | POLLHUP | POLLERR))) shell_read();
 		if (shell_fd >= 0 && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = now_ms() + 2000; }
@@ -1032,6 +1335,10 @@ int main(int argc, char **argv)
 			}
 		}
 		if (fake_fd >= 0 && (p[idx_fake].revents & POLLIN)) read_fake();
+		if (crash_restart_now) { crash_restart_now = 0; if (crash_hold && desk_fd < 0) restart_desktop(); }
+		if (crash_restart_at && now_ms() >= crash_restart_at) { if (crash_hold && desk_fd < 0) restart_desktop(); else crash_restart_at = 0; }
+		if (start_wait_until && now_ms() >= start_wait_until) { start_wait_until = 0; desktop_gone(0, "did not start"); }
+		if (want_settle) settle();
 		if (save_at && now_ms() >= save_at) save_state();
 		if (!bl_path[0]) { bl_find(); if (bl_path[0]) bl_apply(); }
 		if (snd.fd < 0) { snd_find(); if (snd.fd >= 0) { if (have_saved_volume) snd_apply_volume(); snd_apply_mic(); } }

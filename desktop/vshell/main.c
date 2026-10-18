@@ -491,7 +491,14 @@ int main(int argc, char **argv)
 
 	sh->font = vk_font_open(sh->font_dir);
 	if (!sh->font) { shell_log("cannot open the Inter fonts in %s", sh->font_dir); return 1; }
-	sh->dpy = wl_display_connect(NULL);
+	/* Started by process 1 next to the compositor: it has no XDG_RUNTIME_DIR, and the compositor may still be starting
+	   (the screen is handed over first), so try for a while. */
+	if (!getenv("XDG_RUNTIME_DIR")) setenv("XDG_RUNTIME_DIR", "/run/vcomp", 1);
+	if (!getenv("WAYLAND_DISPLAY")) setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+	for (int tries = 0; !(sh->dpy = wl_display_connect(NULL)) && tries < 80 && !got_term; tries++) {
+		if (tries == 0) shell_log("waiting for the compositor");
+		usleep(250000);
+	}
 	if (!sh->dpy) { shell_log("cannot connect to the compositor"); return 1; }
 	sh->reg = wl_display_get_registry(sh->dpy);
 	wl_registry_add_listener(sh->reg, &reg_listener, sh);

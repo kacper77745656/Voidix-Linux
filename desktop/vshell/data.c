@@ -324,6 +324,14 @@ void battery_update(struct shell *sh)
 		bar_rebuild(sh, 1);
 		quick_state_changed(sh);
 	}
+	/* Cards at 15% and at 5% while not charging; each once per discharge (it starts again after charging or above 15%). */
+	if (!found || charging || pct > 15) sh->battery_warned = 0;
+	else {
+		char detail[96];
+		snprintf(detail, sizeof detail, "%d%% left. Plug in the charger.", pct);
+		if (pct <= 5 && sh->battery_warned < 2) { sh->battery_warned = 2; cards_notify(sh, "battery", "Battery very low", detail); }
+		else if (pct > 5 && sh->battery_warned < 1) { sh->battery_warned = 1; cards_notify(sh, "battery", "Battery low", detail); }
+	}
 	sh->battery_at = now_ms() + 30000;
 }
 
@@ -389,6 +397,9 @@ static void power_line(struct shell *sh, char *line)
 			snprintf(sh->wifi_state, sizeof sh->wifi_state, "%s", word);
 			snprintf(sh->wifi_ssid, sizeof sh->wifi_ssid, "%s", ssid);
 		}
+	} else if (!strcmp(line, "notice restarted")) {
+		cards_notify(sh, "restart", "Desktop restarted", "It stopped because of a problem and was started again.");
+		return;
 	} else if (!strncmp(line, "osd ", 4)) {
 		char text[64];
 		int v, m;

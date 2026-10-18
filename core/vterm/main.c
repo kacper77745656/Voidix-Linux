@@ -309,6 +309,8 @@ static void on_key(void *ctx, const struct kbd_event *e)
 	unsigned m = e->mods;
 	if ((m & MOD_CTRL) && (m & MOD_ALT) && e->key == KEY_DELETE) { kill(1, SIGTERM); return; }
 	if (hidden || !started) return;                       /* the desktop has the screen: these keys are not ours */
+	/* Ctrl+Alt+F1/F2 and Super+key belong to vpower (rescue terminal / desktop, lock): nothing is typed for them. */
+	if (((m & MOD_CTRL) && (m & MOD_ALT) && (e->key == KEY_F1 || e->key == KEY_F2)) || (m & MOD_SUPER)) return;
 	if (countdown_end) { stay_here(); term_mark_all(&t); render(1); return; }
 	if (banner[0] && !lk.active) { set_banner(""); render(1); return; }
 	if (lk.active) { lock_key(&lk, e); lock_redraw(0, 0); return; }

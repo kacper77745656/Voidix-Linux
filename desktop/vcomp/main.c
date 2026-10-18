@@ -401,13 +401,16 @@ int main(int argc, char **argv)
 	v->active = 1;
 	if (link_expected(&v->link)) {
 		for (long until = mono_ms() + 3000; link_connect(&v->link, "starting") && mono_ms() < until;) usleep(100000);
+		/* vpower decides when: after the terminal let go of the screen, or after an unlock. Wait as long as vpower is
+		   there (a stopped desktop is started again while the screen is locked). */
 		int got = v->link.fd < 0;
-		for (long until = mono_ms() + 10000; !got && v->link.fd >= 0 && mono_ms() < until;) {
-			struct pollfd pf = { v->link.fd, POLLIN, 0 };
-			poll(&pf, 1, 200);
+		while (!got && v->link.fd >= 0) {
+			struct pollfd pf[2] = { { v->link.fd, POLLIN, 0 }, { sfd, POLLIN, 0 } };
+			poll(pf, 2, 500);
+			if (pf[1].revents) { fprintf(stderr, "vcomp: told to stop before the screen was given over\n"); link_send(&v->link, "bye"); return 0; }
 			for (int c; (c = link_next(&v->link)) != LINK_NONE;) if (c == LINK_TAKE) got = 1;
 		}
-		if (!got || v->link.fd < 0) fprintf(stderr, "vcomp: vpower did not give the screen over: taking it\n");
+		if (!got || v->link.fd < 0) fprintf(stderr, "vcomp: vpower went away: taking the screen\n");
 		else fprintf(stderr, "vcomp: vpower gave the screen over\n");
 	}
 	if (kms_open(&v->kms, 5000)) { fprintf(stderr, "vcomp: no display\n"); v->failed = 1; return 1; }

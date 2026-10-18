@@ -215,6 +215,7 @@ struct shell {
 	int volume, muted, bright, bright_steps, airplane;
 	char wifi_state[24], wifi_ssid[80];
 	int have_battery, battery_pct, battery_charging;
+	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
 	long long battery_at;
 	char clock_time[16], clock_date[16];
 	long long clock_at;

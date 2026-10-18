@@ -1,0 +1,9 @@
+# The desktop shell: pill, home menu, quick panel, level bar, notification cards. Talks to vcomp (Wayland, private
+# protocol) and to vpower (volume, brightness, Wi-Fi, lock, sleep, power off).
+# Same condition as vcomp: only when /etc/voidix/desktop exists.
+about = desktop shell
+run = /usr/bin/vshell
+user = root
+needs = vcomp vpower
+restart = always
+only-if = /etc/voidix/desktop

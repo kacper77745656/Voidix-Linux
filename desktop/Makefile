@@ -68,6 +68,8 @@ vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vco
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
+	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
+	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
 	install -Dm644 $(CORELIB)/LICENSE.spleen $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.spleen
 	install -Dm644 protocol/LICENSE.xdg-shell $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-shell
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
@@ -80,7 +82,7 @@ dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell protocol -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
+		-cf - Makefile vcomp vkit vshell protocol services -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all install clean dist
