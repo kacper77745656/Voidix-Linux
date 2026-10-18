@@ -1,3 +1,3 @@
 # Development notes
 
-Step 8 fixes: voidix-desktop 0.7 (flat acceleration, buttons act on press, 1 s launch wait); tests, results, BLUEPRINT
+BLUEPRINT: milestone 8 design round started (LibreWolf, repackage now, GPU first)
