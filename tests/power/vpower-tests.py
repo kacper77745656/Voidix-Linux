@@ -348,10 +348,9 @@ ok("a network name with an unprintable byte is made safe", [l for l in o if l.st
 wifi_state[:] = ["connected", "486f6d652d3547"]
 lines(sh, 2.8)
 
-sh.sendall(b"lock\nsleep\n")
 sh.sendall(b"volume abc\nnonsense\n" + b"x" * 300 + b"\nvolume 15\n")
 o = lines(sh, 0.8)
-ok("lock, sleep, rubbish and a too long line do no harm; the next command still works", has(o, "volume 15 0"), o)
+ok("rubbish and a too long line do no harm; the next command still works", has(o, "volume 15 0"), o)
 ok("vpower is still running", proc.poll() is None)
 
 sh2 = shell_connect()
@@ -408,6 +407,358 @@ proc.wait()
 err = proc.stderr.read()
 ok("shell: power off is logged", err.count("desktop shell: powering off") == 1, err[-300:])
 ok("a shell that connected and went is logged", "desktop shell connected" in err)
+
+# =========================================================================================================================
+# --- who has the screen: the desktop (a separate process) and vterm ------------------------------------------------------
+# =========================================================================================================================
+FAKE_DESK = r"""
+import os, select, socket, sys
+path, state, answers = sys.argv[1], sys.argv[2], sys.argv[3].split(",")
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(path)
+s.sendall(("hello %s\n" % state).encode())
+print("pid", os.getpid(), flush=True)
+while True:
+    r, _, _ = select.select([s, sys.stdin], [], [])
+    if s in r:
+        d = s.recv(4096)
+        if not d:
+            print("closed", flush=True)
+            break
+        for line in d.decode().split("\n"):
+            if not line:
+                continue
+            print("rx", line, flush=True)
+            if line == "take" and "take" in answers:
+                s.sendall(b"taken\n")
+            if line == "take" and "fail" in answers:
+                s.sendall(b"failed\n")
+            if line == "release" and "release" in answers:
+                s.sendall(b"released\n")
+    if sys.stdin in r:
+        cmd = sys.stdin.readline()
+        if not cmd:
+            break
+        cmd = cmd.strip()
+        if cmd.startswith("send "):
+            s.sendall((cmd[5:] + "\n").encode())
+        elif cmd == "exit":
+            break
+"""
+w(f"{ROOT}/fake_desk.py", FAKE_DESK)
+
+
+class Desk:
+    """The desktop as a process of its own (vpower may kill it)."""
+    def __init__(self, state="starting", answers="take,release"):
+        self.rx = []
+        self.p = subprocess.Popen([sys.executable, "-I", f"{ROOT}/fake_desk.py", f"{ROOT}/run/vpower/desktop", state, answers],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.rx.append(line.strip())
+
+    def send(self, line):
+        try:
+            self.p.stdin.write("send %s\n" % line)
+            self.p.stdin.flush()
+        except OSError:
+            pass
+
+    def exit(self):
+        try:
+            self.p.stdin.write("exit\n")
+            self.p.stdin.flush()
+        except OSError:
+            pass
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def got(self, text):
+        return ("rx " + text) in self.rx
+
+    def close(self):
+        if self.alive():
+            self.p.kill()
+        self.p.wait()
+
+
+class Term:
+    """vterm as vpower sees it: answers like the real one, unless told to be silent."""
+    def __init__(self, answers=("hide", "show", "lock", "banner")):
+        self.rx = []
+        self.answers = set(answers)
+        self.s = vterm_connect()
+        self.s.settimeout(0.2)
+        self.alive = True
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        buf = ""
+        while self.alive:
+            try:
+                d = self.s.recv(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not d:
+                return
+            buf += d.decode()
+            while "\n" in buf:
+                line, buf = buf.split("\n", 1)
+                self.rx.append(line)
+                word = line.split(" ")[0]
+                if word in self.answers:
+                    self.s.sendall({"hide": b"hidden\n", "show": b"shown\n", "lock": b"locked\n", "banner": b"shown\n"}[word])
+
+    def send(self, line):
+        self.s.sendall((line + "\n").encode())
+
+    def count(self, text):
+        return sum(1 for l in self.rx if l == text)
+
+    def has(self, prefix):
+        return any(l.startswith(prefix) for l in self.rx)
+
+    def close(self):
+        self.alive = False
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+def until(cond, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+REQ = f"{ROOT}/run/vinit/request"
+os.makedirs(f"{ROOT}/run/vinit", exist_ok=True)
+
+
+def request_written():
+    return os.path.exists(REQ) and r(REQ) == "restart vcomp"
+
+
+def new_request():
+    if os.path.exists(REQ):
+        os.unlink(REQ)
+
+
+def fresh(count_reset=True):
+    """A new vpower with a fake vterm."""
+    global proc, fifo
+    proc, fifo = start()
+    t = Term()
+    time.sleep(0.4)
+    return t
+
+
+def stop():
+    proc.terminate()
+    proc.wait()
+    return proc.stderr.read()
+
+
+print("--- hand-over scenarios")
+# 1. the desktop starts: vterm hides, the desktop takes
+t = fresh()
+w(f"{ROOT}/sys/power/state", "")
+d = Desk("starting")
+ok("desktop hello: vterm is told to hide, then the desktop to take", until(lambda: t.count("hide") == 1 and d.got("take")), (t.rx, d.rx))
+ok("the desktop socket is for the desktop only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/desktop").st_mode & 0o777) == "0o600")
+time.sleep(0.3)
+ok("nothing else was sent while the desktop took the screen", t.rx == ["hide"] and d.rx[1:] == ["rx take"], (t.rx, d.rx))
+
+# 2. with the desktop on the screen the level bar is not sent to vterm
+sh = shell_connect()
+lines(sh, 0.6)
+ev(fifo, "key volumeup")
+o = lines(sh, 0.6)
+ok("level bar goes to the shell, not to vterm, while the desktop has the screen", has(o, "osd Volume|") and not t.has("osd"), (o, t.rx))
+
+# 3. the rescue terminal by hand
+ev(fifo, "key rescue")
+ok("Ctrl+Alt+F2: the desktop is asked to release, vterm to show", until(lambda: d.got("release") and t.count("show") == 1), (t.rx, d.rx))
+ok("Ctrl+Alt+F2: the desktop is not stopped", d.alive())
+ev(fifo, "key volumeup")
+until(lambda: t.has("osd"))
+ok("level bar goes to vterm while the terminal has the screen", t.has("osd Volume"), t.rx)
+ev(fifo, "key desktop")
+ok("Ctrl+Alt+F1: vterm hides, the desktop takes", until(lambda: t.count("hide") == 2 and d.rx.count("rx take") == 2), (t.rx, d.rx))
+ev(fifo, "key desktop")
+time.sleep(0.4)
+ok("Ctrl+Alt+F1 when already on the desktop does nothing", t.count("hide") == 2 and d.rx.count("rx take") == 2)
+
+# 4. lock with the desktop: Windows+L
+wifi_cmds.clear()
+ev(fifo, "key lockkeys")
+ok("Windows+L: the desktop releases, vterm locks", until(lambda: d.rx.count("rx release") == 2 and t.count("lock") == 1), (t.rx, d.rx))
+ok("Windows+L: the Wi-Fi is paused for the lock", until(lambda: "pause sleep" in wifi_cmds), wifi_cmds)
+ev(fifo, "key rescue")
+ev(fifo, "key desktop")
+time.sleep(0.5)
+ok("the rescue keys do nothing while locked", d.rx.count("rx release") == 2 and t.count("hide") == 2 and d.rx.count("rx take") == 2, (t.rx, d.rx))
+ev(fifo, "key lockkeys")
+time.sleep(0.4)
+ok("Windows+L while locked does nothing more", t.count("lock") == 1)
+t.send("unlocked")
+ok("unlock: vterm hides, the desktop takes the screen back", until(lambda: t.count("hide") == 3 and d.rx.count("rx take") == 3), (t.rx, d.rx))
+ok("unlock: the Wi-Fi comes back", until(lambda: "resume sleep" in wifi_cmds), wifi_cmds)
+
+# 5. lock and sleep from the shell
+sh.sendall(b"lock\n")
+ok("shell lock: same as Windows+L", until(lambda: t.count("lock") == 2 and d.rx.count("rx release") == 3), (t.rx, d.rx))
+t.send("unlocked")
+until(lambda: d.rx.count("rx take") == 4)
+sh.sendall(b"sleep\n")
+ok("shell sleep: locks first, then the sleep switch gets 'freeze'", until(lambda: t.count("lock") == 3 and r(f"{ROOT}/sys/power/state") == "freeze"), (t.rx, r(f"{ROOT}/sys/power/state")))
+ok("after waking vterm is told to redraw", until(lambda: t.count("wake") >= 1), t.rx)
+ok("shell sleep does not go back to sleep by itself (no lid)", True)
+t.send("unlocked")
+until(lambda: d.rx.count("rx take") == 5)
+
+# 6. vterm restarts while the desktop has the screen
+t.close()
+time.sleep(0.3)
+t2 = Term()
+ok("vterm that reconnects while the desktop has the screen is told to hide at once", until(lambda: t2.count("hide") == 1), t2.rx)
+t = t2
+
+# 7. the desktop ends cleanly: no crash, vterm gets the screen back plain
+d.send("bye")
+time.sleep(0.2)
+d.exit()
+ok("desktop 'bye': vterm is told to show, no countdown", until(lambda: t.count("show") == 1) and not t.has("crash"), t.rx)
+time.sleep(0.4)
+ok("desktop 'bye': nothing is restarted", not os.path.exists(REQ))
+d.close()
+proc_log = stop()
+ok("the log says the desktop ended", "the desktop ended" in proc_log, proc_log[-400:])
+
+# 8. a crash: countdown, then restart; three in a minute stop it
+new_request()
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+d.p.kill()                       # gone without 'bye'
+ok("crash: vterm gets a 5 second countdown (1st stop)", until(lambda: t.has("crash 1 5")), t.rx)
+time.sleep(0.5)
+ok("crash: nothing is restarted before the countdown ends", not os.path.exists(REQ))
+t.send("restart")
+ok("crash: when vterm says the countdown ran out, process 1 is asked to restart vcomp", until(request_written), os.path.exists(REQ))
+d.close()
+new_request()
+d = Desk("starting")
+ok("the restarted desktop gets the screen again", until(lambda: d.got("take") and t.count("hide") == 2), (t.rx, d.rx))
+d.p.kill()
+ok("2nd stop within a minute: countdown again", until(lambda: t.has("crash 2 5")), t.rx)
+t.send("stay")
+time.sleep(0.5)
+ok("a key during the countdown: no restart", not os.path.exists(REQ))
+d.close()
+d = Desk("starting")                # started by hand: `vinit restart vcomp`
+ok("a desktop started by hand gets the screen", until(lambda: d.got("take") and t.count("hide") == 3), (t.rx, d.rx))
+d.p.kill()
+ok("3rd stop within a minute: no restart by itself, the terminal is told", until(lambda: t.has("crash 3 0")), t.rx)
+time.sleep(1.0)
+ok("3rd stop: nothing is restarted", not os.path.exists(REQ))
+d.close()
+err = stop()
+ok("the log counts the stops", "(3 within a minute)" in err and "not starting the desktop again by itself" in err, err[-500:])
+
+# 9. the countdown runs out without any answer from vterm (it is gone)
+new_request()
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+t.close()
+time.sleep(0.2)
+d.p.kill()
+ok("countdown without a terminal still restarts the desktop after it ends (about 6.5 s)", until(request_written, 8.5), os.path.exists(REQ))
+d.close()
+stop()
+
+# 10. a desktop that does not answer 'release' is stopped
+new_request()
+t = fresh()
+d = Desk("starting", "take")        # does not answer release
+until(lambda: d.got("take"))
+t0 = time.time()
+ev(fifo, "key rescue")
+ok("Ctrl+Alt+F2 on a stuck desktop: it is stopped after about 2 seconds", until(lambda: not d.alive(), 5) and 1.5 < time.time() - t0 < 4.0, time.time() - t0)
+ok("... and the crash rule applies (countdown)", until(lambda: t.has("crash 1 5")), t.rx)
+d.close()
+stop()
+
+# 11. lock with a stuck desktop: stopped, started again at once, waits for the unlock
+new_request()
+t = fresh()
+d = Desk("starting", "take")
+until(lambda: d.got("take"))
+ev(fifo, "key lockkeys")
+ok("Windows+L on a stuck desktop: it is stopped, the lock screen still comes", until(lambda: not d.alive(), 5) and until(lambda: t.count("lock") == 1), (t.rx, d.alive()))
+ok("... no countdown is shown (nobody looks), the desktop is started at once", not t.has("crash") and until(request_written), t.rx)
+d.close()
+d = Desk("starting")
+time.sleep(1.0)
+ok("a desktop that starts while locked is not given the screen", not d.got("take") and t.count("hide") == 1, (t.rx, d.rx))
+t.send("unlocked")
+ok("... but after the unlock", until(lambda: d.got("take") and t.count("hide") == 2), (t.rx, d.rx))
+d.close()
+stop()
+
+# 12. a desktop that refuses to take the screen is stopped; one that says 'failed' too
+new_request()
+t = fresh()
+d = Desk("starting", "fail")
+ok("a desktop that answers 'failed' to take is stopped", until(lambda: not d.alive(), 5) and until(lambda: t.has("crash 1 5")), (t.rx, d.alive()))
+d.close()
+stop()
+
+# 13. vpower restarted while the desktop runs: 'hello active' makes vterm hide, nothing is taken
+t = fresh()
+d = Desk("active")
+ok("'hello active': vterm hides, the desktop is not asked to take", until(lambda: t.count("hide") == 1) and not d.got("take"), (t.rx, d.rx))
+ev(fifo, "key rescue")
+ok("... and the rescue key then works as usual", until(lambda: d.got("release") and t.count("show") == 1), (t.rx, d.rx))
+d.close()
+stop()
+
+# 14. start failure: asked to start, no hello in 15 s -> a stop is counted
+new_request()
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+d.p.kill()
+until(lambda: t.has("crash 1 5"))
+t.send("restart")
+until(request_written)
+d.close()
+ok("a restart that never says hello is counted as a stop after 15 s", until(lambda: t.has("crash 2 5"), 17), t.rx)
+err = stop()
+ok("... and logged", "did not start" in err, err[-300:])
+
+# 15. the desktop socket accepts only one desktop; a second one replaces the first
+t = fresh()
+d1 = Desk("starting")
+until(lambda: d1.got("take"))
+d2 = Desk("starting")
+time.sleep(0.8)
+ok("a second desktop replaces the first (the first is closed)", until(lambda: "closed" in d1.rx), d1.rx)
+d1.close()
+d2.close()
+stop()
+print("--- end of hand-over scenarios")
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"RESULT SUMMARY pass={passed} fail={failed}")

@@ -227,7 +227,7 @@ static void shell_send(const char *fmt, ...)
 }
 
 /* The level bar of the desktop: a label and a value out of max (nothing for messages without a bar). */
-static void shell_osd(const char *label, int value, int max) { if (max > 0 && owner == OWN_DESK) shell_send("osd %s|%d|%d", label, value, max); }
+static void shell_osd(const char *label, int value, int max) { if (max > 0) shell_send("osd %s|%d|%d", label, value, max); }
 static void shell_volume(void) { shell_send("volume %d %d", volume, muted); }
 static void shell_brightness(void) { if (bright_step) shell_send("brightness %d %d", bright_step, BRIGHT_STEPS); }
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
@@ -876,11 +876,10 @@ static void give_to_desktop(void)
 		if (!wait_ack(&ack_hidden, &vterm_fd, 1000)) say("vterm did not answer to hide: going on");
 	}
 	ack_taken = 0;
+	owner = OWN_DESK;                                   /* from now on the screen is the desktop's (undone if it fails) */
 	desk_send("take");
-	if (wait_ack(&ack_taken, &desk_fd, 10000) && ack_taken > 0) {
-		owner = OWN_DESK;
-		say("the desktop has the screen");
-	} else if (desk_fd >= 0) kill_desktop("did not take the screen and was stopped");
+	if (wait_ack(&ack_taken, &desk_fd, 10000) && ack_taken > 0) say("the desktop has the screen");
+	else if (desk_fd >= 0) kill_desktop("did not take the screen and was stopped");
 	/* else it went away meanwhile: desktop_gone has told vterm */
 }
 
