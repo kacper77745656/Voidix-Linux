@@ -147,6 +147,7 @@ void window_map_toplevel(struct window *w)
 	seat_focus_window(s, w);
 	seat_repick(s, seat_now());
 	srv_changed(s);
+	wm_window_mapped(w);
 }
 
 static void toplevel_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }

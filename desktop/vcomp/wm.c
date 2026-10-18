@@ -1029,6 +1029,9 @@ void window_place_new(struct window *w)
 
 /* ---- set-up ------------------------------------------------------------------------------------ */
 
+/* A window has just appeared. */
+void wm_window_mapped(struct window *w) { wm_log(w, "map"); }
+
 void wm_init(struct srv *s, const char *font_dir)
 {
 	s->work = (struct rect){ 0, 0, screen_w(s), screen_h(s) };

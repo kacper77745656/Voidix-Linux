@@ -250,6 +250,7 @@ void window_close(struct window *w);
 void window_title_changed(struct window *w);
 void window_focus_changed(struct window *w);
 void wm_after_ack(struct window *w);
+void wm_window_mapped(struct window *w);
 void wm_window_gone(struct srv *s, struct window *w);
 struct hit wm_hit(struct srv *s, double lx, double ly);
 int wm_pointer_motion(struct srv *s, double lx, double ly);          /* 1: the compositor has the pointer */
