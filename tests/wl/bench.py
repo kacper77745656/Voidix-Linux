@@ -823,6 +823,7 @@ result(bad == 0, 'the left half looks right: square corners, picture and frame (
 result(not has(img, 4, 450, COL_ACCENT), 'the outline is gone after the drop')
 
 mB = wm('Bravo window')
+click(mB['x'] + mB['w'] - 10, mB['y'] + mB['h'] - 30)      # B is under C (the left half now): click the part that sticks out, B comes to the top
 fxB, fyB, fwB, fhB = frame_xywh(mB)
 psn = mark()
 goto(fxB + 60, fyB + 1 + TITLE_H // 2)
