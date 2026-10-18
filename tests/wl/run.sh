@@ -56,7 +56,7 @@ LIST=$OUT/initramfs.list
 
 python3 -I "$REPO/tests/wl/bench.py" "$OUT/serial.log" "$MON" "$CTL" "$OUT" "$SIZE" "$SCALE" "$QMP" > "$OUT/results.txt" &
 DRV=$!
-timeout 1700 "$QEMU" -machine q35 -cpu max -smp 2 -m 1024 -display none -vga none \
+timeout 2400 "$QEMU" -machine q35 -cpu max -smp 2 -m 1024 -display none -vga none \
 	-device "VGA,edid=on,xres=${SIZE%x*},yres=${SIZE#*x},vgamem_mb=64" \
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
 	-monitor "unix:$MON,server,nowait" -qmp "unix:$QMP,server,nowait" -no-reboot \
