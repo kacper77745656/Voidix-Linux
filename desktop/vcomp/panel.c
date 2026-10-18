@@ -40,6 +40,7 @@ static struct rect panel_phys(const struct panel *p, int dx, int dy)
 	return r;
 }
 
+/* Repaint where the panel is drawn (call BEFORE it is made invisible, or when it has just become visible). */
 static void panel_damage_now(struct panel *p)
 {
 	srv_damage_phys(p->srv, p->an_shown);
@@ -99,9 +100,9 @@ static void panel_hide_now(struct panel *p, uint32_t effect)
 	p->shown = 0;
 	if (!p->visible) return;
 	if (!s->anim_ms || !p->surf || !p->surf->pix) {
+		panel_damage_now(p);
 		p->visible = 0;
 		p->an.active = 0;
-		panel_damage_now(p);
 		srv_changed(s);
 		return;
 	}
@@ -484,8 +485,8 @@ void panel_animate(struct srv *s, uint32_t now)
 		if (done) {
 			p->an.active = 0;
 			p->an_shown = (struct rect){ 0, 0, 0, 0 };
-			if (p->hiding) { p->hiding = 0; p->visible = 0; }
 			srv_damage_phys(s, panel_phys(p, 0, 0));
+			if (p->hiding) { p->hiding = 0; p->visible = 0; }
 			continue;
 		}
 		p->an_shown = panel_phys(p, dx, dy);
