@@ -1007,6 +1007,13 @@ for _ in range(10):
         break
     key('alt-f4', 1.5)
 time.sleep(2)
+if 'CLIENT C: bye' not in serial():                    # only C is left and it is minimised: nothing has the focus. Alt+Tab (a list of one) brings it back
+    pb = mark()
+    qmp.keys(True, 'alt'); time.sleep(0.3); qmp.keys(True, 'tab'); time.sleep(0.2); qmp.keys(False, 'tab'); time.sleep(0.5); qmp.keys(False, 'alt')
+    time.sleep(1.5)
+    dC = wm('Charlie window', pb)
+    result(dC is not None and 'minimized' not in dC['state'] and dC['active'], 'Alt+Tab with a single minimised window left brings it back with the focus: %s' % (dC,))
+    key('alt-f4', 1.5)
 left = [n for n in 'BCEFG' if ('CLIENT %s: bye' % n) not in serial()]
 result(not left, 'every window was closed with Alt+F4 or its close button (still open: %s)' % (left,))
 time.sleep(1)
