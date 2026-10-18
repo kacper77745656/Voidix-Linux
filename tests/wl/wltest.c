@@ -618,7 +618,23 @@ static int abuse(struct app *a, const char *what)
 	}
 	(void)shown;
 	/* Let the server answer. Either it threw us out with an error, or (for cases without an error) we are still connected. */
-	for (int i = 0; i < 5; i++) if (wl_display_roundtrip(a->dpy) < 0) break;
+	/* Read what the server sent before sending anything more: a flush to a connection the server has already closed fails with
+	   EPIPE, and libwayland then never shows the protocol error that is still waiting to be read. */
+	wl_display_flush(a->dpy);
+	for (int i = 0; i < 24 && !wl_display_get_error(a->dpy); i++) {
+		if (wl_display_prepare_read(a->dpy) != 0) {
+			if (wl_display_dispatch_pending(a->dpy) < 0) break;
+			continue;
+		}
+		struct pollfd pf = { wl_display_get_fd(a->dpy), POLLIN, 0 };
+		if (poll(&pf, 1, 150) > 0 && (pf.revents & POLLIN)) {
+			if (wl_display_read_events(a->dpy) < 0) break;
+		} else {
+			wl_display_cancel_read(a->dpy);
+			wl_display_flush(a->dpy);                     /* quiet: send what the event handlers asked for (acks) */
+		}
+		if (wl_display_dispatch_pending(a->dpy) < 0) break;
+	}
 	const struct wl_interface *iface = NULL;
 	uint32_t id;
 	int code = wl_display_get_protocol_error(a->dpy, &iface, &id);

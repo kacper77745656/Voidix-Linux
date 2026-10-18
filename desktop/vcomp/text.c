@@ -162,6 +162,30 @@ static void blit_glyph(struct canvas *c, const struct glyph *g, int x, int basel
 	}
 }
 
+/* The same into a picture with transparency (premultiplied 0xAARRGGBB, rows of `w` pixels). */
+static void blit_glyph_argb(uint32_t *pix, int w, int h, const struct glyph *g, int x, int baseline, uint32_t rgb, unsigned alpha, struct rect clip)
+{
+	if (!g->cov) return;
+	int x0 = x + g->left, y0 = baseline - g->top;
+	for (int j = 0; j < g->h; j++) {
+		int y = y0 + j;
+		if (y < clip.y || y >= clip.y + clip.h || y < 0 || y >= h) continue;
+		uint32_t *row = pix + (size_t)y * (size_t)w;
+		for (int i = 0; i < g->w; i++) {
+			int px = x0 + i;
+			unsigned cov = g->cov[(size_t)j * g->w + i];
+			if (!cov || px < clip.x || px >= clip.x + clip.w || px < 0 || px >= w) continue;
+			unsigned a = (cov * alpha + 127) / 255, inv = 255 - a;
+			uint32_t d = row[px];
+			uint32_t out = 0;
+			for (int sh = 0; sh <= 16; sh += 8)
+				out |= (((((rgb >> sh) & 255) * a + 127) / 255) + (((d >> sh) & 255) * inv + 127) / 255) << sh;
+			out |= (a + (((d >> 24) & 255) * inv + 127) / 255) << 24;
+			row[px] = out;
+		}
+	}
+}
+
 struct run { uint32_t id; long adv, xo, yo; };
 
 /* Shape a line into at most `max` glyph records; returns how many (0 on failure). */
@@ -177,12 +201,13 @@ static unsigned shape_run(struct text *t, struct sized *s, const char *utf8, str
 	return n;
 }
 
-int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int baseline, const char *utf8,
-              uint32_t rgb, struct rect clip, int maxw)
+/* One worker for both targets: `c` (opaque picture) or `pix` (picture with transparency), exactly one of them. */
+static int draw_line(struct text *t, struct canvas *c, uint32_t *pix, int pw, int ph, unsigned alpha, int weight, int px, int x,
+                     int baseline, const char *utf8, uint32_t rgb, struct rect clip, int maxw)
 {
 	struct sized *s = get_sized(t, weight, px);
 	if (!s || maxw <= 0) return 0;
-	clip = rect_clip(clip, c->w, c->h);
+	clip = rect_clip(clip, c ? c->w : pw, c ? c->h : ph);
 	struct run line[MAX_BYTES + 1], ell;
 	unsigned n = shape_run(t, s, utf8, line, MAX_BYTES);
 	long total = 0;
@@ -198,12 +223,28 @@ int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int b
 	}
 	long pen = 0;
 	for (unsigned i = 0; i < n; i++) {
-		blit_glyph(c, get_glyph(s, line[i].id), x + (int)((pen + line[i].xo + 32) >> 6), baseline - (int)(line[i].yo >> 6), rgb, clip);
+		struct glyph *g = get_glyph(s, line[i].id);
+		int gx = x + (int)((pen + line[i].xo + 32) >> 6), gy = baseline - (int)(line[i].yo >> 6);
+		if (c) blit_glyph(c, g, gx, gy, rgb, clip); else blit_glyph_argb(pix, pw, ph, g, gx, gy, rgb, alpha, clip);
 		pen += line[i].adv;
 	}
 	if (cut) {
-		blit_glyph(c, get_glyph(s, ell.id), x + (int)((pen + 32) >> 6), baseline, rgb, clip);
+		struct glyph *g = get_glyph(s, ell.id);
+		int gx = x + (int)((pen + 32) >> 6);
+		if (c) blit_glyph(c, g, gx, baseline, rgb, clip); else blit_glyph_argb(pix, pw, ph, g, gx, baseline, rgb, alpha, clip);
 		pen += ell.adv;
 	}
 	return (int)((pen + 32) >> 6);
+}
+
+int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int baseline, const char *utf8,
+              uint32_t rgb, struct rect clip, int maxw)
+{
+	return draw_line(t, c, NULL, 0, 0, 255, weight, px, x, baseline, utf8, rgb, clip, maxw);
+}
+
+int text_draw_argb(struct text *t, uint32_t *pix, int w, int h, int weight, int px, int x, int baseline, const char *utf8,
+                   uint32_t argb, struct rect clip, int maxw)
+{
+	return draw_line(t, NULL, pix, w, h, argb >> 24, weight, px, x, baseline, utf8, argb & 0xffffff, clip, maxw);
 }

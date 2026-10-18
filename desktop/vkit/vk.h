@@ -1,0 +1,93 @@
+/* vkit: the drawing code shared by vshell and, later, our own apps (milestone 7, step 6).
+ *
+ * Everything is drawn in software into a picture with transparency: 32-bit pixels, premultiplied 0xAARRGGBB, which is what
+ * Wayland calls ARGB8888. All coordinates and sizes are PHYSICAL pixels; the callers multiply their logical numbers by the
+ * screen scale. Colours given to the functions are NOT premultiplied: 0xAARRGGBB, so 0xff4a7ac4 is the accent blue.
+ *
+ * Shapes have smooth edges (the coverage of each edge pixel is worked out from the distance to the shape). Icons are
+ * drawn from the mock-up's own path data (24 x 24 drawings, round line ends) at any size. App icons are PNG files read by
+ * a small reader that accepts only plain 8-bit PNGs and refuses everything else. Text is shaped with HarfBuzz and drawn with
+ * FreeType from our own Inter files (the code in vcomp/text.c).
+ */
+#ifndef VKIT_VK_H
+#define VKIT_VK_H
+#include <stdint.h>
+#include <stddef.h>
+
+struct vk_canvas {
+	int w, h;
+	uint32_t *pix;                 /* w * h premultiplied pixels, row after row */
+};
+
+#define VK_RGB(rgb) (0xff000000u | (uint32_t)(rgb))
+#define VK_RGBA(rgb, a) (((uint32_t)(a) << 24) | ((uint32_t)(rgb) & 0xffffffu))
+
+/* ---- shapes (vk_gfx.c) ------------------------------------------------------------------------------------------------ */
+
+/* Make every pixel fully transparent. */
+void vk_clear(struct vk_canvas *c);
+/* A rectangle with rounded corners (radius r, 0 for square corners). The rectangle may be at fractions of a pixel. */
+void vk_rrect(struct vk_canvas *c, float x, float y, float w, float h, float r, uint32_t col);
+/* The same with a border `bw` wide inside the shape: the border colour first, then the fill inside it. */
+void vk_rrect_border(struct vk_canvas *c, float x, float y, float w, float h, float r, float bw, uint32_t fill, uint32_t border);
+void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col);
+/* A straight line of the given thickness with round ends. */
+void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t col);
+/* Put a picture of 0..255 coverage values (w x h bytes) down in one colour at (x, y). */
+void vk_mask(struct vk_canvas *c, const uint8_t *cov, int w, int h, int x, int y, uint32_t col);
+/* One premultiplied pixel with `col` put over it, with `cov` (0..255) of its strength. */
+uint32_t vk_blend(uint32_t dst, uint32_t col, unsigned cov);
+/* Copy a canvas into another at (x, y), put over what is there. */
+void vk_blit(struct vk_canvas *dst, const struct vk_canvas *src, int x, int y);
+
+/* ---- icons (vk_icon.c) ------------------------------------------------------------------------------------------------ */
+
+enum {
+	VK_ICON_NONE = -1,
+	VK_ICON_MINIMISE, VK_ICON_MAXIMISE, VK_ICON_CLOSE, VK_ICON_SEARCH, VK_ICON_BROWSER, VK_ICON_FILES, VK_ICON_SETTINGS,
+	VK_ICON_SNIP, VK_ICON_TERMINAL, VK_ICON_TEXT, VK_ICON_LOCK, VK_ICON_SLEEP, VK_ICON_RESTART, VK_ICON_POWER, VK_ICON_HOME,
+	VK_ICON_WIFI, VK_ICON_WIFI_OFF, VK_ICON_VOLUME, VK_ICON_VOLUME_MUTE, VK_ICON_BATTERY, VK_ICON_BRIGHTNESS,
+	VK_ICON_FLIGHT, VK_ICON_BLUETOOTH, VK_ICON_DOWNLOAD, VK_ICON_APP, VK_ICON_COUNT
+};
+
+/* Draw an icon `size` pixels square with its top left at (x, y). The drawing is made once for each size and kept.
+   vk_battery is the battery icon with its inside filled to `percent`. */
+void vk_icon(struct vk_canvas *c, int icon, int x, int y, int size, uint32_t col);
+void vk_battery(struct vk_canvas *c, int x, int y, int size, int percent, uint32_t col);
+int vk_icon_by_name(const char *name);               /* "files", "browser" ... or VK_ICON_NONE */
+
+/* ---- pictures from PNG files (vk_png.c) -------------------------------------------------------------------------------- */
+
+struct vk_image {
+	int w, h;
+	uint32_t *pix;                 /* premultiplied */
+};
+
+/* Read a PNG file: 8 bits per channel, grey, grey with alpha, RGB or RGBA, no interlacing. Anything else (and anything
+   damaged or too big: more than 2048 pixels on a side) is refused: NULL, and `err` (if given) says why. */
+struct vk_image *vk_png_load(const char *path, char *err, size_t errlen);
+struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_t errlen);
+struct vk_image *vk_image_scaled(const struct vk_image *im, int w, int h);
+void vk_image_free(struct vk_image *im);
+void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y);
+
+/* ---- text (vk_text.c) ------------------------------------------------------------------------------------------------- */
+
+enum { VK_REGULAR, VK_SEMIBOLD };
+struct vk_font;
+struct vk_font *vk_font_open(const char *dir);        /* the Inter files in `dir` */
+void vk_font_close(struct vk_font *f);
+int vk_text_width(struct vk_font *f, int weight, int px, const char *utf8);
+/* Draw one line so that it is centred on `cy` (the middle of a box that is `box_h` high starting at `top`). Letters
+   that do not fit into `maxw` end in "...". Returns the width drawn. */
+int vk_text(struct vk_canvas *c, struct vk_font *f, int weight, int px, int x, int top, int box_h, const char *utf8,
+            uint32_t col, int maxw);
+
+/* ---- keys (vk_key.c) -------------------------------------------------------------------------------------------------- */
+
+/* The character (Unicode) a Linux key code types on a UK keyboard, 0 if none. shift: Shift is held, altgr: Alt Gr. */
+uint32_t vk_key_char(unsigned code, int shift, int caps, int altgr);
+/* Put a Unicode character into a UTF-8 buffer; returns the bytes used (0 if it does not fit). */
+int vk_utf8(uint32_t cp, char *out, size_t room);
+
+#endif

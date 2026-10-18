@@ -1,0 +1,340 @@
+/* Icons drawn from path data, see vk.h. The drawings are the mock-up's own (24 x 24 units, a stroke 1.7 or 1.8 units wide
+   with round ends and corners); the ones the mock-up did not draw (muted speaker, generic app) are Claude's own and marked.
+   An icon is turned into a picture of coverage values once for each size, and kept: the strokes are line pieces, and each
+   pixel's coverage is how near the nearest piece is. */
+#include "vk.h"
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- the drawings ------------------------------------------------------------------------------------------------------ */
+
+/* Ops, separated by '|': "P<path>" stroked path, "R x y w h rx" stroked rectangle, "C cx cy r" stroked circle, "D cx cy r"
+   filled circle, "F x y w h rx" filled rounded rectangle. */
+struct def { const char *name; float stroke; const char *ops; };
+
+static const struct def defs[VK_ICON_COUNT] = {
+	[VK_ICON_MINIMISE]    = { "minimise", 1.7f, "PM5 12h14" },
+	[VK_ICON_MAXIMISE]    = { "maximise", 1.7f, "R6 6 12 12 1.5" },
+	[VK_ICON_CLOSE]       = { "close", 1.8f, "PM6.5 6.5l11 11M17.5 6.5l-11 11" },
+	[VK_ICON_SEARCH]      = { "search", 1.8f, "C11 11 6.5|PM16 16l4.5 4.5" },
+	[VK_ICON_BROWSER]     = { "browser", 1.7f, "C12 12 8.5|PM3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.5-3.5-8.5s1-6 3.5-8.5z" },
+	[VK_ICON_FILES]       = { "files", 1.7f, "PM3.5 7.5a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" },
+	[VK_ICON_SETTINGS]    = { "settings", 1.7f, "PM4 7h9M17 7h3M4 17h3M11 17h9|C15 7 2|C9 17 2" },
+	[VK_ICON_SNIP]        = { "snip", 1.7f, "PM7 3.5v13.5h13.5M3.5 7H17v13.5" },
+	[VK_ICON_TERMINAL]    = { "terminal", 1.7f, "R3 4.5 18 15 2.5|PM7 9.5l3 2.5-3 2.5M12.5 15h4.5" },
+	[VK_ICON_TEXT]        = { "text", 1.7f, "PM6.5 3.5h8l4 4v13h-12z|PM9 12h6M9 15.5h6" },
+	[VK_ICON_LOCK]        = { "lock", 1.7f, "R5 10.5 14 9.5 2|PM8 10.5V8a4 4 0 0 1 8 0v2.5" },
+	[VK_ICON_SLEEP]       = { "sleep", 1.7f, "PM19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z" },
+	[VK_ICON_RESTART]     = { "restart", 1.7f, "PM19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4h-4" },
+	[VK_ICON_POWER]       = { "power", 1.7f, "PM12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0" },
+	[VK_ICON_HOME]        = { "home", 1.7f, "R4 4 6.5 6.5 1.5|R13.5 4 6.5 6.5 1.5|R4 13.5 6.5 6.5 1.5|R13.5 13.5 6.5 6.5 1.5" },
+	[VK_ICON_WIFI]        = { "wifi", 1.8f, "PM3.5 9.5a12 12 0 0 1 17 0M6.5 12.8a8 8 0 0 1 11 0M9.4 16a4 4 0 0 1 5.2 0|D12 19 1" },
+	[VK_ICON_WIFI_OFF]    = { "wifi-off", 1.7f, "PM3.5 9.5a12 12 0 0 1 17 0M6.5 12.8a8 8 0 0 1 11 0M9.4 16a4 4 0 0 1 5.2 0|PM4 4l16 16" },
+	[VK_ICON_VOLUME]      = { "volume", 1.8f, "PM4 9.5h3.5L12 5.5v13l-4.5-4H4z|PM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" },
+	/* Claude's own: the speaker with a cross instead of the waves. */
+	[VK_ICON_VOLUME_MUTE] = { "volume-mute", 1.8f, "PM4 9.5h3.5L12 5.5v13l-4.5-4H4z|PM16 9.5l5 5M21 9.5l-5 5" },
+	[VK_ICON_BATTERY]     = { "battery", 1.7f, "R2.5 7.5 16.5 9 2.2|PM21 10.5v3" },
+	[VK_ICON_BRIGHTNESS]  = { "brightness", 1.7f, "C12 12 3.8|PM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" },
+	[VK_ICON_FLIGHT]      = { "flight", 1.7f, "PM12 3.5c.8 0 1.4.7 1.4 1.5v5l7.1 4.3v2l-7.1-2v4.4l1.8 1.4v1.4L12 20l-3.2.9v-1.4l1.8-1.4v-4.4l-7.1 2v-2L10.6 10V5c0-.8.6-1.5 1.4-1.5z" },
+	[VK_ICON_BLUETOOTH]   = { "bluetooth", 1.7f, "PM7 7.5l10 9-5 4.5V3l5 4.5-10 9" },
+	[VK_ICON_DOWNLOAD]    = { "download", 1.7f, "PM12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" },
+	/* Claude's own: a rounded square, for an app that has no icon of its own. */
+	[VK_ICON_APP]         = { "app", 1.7f, "R4 4 16 16 4.5|PM9 12h6" },
+};
+
+int vk_icon_by_name(const char *name)
+{
+	for (int i = 0; i < VK_ICON_COUNT; i++)
+		if (defs[i].name && !strcmp(defs[i].name, name)) return i;
+	return VK_ICON_NONE;
+}
+
+/* ---- turning a drawing into line pieces --------------------------------------------------------------------------------- */
+
+#define MAX_SEG 768
+struct seg { float x0, y0, x1, y1; };
+struct shape { int kind; float a, b, c, d, r; };    /* kind 'D' filled circle, 'F' filled rrect */
+
+struct work {
+	struct seg seg[MAX_SEG];
+	int nseg;
+	struct shape sh[8];
+	int nsh;
+	float k;                                         /* pixels per drawing unit */
+};
+
+static void add_seg(struct work *w, float x0, float y0, float x1, float y1)
+{
+	if (w->nseg < MAX_SEG) w->seg[w->nseg++] = (struct seg){ x0 * w->k, y0 * w->k, x1 * w->k, y1 * w->k };
+}
+
+static int number(const char **p, float *out)
+{
+	const char *s = *p;
+	while (*s == ' ' || *s == ',' || *s == '\n' || *s == '\t') s++;
+	if (!(isdigit((unsigned char)*s) || *s == '-' || *s == '+' || *s == '.')) return 0;
+	char *end;
+	float v = strtof(s, &end);
+	if (end == s) return 0;
+	*out = v;
+	*p = end;
+	return 1;
+}
+
+static int flag(const char **p, int *out)
+{
+	const char *s = *p;
+	while (*s == ' ' || *s == ',') s++;
+	if (*s != '0' && *s != '1') return 0;
+	*out = *s - '0';
+	*p = s + 1;
+	return 1;
+}
+
+static void cubic(struct work *w, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+	float px = x0, py = y0;
+	for (int i = 1; i <= 12; i++) {
+		float t = (float)i / 12, u = 1 - t;
+		float x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+		float y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+		add_seg(w, px, py, x, y);
+		px = x; py = y;
+	}
+}
+
+/* An elliptical arc from (x0, y0) to (x, y), as the drawing format describes it (centre found as in its appendix). */
+static void arc(struct work *w, float x0, float y0, float rx, float ry, float rot, int large, int sweep, float x, float y)
+{
+	if (rx == 0 || ry == 0 || (x0 == x && y0 == y)) { add_seg(w, x0, y0, x, y); return; }
+	rx = fabsf(rx); ry = fabsf(ry);
+	float phi = rot * (float)M_PI / 180, cp = cosf(phi), sp = sinf(phi);
+	float dx = (x0 - x) / 2, dy = (y0 - y) / 2;
+	float x1p = cp * dx + sp * dy, y1p = -sp * dx + cp * dy;
+	float lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+	if (lam > 1) { float s = sqrtf(lam); rx *= s; ry *= s; }
+	float num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+	float den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+	float co = den > 0 ? sqrtf(fmaxf(0, num / den)) : 0;
+	if (large == sweep) co = -co;
+	float cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+	float cx = cp * cxp - sp * cyp + (x0 + x) / 2, cy = sp * cxp + cp * cyp + (y0 + y) / 2;
+	float th1 = atan2f((y1p - cyp) / ry, (x1p - cxp) / rx);
+	float th2 = atan2f((-y1p - cyp) / ry, (-x1p - cxp) / rx);
+	float dth = th2 - th1;
+	if (sweep && dth < 0) dth += 2 * (float)M_PI;
+	if (!sweep && dth > 0) dth -= 2 * (float)M_PI;
+	int n = (int)ceilf(fabsf(dth) / 0.2f);
+	if (n < 4) n = 4;
+	float px = x0, py = y0;
+	for (int i = 1; i <= n; i++) {
+		float th = th1 + dth * (float)i / (float)n;
+		float ex = rx * cosf(th), ey = ry * sinf(th);
+		float qx = cp * ex - sp * ey + cx, qy = sp * ex + cp * ey + cy;
+		if (i == n) { qx = x; qy = y; }
+		add_seg(w, px, py, qx, qy);
+		px = qx; py = qy;
+	}
+}
+
+static void path(struct work *w, const char *d, const char *end)
+{
+	float cx = 0, cy = 0, sx = 0, sy = 0, lcx = 0, lcy = 0;   /* current point, start of the piece, last control point */
+	char cmd = 0, prev = 0;
+	const char *p = d;
+	while (p < end) {
+		while (p < end && (*p == ' ' || *p == ',')) p++;
+		if (p >= end) break;
+		if (isalpha((unsigned char)*p)) cmd = *p++;
+		else if (!cmd) return;
+		int rel = islower((unsigned char)cmd) != 0;
+		char C = (char)toupper((unsigned char)cmd);
+		float v[7];
+		switch (C) {
+		case 'Z':
+			add_seg(w, cx, cy, sx, sy);
+			cx = sx; cy = sy;
+			prev = 'Z';
+			cmd = 0;
+			continue;
+		case 'M': case 'L':
+			if (!number(&p, &v[0]) || !number(&p, &v[1])) return;
+			if (rel) { v[0] += cx; v[1] += cy; }
+			if (C == 'M') { sx = v[0]; sy = v[1]; cmd = rel ? 'l' : 'L'; }
+			else add_seg(w, cx, cy, v[0], v[1]);
+			cx = v[0]; cy = v[1];
+			break;
+		case 'H':
+			if (!number(&p, &v[0])) return;
+			if (rel) v[0] += cx;
+			add_seg(w, cx, cy, v[0], cy);
+			cx = v[0];
+			break;
+		case 'V':
+			if (!number(&p, &v[0])) return;
+			if (rel) v[0] += cy;
+			add_seg(w, cx, cy, cx, v[0]);
+			cy = v[0];
+			break;
+		case 'C': case 'S': {
+			int n = C == 'C' ? 6 : 4;
+			for (int i = 0; i < n; i++) if (!number(&p, &v[i])) return;
+			if (rel) for (int i = 0; i < n; i += 2) { v[i] += cx; v[i + 1] += cy; }
+			float x1, y1, x2, y2, x3, y3;
+			if (C == 'C') { x1 = v[0]; y1 = v[1]; x2 = v[2]; y2 = v[3]; x3 = v[4]; y3 = v[5]; }
+			else {
+				x1 = (prev == 'C' || prev == 'S') ? 2 * cx - lcx : cx;
+				y1 = (prev == 'C' || prev == 'S') ? 2 * cy - lcy : cy;
+				x2 = v[0]; y2 = v[1]; x3 = v[2]; y3 = v[3];
+			}
+			cubic(w, cx, cy, x1, y1, x2, y2, x3, y3);
+			lcx = x2; lcy = y2; cx = x3; cy = y3;
+			break;
+		}
+		case 'A': {
+			int large, sweep;
+			if (!number(&p, &v[0]) || !number(&p, &v[1]) || !number(&p, &v[2]) || !flag(&p, &large) || !flag(&p, &sweep) ||
+			    !number(&p, &v[3]) || !number(&p, &v[4])) return;
+			if (rel) { v[3] += cx; v[4] += cy; }
+			arc(w, cx, cy, v[0], v[1], v[2], large, sweep, v[3], v[4]);
+			cx = v[3]; cy = v[4];
+			break;
+		}
+		default:
+			return;
+		}
+		prev = C;
+	}
+}
+
+static void polygon_rrect(struct work *w, float x, float y, float rw, float rh, float r)
+{
+	if (r > rw / 2) r = rw / 2;
+	if (r > rh / 2) r = rh / 2;
+	if (r <= 0) {
+		add_seg(w, x, y, x + rw, y); add_seg(w, x + rw, y, x + rw, y + rh);
+		add_seg(w, x + rw, y + rh, x, y + rh); add_seg(w, x, y + rh, x, y);
+		return;
+	}
+	char d[400];
+	snprintf(d, sizeof d, "M%g %gh%gA%g %g 0 0 1 %g %gv%gA%g %g 0 0 1 %g %gh%gA%g %g 0 0 1 %g %gv%gA%g %g 0 0 1 %g %gz",
+	         x + r, y, rw - 2 * r, r, r, x + rw, y + r, rh - 2 * r, r, r, x + rw - r, y + rh, -(rw - 2 * r), r, r, x, y + rh - r,
+	         -(rh - 2 * r), r, r, x + r, y);
+	path(w, d, d + strlen(d));
+}
+
+static void parse_ops(struct work *w, const char *ops)
+{
+	const char *p = ops;
+	while (*p) {
+		const char *end = strchr(p, '|');
+		if (!end) end = p + strlen(p);
+		char kind = *p;
+		const char *a = p + 1;
+		float v[5] = { 0 };
+		switch (kind) {
+		case 'P':
+			path(w, a, end);
+			break;
+		case 'R': case 'F': {
+			int n = 0;
+			while (n < 5 && number(&a, &v[n])) n++;
+			if (n < 4) break;
+			if (kind == 'R') polygon_rrect(w, v[0], v[1], v[2], v[3], n > 4 ? v[4] : 0);
+			else if (w->nsh < 8) w->sh[w->nsh++] = (struct shape){ 'F', v[0], v[1], v[2], v[3], n > 4 ? v[4] : 0 };
+			break;
+		}
+		case 'C': case 'D': {
+			int n = 0;
+			while (n < 3 && number(&a, &v[n])) n++;
+			if (n < 3) break;
+			if (kind == 'C') {
+				float px = v[0] + v[2], py = v[1];
+				for (int i = 1; i <= 48; i++) {
+					float t = (float)i / 48 * 2 * (float)M_PI, x = v[0] + v[2] * cosf(t), y = v[1] + v[2] * sinf(t);
+					add_seg(w, px, py, x, y);
+					px = x; py = y;
+				}
+			} else if (w->nsh < 8) w->sh[w->nsh++] = (struct shape){ 'D', v[0], v[1], v[2], 0, 0 };
+			break;
+		}
+		}
+		p = *end ? end + 1 : end;
+	}
+}
+
+/* ---- the coverage pictures, kept ---------------------------------------------------------------------------------------- */
+
+struct cached { int icon, size; uint8_t *cov; };
+#define CACHE 96
+static struct cached cache[CACHE];
+static int cache_next;
+
+static uint8_t *make_coverage(int icon, int size)
+{
+	uint8_t *cov = calloc((size_t)size * (size_t)size, 1);
+	struct work *w = calloc(1, sizeof *w);
+	if (!cov || !w) { free(cov); free(w); return NULL; }
+	w->k = (float)size / 24.0f;
+	parse_ops(w, defs[icon].ops);
+	float hw = defs[icon].stroke * w->k / 2;
+	for (int py = 0; py < size; py++) {
+		for (int px = 0; px < size; px++) {
+			float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
+			float best = 1e9f;
+			for (int i = 0; i < w->nseg; i++) {
+				const struct seg *s = &w->seg[i];
+				float dx = s->x1 - s->x0, dy = s->y1 - s->y0, qx = fx - s->x0, qy = fy - s->y0;
+				float l2 = dx * dx + dy * dy, t = l2 > 0 ? (qx * dx + qy * dy) / l2 : 0;
+				t = t < 0 ? 0 : t > 1 ? 1 : t;
+				float ex = qx - t * dx, ey = qy - t * dy, d2 = ex * ex + ey * ey;
+				if (d2 < best) best = d2;
+			}
+			float c = w->nseg ? 0.5f - (sqrtf(best) - hw) : 0;
+			for (int i = 0; i < w->nsh; i++) {
+				const struct shape *s = &w->sh[i];
+				float d;
+				if (s->kind == 'D') d = hypotf(fx - s->a * w->k, fy - s->b * w->k) - s->c * w->k;
+				else {
+					float hx = s->c * w->k / 2, hy = s->d * w->k / 2, r = fminf(s->r * w->k, fminf(hx, hy));
+					float qx = fabsf(fx - (s->a * w->k + hx)) - (hx - r), qy = fabsf(fy - (s->b * w->k + hy)) - (hy - r);
+					d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
+				}
+				float cc = 0.5f - d;
+				if (cc > c) c = cc;
+			}
+			c = c < 0 ? 0 : c > 1 ? 1 : c;
+			cov[(size_t)py * (size_t)size + (size_t)px] = (uint8_t)(c * 255.0f + 0.5f);
+		}
+	}
+	free(w);
+	return cov;
+}
+
+void vk_icon(struct vk_canvas *c, int icon, int x, int y, int size, uint32_t col)
+{
+	if (icon < 0 || icon >= VK_ICON_COUNT || !defs[icon].ops || size < 4 || size > 512) return;
+	for (int i = 0; i < CACHE; i++)
+		if (cache[i].cov && cache[i].icon == icon && cache[i].size == size) { vk_mask(c, cache[i].cov, size, size, x, y, col); return; }
+	uint8_t *cov = make_coverage(icon, size);
+	if (!cov) return;
+	struct cached *slot = &cache[cache_next];
+	cache_next = (cache_next + 1) % CACHE;
+	free(slot->cov);
+	*slot = (struct cached){ icon, size, cov };
+	vk_mask(c, cov, size, size, x, y, col);
+}
+
+void vk_battery(struct vk_canvas *c, int x, int y, int size, int percent, uint32_t col)
+{
+	vk_icon(c, VK_ICON_BATTERY, x, y, size, col);
+	if (percent < 0) percent = 0;
+	if (percent > 100) percent = 100;
+	float k = (float)size / 24.0f;
+	float w = 11.5f * (float)percent / 100.0f;
+	if (percent > 0 && w < 1.2f) w = 1.2f;
+	if (w > 0) vk_rrect(c, (float)x + 4.5f * k, (float)y + 9.5f * k, w * k, 5.0f * k, 1.0f * k, col);
+}
