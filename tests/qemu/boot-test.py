@@ -396,7 +396,7 @@ elif STEPS == 'update':
             if has_text(back) and not box(back):
                 break
         say('desktop test: after Esc the terminal is %s' % ('back' if has_text(back) and not box(back) else 'NOT back'))
-        run_commands(m, 'U2c-', ['vinit status', 'echo shell works again'])
+        run_commands(m, 'U2c-', ['vinit status', 'echo shell works again', 'ls /usr/share/fonts/inter /usr/lib/libfreetype.so.6 /usr/lib/libharfbuzz.so.0'])
     type_text(m, 'poweroff\n')
     say('U2: poweroff %s' % ('ok' if wait_exit(q, 120) else 'FAILED (killed)'))
     read_logs('U2')
