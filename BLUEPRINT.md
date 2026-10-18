@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: milestone 8 design round started (LibreWolf, repackage now, GPU first)
+BLUEPRINT: browser design round decisions (GPU compositor, GLES, builds on Voidix, curl works)
