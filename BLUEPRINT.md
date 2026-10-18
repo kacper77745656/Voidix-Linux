@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: browser design round decisions (GPU compositor, GLES, builds on Voidix, curl works)
+BLUEPRINT: browser design round (Mesa scope, LibreWolf needs, sound, D-Bus)
