@@ -1,3 +1,3 @@
 # Development notes
 
-Milestone 7 step 5 (work in progress): window frames and management in vcomp
+Step 5 result in the BLUEPRINT; delivery test results saved
