@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: correct the step 5 note about animations (they are still owed)
+BLUEPRINT: step 6 start, ten decisions recorded
