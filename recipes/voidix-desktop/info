@@ -4,6 +4,6 @@ release     = 1
 description = Voidix desktop programs: vcomp (compositor: screen, mouse, touchpad, keyboard, a Wayland server for apps, and window management: title bars, move, resize, snap, minimise, Alt+Tab)
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
 source      = voidix-desktop-0.3.tar.gz
-sha256      = d3054a6ad6f549a9d047933af4a09bda747b09e78d3c2514f9459fe7448a0fb3
+sha256      = 96e8272f7daa029c6f524af9a0317c9e87e00db857b8b9a3bb39b5dc15a18efa
 needs       = inter-font
 build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs

@@ -414,7 +414,7 @@ st = last_state()
 # ---- window A: protocol start-up, picture, animation with frame callbacks, the frame ------------------
 AW, AH = 600, 300
 p0 = mark()
-guest('wltest win A %d %d c03030 --secs 400 --anim --title "Alpha window" > /dev/console 2>&1 &' % (AW, AH))
+guest('wltest win A %d %d c03030 --secs 2000 --anim --title "Alpha window" > /dev/console 2>&1 &' % (AW, AH))
 result(wait_re(r'CLIENT A: mapped-request', p0, 30) is not None, 'client A connected and sent its first picture')
 result(wait_re(r'vcomp: window mapped at', p0, 20) is not None, 'vcomp mapped window A')
 txt = serial()[p0:]
@@ -490,7 +490,7 @@ result('CLIENT A: key 1 down' in serial()[p1:] and 'vcomp: bye' not in serial(),
 # ---- window B (an app that knows nothing about scale), stacking, focus, raising -----------------
 BW, BH = 300, 250
 p2 = mark()
-guest('wltest win B %d %d 30c030 --secs 400 --scale1 --title "Bravo window" > /dev/console 2>&1 &' % (BW, BH))
+guest('wltest win B %d %d 30c030 --secs 2000 --scale1 --title "Bravo window" > /dev/console 2>&1 &' % (BW, BH))
 result(wait_re(r'vcomp: window mapped at .* title "Bravo window"', p2, 30) is not None, 'window B appeared')
 time.sleep(1.5)
 posB = window_pos('Bravo window')
@@ -536,7 +536,7 @@ t6 = serial()[p6:]
 result('CLIENT B: clipboard text "voidix-clipboard-test"' in t6, 'B pastes what A copied')
 sends_before = count(r'CLIENT A: clipboard send requested')
 p7 = mark()
-guest('wltest win C 200 150 3030c0 --secs 400 --snoop 12 --title "Charlie window" > /dev/console 2>&1 &')
+guest('wltest win C 200 150 3030c0 --secs 2000 --snoop 12 --title "Charlie window" > /dev/console 2>&1 &')
 result(wait_re(r'CLIENT C: clipboard offered \(text\)', p7, 30) is not None, 'C gets the clipboard offer when its window opens (it has the focus)')
 click(*spotB)                               # back to B: C loses the focus
 result(wait_re(r'CLIENT C: clipboard empty', p7, 10) is not None, 'C, no longer focused, is told the clipboard is empty')
@@ -738,7 +738,7 @@ result(mC2 is not None and abs(mC2['w'] - (mC['w'] - ddx)) <= 1 and mC2['x'] + m
 
 # -- sizes the app limits: --min and --max ---------------------------------------------------------------------------
 pe = mark()
-guest('wltest win E 500 300 c08030 --secs 400 --min 300 200 --max 700 500 --title "Echo window" > /dev/console 2>&1 &')
+guest('wltest win E 500 300 c08030 --secs 2000 --min 300 200 --max 700 500 --title "Echo window" > /dev/console 2>&1 &')
 result(wait_re(r'vcomp: window mapped at .* title "Echo window"', pe, 30) is not None, 'window E (with a smallest and a largest size) appeared')
 time.sleep(1.5)
 mE = wm('Echo window') or dict(zip(('x', 'y', 'w', 'h'), window_pos('Echo window')), state='floating')
@@ -973,7 +973,7 @@ result('CLIENT E: asking for a resize' in serial()[pmv:] and dE is not None and 
 
 # -- an app asking for client-side decoration is still given a title bar ------------------------------------------------------------
 pf = mark()
-guest('wltest win F 300 200 8030c0 --secs 400 --csd --title "Foxtrot window" > /dev/console 2>&1 &')
+guest('wltest win F 300 200 8030c0 --secs 2000 --csd --title "Foxtrot window" > /dev/console 2>&1 &')
 result(wait_re(r'CLIENT F: decoration mode server_side', pf, 30) is not None, 'an app that asks for its own title bar is told the compositor draws it')
 time.sleep(1.5)
 mF = wm('Foxtrot window') or dict(zip(('x', 'y', 'w', 'h'), window_pos('Foxtrot window')), state='floating')
@@ -982,7 +982,7 @@ img = shot('F-csd')
 fxF, fyF, fwF, fhF = frame_xywh(dict(mF, state='floating'))
 result(has(img, fxF + 14, fyF + 3, COL_TITLE_FOCUS) and bright_count(img, fxF + 12, fyF + 8, fxF + 140, fyF + 26) >= 20, 'and the title bar with the title is there')
 pg = mark()
-guest('wltest win G 300 200 30c0c0 --secs 400 --nodeco --title "Golf window" > /dev/console 2>&1 &')
+guest('wltest win G 300 200 30c0c0 --secs 2000 --nodeco --title "Golf window" > /dev/console 2>&1 &')
 result(wait_re(r'vcomp: window mapped at .* title "Golf window"', pg, 30) is not None, 'an app that does not know the decoration protocol also gets a window')
 time.sleep(1.5)
 mG = wm('Golf window') or dict(zip(('x', 'y', 'w', 'h'), window_pos('Golf window')), state='floating')
