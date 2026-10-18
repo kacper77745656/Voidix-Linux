@@ -77,7 +77,7 @@ static void wrap(struct shell *sh, struct card *c)
 		for (;;) {
 			char t[140];
 			snprintf(t, sizeof t, "%s\xe2\x80\xa6", l);
-			if (text_w(sh, VK_REGULAR, 12, t) <= TEXT_W || !*l) { snprintf(l, sizeof c->lines[2], "%s", t); break; }
+			if (text_w(sh, VK_REGULAR, 12, t) <= TEXT_W || !*l) { snprintf(l, sizeof c->lines[2], "%.127s", t); break; }
 			size_t n = strlen(l);
 			while (n > 1 && ((unsigned char)l[n - 1] & 0xc0) == 0x80) n--;      /* whole UTF-8 characters */
 			l[n - 1] = 0;

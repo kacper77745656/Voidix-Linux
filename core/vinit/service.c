@@ -148,3 +148,25 @@ int services_load(struct service *sv, int max)
 	}
 	return n;
 }
+
+/* Split a command line into words (double quotes keep spaces in a word). Changes cmd; argv ends with NULL. */
+int split_args(char *cmd, char **argv, int max)
+{
+	int n = 0;
+	char *p = cmd;
+	while (*p && n < max - 1) {
+		while (*p == ' ' || *p == '\t') p++;
+		if (!*p) break;
+		char *out = p, *start = p;
+		int q = 0;
+		while (*p && (q || (*p != ' ' && *p != '\t'))) {
+			if (*p == '"') { q = !q; p++; continue; }
+			*out++ = *p++;
+		}
+		if (*p) p++;
+		*out = 0;
+		argv[n++] = start;
+	}
+	argv[n] = NULL;
+	return n;
+}

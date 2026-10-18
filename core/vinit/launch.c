@@ -1,0 +1,169 @@
+/* launch.c: starting apps for the desktop shell. The socket /run/vinit/apps takes one line, "launch ID", and answers one line:
+   "ok" or "error REASON". ID names a description file /usr/share/apps/ID.app (written by the packages, see apps in
+   BLUEPRINT); its `command` line is what is started. The app runs as the user who asked (the uid and gid the kernel
+   reports for the connection), never with more rights than that: a description file cannot make anyone more powerful, it
+   can only name a program the asker could have started anyway. Until the app sandbox exists (milestone 9) that is all there is.
+
+   Process 1 does very little here: it checks the name, forks and answers. Reading and understanding the description file
+   happens in the child, after it has dropped to the asker's rights. */
+#define _GNU_SOURCE
+#include "vinit.h"
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <poll.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAX_PER_SECOND 20
+
+static const char *apps_dir = "/usr/share/apps";
+
+int launch_listen(const char *path, const char *dir)
+{
+	if (dir) apps_dir = dir;
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) return -1;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	if (strlen(path) >= sizeof a.sun_path) { close(fd); return -1; }
+	strcpy(a.sun_path, path);
+	unlink(path);
+	mode_t old = umask(0);
+	int bad = bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 8);
+	umask(old);
+	if (bad) { close(fd); return -1; }
+	chmod(path, 0666);                     /* anyone may ask: the app gets the asker's own rights */
+	return fd;
+}
+
+static int valid_id(const char *s)
+{
+	size_t n = strlen(s);
+	if (!n || n > 63 || s[0] == '.') return 0;
+	for (size_t i = 0; i < n; i++)
+		if (!(isalnum((unsigned char)s[i]) || s[i] == '-' || s[i] == '_' || s[i] == '.')) return 0;
+	return 1;
+}
+
+static void trim(char *s)
+{
+	size_t n = strlen(s);
+	while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+	char *p = s;
+	while (*p && isspace((unsigned char)*p)) p++;
+	if (p != s) memmove(s, p, strlen(p) + 1);
+}
+
+/* In the child: become the asker, read the file, run the command. Never returns; if it cannot, it writes why to `err`. */
+static void child(const struct ucred *cr, const char *id, int err)
+{
+	sigset_t all;
+	sigfillset(&all);
+	sigprocmask(SIG_UNBLOCK, &all, NULL);
+	setsid();
+	int null = open("/dev/null", O_RDWR);
+	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+	struct passwd *pw = getpwuid(cr->uid);
+	if (setgroups(0, NULL) || setgid(cr->gid) || setuid(cr->uid)) { dprintf(err, "cannot switch to your rights"); _exit(126); }
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+
+	char path[300];
+	snprintf(path, sizeof path, "%s/%s.app", apps_dir, id);
+	FILE *f = fopen(path, "r");
+	if (!f) { dprintf(err, "no app %s", id); _exit(127); }
+	char line[600], command[512] = "";
+	int lines = 0;
+	while (fgets(line, sizeof line, f) && lines++ < 64) {
+		char *hash = strchr(line, '#');
+		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
+		char *eq = strchr(line, '=');
+		if (!eq) continue;
+		*eq = 0;
+		char *key = line, *val = eq + 1;
+		trim(key);
+		trim(val);
+		if (!strcmp(key, "command")) snprintf(command, sizeof command, "%s", val);
+	}
+	fclose(f);
+	if (command[0] != '/') { dprintf(err, "the command of %s is missing or not a full path", id); _exit(127); }
+
+	char home[300], user[80], *argv[32];
+	snprintf(home, sizeof home, "HOME=%s", pw ? pw->pw_dir : "/");
+	snprintf(user, sizeof user, "USER=%s", pw ? pw->pw_name : "?");
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0", NULL };
+	split_args(command, argv, 32);
+	if (chdir(pw ? pw->pw_dir : "/")) { if (chdir("/")) {} }
+	execve(argv[0], argv, env);
+	dprintf(err, "cannot run %s: %s", argv[0], strerror(errno));
+	_exit(127);
+}
+
+static void answer(int c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void answer(int c, const char *fmt, ...)
+{
+	char b[200];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(b, sizeof b - 1, fmt, ap);
+	va_end(ap);
+	if (n > 0) { b[n++] = '\n'; (void)!send(c, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT); }
+}
+
+/* One connection: read the request, start the app, answer. Called when the listening socket is readable. */
+void launch_serve(int lfd)
+{
+	static long long window_start;
+	static int in_window;
+	int c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
+	if (c < 0) return;
+	struct ucred cr;
+	socklen_t l = sizeof cr;
+	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &l)) { close(c); return; }
+	struct pollfd pf = { .fd = c, .events = POLLIN };
+	char buf[120] = "";
+	ssize_t n = 0;
+	if (poll(&pf, 1, 300) > 0) n = recv(c, buf, sizeof buf - 1, MSG_DONTWAIT);
+	if (n <= 0) { close(c); return; }
+	buf[n] = 0;
+	char *nl = strchr(buf, '\n');
+	if (nl) *nl = 0;
+	if (strncmp(buf, "launch ", 7) || !valid_id(buf + 7)) { answer(c, "error bad request"); close(c); return; }
+
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	long long now = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+	if (now - window_start > 1000) { window_start = now; in_window = 0; }
+	if (++in_window > MAX_PER_SECOND) { answer(c, "error too many requests"); close(c); return; }
+
+	int ep[2];
+	if (pipe2(ep, O_CLOEXEC)) { answer(c, "error no resources"); close(c); return; }
+	pid_t pid = fork();
+	if (pid < 0) { close(ep[0]); close(ep[1]); answer(c, "error no resources"); close(c); return; }
+	if (pid == 0) {
+		close(c);
+		child(&cr, buf + 7, ep[1]);
+	}
+	close(ep[1]);
+	char why[160] = "";
+	struct pollfd ef = { .fd = ep[0], .events = POLLIN };
+	/* The pipe closes when the program starts (close-on-exec): silence is success; text is the reason it failed. */
+	if (poll(&ef, 1, 500) > 0) {
+		ssize_t r = read(ep[0], why, sizeof why - 1);
+		if (r > 0) why[r] = 0;
+	}
+	close(ep[0]);
+	if (why[0]) answer(c, "error %s", why);
+	else answer(c, "ok");
+	close(c);
+}

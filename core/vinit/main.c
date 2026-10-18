@@ -5,7 +5,8 @@
    system down. Also the commands:
      poweroff | reboot          ask process 1 to power off / restart
      vinit status               show the services
-     vinit restart NAME         restart one service */
+     vinit restart NAME         restart one service
+     vinit launch APP           start an app from /usr/share/apps/APP.app, as the desktop shell does */
 #define _GNU_SOURCE
 #include "vinit.h"
 #include <errno.h>
@@ -31,14 +32,15 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #define STATUS "/run/vinit/status"
 #define REQUEST "/run/vinit/request"
+#define LAUNCH "/run/vinit/apps"
 #define BOOT_STATE "/var/lib/vx/boot"
-#define TIMEZONE "Europe/London"
 
 static int kmsg = -1;
 static struct service sv[MAX_SERVICES];
@@ -89,7 +91,23 @@ static int client(int argc, char **argv)
 		}
 		return 0;
 	}
-	fprintf(stderr, "usage: vinit status | vinit restart NAME | poweroff | reboot\n");
+	if (argc == 3 && !strcmp(argv[1], "launch")) {      /* ask process 1 to start an app, as the desktop shell does */
+		int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		struct sockaddr_un a = { .sun_family = AF_UNIX };
+		snprintf(a.sun_path, sizeof a.sun_path, "%s", LAUNCH);
+		if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a)) { perror("vinit: launch socket"); return 1; }
+		char req[100], ans[200];
+		int n = snprintf(req, sizeof req, "launch %.80s\n", argv[2]);
+		struct timeval tv = { 5, 0 };
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+		if (send(fd, req, (size_t)n, MSG_NOSIGNAL) < 0) { perror("vinit"); return 1; }
+		ssize_t r = recv(fd, ans, sizeof ans - 1, 0);
+		if (r <= 0) { fprintf(stderr, "vinit: no answer\n"); return 1; }
+		ans[r] = 0;
+		fputs(ans, stdout);
+		return strncmp(ans, "ok", 2) ? 1 : 0;
+	}
+	fprintf(stderr, "usage: vinit status | vinit restart NAME | vinit launch APP | poweroff | reboot\n");
 	return 2;
 }
 
@@ -181,27 +199,6 @@ static void write_status(void)
 	}
 	fclose(f);
 	rename(STATUS ".new", STATUS);
-}
-
-static int split_args(char *cmd, char **argv, int max)
-{
-	int n = 0;
-	char *p = cmd;
-	while (*p && n < max - 1) {
-		while (*p == ' ' || *p == '\t') p++;
-		if (!*p) break;
-		char *out = p, *start = p;
-		int q = 0;
-		while (*p && (q || (*p != ' ' && *p != '\t'))) {
-			if (*p == '"') { q = !q; p++; continue; }
-			*out++ = *p++;
-		}
-		if (*p) p++;
-		*out = 0;
-		argv[n++] = start;
-	}
-	argv[n] = NULL;
-	return n;
 }
 
 static void keep_caps(uint64_t caps)
@@ -479,15 +476,20 @@ int main(int argc, char **argv)
 	sigprocmask(SIG_BLOCK, &mask, NULL);
 	int sfd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
 
+	int lfd = launch_listen(LAUNCH, NULL);
+	if (lfd < 0) logmsg("launch socket: %s\n", strerror(errno));
+
 	nsv = services_load(sv, MAX_SERVICES);
 	logmsg("%d services\n", nsv);
 	start_ready();
 
 	for (;;) {
-		struct pollfd p[MAX_SERVICES + 1];
-		struct service *who[MAX_SERVICES + 1];
+		struct pollfd p[MAX_SERVICES + 2];
+		struct service *who[MAX_SERVICES + 2];
 		int n = 0;
 		p[n++] = (struct pollfd){ .fd = sfd, .events = POLLIN };
+		int lslot = -1;
+		if (lfd >= 0) { lslot = n; p[n++] = (struct pollfd){ .fd = lfd, .events = POLLIN }; }
 		long long next = -1, now = now_ms();
 		for (int i = 0; i < nsv; i++) {
 			struct service *s = &sv[i];
@@ -501,8 +503,11 @@ int main(int argc, char **argv)
 		int timeout = next < 0 ? -1 : (next > now ? (int)(next - now) : 0);
 		poll(p, n, timeout);
 
-		for (int i = 1; i < n; i++)
-			if (p[i].revents & POLLIN) forward_output(who[i], 0);
+		for (int i = 1; i < n; i++) {
+			if (!(p[i].revents & POLLIN)) continue;
+			if (i == lslot) launch_serve(lfd);
+			else forward_output(who[i], 0);
+		}
 		struct signalfd_siginfo si;
 		while (read(sfd, &si, sizeof si) == sizeof si) {
 			switch (si.ssi_signo) {

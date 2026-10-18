@@ -29,3 +29,4 @@ tests/wl/build/
 tests/vkit/build/
 desktop/vshell/vshell
 desktop/vshell/voidix-shell-v1-*
+tests/vinit/build/

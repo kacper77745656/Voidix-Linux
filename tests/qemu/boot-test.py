@@ -371,7 +371,8 @@ elif STEPS == 'update':
         # (simpledrm) is the driver here; the real Xe driver is only on the laptop.
         def box(im):
             return im is not None and im.convert('RGB').getpixel((34, 34)) == (0x14, 0x23, 0x3a)
-        type_text(m, 'echo "--test --trace --scale 1 --seconds 100" > /run/vcomp-test; vinit restart vterm\n')
+        shell = bool(os.environ.get('UPDATE_SHELL'))      # with the desktop shell (vshell) running too
+        type_text(m, ('echo > /run/vshell-test; ' if shell else '') + 'echo "--test --trace --scale 1 --seconds 100" > /run/vcomp-test; vinit restart vterm\n')
         up = None
         for i in range(10):
             time.sleep(4)
@@ -379,6 +380,29 @@ elif STEPS == 'update':
             if box(up):
                 break
         say('desktop test: status box %s' % ('shown' if box(up) else 'NOT shown'))
+        if shell:
+            def near(c, t, d=8):
+                return all(abs(a - b) <= d for a, b in zip(c, t))
+
+            def count(im, colour, box):
+                rgb = im.convert('RGB')
+                return sum(1 for x in range(box[0], box[2], 3) for y in range(box[1], box[3], 3) if near(rgb.getpixel((x, y)), colour, 3))
+            time.sleep(4)
+            idle = shot(m, 'U2-8s-shell')
+            W, H = idle.size
+            pillpx = count(idle, (0x12, 0x14, 0x1a), (W // 2 - 120, H - 90, W // 2 + 120, H - 10))
+            barpx = count(idle, (0x12, 0x14, 0x1a), (W - 260, H - 90, W - 10, H - 10))
+            say('desktop test: screen %dx%d, pill pixels %d, bar pixels %d: %s' % (W, H, pillpx, barpx, 'shell shown' if pillpx > 100 and barpx > 100 else 'shell NOT shown'))
+            m.cmd('sendkey meta_l')
+            time.sleep(3)
+            home = shot(m, 'U2-8t-home-menu')
+            menupx = count(home, (0x18, 0x1a, 0x20), (W // 2 - 200, H - 500, W // 2 + 200, H - 100))
+            say('desktop test: Super opens the home menu: %s (menu pixels %d)' % ('yes' if menupx > 300 else 'NO', menupx))
+            m.cmd('sendkey esc')
+            time.sleep(3)
+            shut = shot(m, 'U2-8u-home-closed')
+            menupx = count(shut, (0x18, 0x1a, 0x20), (W // 2 - 200, H - 500, W // 2 + 200, H - 100))
+            say('desktop test: Esc closes the home menu: %s (menu pixels %d)' % ('yes' if menupx < 30 else 'NO', menupx))
         before = shot(m, 'U2-8a-vcomp-before-move')
         m.cmd('mouse_move 100 60')
         time.sleep(0.4)

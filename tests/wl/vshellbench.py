@@ -628,7 +628,7 @@ result(cs[0]['title'] == 'Card five' and cs[0]['shown'] and not cs[4]['shown'] a
 moreY = cs[3]['y'] + cs[3]['h'] + 8
 time.sleep(1)
 img = shot('cards-more')
-result(has(img, LXL + 20, moreY + 20, C_PILL, 4) and has(img, LXL, moreY + 20, COL_BORDER, 30) and has(img, LXL + 150, moreY + 40, COL_BORDER, 30) and ink(img, LXL + 120, moreY + 12, LXL + 180, moreY + 28, C_PILL) >= 15 * S,
+result(has(img, LXL + 20, moreY + 20, C_PILL, 4) and has(img, LXL, moreY + 20, COL_BORDER, 30) and has(img, LXL + 150, moreY + 39, COL_BORDER, 30) and ink(img, LXL + 120, moreY + 12, LXL + 180, moreY + 28, C_PILL) >= 15 * S,
        'the "+ 1 more" bar is 40 high under the cards, with its text')
 click(LXL + 20, moreY + 20)
 d = until(lambda d: d.get('expanded') == 1)

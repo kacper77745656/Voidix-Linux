@@ -10,8 +10,9 @@
      port; then the link's operational state goes "up", which vdhcp waits for.
    - Saved networks: /var/lib/voidix/wifi/networks (mode 600, owner vwifi).
    - Control: /run/vwifi/control, a line protocol used by the `wifi` command
-     and by vpower (`pause sleep|airplane`, `resume sleep|airplane`: while
-     either reason is active the Wi-Fi is disconnected and stays so).
+     and by vpower (`pause sleep|airplane|user`, `resume sleep|airplane|user`: while
+     any reason is active the Wi-Fi is disconnected and stays so; "user" is the
+     Wi-Fi switch of the desktop's quick panel).
    - Logs name networks by their number in the saved list and never print
      router (BSSID) addresses, so a shared log doesn't reveal locations.
 
@@ -59,6 +60,7 @@ static const char *const state_names[] = { "off", "idle", "scanning", "connectin
 					   "connecting", "connected", "waiting", "paused" };
 #define PAUSE_SLEEP    1
 #define PAUSE_AIRPLANE 2
+#define PAUSE_USER     4
 static int pause_mask;                  /* why the Wi-Fi is paused (0 = running) */
 
 static struct net nets[MAX_NETS];
@@ -510,6 +512,14 @@ static void send_scan(struct client *c)
 	reply(c, "end\n");
 }
 
+/* Why the Wi-Fi is paused, as a phrase (sentence = 1, for a note or an error) or for the log (0). */
+static const char *pause_why(int sentence)
+{
+	if (pause_mask & PAUSE_AIRPLANE) return "airplane mode";
+	if (pause_mask & PAUSE_USER) return "turned off";
+	return sentence ? "the laptop is locked or asleep" : "locked or asleep";
+}
+
 /* Make the state match pause_mask: disconnect and hold, or start again. */
 static void apply_pause(void)
 {
@@ -524,8 +534,8 @@ static void apply_pause(void)
 		attempts = 0;
 		state = ST_PAUSED;
 		deadline = 0;
-		snprintf(note, sizeof note, "paused: %s", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "the laptop is locked or asleep");
-		say("Wi-Fi paused (%s)", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "locked or asleep");
+		snprintf(note, sizeof note, "paused: %s", pause_why(1));
+		say("Wi-Fi paused (%s)", pause_why(0));
 	} else if (!pause_mask && state == ST_PAUSED) {
 		say("Wi-Fi resumed");
 		state = ST_IDLE;
@@ -572,7 +582,7 @@ static void command(struct client *c, char *line)
 		reply(c, "end\n");
 	} else if (!strcmp(argv[0], "scan")) {
 		if (!have_wl) { reply(c, "error no Wi-Fi device\nend\n"); return; }
-		if (state == ST_PAUSED) { reply(c, "error Wi-Fi is paused (%s)\nend\n", pause_mask & PAUSE_AIRPLANE ? "airplane mode" : "the laptop is locked or asleep"); return; }
+		if (state == ST_PAUSED) { reply(c, "error Wi-Fi is paused (%s)\nend\n", pause_why(1)); return; }
 		if (state >= ST_AUTH && state <= ST_4WAY) { reply(c, "error busy joining a network; try again in a moment\nend\n"); return; }
 		c->want_scan = 1;
 		if (state == ST_SCAN || user_scan) return;          /* results come with the running scan */
@@ -580,8 +590,8 @@ static void command(struct client *c, char *line)
 		if (r) { c->want_scan = 0; reply(c, "error scan failed: %s\nend\n", strerror(-r)); return; }
 		user_scan = 1;
 	} else if ((!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume")) && argc == 2) {
-		int bit = !strcmp(argv[1], "sleep") ? PAUSE_SLEEP : !strcmp(argv[1], "airplane") ? PAUSE_AIRPLANE : 0;
-		if (!bit) { reply(c, "error pause/resume what? (sleep or airplane)\nend\n"); return; }
+		int bit = !strcmp(argv[1], "sleep") ? PAUSE_SLEEP : !strcmp(argv[1], "airplane") ? PAUSE_AIRPLANE : !strcmp(argv[1], "user") ? PAUSE_USER : 0;
+		if (!bit) { reply(c, "error pause/resume what? (sleep, airplane or user)\nend\n"); return; }
 		if (argv[0][0] == 'p') pause_mask |= bit;
 		else pause_mask &= ~bit;
 		apply_pause();

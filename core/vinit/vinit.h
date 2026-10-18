@@ -5,6 +5,7 @@
 #include <sys/types.h>
 
 #define MAX_SERVICES 64
+#define TIMEZONE "Europe/London"
 #define MAX_NEEDS 8
 
 enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED };
@@ -42,5 +43,10 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 
 /* main.c */
 void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int split_args(char *cmd, char **argv, int max);
+
+/* launch.c: the socket the desktop shell asks to start apps */
+int launch_listen(const char *path, const char *apps_dir);
+void launch_serve(int listen_fd);
 
 #endif

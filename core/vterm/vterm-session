@@ -1,14 +1,32 @@
 #!/usr/bin/bash
-# Starts vterm. Test hook for the desktop (milestone 7): if /run/vcomp-test
+# Starts vterm. Test hooks for the desktop (milestone 7): if /run/vcomp-test
 # exists, the compositor runs first, with the arguments written in that file
-# (empty: --test --seconds 120), and vterm starts when it ends. /run is
-# emptied at every start, so the hook lasts for one boot at most.
+# (empty: --test --seconds 120), and vterm starts when it ends. If /run/vshell-test
+# exists too, the desktop shell (vshell) runs for as long as the compositor does,
+# with the arguments in that file (empty: its normal ones). /run is emptied at
+# every start, so the hooks last for one boot at most.
 #   echo --test > /run/vcomp-test; vinit restart vterm
+#   echo > /run/vshell-test; echo --test > /run/vcomp-test; vinit restart vterm
 flag=/run/vcomp-test
+shellflag=/run/vshell-test
 if [ -e "$flag" ]; then
 	args=$(cat "$flag")
 	rm -f "$flag"
 	[ -n "$args" ] || args="--test --seconds 120"
-	[ -x /usr/bin/vcomp ] && /usr/bin/vcomp $args
+	if [ -x /usr/bin/vcomp ]; then
+		spid=
+		if [ -e "$shellflag" ] && [ -x /usr/bin/vshell ]; then
+			sargs=$(cat "$shellflag")
+			rm -f "$shellflag"
+			(
+				for _ in $(seq 1 50); do [ -S /run/vcomp/wayland-0 ] && break; sleep 0.1; done
+				export XDG_RUNTIME_DIR=/run/vcomp WAYLAND_DISPLAY=wayland-0
+				exec /usr/bin/vshell $sargs
+			) &
+			spid=$!
+		fi
+		/usr/bin/vcomp $args
+		[ -n "$spid" ] && kill "$spid" 2>/dev/null
+	fi
 fi
 exec /usr/bin/vterm

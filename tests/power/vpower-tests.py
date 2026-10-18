@@ -49,6 +49,8 @@ os.mkfifo(f"{ROOT}/events")
 
 # fake vwifi: records each command line
 wifi_cmds = []
+wifi_state = ["connected", "486f6d652d3547"]      # what the fake answers to "status": state, network (hex)
+wifi_status_asked = [0]
 wsrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 wsrv.bind(f"{ROOT}/run/vwifi/control")
 wsrv.listen(4)
@@ -63,8 +65,12 @@ def serve_wifi():
         c.settimeout(1)
         try:
             line = c.makefile().readline().strip()
-            wifi_cmds.append(line)
-            c.sendall(b"ok\nend\n")
+            if line == "status":
+                wifi_status_asked[0] += 1
+                c.sendall(("state %s\n%s" % (wifi_state[0], "network %s\n" % wifi_state[1] if wifi_state[1] else "") + "scan_count 3\nend\n").encode())
+            else:
+                wifi_cmds.append(line)
+                c.sendall(b"ok\nend\n")
         except Exception:
             pass
         c.close()
@@ -243,6 +249,130 @@ ev(fifo, "key volumeup")
 o = lines(v)
 ok("after a restart the saved volume (15%) continues: 20%", any(l.startswith("osd Volume 20%|20|100") for l in o), o)
 
+# --- the desktop shell's socket -----------------------------------------------------
+def shell_connect():
+    for _ in range(50):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(f"{ROOT}/run/vpower/shell")
+            return s
+        except OSError:
+            time.sleep(0.1)
+    raise SystemExit("cannot connect to the shell socket")
+
+
+def has(o, prefix):
+    return any(l.startswith(prefix) for l in o)
+
+
+sh = shell_connect()
+o = lines(sh, 0.8)
+ok("the shell is sent the state at once: volume, brightness, airplane mode, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "wifi connected Home-5G"], o)
+ok("the shell socket is for the shell only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/shell").st_mode & 0o777) == "0o600")
+
+sh.sendall(b"volume 70\n")
+o = lines(sh)
+ok("shell: volume 70 is applied and confirmed", o == ["volume 70 0"], o)
+sh.sendall(b"mute 1\n")
+o = lines(sh)
+ok("shell: mute", o == ["volume 70 1"], o)
+sh.sendall(b"volume 30\n")
+o = lines(sh)
+ok("shell: moving the volume slider unmutes", o == ["volume 30 0"], o)
+sh.sendall(b"volume 500\nvolume -5\n")
+o = lines(sh)
+ok("shell: volume is kept between 0 and 100", o == ["volume 100 0", "volume 0 0"], o)
+sh.sendall(b"volume 20\n")
+lines(sh)
+
+sh.sendall(b"brightness 9\n")
+o = lines(sh)
+val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
+ok("shell: brightness step 9 is written (square law) and confirmed", o == ["brightness 9 16"] and val == round(MAXB * (9 / 16) ** 2), (o, val))
+sh.sendall(b"brightness 99\nbrightness 0\n")
+o = lines(sh)
+ok("shell: brightness is kept between 1 and 16", o == ["brightness 16 16", "brightness 1 16"], o)
+sh.sendall(b"brightness 9\n")
+lines(sh)
+
+# the keys also reach the shell: a level-bar message and the new value
+ev(fifo, "key volumeup")
+o = lines(sh)
+ok("key: the shell gets the level bar ('Volume|25|100') and the new value", o == ["osd Volume|25|100", "volume 25 0"], o)
+ev(fifo, "key brightnessup")
+o = lines(sh)
+ok("key: brightness bar for the shell", o == ["osd Brightness|10|16", "brightness 10 16"], o)
+ev(fifo, "key mute")
+o = lines(sh)
+ok("key: mute shows an empty bar for the shell", o == ["osd Volume|0|100", "volume 25 1"], o)
+ev(fifo, "key mute")
+lines(sh)
+ev(fifo, "key micmute")
+o = lines(sh)
+ok("messages without a bar (the microphone) are not sent to the shell", o == [], o)
+ev(fifo, "key micmute")
+lines(sh)
+
+wifi_cmds.clear()
+sh.sendall(b"airplane 1\n")
+o = lines(sh, 0.8)
+ok("shell: airplane on pauses Wi-Fi ('airplane') and is confirmed", wifi_cmds == ["pause airplane"] and has(o, "airplane 1"), (wifi_cmds, o))
+sh.sendall(b"airplane 1\n")
+lines(sh, 0.4)
+ok("shell: the same again does nothing", wifi_cmds == ["pause airplane"], wifi_cmds)
+sh.sendall(b"airplane 0\n")
+o = lines(sh, 0.8)
+ok("shell: airplane off resumes Wi-Fi", wifi_cmds == ["pause airplane", "resume airplane"] and has(o, "airplane 0"), (wifi_cmds, o))
+wifi_cmds.clear()
+sh.sendall(b"wifi off\n")
+lines(sh, 0.5)
+sh.sendall(b"wifi on\n")
+lines(sh, 0.5)
+ok("shell: the Wi-Fi switch pauses and resumes with the reason 'user'", wifi_cmds == ["pause user", "resume user"], wifi_cmds)
+ev(fifo, "key rfkill")
+o = lines(sh, 0.8)
+ok("the airplane key tells the shell too", has(o, "airplane 1"), o)
+ev(fifo, "key rfkill")
+lines(sh, 0.8)
+
+# the Wi-Fi state is looked at now and then; only changes are passed on
+wifi_state[:] = ["connecting", ""]
+o = lines(sh, 2.8)
+ok("Wi-Fi change is passed on, without a network name when not connected", [l for l in o if l.startswith("wifi")] == ["wifi connecting -"], o)
+before = wifi_status_asked[0]
+o = lines(sh, 2.8)
+ok("an unchanged Wi-Fi state is looked at again but not repeated", wifi_status_asked[0] > before and not has(o, "wifi"), (before, wifi_status_asked[0], o))
+wifi_state[:] = ["connected", "480069"]
+o = lines(sh, 2.8)
+ok("a network name with an unprintable byte is made safe", [l for l in o if l.startswith("wifi")] == ["wifi connected H?i"], o)
+wifi_state[:] = ["connected", "486f6d652d3547"]
+lines(sh, 2.8)
+
+sh.sendall(b"lock\nsleep\n")
+sh.sendall(b"volume abc\nnonsense\n" + b"x" * 300 + b"\nvolume 15\n")
+o = lines(sh, 0.8)
+ok("lock, sleep, rubbish and a too long line do no harm; the next command still works", has(o, "volume 15 0"), o)
+ok("vpower is still running", proc.poll() is None)
+
+sh2 = shell_connect()
+o2 = lines(sh2, 0.8)
+lines(sh, 0.4)
+try:
+    eof = sh.recv(10, socket.MSG_DONTWAIT) == b""
+except OSError:
+    eof = False
+ok("a second shell replaces the first: the first is closed, the second gets the state", len(o2) == 4 and o2[0].startswith("volume") and eof, o2)
+sh.close()
+sh = sh2
+sh.sendall(b"volume 20\n")
+lines(sh)
+sh.close()
+time.sleep(0.5)
+ev(fifo, "key volumeup")
+o = lines(v)
+ok("without a shell the keys still work", has(o, "osd Volume"), o)
+time.sleep(2.2)
+
 # --- power button -------------------------------------------------------------
 time.sleep(2.2)
 ev(fifo, "key power")
@@ -254,6 +384,30 @@ err = proc.stderr.read()
 ok("power button: powering off", "power button: powering off" in err, err[-300:])
 ok("the power button went through once", err.count("power button: powering off") == 1)
 ok("it said the first-start facts", "backlight intel_backlight" in err and "charge limit 100%" in err, err[:400])
+
+# --- power off and restart from the shell ----------------------------------------------
+proc, fifo = start()
+sh = shell_connect()
+lines(sh, 0.6)
+sh.sendall(b"reboot\n")
+time.sleep(0.5)
+sh.sendall(b"poweroff\n")
+time.sleep(0.5)
+ok("shell: restart is asked once; a later power off is not asked again", proc.poll() is None)
+proc.terminate()
+proc.wait()
+err = proc.stderr.read()
+ok("shell restart is logged and power off after it is not", err.count("desktop shell: restarting") == 1 and "desktop shell: powering off" not in err, err[-300:])
+proc, fifo = start()
+sh = shell_connect()
+lines(sh, 0.6)
+sh.sendall(b"poweroff\n")
+time.sleep(0.5)
+proc.terminate()
+proc.wait()
+err = proc.stderr.read()
+ok("shell: power off is logged", err.count("desktop shell: powering off") == 1, err[-300:])
+ok("a shell that connected and went is logged", "desktop shell connected" in err)
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"RESULT SUMMARY pass={passed} fail={failed}")
