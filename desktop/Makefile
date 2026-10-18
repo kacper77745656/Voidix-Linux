@@ -1,4 +1,5 @@
-# Voidix desktop programs (milestone 7): vcomp (the compositor) and vshell (the desktop shell; its drawing library is vkit).
+# Voidix desktop programs (milestone 7): vcomp (the compositor) and vshell (the desktop shell; its drawing library is vkit),
+# and vtestwin (the small test window of the laptop round, the same program as tests/wl/wltest.c; it goes away when real apps exist).
 # Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
 # libffi; wayland-scanner and expat at build time), FreeType and HarfBuzz from
 # the Voidix packages. The Inter font files are the package inter-font.
@@ -14,7 +15,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell
+PROGS = vcomp/vcomp vshell/vshell vtestwin/vtestwin
 
 all: $(PROGS)
 
@@ -65,9 +66,30 @@ vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vc
 vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 
+# vtestwin: the test client of the benches (tests/wl/wltest.c; in the source archive vtestwin/vtestwin.c), built like any app
+# from the published protocol files.
+VTW_SRC := $(firstword $(wildcard ../tests/wl/wltest.c vtestwin/vtestwin.c))
+vtestwin/xdg-shell-client-protocol.h: protocol/xdg-shell.xml
+	mkdir -p vtestwin && $(SCANNER) client-header $< $@
+vtestwin/xdg-shell-protocol.c: protocol/xdg-shell.xml
+	mkdir -p vtestwin && $(SCANNER) private-code $< $@
+vtestwin/xdg-decoration-unstable-v1-client-protocol.h: protocol/xdg-decoration-unstable-v1.xml
+	mkdir -p vtestwin && $(SCANNER) client-header $< $@
+vtestwin/xdg-decoration-protocol.c: protocol/xdg-decoration-unstable-v1.xml
+	mkdir -p vtestwin && $(SCANNER) private-code $< $@
+vtestwin/%.o: vtestwin/%.c vtestwin/xdg-shell-client-protocol.h vtestwin/xdg-decoration-unstable-v1-client-protocol.h
+	$(CC) $(CPPFLAGS) -Ivtestwin $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+vtestwin/main.o: $(VTW_SRC) vtestwin/xdg-shell-client-protocol.h vtestwin/xdg-decoration-unstable-v1-client-protocol.h
+	mkdir -p vtestwin && $(CC) $(CPPFLAGS) -Ivtestwin $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+vtestwin/vtestwin: vtestwin/main.o vtestwin/xdg-shell-protocol.o vtestwin/xdg-decoration-protocol.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client
+
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
+	install -Dm755 vtestwin/vtestwin $(DESTDIR)/usr/bin/vtestwin
+	install -Dm644 apps/testwin.app $(DESTDIR)/usr/share/apps/testwin.app
+	install -Dm644 apps/testwin-frozen.app $(DESTDIR)/usr/share/apps/testwin-frozen.app
 	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
 	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
 	install -Dm644 $(CORELIB)/LICENSE.spleen $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.spleen
@@ -75,14 +97,14 @@ install: all
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
 
 clean:
-	rm -f $(PROGS) */*.o vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
+	rm -f $(PROGS) */*.o vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.5
+VERSION = 0.6
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' \
-		--transform 's,^core/lib,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell protocol services -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' \
+		--transform 's,^core/lib,lib,' --transform 's,^tests/wl/wltest.c,vtestwin/vtestwin.c,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
+		-cf - Makefile vcomp vkit vshell protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen tests/wl/wltest.c \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all install clean dist

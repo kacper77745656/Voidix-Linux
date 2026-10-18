@@ -502,6 +502,55 @@ elif STEPS == 'update':
         m.cmd('sendkey ctrl-alt-f2')
         wait_kind('H10-rescue-final', 'term', 10, 2)
         run_commands(m, 'H10-', ['vinit status | grep -E "vcomp|vshell|vpower|vterm"'])
+    if os.environ.get('UPDATE_TESTWIN'):
+        # The test window of the laptop round (voidix-desktop 0.6): launched from the home menu like any app, two windows,
+        # snapping, maximising, and the stuck one (marked, then ended by Alt+F4). The pictures are judged by eye as well.
+        BLUE, RED = (0x2a, 0x5a, 0x8a), (0x7a, 0x2a, 0x2a)
+
+        def paint(im, colour, d=10):
+            rgb = im.convert('RGB')
+            W, H = im.size
+            return sum(1 for x in range(0, W, 4) for y in range(0, H, 4) if all(abs(a - b) <= d for a, b in zip(rgb.getpixel((x, y)), colour)))
+
+        def launch(name, text):
+            m.cmd('sendkey meta_l')
+            time.sleep(1.5)
+            type_text(m, text)
+            time.sleep(1.0)
+            shot(m, name + '-menu')
+            m.cmd('sendkey ret')
+            time.sleep(3.0)
+            return shot(m, name)
+
+        type_text(m, 'vinit restart vcomp; vinit restart vshell\n')
+        time.sleep(16)
+        shot(m, 'W0-desktop')
+        one = paint(launch('W1-first-window', 'test'), BLUE)
+        say('testwin: first window from the home menu: %d blue samples (want more than 100)' % one)
+        # choosing an app that is already open and in front minimises it (the pill rule); choosing it again brings it back
+        gone1 = paint(launch('W2-again-minimised', 'test'), BLUE)
+        say('testwin: choosing the open, front app again minimises its window: %d blue samples (want 0)' % gone1)
+        back = paint(launch('W2b-again-restored', 'test'), BLUE)
+        say('testwin: and once more brings it back: %d blue samples (want more than 100)' % back)
+        m.cmd('sendkey meta_l-left')
+        time.sleep(2)
+        snap = paint(shot(m, 'W3-snap-left'), BLUE)
+        say('testwin: Windows+Left snaps the front window to the left half: %d blue samples' % snap)
+        m.cmd('sendkey meta_l-up')
+        time.sleep(2)
+        mx = paint(shot(m, 'W4-maximised'), BLUE)
+        say('testwin: Windows+Up maximises it: %d blue samples (more than before: %s)' % (mx, 'yes' if mx > snap else 'NO'))
+        red = launch('W5-stuck-start', 'stuck')
+        say('testwin: the stuck window started: %d red samples' % paint(red, RED))
+        time.sleep(12)
+        shot(m, 'W6-stuck-marked')
+        m.cmd('sendkey alt-f4')
+        time.sleep(3)
+        gone = paint(shot(m, 'W7-stuck-ended'), RED)
+        say('testwin: after Alt+F4 on the stuck window: %d red samples (want 0)' % gone)
+        m.cmd('sendkey ctrl-alt-f2')
+        time.sleep(4)
+        run_commands(m, 'W8-', ['pgrep -c vtestwin; pgrep -a vtestwin | cut -c1-80; vinit status | grep -E "vcomp|vshell"'])
     if os.environ.get('UPDATE_DESKTOP'):
         # The desktop test hook (milestone 7): vterm-session runs vcomp once, with the arguments
         # in /run/vcomp-test, and vterm comes back when vcomp ends. The firmware screen
