@@ -1,3 +1,3 @@
 # Development notes
 
-vx 0.3: sync once per install, clear errors for silent failures; QEMU results; BLUEPRINT milestone 8 step 1 log
+BLUEPRINT: tools installed with vx 0.3, build kit m8a, workspace m4 test
