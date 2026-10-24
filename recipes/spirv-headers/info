@@ -1,0 +1,11 @@
+name        = spirv-headers
+version     = 1.4.309.0
+release     = 1
+description = SPIRV-Headers: SPIR-V header files and grammar (build input for SPIRV-Tools and Mesa)
+license     = MIT
+url         = https://github.com/KhronosGroup/SPIRV-Headers
+# Source from the Debian pool (GitHub archives can't be reached from the
+# build workspace); maintainer chose this older matching pair on 2026-10-24.
+source      = https://deb.debian.org/debian/pool/main/s/spirv-headers/spirv-headers_1.6.1+1.4.309.0.orig.tar.gz
+sha256      = 64ea06bf123c5c063a6be01dd45adec6a30cc0862000781ca18f9104693b722c
+build-tools = cmake

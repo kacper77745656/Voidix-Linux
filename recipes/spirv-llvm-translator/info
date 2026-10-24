@@ -1,0 +1,14 @@
+name        = spirv-llvm-translator
+version     = 22.1.0
+release     = 1
+description = SPIRV-LLVM-Translator: converts between LLVM IR and SPIR-V (Mesa's shader tools need it; must match the LLVM series)
+license     = Apache-2.0 WITH LLVM-exception
+url         = https://github.com/KhronosGroup/SPIRV-LLVM-Translator
+# Source from the Debian pool (GitHub archives can't be reached from the
+# build workspace). 22.1.0 is the newest 22.1 snapshot Debian carries; it
+# belongs to the same LLVM series as llvm 22.1.8.
+source      = https://deb.debian.org/debian/pool/main/s/spirv-llvm-translator-22/spirv-llvm-translator-22_22.1.0.orig.tar.gz
+sha256      = a5d476404ab88ac0d148211da50428178c89caef8af8042a3ca8e71e58ed9427
+build-needs = python spirv-headers spirv-tools llvm zlib zstd bzip2-libs xz-libs
+build-tools = cmake ninja
+needs       = llvm

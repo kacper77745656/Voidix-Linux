@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m4 built on Voidix itself, identical sha256
+Mesa prerequisite recipes (flex, libpciaccess, libdrm, wayland-protocols, Python modules, SPIRV, LLVM) and BLUEPRINT step 2 log

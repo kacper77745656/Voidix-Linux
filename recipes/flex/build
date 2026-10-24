@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "flex is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --disable-static --disable-nls --disable-shared
+make -j "$JOBS"
+make DESTDIR="$DEST" install
+# Man pages and info files are not needed.
+rm -rf "$DEST/usr/share/info" "$DEST/usr/share/man"

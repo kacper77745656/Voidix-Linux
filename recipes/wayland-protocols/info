@@ -1,0 +1,10 @@
+name        = wayland-protocols
+version     = 1.49
+release     = 1
+description = wayland-protocols: extension protocol descriptions (Mesa needs 1.41 or newer)
+license     = MIT
+url         = https://wayland.freedesktop.org/
+source      = https://deb.debian.org/debian/pool/main/w/wayland-protocols/wayland-protocols_1.49.orig.tar.xz
+sha256      = ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libwayland expat libffi
+needs       = libwayland

@@ -1,0 +1,10 @@
+[ -n "$VX_HOST" ] && { echo "spirv-tools is built in normal mode only"; exit 1; }
+# Static libraries (built with position-independent code so Mesa can link
+# them into its shared libraries) and the command line tools. The headers
+# come from the spirv-headers package.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+	-DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DSPIRV-Headers_SOURCE_DIR=/usr -DSPIRV_SKIP_TESTS=ON -DSPIRV_WERROR=OFF \
+	-DSPIRV_TOOLS_BUILD_STATIC=ON -DBUILD_SHARED_LIBS=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build

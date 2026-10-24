@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "python-mako is built in normal mode only"; exit 1; }
+# Pure Python and Voidix's Python has no pip: copy the module into
+# site-packages (the same way the meson package is made).
+site=/usr/lib/python3.15/site-packages
+mkdir -p "$DEST$site"
+cp -r ./mako "$DEST$site/mako"
+find "$DEST$site" -name __pycache__ -type d -prune -exec rm -rf {} +

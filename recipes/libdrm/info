@@ -1,0 +1,10 @@
+name        = libdrm
+version     = 2.4.134
+release     = 1
+description = libdrm: userspace side of the kernel graphics interface (Mesa needs it; our compositor uses raw kernel calls)
+license     = MIT
+url         = https://dri.freedesktop.org/libdrm/
+source      = https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz
+sha256      = ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libpciaccess
+needs       = libpciaccess
