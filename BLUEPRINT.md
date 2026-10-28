@@ -1,3 +1,3 @@
 # Development notes
 
-Mesa prerequisite recipes (flex, libpciaccess, libdrm, wayland-protocols, Python modules, SPIRV, LLVM) and BLUEPRINT step 2 log
+llvm recipe: one link job (15 GiB RAM, no swap); BLUEPRINT: round 1 result and RAM finding

@@ -2,7 +2,7 @@
 # Only what Mesa's build needs: LLVM and Clang for the X86 target, as shared
 # libraries (smaller to install, much faster to link than static ones). No
 # tests, examples, documentation, or other LLVM projects. Link jobs are
-# limited to 2 because linking is what uses the most memory. LLVM refuses
+# limited to 1 because linking is what uses the most memory (the laptop has 15 GiB and no swap). LLVM refuses
 # "None" as a build type, so this uses Release (-O3 -DNDEBUG after our flags).
 cmake -S llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
 	-DCMAKE_INSTALL_LIBDIR=lib -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=X86 \
@@ -11,7 +11,7 @@ cmake -S llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFI
 	-DLLVM_ENABLE_ZSTD=ON -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_TERMINFO=OFF \
 	-DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF -DLLVM_INCLUDE_TESTS=OFF \
 	-DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF \
-	-DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=2 \
+	-DCLANG_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_DOCS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
 	-DLLVM_HOST_TRIPLE=x86_64-pc-linux-gnu -DCLANG_DEFAULT_PIE_ON_LINUX=ON
 cmake --build build -j "$JOBS"
 DESTDIR="$DEST" cmake --install build
