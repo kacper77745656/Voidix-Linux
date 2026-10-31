@@ -1,12 +1,14 @@
 name        = spirv-tools
-version     = 2025.1~rc1
+version     = 2026.4~rc2
 release     = 1
 description = SPIRV-Tools: SPIR-V assembler, validator and optimizer libraries (Mesa's shader tools need them)
 license     = Apache-2.0
 url         = https://github.com/KhronosGroup/SPIRV-Tools
 # Source from the Debian pool: a release-candidate snapshot (the Debian pool
-# has no final release); maintainer chose this on 2026-10-24.
-source      = https://deb.debian.org/debian/pool/main/s/spirv-tools/spirv-tools_2025.1~rc1.orig.tar.gz
-sha256      = 6895160d5a842552eda6412440747cbadddd47005957bc43bb03926162686777
+# has no final release). 2025.1~rc1 does not build against the headers the
+# translator needs (1.4.363.0), so this newer matching release candidate is used
+# (maintainer agreed on 2026-10-31).
+source      = https://deb.debian.org/debian/pool/main/s/spirv-tools/spirv-tools_2026.4~rc2.orig.tar.gz
+sha256      = 76addc0e1e98b988ca839c0a35abf8ee9895054d37342bb4d336d6c62100cfa9
 build-needs = python spirv-headers zlib bzip2-libs xz-libs
 build-tools = cmake ninja

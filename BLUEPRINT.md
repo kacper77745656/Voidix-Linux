@@ -1,3 +1,3 @@
 # Development notes
 
-llvm recipe: one link job (15 GiB RAM, no swap); BLUEPRINT: round 1 result and RAM finding
+SPIRV-Headers 1.4.363.0 and SPIRV-Tools 2026.4~rc2 (the translator needs them); BLUEPRINT: round 2 log
