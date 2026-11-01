@@ -1,0 +1,13 @@
+name        = glslang
+version     = 16.6.0
+release     = 1
+description = glslang: GLSL to SPIR-V compiler (build tool: Mesa's Intel Vulkan driver compiles its ray-tracing helper shaders with it)
+license     = BSD-3-Clause AND GPL-3.0-or-later AND Apache-2.0
+url         = https://github.com/KhronosGroup/glslang
+# Source from the Debian pool (GitHub archives can't be reached from the
+# build workspace). Found needed on 2026-11-01: Mesa requires glslangValidator
+# 12.2 or newer whenever the Intel Vulkan driver is built.
+source      = https://deb.debian.org/debian/pool/main/g/glslang/glslang_16.6.0.orig.tar.gz
+sha256      = 9c09b901149c729df745057dafa815278aaa101b84d2b6e14f16a42de52f97f2
+build-needs = python spirv-tools spirv-headers zlib bzip2-libs xz-libs
+build-tools = cmake ninja

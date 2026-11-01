@@ -1,0 +1,8 @@
+[ -n "$VX_HOST" ] && { echo "glslang is built in normal mode only"; exit 1; }
+# The command line compiler (glslangValidator) and its libraries, built
+# against the SPIRV-Tools package; no tests.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+	-DCMAKE_INSTALL_LIBDIR=lib -DALLOW_EXTERNAL_SPIRV_TOOLS=ON -DBUILD_EXTERNAL=OFF \
+	-DENABLE_GLSLANG_BINARIES=ON -DGLSLANG_TESTS=OFF -DBUILD_TESTING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
