@@ -1,3 +1,3 @@
 # Development notes
 
-Mesa and glslang recipes; BLUEPRINT: step 3 decisions, glslang finding, scripts
+python 3.15.0-2 (libffi for ctypes); BLUEPRINT: round 4 result and kit m8g
