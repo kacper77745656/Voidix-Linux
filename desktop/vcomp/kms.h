@@ -33,6 +33,7 @@ struct kms {
 	int modeset_done;      /* the first picture has been set with SETCRTC */
 	int flip_pending;
 	int blit_mode;         /* page flipping off: copy into the shown buffer */
+	int gpu_mode;          /* the GPU path shows its own framebuffers (kms_present_fb); the two buffers above are not used */
 	long flip_sent_ms;
 	unsigned long flips;   /* completed flips (or blits) */
 };
@@ -52,6 +53,9 @@ int kms_take(struct kms *k);
    changed. 0: done or flip queued; 1: a flip is still pending, try again
    when kms_events() says it landed; -1: display lost. */
 int kms_present(struct kms *k, const uint32_t *pix, const struct region *damage);
+/* The GPU path (gpu.h): show a framebuffer that already holds the picture. The first call sets the video mode (the picture
+   is on screen when it returns), later calls queue a page flip. Same answers as kms_present. */
+int kms_present_fb(struct kms *k, uint32_t fb_id);
 /* Call when the display's file descriptor is readable. Returns 1 if a
    pending flip completed. */
 int kms_events(struct kms *k);

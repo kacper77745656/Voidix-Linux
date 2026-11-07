@@ -285,6 +285,33 @@ int kms_present(struct kms *k, const uint32_t *pix, const struct region *damage)
 	return 0;
 }
 
+int kms_present_fb(struct kms *k, uint32_t fb_id)
+{
+	if (k->flip_pending) return 1;
+	k->gpu_mode = 1;
+	struct drm_mode_crtc sc = { .crtc_id = k->crtc_id, .fb_id = fb_id,
+		.set_connectors_ptr = (uintptr_t)&k->conn_id, .count_connectors = 1,
+		.mode = k->mode, .mode_valid = 1 };
+	if (!k->modeset_done) {                      /* the first picture (or the first after the screen came back) */
+		if (xioctl(k->fd, DRM_IOCTL_MODE_SETCRTC, &sc)) { fprintf(stderr, "vcomp: setting the video mode failed: %s\n", strerror(errno)); return -1; }
+		k->modeset_done = 1;
+		k->flips++;
+		return 0;
+	}
+	struct drm_mode_crtc_page_flip pf = { .crtc_id = k->crtc_id, .fb_id = fb_id, .flags = DRM_MODE_PAGE_FLIP_EVENT, .user_data = 1 };
+	if (xioctl(k->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) {
+		k->flip_pending = 1;
+		k->flip_sent_ms = mono_ms();
+		return 0;
+	}
+	if (errno == ENODEV) return -1;
+	fprintf(stderr, "vcomp: page flip failed (%s); setting the video mode for every frame instead\n", strerror(errno));
+	if (xioctl(k->fd, DRM_IOCTL_MODE_SETCRTC, &sc)) return -1;
+	k->blit_mode = 1;
+	k->flips++;
+	return 0;
+}
+
 void kms_release(struct kms *k)
 {
 	if (k->fd <= 0) return;
@@ -332,6 +359,12 @@ int kms_events(struct kms *k)
 int kms_watchdog(struct kms *k, long now_ms)
 {
 	if (!k->flip_pending || now_ms - k->flip_sent_ms < 1000) return 0;
+	if (k->gpu_mode) {                           /* the next frame sets the video mode again, which needs no flip event */
+		fprintf(stderr, "vcomp: a page flip did not complete within a second; setting the video mode again\n");
+		k->flip_pending = 0;
+		k->modeset_done = 0;
+		return 1;
+	}
 	fprintf(stderr, "vcomp: a page flip did not complete within a second; copying straight into the shown buffer from now on\n");
 	k->blit_mode = 1;
 	k->flip_pending = 0;

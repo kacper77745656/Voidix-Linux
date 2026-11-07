@@ -1,8 +1,8 @@
 # Voidix desktop programs (milestone 7): vcomp (the compositor) and vshell (the desktop shell; its drawing library is vkit),
 # and vtestwin (the small test window of the laptop round, the same program as tests/wl/wltest.c; it goes away when real apps exist).
 # Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
-# libffi; wayland-scanner and expat at build time), FreeType and HarfBuzz from
-# the Voidix packages. The Inter font files are the package inter-font.
+# libffi; wayland-scanner and expat at build time), FreeType, HarfBuzz and Mesa (EGL, OpenGL ES, GBM; milestone 8)
+# from the Voidix packages. The Inter font files are the package inter-font.
 #   make                      build with the system compiler
 #   make DESTDIR=... install
 #   make dist                 reproducible source archive for recipes/voidix-desktop
@@ -60,8 +60,8 @@ vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
-		vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lm
+		vcomp/gpu.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lEGL -lGLESv2 -lgbm -lm
 
 vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
@@ -99,7 +99,7 @@ install: all
 clean:
 	rm -f $(PROGS) */*.o vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.7
+VERSION = 0.8
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' \
