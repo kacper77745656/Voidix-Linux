@@ -1,9 +1,7 @@
 /* The GPU drawing path (milestone 8, step 4): OpenGL ES through EGL, drawing into buffers made by GBM, shown with our own
-   KMS calls (kms_present_fb). Mesa (the iris driver) does the drawing on the Intel GPU.
-
-   Step 4a (this file's first version) draws the test scene only: a background picture, rectangles, pictures with
-   transparency (the pointer, the status box). Windows, text and animations on the GPU come in step 4b, GPU buffers
-   from apps (linux-dmabuf) in step 4c.
+   KMS calls (kms_present_fb). Mesa (the iris driver) does the drawing on the Intel GPU. Since step 4b this is the only
+   way vcomp draws: pictures from apps and the background are textures, boxes, borders, buttons, lines and letters are
+   drawn by shaders, and windows fade as one picture drawn off-screen.
 
    Everything here must run on the thread that made the context (vcomp has one thread). All coordinates are physical
    pixels, (0, 0) at the top left. */
@@ -18,6 +16,15 @@ struct gbm_device;
 struct gbm_surface;
 struct gbm_bo;
 
+/* One shader program and where its settings are (-1: this program does not have it; setting it does nothing). */
+struct gprog {
+	unsigned id;
+	int res, org, flip;
+	int tex, mode, alpha, swap, box, rad, color, seg, h, clip;
+};
+
+struct gpu_atlas;
+
 struct gpu {
 	struct gbm_device *gbm;
 	struct gbm_surface *gs;
@@ -25,11 +32,18 @@ struct gpu {
 	int w, h;
 	char vendor[64], renderer[96], version[64], egl_version[48];
 	struct gbm_bo *shown, *queued;   /* the buffer on screen, and the one a page flip is bringing */
-	unsigned prog_tex, prog_solid;   /* the two shader programs */
-	int loc_tex_res, loc_tex_tex, loc_tex_mode, loc_tex_alpha;
-	int loc_sol_res, loc_sol_color;
+	struct gprog p_tex, p_rr, p_line, p_text;
 	unsigned long frames;
 	int linear;                      /* buffers made with the linear layout (fallback when the first layout cannot be shown) */
+	/* where drawing goes now: the screen, or a picture (gpu_target_picture) */
+	float tw, th, ox, oy, flip;
+	int on_screen;
+	unsigned fbo;                    /* the framebuffer object pictures are drawn through */
+	int fbo_ok;                      /* off-screen drawing works (checked at start-up) */
+	unsigned scratch;                /* the picture a fading window is drawn into first */
+	int scratch_w, scratch_h;
+	int max_tex;                     /* largest picture side the GPU accepts */
+	struct gpu_atlas *atlas;         /* the letters (gpu_text.c) */
 };
 
 /* How the pixels of a picture are meant (all pictures are 32 bits, one pixel in memory as B, G, R, A). */
@@ -46,14 +60,42 @@ void gpu_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* A picture in GPU memory. `pix` is 0xAARRGGBB (or 0x00RRGGBB for GPU_OPAQUE), w * h pixels. 0 if it failed. */
 unsigned gpu_texture_new(int w, int h, const uint32_t *pix);
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
+/* Replace `rows` rows of the picture, from row `y0` on (`pix` points at the first of them; the rows are `w` pixels wide). */
+void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);
 void gpu_texture_free(unsigned tex);
+
+/* Pictures the GPU draws itself. gpu_picture_new makes an empty one (0 if it failed or off-screen drawing does not work);
+   gpu_target_picture then sends drawing into it: `area`, a rectangle of the screen's coordinates, becomes the whole
+   picture (so area.w x area.h must be its size, or less for a scratch picture), and it is cleared to transparent.
+   Everything drawn until gpu_target_screen goes into the picture. Such a picture is shown with gpu_draw_tex (rgba = 1). */
+unsigned gpu_picture_new(struct gpu *g, int w, int h);
+int gpu_target_picture(struct gpu *g, unsigned tex, struct rect area);
+void gpu_target_screen(struct gpu *g);
+/* The scratch picture, at least w x h pixels (0 if that is too big or off-screen drawing does not work). */
+unsigned gpu_scratch(struct gpu *g, int w, int h);
 
 /* One frame: gpu_begin, the drawing calls (in order, later ones over earlier ones), then gpu_present. */
 void gpu_begin(struct gpu *g);
-/* Draw the picture `tex` into `dst`; `mode` says how its alpha is meant, `alpha` (0 to 1) fades the whole picture. */
+
+struct gpu_tex_draw {
+	unsigned tex;
+	struct rect dst;                 /* where it goes */
+	float u0, v0, u1, v1;            /* the part of the picture shown, 0 to 1 (0, 0, 1, 1: all of it) */
+	int mode;                        /* GPU_OPAQUE, GPU_STRAIGHT or GPU_PREMUL */
+	float alpha;                     /* 0 to 1, fades the whole picture */
+	int rgba;                        /* 1: the picture was drawn by the GPU (R, G, B, A in order), 0: it came from memory */
+	struct rect mask;                /* cut to this rectangle with round corners (w = 0: no cut) */
+	int rad_tl, rad_tr, rad_br, rad_bl;
+};
+void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d);
+/* Draw the whole picture `tex` into `dst` (shorthand for gpu_draw_tex). */
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha);
 /* A rectangle of one colour (0xRRGGBB) with `alpha` (0 to 1). */
 void gpu_fill(struct gpu *g, struct rect r, uint32_t rgb, float alpha);
+/* The same with rounded corners (radii in pixels: top left, top right, bottom right, bottom left), smooth edges. */
+void gpu_rrect(struct gpu *g, struct rect r, uint32_t rgb, float alpha, int tl, int tr, int br, int bl);
+/* A smooth line of the given thickness (pixels). */
+void gpu_line(struct gpu *g, float x0, float y0, float x1, float y1, float thick, uint32_t rgb, float alpha);
 /* End the frame and show it. Same answers as kms_present: 0 done or queued, 1 a flip is still pending (nothing was
    drawn to the screen; try again when kms_events says the flip landed), -1 the display is lost. */
 int gpu_present(struct gpu *g, struct kms *k);
@@ -61,5 +103,11 @@ int gpu_present(struct gpu *g, struct kms *k);
 void gpu_flip_landed(struct gpu *g);
 /* The screen was handed over and has come back (kms_take): forget what was on its way. */
 void gpu_reset(struct gpu *g);
+
+/* Used by gpu_text.c: use the program and give it the settings of the current target. */
+void gpu_use(struct gpu *g, const struct gprog *p);
+/* Make and free the letter atlas (gpu_text.c). */
+int gpu_atlas_open(struct gpu *g);
+void gpu_atlas_close(struct gpu *g);
 
 #endif

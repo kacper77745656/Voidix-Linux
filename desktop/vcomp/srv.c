@@ -90,114 +90,81 @@ static struct rect buf_to_phys(const struct srv *s, const struct surface *sf, st
 
 /* ---- drawing -------------------------------------------------------------- */
 
-static uint32_t blend(uint32_t d, uint32_t sp)   /* sp: premultiplied ARGB over d */
+void srv_set_gpu(struct srv *s, struct gpu *g) { s->gpu = g; }
+
+/* The surface's picture in GPU memory, brought up to date (made the first time, or when the picture changed size; else only
+   the rows that changed are sent). 0 if there is no picture. */
+static unsigned surface_texture(struct srv *s, struct surface *sf)
 {
-	uint32_t a = sp >> 24;
-	if (a == 255) return sp;
-	if (a == 0) return d;
-	uint32_t ia = 255 - a, out = 0;
-	for (int sh = 0; sh <= 16; sh += 8) {
-		uint32_t c = ((sp >> sh) & 255) + ((((d >> sh) & 255) * ia + 127) / 255);
-		out |= (c > 255 ? 255 : c) << sh;
+	if (!sf->pix || !s->gpu || sf->bw < 1 || sf->bh < 1) return 0;
+	if (!sf->tex || sf->tex_w != sf->bw || sf->tex_h != sf->bh) {
+		if (sf->tex) gpu_texture_free(sf->tex);
+		sf->tex = gpu_texture_new(sf->bw, sf->bh, sf->pix);
+		sf->tex_w = sf->bw;
+		sf->tex_h = sf->bh;
+	} else if (sf->dirty_y1 > sf->dirty_y0) {
+		int y0 = sf->dirty_y0 < 0 ? 0 : sf->dirty_y0, y1 = sf->dirty_y1 > sf->bh ? sf->bh : sf->dirty_y1;
+		if (y1 > y0) gpu_texture_update_rows(sf->tex, sf->bw, y0, y1 - y0, sf->pix + (size_t)y0 * sf->bw);
 	}
-	return out;
+	sf->dirty_y0 = sf->dirty_y1 = 0;
+	return sf->tex;
 }
 
-/* Draw a surface's picture, but only inside `only` (physical pixels): a window's picture is cut to its geometry.
-   `corner` (physical pixels, 0: none) rounds the bottom corners of `only`, blending with what is already there. */
-void srv_paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner)
+static void surface_free_texture(struct surface *sf)
+{
+	if (sf->tex && sf->srv->gpu) gpu_texture_free(sf->tex);
+	sf->tex = 0;
+	sf->tex_w = sf->tex_h = 0;
+	sf->dirty_y0 = sf->dirty_y1 = 0;
+}
+
+void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int corner, float alpha)
 {
 	struct rect pr = surface_phys_rect(s, sf);
-	struct rect c = rect_clip(r, cv->w, cv->h);
-	int x0 = c.x > pr.x ? c.x : pr.x, y0 = c.y > pr.y ? c.y : pr.y;
-	int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w;
-	int y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
-	if (x0 < only.x) x0 = only.x;
-	if (y0 < only.y) y0 = only.y;
-	if (x1 > only.x + only.w) x1 = only.x + only.w;
-	if (y1 > only.y + only.h) y1 = only.y + only.h;
+	int x0 = pr.x > only.x ? pr.x : only.x, y0 = pr.y > only.y ? pr.y : only.y;
+	int x1 = pr.x + pr.w < only.x + only.w ? pr.x + pr.w : only.x + only.w;
+	int y1 = pr.y + pr.h < only.y + only.h ? pr.y + pr.h : only.y + only.h;
 	if (x1 <= x0 || y1 <= y0) return;
+	unsigned tex = surface_texture(s, sf);
+	if (!tex) return;
 	if (corner > only.w / 2) corner = only.w / 2;
 	if (corner > only.h) corner = only.h;
 	if (corner > 64) corner = 64;
-	long os = s->out.scale, bs = sf->scale;
-	int n = x1 - x0;
-	int direct = bs == os;
-	int *xmap = NULL;
-	if (!direct) {
-		if ((size_t)n > s->xmap_cap) {
-			int *m = realloc(s->xmap, (size_t)n * sizeof *m);
-			if (!m) return;
-			s->xmap = m; s->xmap_cap = n;
-		}
-		xmap = s->xmap;
-		for (int i = 0; i < n; i++) {
-			long sx = (long)(x0 + i - pr.x) * bs / os;
-			xmap[i] = sx >= sf->bw ? sf->bw - 1 : (int)sx;
-		}
-	}
-	for (int y = y0; y < y1; y++) {
-		long sy = (long)(y - pr.y) * bs / os;
-		if (sy >= sf->bh) sy = sf->bh - 1;
-		const uint32_t *src = sf->pix + (size_t)sy * sf->bw;
-		uint32_t *dst = cv->pix + (size_t)y * cv->w + x0;
-		int round_row = corner > 0 && y >= only.y + only.h - corner;
-		uint32_t keep_l[64], keep_r[64];
-		int l0 = 0, l1 = 0, r0 = 0, r1 = 0;
-		if (round_row) {                                  /* the pixels under the corners, to blend with afterwards */
-			l0 = x0 > only.x ? x0 : only.x; l1 = x1 < only.x + corner ? x1 : only.x + corner;
-			r0 = x0 > only.x + only.w - corner ? x0 : only.x + only.w - corner; r1 = x1 < only.x + only.w ? x1 : only.x + only.w;
-			for (int x = l0; x < l1; x++) keep_l[x - only.x] = dst[x - x0];
-			for (int x = r0; x < r1; x++) keep_r[x - (only.x + only.w - corner)] = dst[x - x0];
-		}
-		if (direct && !sf->has_alpha) {
-			memcpy(dst, src + (x0 - pr.x), (size_t)n * 4);
-		} else if (direct) {
-			src += x0 - pr.x;
-			for (int i = 0; i < n; i++) dst[i] = blend(dst[i], src[i]);
-		} else if (!sf->has_alpha) {
-			for (int i = 0; i < n; i++) dst[i] = src[xmap[i]];
-		} else {
-			for (int i = 0; i < n; i++) dst[i] = blend(dst[i], src[xmap[i]]);
-		}
-		if (round_row) {
-			int jj = only.y + only.h - 1 - y;
-			for (int x = l0; x < l1; x++)
-				dst[x - x0] = draw_mix(keep_l[x - only.x], dst[x - x0] & 0xffffff, draw_corner_alpha(x - only.x, jj, corner));
-			for (int x = r0; x < r1; x++)
-				dst[x - x0] = draw_mix(keep_r[x - (only.x + only.w - corner)], dst[x - x0] & 0xffffff, draw_corner_alpha(only.x + only.w - 1 - x, jj, corner));
-		}
-	}
+	/* Which part of the picture goes there: the picture's pixel for a screen pixel x is (x - pr.x) * bs / os (nearest). */
+	float k = (float)sf->scale / (float)s->out.scale;
+	struct gpu_tex_draw d = {
+		.tex = tex, .dst = { x0, y0, x1 - x0, y1 - y0 },
+		.u0 = (float)(x0 - pr.x) * k / (float)sf->bw, .u1 = (float)(x1 - pr.x) * k / (float)sf->bw,
+		.v0 = (float)(y0 - pr.y) * k / (float)sf->bh, .v1 = (float)(y1 - pr.y) * k / (float)sf->bh,
+		.mode = sf->has_alpha ? GPU_PREMUL : GPU_OPAQUE, .alpha = alpha,
+	};
+	if (corner > 0) { d.mask = only; d.rad_br = d.rad_bl = corner; }
+	gpu_draw_tex(s->gpu, &d);
 }
 
-void srv_paint_window_plain(struct srv *s, struct canvas *cv, struct window *w, struct rect r)
+void srv_render_window_plain(struct srv *s, struct window *w)
 {
-	wm_paint_window(s, cv, w, r);                          /* border, title bar and the body behind the picture */
+	wm_render_window(s, w);                                /* border, title bar and the body behind the picture */
 	struct rect cp = window_content_rect(w);
 	struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
-	srv_paint_surface(s, cv, w->surf, r, only, window_corner_phys(s, w));
+	srv_render_surface(s, w->surf, only, window_corner_phys(s, w), 1.0f);
 }
 
-void srv_paint_stack(struct srv *s, struct canvas *cv, struct rect r, const struct window *stop)
+void srv_render(struct srv *s)
 {
+	if (!s->gpu) return;
 	struct window *w;
 	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first */
 		if (!w->mapped || !w->surf || w->minimized || !w->surf->pix) continue;
-		if (w->an.active && !s->plain_paint) anim_paint_window(s, cv, w, r);
-		else srv_paint_window_plain(s, cv, w, r);
-		if (w == stop) break;
+		if (w->an.active) anim_render_window(s, w);
+		else srv_render_window_plain(s, w);
 	}
-}
-
-void srv_paint(struct srv *s, struct canvas *cv, struct rect r)
-{
-	srv_paint_stack(s, cv, r, NULL);
-	anim_paint_ghosts(s, cv, r);                              /* windows that are going away, fading out on top */
+	anim_render_ghosts(s);                                    /* windows that are going away, fading out on top */
 	struct popup *p;
 	wl_list_for_each_reverse(p, &s->popups, link)
-		if (p->mapped && p->surf) srv_paint_surface(s, cv, p->surf, r, surface_phys_rect(s, p->surf), 0);
-	panel_paint(s, cv, r);                                    /* the desktop shell: above windows and their menus */
-	wm_paint_overlays(s, cv, r);
+		if (p->mapped && p->surf) srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, 1.0f);
+	panel_render(s);                                          /* the desktop shell: above windows and their menus */
+	wm_render_overlays(s);
 }
 
 /* ---- frame callbacks ------------------------------------------------------ */
@@ -383,6 +350,21 @@ static int take_picture(struct surface *s, struct rect *out, int *nout, int *ful
 				memcpy(np + (size_t)y * w + list[i].x, data + (size_t)y * stride + (size_t)list[i].x * 4, (size_t)list[i].w * 4);
 	}
 	wl_shm_buffer_end_access(sb);   /* if the app cut its memory short, this tells it off (and the picture holds zeros) */
+	/* The rows the GPU's copy lacks now (added to what was not sent yet). */
+	{
+		int y0 = 0, y1 = h;
+		if (!all) {
+			y0 = h; y1 = 0;
+			for (int i = 0; i < n; i++) {
+				if (list[i].y < y0) y0 = list[i].y;
+				if (list[i].y + list[i].h > y1) y1 = list[i].y + list[i].h;
+			}
+		}
+		if (y1 > y0) {
+			if (s->dirty_y1 <= s->dirty_y0) { s->dirty_y0 = y0; s->dirty_y1 = y1; }
+			else { if (y0 < s->dirty_y0) s->dirty_y0 = y0; if (y1 > s->dirty_y1) s->dirty_y1 = y1; }
+		}
+	}
 	if (resized) {
 		free(s->pix);
 		s->pix = np;
@@ -407,7 +389,7 @@ static void surface_commit(struct wl_client *client, struct wl_resource *res)
 
 	if (s->p.has_buffer) {
 		if (!s->p.buffer) {
-			if (s->pix) { free(s->pix); s->pix = NULL; s->bw = s->bh = 0; changed = 1; }
+			if (s->pix) { free(s->pix); s->pix = NULL; s->bw = s->bh = 0; surface_free_texture(s); changed = 1; }
 		} else {
 			struct wl_resource *buf = s->p.buffer;
 			if (take_picture(s, dmg, &ndmg, &full)) { drop_pending_buffer(s); s->p.has_buffer = 0; return; }
@@ -477,6 +459,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	wl_list_for_each_safe(cb, tmp, &s->frames, link) wl_resource_destroy(cb->res);
 	wl_list_for_each_safe(cb, tmp, &s->p.frames, link) wl_resource_destroy(cb->res);
 	drop_pending_buffer(s);
+	surface_free_texture(s);
 	free(s->pix);
 	wl_list_remove(&s->link);
 	free(s);
@@ -605,7 +588,6 @@ void srv_destroy(struct srv *s)
 	anim_finish(s);
 	seat_finish(s);
 	wl_display_destroy(s->display);
-	free(s->xmap);
 	free(s);
 }
 

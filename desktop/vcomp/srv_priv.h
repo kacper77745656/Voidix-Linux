@@ -8,6 +8,7 @@
 #include "xdg-shell-server-protocol.h"
 #include "xdg-decoration-server-protocol.h"
 #include "text.h"
+#include "gpu.h"
 
 #define SRV_MAX_DMG 16                      /* damage rectangles kept per commit; more: whole surface */
 #define SRV_MAX_SIZE 16384                  /* largest buffer side */
@@ -55,7 +56,7 @@ struct anim {
 struct ghost {
 	int active;
 	struct rect r;                          /* where it was (physical) */
-	uint32_t *pix;                          /* r.w x r.h, 0x00RRGGBB */
+	unsigned tex;                           /* its picture in GPU memory, r.w x r.h, drawn by the GPU (premultiplied) */
 	struct anim an;
 	struct rect shown;                      /* where it was drawn last */
 };
@@ -81,6 +82,9 @@ struct surface {
 
 	uint32_t *pix;                          /* our copy of the last committed picture, 0xAARRGGBB */
 	int bw, bh;                             /* its size in buffer pixels */
+	unsigned tex;                           /* the same picture in GPU memory (made when it is first drawn), tex_w x tex_h */
+	int tex_w, tex_h;
+	int dirty_y0, dirty_y1;                 /* rows of `pix` the GPU copy lacks (none when y1 <= y0) */
 	int scale;                              /* buffer scale */
 	int has_alpha;
 	struct wl_list frames;                  /* frame callbacks to answer after the next picture */
@@ -284,15 +288,12 @@ struct srv {
 	struct wm wm;
 	struct rect work;                       /* where maximised windows go (logical); the whole screen until the pill exists */
 	int cascade;
-	int *xmap; size_t xmap_cap;
+	struct gpu *gpu;                        /* what everything is drawn with */
 	int ncallbacks;
 	int anim_ms;                            /* length of every animation; 0: all changes are instant */
 	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
 	struct shell shell;
 	struct ghost ghosts[ANIM_GHOSTS];
-	uint32_t *under;                        /* what was on the screen before an animated window was drawn over it */
-	size_t under_cap;
-	int plain_paint;                        /* drawing without animation (making a snapshot) */
 };
 
 /* srv.c */
@@ -305,15 +306,16 @@ int surface_visible(const struct surface *sf);
 void surface_send_enter(struct srv *s, struct surface *sf);
 void srv_changed(struct srv *s);
 
-void srv_paint_window_plain(struct srv *s, struct canvas *cv, struct window *w, struct rect r);   /* frame and picture, no animation */
-void srv_paint_stack(struct srv *s, struct canvas *cv, struct rect r, const struct window *stop);  /* windows bottom to top, up to and including `stop` (NULL: all) */
-
-void srv_paint_surface(struct srv *s, struct canvas *cv, const struct surface *sf, struct rect r, struct rect only, int corner);
+/* Drawing on the GPU (srv.c). */
+void srv_render_window_plain(struct srv *s, struct window *w);   /* frame and picture, no animation */
+/* A surface's picture, only inside `only` (physical pixels): a window's picture is cut to its geometry. `corner` (physical
+   pixels, 0: none) rounds the bottom corners of `only`. `alpha` (0 to 1) fades it. */
+void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int corner, float alpha);
 
 /* panel.c: the desktop shell (voidix_shell, voidix_panel) */
 int panel_init(struct srv *s);
 void panel_finish(struct srv *s);
-void panel_paint(struct srv *s, struct canvas *cv, struct rect r);                    /* all visible panels, bottom first */
+void panel_render(struct srv *s);                                                     /* all visible panels, bottom first */
 int panel_hit(struct srv *s, double lx, double ly, struct hit *h);                    /* 1: a panel's visible pixel is under the point */
 void panel_postcommit(struct surface *sf);                                            /* a panel surface was committed: apply set_position */
 void panel_surface_gone(struct surface *sf);
@@ -328,17 +330,14 @@ void wm_work_changed(struct srv *s);                                            
 
 /* anim.c */
 int anim_eval(const struct anim *a, uint32_t now, int *alpha, int *dx, int *dy);    /* 1: finished */
-uint32_t anim_mix(uint32_t under, uint32_t over, unsigned alpha);                    /* alpha 0 to 256 */
 void anim_init(struct srv *s);
 void anim_finish(struct srv *s);
 void anim_window_in(struct window *w);       /* it has just appeared or come back: fade in and rise */
 void anim_window_out(struct window *w);      /* call BEFORE it disappears (close, minimise): fade out and sink */
 void anim_window_change(struct window *w);   /* call BEFORE its shape changes (maximise, snap, restore, full screen) */
-typedef void (*anim_paint_fn)(struct srv *s, struct canvas *cv, struct rect clip, void *ctx);
-/* Draw with `fn` into `area` (physical, inside the screen) as if it were mixed with what is there by `alpha` (0 to 256). */
-void anim_paint_mixed(struct srv *s, struct canvas *cv, struct rect area, int alpha, anim_paint_fn fn, void *ctx);
-void anim_paint_window(struct srv *s, struct canvas *cv, struct window *w, struct rect r);
-void anim_paint_ghosts(struct srv *s, struct canvas *cv, struct rect r);
+/* A window that is animating, drawn as one picture off-screen and then faded and moved as a whole. */
+void anim_render_window(struct srv *s, struct window *w);
+void anim_render_ghosts(struct srv *s);
 
 /* wm.c: window frames and window management */
 void wm_init(struct srv *s, const char *font_dir);
@@ -373,8 +372,8 @@ void wm_hover(struct srv *s, const struct hit *h);
 void wm_start_move(struct srv *s, struct window *w);
 void wm_start_resize(struct srv *s, struct window *w, uint32_t edges);
 int wm_key(struct srv *s, unsigned code, int pressed);
-void wm_paint_window(struct srv *s, struct canvas *cv, const struct window *w, struct rect r);
-void wm_paint_overlays(struct srv *s, struct canvas *cv, struct rect r);
+void wm_render_window(struct srv *s, const struct window *w);    /* border, title bar and the body behind the picture */
+void wm_render_overlays(struct srv *s);
 
 /* xdg.c */
 int xdg_init(struct srv *s);

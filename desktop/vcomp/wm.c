@@ -13,6 +13,7 @@
    are logical pixels unless the name says phys. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include "gpu_text.h"
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -141,23 +142,29 @@ void window_focus_changed(struct window *w)
 
 /* ---- painting -------------------------------------------------------------------- */
 
-static void fill_rect(struct canvas *cv, struct rect r, struct rect clip, uint32_t rgb)
+static void fill(struct srv *s, struct rect r, uint32_t rgb)
 {
-	int x0 = MAX(r.x, clip.x), y0 = MAX(r.y, clip.y), x1 = MIN(r.x + r.w, clip.x + clip.w), y1 = MIN(r.y + r.h, clip.y + clip.h);
-	if (x1 > x0 && y1 > y0) draw_fill(cv, (struct rect){ x0, y0, x1 - x0, y1 - y0 }, rgb);
+	gpu_fill(s->gpu, r, rgb, 1.0f);
 }
 
 /* A square outline `stroke` pixels wide. */
-static void outline(struct canvas *cv, struct rect r, int stroke, struct rect clip, uint32_t rgb)
+static void outline(struct srv *s, struct rect r, int stroke, uint32_t rgb)
 {
-	fill_rect(cv, (struct rect){ r.x, r.y, r.w, stroke }, clip, rgb);
-	fill_rect(cv, (struct rect){ r.x, r.y + r.h - stroke, r.w, stroke }, clip, rgb);
-	fill_rect(cv, (struct rect){ r.x, r.y + stroke, stroke, r.h - 2 * stroke }, clip, rgb);
-	fill_rect(cv, (struct rect){ r.x + r.w - stroke, r.y + stroke, stroke, r.h - 2 * stroke }, clip, rgb);
+	fill(s, (struct rect){ r.x, r.y, r.w, stroke }, rgb);
+	fill(s, (struct rect){ r.x, r.y + r.h - stroke, r.w, stroke }, rgb);
+	fill(s, (struct rect){ r.x, r.y + stroke, stroke, r.h - 2 * stroke }, rgb);
+	fill(s, (struct rect){ r.x + r.w - stroke, r.y + stroke, stroke, r.h - 2 * stroke }, rgb);
 }
 
-static void paint_buttons(struct srv *s, struct canvas *cv, const struct window *w, int ri, struct rect clip)
+/* Four equal round corners. */
+static void rbox(struct srv *s, struct rect r, uint32_t rgb, int radius)
 {
+	gpu_rrect(s->gpu, r, rgb, 1.0f, radius, radius, radius, radius);
+}
+
+static void paint_buttons(struct srv *s, const struct window *w, int ri)
+{
+	struct gpu *g = s->gpu;
 	int sc = s->out.scale;
 	struct wm *m = &s->wm;
 	int focused = s->active == w;
@@ -171,60 +178,55 @@ static void paint_buttons(struct srv *s, struct canvas *cv, const struct window 
 		int down = m->mode == WM_PRESS_BTN && m->grab == w && m->btn_down == zone && m->btn_hover == zone && m->hover_win == w;
 		if (hover || down) {
 			uint32_t col = down ? COL_ACCENT : COL_SELECT;
-			draw_fill_rrect(cv, b, col, 0, i == 2 ? ri : 0, 0, 0, clip);
+			gpu_rrect(g, b, col, 1.0f, 0, i == 2 ? ri : 0, 0, 0);
 		}
 		int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
 		switch (i) {
 		case 0:
-			fill_rect(cv, (struct rect){ cx - 5 * sc, cy - sc / 2, 10 * sc, sc }, clip, fg);
+			fill(s, (struct rect){ cx - 5 * sc, cy - sc / 2, 10 * sc, sc }, fg);
 			break;
 		case 1:
 			if (!w->maximized) {
-				outline(cv, (struct rect){ cx - 5 * sc, cy - 5 * sc, 10 * sc, 10 * sc }, sc, clip, fg);
+				outline(s, (struct rect){ cx - 5 * sc, cy - 5 * sc, 10 * sc, 10 * sc }, sc, fg);
 			} else {                              /* two squares, one behind the other */
 				struct rect back = { cx - 3 * sc, cy - 5 * sc, 8 * sc, 8 * sc }, front = { cx - 5 * sc, cy - 3 * sc, 8 * sc, 8 * sc };
-				fill_rect(cv, (struct rect){ back.x, back.y, back.w, sc }, clip, fg);
-				fill_rect(cv, (struct rect){ back.x + back.w - sc, back.y, sc, back.h }, clip, fg);
-				fill_rect(cv, (struct rect){ back.x, back.y + sc, sc, 2 * sc }, clip, fg);
-				fill_rect(cv, (struct rect){ front.x + front.w, back.y + back.h - sc, back.x + back.w - front.x - front.w, sc }, clip, fg);
-				outline(cv, front, sc, clip, fg);
+				fill(s, (struct rect){ back.x, back.y, back.w, sc }, fg);
+				fill(s, (struct rect){ back.x + back.w - sc, back.y, sc, back.h }, fg);
+				fill(s, (struct rect){ back.x, back.y + sc, sc, 2 * sc }, fg);
+				fill(s, (struct rect){ front.x + front.w, back.y + back.h - sc, back.x + back.w - front.x - front.w, sc }, fg);
+				outline(s, front, sc, fg);
 			}
 			break;
 		default:
-			draw_line_aa(cv, cx - 5 * sc, cy - 5 * sc, cx + 5 * sc, cy + 5 * sc, (float)sc, fg, clip);
-			draw_line_aa(cv, cx - 5 * sc, cy + 5 * sc, cx + 5 * sc, cy - 5 * sc, (float)sc, fg, clip);
+			gpu_line(g, (float)(cx - 5 * sc), (float)(cy - 5 * sc), (float)(cx + 5 * sc), (float)(cy + 5 * sc), (float)sc, fg, 1.0f);
+			gpu_line(g, (float)(cx - 5 * sc), (float)(cy + 5 * sc), (float)(cx + 5 * sc), (float)(cy - 5 * sc), (float)sc, fg, 1.0f);
 		}
 	}
 }
 
-void wm_paint_window(struct srv *s, struct canvas *cv, const struct window *w, struct rect r)
+void wm_render_window(struct srv *s, const struct window *w)
 {
 	if (!w->mapped || w->minimized || !w->xs || !w->surf || !w->surf->pix) return;
 	int b, t, rad, sc = s->out.scale;
 	window_metrics(w, &b, &t, &rad);
 	struct rect F = window_frame_phys(s, w);
-	struct rect clip = rect_clip(r, cv->w, cv->h);
-	if (clip.x >= F.x + F.w || clip.y >= F.y + F.h || clip.x + clip.w <= F.x || clip.y + clip.h <= F.y) return;
 	int B = b * sc, T = t * sc, R = rad * sc;
-	if (B > 0 || R > 0) draw_ring(cv, F, B, R, COL_BORDER, clip);
+	/* The border: a box in the border's colour under everything else (the title bar and the picture cover its inside;
+	   what is left is the border and the smooth round corners). */
+	if (B > 0 || R > 0) rbox(s, F, COL_BORDER, R);
 	/* Behind the app's picture: only needed where the picture might not cover the window (transparent, or smaller). */
 	{
 		struct rect cp = phys(s, window_content_rect(w)), pr = surface_phys_rect(s, w->surf);
 		int covered = !w->surf->has_alpha && pr.x <= cp.x && pr.y <= cp.y && pr.x + pr.w >= cp.x + cp.w && pr.y + pr.h >= cp.y + cp.h;
 		int rb = window_corner_phys(s, w);
-		if (!covered || rb) draw_fill_rrect(cv, cp, COL_BODY, 0, 0, rb, rb, clip);
+		if (!covered || rb) gpu_rrect(s->gpu, cp, COL_BODY, 1.0f, 0, 0, rb, rb);
 	}
 	if (T <= 0) return;
 	struct rect tr = { F.x + B, F.y + B, F.w - 2 * B, T };
 	int ri = R > B ? R - B : 0;
 	int focused = s->active == w;
-	draw_fill_rrect(cv, tr, focused ? COL_TITLE_FOCUS : COL_TITLE_IDLE, ri, ri, 0, 0, clip);
-	struct rect tclip = rect_clip(tr, cv->w, cv->h);
-	int ax = MAX(tclip.x, clip.x), ay = MAX(tclip.y, clip.y);
-	int bx = MIN(tclip.x + tclip.w, clip.x + clip.w), by = MIN(tclip.y + tclip.h, clip.y + clip.h);
-	if (bx <= ax || by <= ay) return;
-	struct rect inside = { ax, ay, bx - ax, by - ay };
-	paint_buttons(s, cv, w, ri, inside);
+	gpu_rrect(s->gpu, tr, focused ? COL_TITLE_FOCUS : COL_TITLE_IDLE, 1.0f, ri, ri, 0, 0);
+	paint_buttons(s, w, ri);
 	if (s->wm.text) {
 		const char *title = w->title[0] ? w->title : w->app_id;
 		char marked[300];
@@ -236,7 +238,7 @@ void wm_paint_window(struct srv *s, struct canvas *cv, const struct window *w, s
 		int tx = tr.x + 12 * sc;
 		int avail = tr.w - 3 * FR_BTN_W * sc - 12 * sc - 8 * sc;
 		int base = tr.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, px, tr.h);
-		text_draw(s->wm.text, cv, TEXT_SEMIBOLD, px, tx, base, title, focused ? COL_TEXT : COL_TEXT_IDLE, inside, avail);
+		gpu_text(s->gpu, s->wm.text, TEXT_SEMIBOLD, px, tx, base, title, focused ? COL_TEXT : COL_TEXT_IDLE, 1.0f, tr, avail);
 	}
 }
 
@@ -289,34 +291,32 @@ static const char *window_label(const struct window *w)
 	return w->title[0] ? w->title : w->app_id[0] ? w->app_id : "Untitled";
 }
 
-void wm_paint_overlays(struct srv *s, struct canvas *cv, struct rect r)
+void wm_render_overlays(struct srv *s)
 {
 	struct wm *m = &s->wm;
 	int sc = s->out.scale;
-	struct rect clip = rect_clip(r, cv->w, cv->h);
 	if (m->snap_cand && m->mode == WM_MOVE && m->moved) {
 		struct rect o = snap_rect(s, m->snap_cand);
 		o.x += 4; o.y += 4; o.w -= 8; o.h -= 8;
-		outline(cv, phys(s, o), sc, clip, COL_ACCENT);
+		outline(s, phys(s, o), sc, COL_ACCENT);
 	}
 	if (m->alt_active && m->alt_n) {
 		struct rect panel;
 		int first, nvis;
 		alt_layout(s, &panel, &first, &nvis);
 		struct rect pp = phys(s, panel);
-		if (pp.x >= clip.x + clip.w || pp.y >= clip.y + clip.h || pp.x + pp.w <= clip.x || pp.y + pp.h <= clip.y) return;
-		draw_ring(cv, pp, sc, 14 * sc, COL_BORDER, clip);
-		draw_fill_rrect(cv, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, COL_PANEL, 13 * sc, 13 * sc, 13 * sc, 13 * sc, clip);
+		rbox(s, pp, COL_BORDER, 14 * sc);
+		rbox(s, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, COL_PANEL, 13 * sc);
 		for (int i = 0; i < nvis; i++) {
 			struct window *w = m->alt_list[first + i];
 			struct rect item = phys(s, (struct rect){ panel.x + ALT_PAD + i * (ALT_ITEM_W + ALT_GAP), panel.y + ALT_PAD, ALT_ITEM_W, ALT_ITEM_H });
 			int sel = first + i == m->alt_sel;
 			if (sel) {
-				draw_ring(cv, item, sc, 10 * sc, COL_ACCENT, clip);
-				draw_fill_rrect(cv, (struct rect){ item.x + sc, item.y + sc, item.w - 2 * sc, item.h - 2 * sc }, COL_SELECT, 9 * sc, 9 * sc, 9 * sc, 9 * sc, clip);
+				rbox(s, item, COL_ACCENT, 10 * sc);
+				rbox(s, (struct rect){ item.x + sc, item.y + sc, item.w - 2 * sc, item.h - 2 * sc }, COL_SELECT, 9 * sc);
 			}
 			struct rect icon = { item.x + 12 * sc, item.y + 12 * sc, 32 * sc, 32 * sc };
-			draw_fill_rrect(cv, icon, COL_TILE, 8 * sc, 8 * sc, 8 * sc, 8 * sc, clip);
+			rbox(s, icon, COL_TILE, 8 * sc);
 			if (!s->wm.text) continue;
 			const char *label = window_label(w);
 			char letter[8] = { 0 };
@@ -326,10 +326,11 @@ void wm_paint_overlays(struct srv *s, struct canvas *cv, struct rect r)
 			if (strnlen(label, 4) >= n) memcpy(letter, label, n);
 			if (letter[0] >= 'a' && letter[0] <= 'z') letter[0] -= 32;
 			int lpx = 15 * sc, lwid = text_width(s->wm.text, TEXT_SEMIBOLD, lpx, letter);
-			text_draw(s->wm.text, cv, TEXT_SEMIBOLD, lpx, icon.x + (icon.w - lwid) / 2, icon.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, lpx, icon.h), letter, COL_TEXT, clip, icon.w);
+			struct rect screen = { 0, 0, s->out.width, s->out.height };
+			gpu_text(s->gpu, s->wm.text, TEXT_SEMIBOLD, lpx, icon.x + (icon.w - lwid) / 2, icon.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, lpx, icon.h), letter, COL_TEXT, 1.0f, screen, icon.w);
 			uint32_t col = w->minimized ? 0x5f6677 : sel ? COL_TEXT : COL_TEXT_IDLE;
 			int px = 13 * sc, tx = item.x + 56 * sc;
-			text_draw(s->wm.text, cv, TEXT_REGULAR, px, tx, item.y + text_baseline(s->wm.text, TEXT_REGULAR, px, item.h), label, col, clip, item.w - 56 * sc - 12 * sc);
+			gpu_text(s->gpu, s->wm.text, TEXT_REGULAR, px, tx, item.y + text_baseline(s->wm.text, TEXT_REGULAR, px, item.h), label, col, 1.0f, screen, item.w - 56 * sc - 12 * sc);
 		}
 	}
 }

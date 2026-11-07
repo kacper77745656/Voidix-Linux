@@ -135,6 +135,28 @@ static unsigned program(const char *vs, const char *fs)
 	return p;
 }
 
+/* Make a program and find where its settings are. 0 on success. */
+static int load_program(struct gprog *p, const char *vs, const char *fs)
+{
+	memset(p, 0, sizeof *p);
+	p->id = program(vs, fs);
+	if (!p->id) return -1;
+	p->res = glGetUniformLocation(p->id, "u_res");
+	p->org = glGetUniformLocation(p->id, "u_org");
+	p->flip = glGetUniformLocation(p->id, "u_flip");
+	p->tex = glGetUniformLocation(p->id, "u_tex");
+	p->mode = glGetUniformLocation(p->id, "u_mode");
+	p->alpha = glGetUniformLocation(p->id, "u_alpha");
+	p->swap = glGetUniformLocation(p->id, "u_swap");
+	p->box = glGetUniformLocation(p->id, "u_box");
+	p->rad = glGetUniformLocation(p->id, "u_rad");
+	p->color = glGetUniformLocation(p->id, "u_color");
+	p->seg = glGetUniformLocation(p->id, "u_seg");
+	p->h = glGetUniformLocation(p->id, "u_h");
+	p->clip = glGetUniformLocation(p->id, "u_clip");
+	return 0;
+}
+
 static void destroy_surface(struct gpu *g)
 {
 	if (g->surf) {
@@ -249,20 +271,37 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	gpu_log("gpu: renderer %s", g->renderer);
 	gpu_log("gpu: version %s", g->version);
 
-	g->prog_tex = program(gpu_vs_src, gpu_fs_tex_src);
-	g->prog_solid = program(gpu_vs_src, gpu_fs_solid_src);
-	if (!g->prog_tex || !g->prog_solid) { snprintf(err, errn, "the shaders did not compile (see /run/vcomp-gpu.log)"); goto fail; }
-	g->loc_tex_res = glGetUniformLocation(g->prog_tex, "u_res");
-	g->loc_tex_tex = glGetUniformLocation(g->prog_tex, "u_tex");
-	g->loc_tex_mode = glGetUniformLocation(g->prog_tex, "u_mode");
-	g->loc_tex_alpha = glGetUniformLocation(g->prog_tex, "u_alpha");
-	g->loc_sol_res = glGetUniformLocation(g->prog_solid, "u_res");
-	g->loc_sol_color = glGetUniformLocation(g->prog_solid, "u_color");
+	if (load_program(&g->p_tex, gpu_vs_src, gpu_fs_tex_src) || load_program(&g->p_rr, gpu_vs_src, gpu_fs_rrect_src) ||
+	    load_program(&g->p_line, gpu_vs_src, gpu_fs_line_src) || load_program(&g->p_text, gpu_vs_src, gpu_fs_text_src)) {
+		snprintf(err, errn, "the shaders did not compile (see /run/vcomp-gpu.log)");
+		goto fail;
+	}
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
+	glDisable(GL_SCISSOR_TEST);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	GLint mt = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mt);
+	g->max_tex = mt > 0 ? mt : 2048;
+	gpu_target_screen(g);
+	/* Off-screen drawing (a window fading as one picture, snapshots): one framebuffer object, checked now with a small picture. */
+	glGenFramebuffers(1, &g->fbo);
+	{
+		GLuint probe = 0;
+		glGenTextures(1, &probe);
+		glBindTexture(GL_TEXTURE_2D, probe);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		glBindFramebuffer(GL_FRAMEBUFFER, g->fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, probe, 0);
+		GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		g->fbo_ok = st == GL_FRAMEBUFFER_COMPLETE;
+		gpu_log("gpu: off-screen drawing %s (framebuffer status 0x%x), largest picture %d", g->fbo_ok ? "works" : "does NOT work", st, g->max_tex);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glDeleteTextures(1, &probe);
+	}
+	if (gpu_atlas_open(g)) { snprintf(err, errn, "the letter atlas could not be made"); goto fail; }
 	GLenum ge = glGetError();
 	if (ge) gpu_log("gpu: OpenGL error 0x%x while setting up", ge);
 	gpu_log("gpu: ready");
@@ -278,9 +317,13 @@ void gpu_close(struct gpu *g, struct kms *k, int keep_image)
 	(void)k;
 	if (g->dpy) {
 		if (g->surf) eglMakeCurrent(EGLDPY(g), (EGLSurface)g->surf, (EGLSurface)g->surf, (EGLContext)g->ctx);
-		if (g->prog_tex) glDeleteProgram(g->prog_tex);
-		if (g->prog_solid) glDeleteProgram(g->prog_solid);
-		g->prog_tex = g->prog_solid = 0;
+		if (g->surf && g->ctx) {
+			gpu_atlas_close(g);
+			struct gprog *ps[4] = { &g->p_tex, &g->p_rr, &g->p_line, &g->p_text };
+			for (int i = 0; i < 4; i++) if (ps[i]->id) { glDeleteProgram(ps[i]->id); ps[i]->id = 0; }
+			if (g->scratch) { GLuint t = g->scratch; glDeleteTextures(1, &t); g->scratch = 0; }
+			if (g->fbo) { GLuint f = g->fbo; glDeleteFramebuffers(1, &f); g->fbo = 0; }
+		}
 	}
 	if (g->gs) {
 		struct gbm_bo *bos[2] = { g->queued, g->shown };
@@ -300,7 +343,7 @@ void gpu_close(struct gpu *g, struct kms *k, int keep_image)
 
 /* ---- pictures and drawing ---------------------------------------------- */
 
-unsigned gpu_texture_new(int w, int h, const uint32_t *pix)
+static unsigned new_texture(int w, int h, const uint32_t *pix)
 {
 	GLuint t = 0;
 	glGenTextures(1, &t);
@@ -313,10 +356,21 @@ unsigned gpu_texture_new(int w, int h, const uint32_t *pix)
 	return t;
 }
 
+unsigned gpu_texture_new(int w, int h, const uint32_t *pix)
+{
+	return new_texture(w, h, pix);
+}
+
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix)
 {
 	glBindTexture(GL_TEXTURE_2D, tex);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+}
+
+void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix)
+{
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, pix);
 }
 
 void gpu_texture_free(unsigned tex)
@@ -325,16 +379,68 @@ void gpu_texture_free(unsigned tex)
 	if (t) glDeleteTextures(1, &t);
 }
 
-void gpu_begin(struct gpu *g)
+/* ---- where drawing goes ---- */
+
+void gpu_target_screen(struct gpu *g)
 {
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, g->w, g->h);
+	g->tw = (float)g->w; g->th = (float)g->h;
+	g->ox = g->oy = 0;
+	g->flip = 1;
+	g->on_screen = 1;
 }
 
-/* Four corners of a rectangle as two triangles in a strip: x, y, u, v. */
-static void quad(struct rect r, float v[16])
+unsigned gpu_picture_new(struct gpu *g, int w, int h)
 {
-	float x0 = (float)r.x, y0 = (float)r.y, x1 = (float)(r.x + r.w), y1 = (float)(r.y + r.h);
-	const float q[16] = { x0, y0, 0, 0,   x1, y0, 1, 0,   x0, y1, 0, 1,   x1, y1, 1, 1 };
+	if (!g->fbo_ok || w < 1 || h < 1 || w > g->max_tex || h > g->max_tex) return 0;
+	return new_texture(w, h, NULL);
+}
+
+int gpu_target_picture(struct gpu *g, unsigned tex, struct rect area)
+{
+	if (!g->fbo_ok || !tex || area.w < 1 || area.h < 1) return -1;
+	glBindFramebuffer(GL_FRAMEBUFFER, g->fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	glViewport(0, 0, area.w, area.h);
+	g->tw = (float)area.w; g->th = (float)area.h;
+	g->ox = (float)area.x; g->oy = (float)area.y;
+	g->flip = -1;
+	g->on_screen = 0;
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(0, 0, area.w, area.h);
+	glClearColor(0, 0, 0, 0);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glDisable(GL_SCISSOR_TEST);
+	return 0;
+}
+
+unsigned gpu_scratch(struct gpu *g, int w, int h)
+{
+	if (!g->fbo_ok || w < 1 || h < 1 || w > g->max_tex || h > g->max_tex) return 0;
+	if (g->scratch && w <= g->scratch_w && h <= g->scratch_h) return g->scratch;
+	int nw = w > g->scratch_w ? w : g->scratch_w, nh = h > g->scratch_h ? h : g->scratch_h;
+	if (nw < g->w) nw = g->w;                      /* at least the screen's size, so it is made once */
+	if (nh < g->h) nh = g->h;
+	if (nw > g->max_tex) nw = g->max_tex;
+	if (nh > g->max_tex) nh = g->max_tex;
+	if (g->scratch) gpu_texture_free(g->scratch);
+	g->scratch = new_texture(nw, nh, NULL);
+	g->scratch_w = nw; g->scratch_h = nh;
+	return g->scratch;
+}
+
+void gpu_begin(struct gpu *g)
+{
+	gpu_target_screen(g);
+}
+
+/* ---- drawing calls ---- */
+
+/* Four corners of a rectangle as a strip of two triangles: x, y, u, v. */
+static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float v[16])
+{
+	const float q[16] = { x0, y0, u0, v0,   x1, y0, u1, v0,   x0, y1, u0, v1,   x1, y1, u1, v1 };
 	memcpy(v, q, sizeof q);
 }
 
@@ -347,27 +453,73 @@ static void draw_quad(const float v[16])
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+void gpu_use(struct gpu *g, const struct gprog *p)
+{
+	glUseProgram(p->id);
+	glUniform2f(p->res, g->tw, g->th);
+	glUniform2f(p->org, g->ox, g->oy);
+	glUniform1f(p->flip, g->flip);
+}
+
+void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
+{
+	if (!d->tex || d->dst.w <= 0 || d->dst.h <= 0) return;
+	const struct gprog *p = &g->p_tex;
+	float v[16];
+	quad((float)d->dst.x, (float)d->dst.y, (float)(d->dst.x + d->dst.w), (float)(d->dst.y + d->dst.h), d->u0, d->v0, d->u1, d->v1, v);
+	gpu_use(g, p);
+	glUniform1f(p->mode, (float)d->mode);
+	glUniform1f(p->alpha, d->alpha);
+	glUniform1f(p->swap, d->rgba ? 1.0f : 0.0f);
+	glUniform4f(p->box, (float)d->mask.x, (float)d->mask.y, (float)d->mask.w, (float)d->mask.h);
+	glUniform4f(p->rad, (float)d->rad_tl, (float)d->rad_tr, (float)d->rad_br, (float)d->rad_bl);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, d->tex);
+	glUniform1i(p->tex, 0);
+	draw_quad(v);
+}
+
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha)
 {
+	struct gpu_tex_draw d = { .tex = tex, .dst = dst, .u0 = 0, .v0 = 0, .u1 = 1, .v1 = 1, .mode = mode, .alpha = alpha };
+	gpu_draw_tex(g, &d);
+}
+
+static void set_color(const struct gprog *p, uint32_t rgb, float alpha)
+{
+	glUniform4f(p->color, ((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
+}
+
+void gpu_rrect(struct gpu *g, struct rect r, uint32_t rgb, float alpha, int tl, int tr, int br, int bl)
+{
+	if (r.w <= 0 || r.h <= 0) return;
+	const struct gprog *p = &g->p_rr;
 	float v[16];
-	quad(dst, v);
-	glUseProgram(g->prog_tex);
-	glUniform2f(g->loc_tex_res, (float)g->w, (float)g->h);
-	glUniform1f(g->loc_tex_mode, (float)mode);
-	glUniform1f(g->loc_tex_alpha, alpha);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, tex);
-	glUniform1i(g->loc_tex_tex, 0);
+	quad((float)r.x, (float)r.y, (float)(r.x + r.w), (float)(r.y + r.h), 0, 0, 1, 1, v);
+	gpu_use(g, p);
+	glUniform4f(p->box, (float)r.x, (float)r.y, (float)r.w, (float)r.h);
+	glUniform4f(p->rad, (float)tl, (float)tr, (float)br, (float)bl);
+	set_color(p, rgb, alpha);
 	draw_quad(v);
 }
 
 void gpu_fill(struct gpu *g, struct rect r, uint32_t rgb, float alpha)
 {
+	gpu_rrect(g, r, rgb, alpha, 0, 0, 0, 0);
+}
+
+void gpu_line(struct gpu *g, float x0, float y0, float x1, float y1, float thick, uint32_t rgb, float alpha)
+{
+	const struct gprog *p = &g->p_line;
+	float h = thick / 2 + 0.5f;
+	float ax = (x0 < x1 ? x0 : x1) - h - 1, bx = (x0 > x1 ? x0 : x1) + h + 1;
+	float ay = (y0 < y1 ? y0 : y1) - h - 1, by = (y0 > y1 ? y0 : y1) + h + 1;
 	float v[16];
-	quad(r, v);
-	glUseProgram(g->prog_solid);
-	glUniform2f(g->loc_sol_res, (float)g->w, (float)g->h);
-	glUniform4f(g->loc_sol_color, ((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
+	quad(ax, ay, bx, by, 0, 0, 1, 1, v);
+	gpu_use(g, p);
+	glUniform4f(p->seg, x0, y0, x1, y1);
+	glUniform1f(p->h, h);
+	set_color(p, rgb, alpha);
 	draw_quad(v);
 }
 

@@ -8,7 +8,8 @@
    keyboard focus may set or read it), and xdg-shell (windows and popups).
    Window management (step 5, wm.c): title bars drawn by vcomp, moving,
    resizing, snapping, minimise, maximise, close, Alt+Tab, Alt+F4 and Windows
-   key + arrows. Not supported yet: sub-surfaces, GPU buffers, client-drawn
+   key + arrows. Everything is drawn by the GPU (gpu.h, since milestone 8 step 4b); apps still hand over their pictures
+   in shared memory (GPU buffers: linux-dmabuf, step 4c). Not supported yet: sub-surfaces, GPU buffers, client-drawn
    cursors, drag and drop. */
 #ifndef VCOMP_SRV_H
 #define VCOMP_SRV_H
@@ -17,6 +18,7 @@
 #include "region.h"
 
 struct srv;
+struct gpu;
 
 struct srv_output {
 	int width, height;      /* physical pixels */
@@ -43,8 +45,13 @@ int srv_fd(struct srv *s);          /* poll this for readable, then call srv_dis
 void srv_dispatch(struct srv *s);
 void srv_flush(struct srv *s);      /* send what is queued to the apps */
 
-/* Draw the windows (and popups) into the part `r` of the picture (physical pixels). */
-void srv_paint(struct srv *s, struct canvas *cv, struct rect r);
+/* The GPU every picture is drawn with (set once, right after srv_create, before anything is shown). The server keeps GPU
+   memory for the apps' pictures, so the GPU must stay open until after srv_destroy. */
+void srv_set_gpu(struct srv *s, struct gpu *g);
+
+/* Draw the windows, popups, the shell's panels and the overlays on the GPU's current target (the screen, after gpu_begin),
+   above whatever is there (the background). Windows that fade are drawn through a picture off-screen. */
+void srv_render(struct srv *s);
 
 /* Animations (about 0.2 s, a fade plus a small movement). `ms` is the length of every animation, 0 turns
    them off (default 200). srv_tick moves them on and damages what changed, and tells the desktop shell

@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <drm/drm.h>
@@ -104,50 +103,9 @@ out:
 	return ok;
 }
 
-static int make_buffer(struct kms *k, struct kbuf *b)
-{
-	struct drm_mode_create_dumb cd = { .width = k->width, .height = k->height, .bpp = 32 };
-	if (xioctl(k->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd)) return -1;
-	b->handle = cd.handle;
-	b->pitch = cd.pitch;
-	b->size = cd.size;
-	struct drm_mode_fb_cmd fb = { .width = k->width, .height = k->height, .pitch = b->pitch,
-		.bpp = 32, .depth = 24, .handle = b->handle };
-	if (xioctl(k->fd, DRM_IOCTL_MODE_ADDFB, &fb)) return -1;
-	b->fb_id = fb.fb_id;
-	struct drm_mode_map_dumb md = { .handle = b->handle };
-	if (xioctl(k->fd, DRM_IOCTL_MODE_MAP_DUMB, &md)) return -1;
-	b->map = mmap(NULL, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, k->fd, md.offset);
-	if (b->map == MAP_FAILED) { b->map = NULL; return -1; }
-	b->full = 1;
-	return 0;
-}
-
-static void free_buffer(struct kms *k, struct kbuf *b, int keep_image)
-{
-	if (b->map) munmap(b->map, b->size);
-	if (b->fb_id) {
-		if (keep_image) {
-			struct drm_mode_closefb cf = { .fb_id = b->fb_id };
-			if (xioctl(k->fd, DRM_IOCTL_MODE_CLOSEFB, &cf)) xioctl(k->fd, DRM_IOCTL_MODE_RMFB, &b->fb_id);
-		} else {
-			xioctl(k->fd, DRM_IOCTL_MODE_RMFB, &b->fb_id);
-		}
-	}
-	if (b->handle) {
-		struct drm_mode_destroy_dumb dd = { .handle = b->handle };
-		xioctl(k->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
-	}
-	memset(b, 0, sizeof *b);
-}
-
-void kms_close(struct kms *k, int keep_image)
+void kms_close(struct kms *k)
 {
 	if (k->fd <= 0) return;
-	/* The buffer on screen stays (CLOSEFB) so the next program sees the
-	   last picture; the other one can go. */
-	for (int i = 0; i < 2; i++)
-		free_buffer(k, &k->buf[i], keep_image && k->modeset_done && i == k->shown);
 	xioctl(k->fd, DRM_IOCTL_DROP_MASTER, NULL);
 	close(k->fd);
 	memset(k, 0, sizeof *k);
@@ -170,11 +128,10 @@ static int try_card(struct kms *k, const char *path, int want_real)
 	if (pick_output(k)) goto fail;
 	k->width = k->mode.hdisplay;
 	k->height = k->mode.vdisplay;
-	if (make_buffer(k, &k->buf[0]) || make_buffer(k, &k->buf[1])) goto fail;
 	return 0;
 fail:
 	k->modeset_done = 0;
-	kms_close(k, 0);
+	kms_close(k);
 	return -1;
 }
 
@@ -199,96 +156,9 @@ int kms_open(struct kms *k, int wait_ms)
 	}
 }
 
-static void copy_rect(const struct kms *k, struct kbuf *b, const uint32_t *pix, struct rect r)
-{
-	r = rect_clip(r, k->width, k->height);
-	for (int y = r.y; y < r.y + r.h; y++)
-		memcpy(b->map + (size_t)y * b->pitch + (size_t)r.x * 4,
-		       pix + (size_t)y * k->width + r.x, (size_t)r.w * 4);
-}
-
-/* Bring buffer b up to date with the shadow: everything if it never got a
-   picture, else what it lacks plus the new damage. */
-static void fill_buffer(struct kms *k, struct kbuf *b, const uint32_t *pix, const struct region *damage, struct region *copied)
-{
-	region_clear(copied);
-	if (b->full) {
-		region_add(copied, (struct rect){ 0, 0, k->width, k->height });
-	} else {
-		region_add_region(copied, &b->stale);
-		region_add_region(copied, damage);
-	}
-	for (int i = 0; i < copied->n; i++) copy_rect(k, b, pix, copied->r[i]);
-	b->full = 0;
-	region_clear(&b->stale);
-}
-
-static int set_crtc(struct kms *k, int which)
-{
-	struct drm_mode_crtc sc = { .crtc_id = k->crtc_id, .fb_id = k->buf[which].fb_id,
-		.set_connectors_ptr = (uintptr_t)&k->conn_id, .count_connectors = 1,
-		.mode = k->mode, .mode_valid = 1 };
-	return xioctl(k->fd, DRM_IOCTL_MODE_SETCRTC, &sc);
-}
-
-static void dirty(struct kms *k, int which, const struct region *r)
-{
-	struct drm_clip_rect clips[REGION_MAX];
-	for (int i = 0; i < r->n; i++) {
-		struct rect a = rect_clip(r->r[i], k->width, k->height);
-		clips[i] = (struct drm_clip_rect){ a.x, a.y, a.x + a.w, a.y + a.h };
-	}
-	struct drm_mode_fb_dirty_cmd d = { .fb_id = k->buf[which].fb_id, .num_clips = r->n, .clips_ptr = (uintptr_t)clips };
-	xioctl(k->fd, DRM_IOCTL_MODE_DIRTYFB, &d);
-}
-
-int kms_present(struct kms *k, const uint32_t *pix, const struct region *damage)
-{
-	if (k->flip_pending) return 1;
-	struct region copied;
-
-	if (!k->modeset_done) {                      /* the first picture */
-		fill_buffer(k, &k->buf[0], pix, damage, &copied);
-		if (set_crtc(k, 0)) { fprintf(stderr, "vcomp: setting the video mode failed: %s\n", strerror(errno)); return -1; }
-		k->modeset_done = 1;
-		k->shown = 0;
-		region_add(&k->buf[1].stale, (struct rect){ 0, 0, k->width, k->height });
-		k->flips++;
-		return 0;
-	}
-
-	if (!k->blit_mode) {
-		int t = !k->shown;
-		struct kbuf *o = &k->buf[k->shown];
-		fill_buffer(k, &k->buf[t], pix, damage, &copied);
-		struct drm_mode_crtc_page_flip pf = { .crtc_id = k->crtc_id, .fb_id = k->buf[t].fb_id,
-			.flags = DRM_MODE_PAGE_FLIP_EVENT, .user_data = 1 };
-		if (xioctl(k->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) {
-			k->flip_pending = 1;
-			k->target = t;
-			k->flip_sent_ms = mono_ms();
-			region_add_region(&o->stale, damage);   /* the shown one lacks this frame */
-			return 0;
-		}
-		if (errno == ENODEV) return -1;
-		fprintf(stderr, "vcomp: page flip failed (%s); copying straight into the shown buffer instead\n", strerror(errno));
-		k->blit_mode = 1;
-		/* buffer t now holds the new picture but is not shown; make the shown one complete. */
-		k->buf[t].full = 1;
-		o->full = 1;
-	}
-
-	struct kbuf *b = &k->buf[k->shown];
-	fill_buffer(k, b, pix, damage, &copied);
-	dirty(k, k->shown, &copied);
-	k->flips++;
-	return 0;
-}
-
 int kms_present_fb(struct kms *k, uint32_t fb_id)
 {
 	if (k->flip_pending) return 1;
-	k->gpu_mode = 1;
 	struct drm_mode_crtc sc = { .crtc_id = k->crtc_id, .fb_id = fb_id,
 		.set_connectors_ptr = (uintptr_t)&k->conn_id, .count_connectors = 1,
 		.mode = k->mode, .mode_valid = 1 };
@@ -326,11 +196,7 @@ int kms_take(struct kms *k)
 	/* The other program set its own video mode and picture: start again from the whole picture. */
 	k->modeset_done = 0;
 	k->flip_pending = 0;
-	k->shown = 0;
 	k->blit_mode = 0;
-	k->buf[0].full = k->buf[1].full = 1;
-	region_clear(&k->buf[0].stale);
-	region_clear(&k->buf[1].stale);
 	return 0;
 }
 
@@ -346,7 +212,6 @@ int kms_events(struct kms *k)
 			if (e->length < sizeof *e) break;
 			if (e->type == DRM_EVENT_FLIP_COMPLETE && k->flip_pending) {
 				k->flip_pending = 0;
-				k->shown = k->target;
 				k->flips++;
 				landed = 1;
 			}
@@ -359,17 +224,8 @@ int kms_events(struct kms *k)
 int kms_watchdog(struct kms *k, long now_ms)
 {
 	if (!k->flip_pending || now_ms - k->flip_sent_ms < 1000) return 0;
-	if (k->gpu_mode) {                           /* the next frame sets the video mode again, which needs no flip event */
-		fprintf(stderr, "vcomp: a page flip did not complete within a second; setting the video mode again\n");
-		k->flip_pending = 0;
-		k->modeset_done = 0;
-		return 1;
-	}
-	fprintf(stderr, "vcomp: a page flip did not complete within a second; copying straight into the shown buffer from now on\n");
-	k->blit_mode = 1;
-	k->flip_pending = 0;
-	/* We cannot know which buffer is on screen now: set one explicitly. */
-	k->buf[0].full = k->buf[1].full = 1;
-	set_crtc(k, k->shown);
+	fprintf(stderr, "vcomp: a page flip did not complete within a second; setting the video mode again\n");
+	k->flip_pending = 0;                         /* the next frame sets the video mode again, which needs no flip event */
+	k->modeset_done = 0;
 	return 1;
 }

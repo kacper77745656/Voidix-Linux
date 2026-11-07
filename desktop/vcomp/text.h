@@ -29,4 +29,16 @@ int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int b
 int text_draw_argb(struct text *t, uint32_t *pix, int w, int h, int weight, int px, int x, int baseline, const char *utf8,
                    uint32_t argb, struct rect clip, int maxw);
 
+/* For drawing the letters on the GPU (gpu_text.c): the same line as text_draw, but only worked out. */
+#define TEXT_MAX_GLYPHS 513
+struct text_pos { uint32_t id; int x, y; };     /* a glyph and where its origin goes (x: left, y: baseline) */
+/* Place the letters of one line like text_draw does (same cutting with "…" when it is wider than `maxw`). Fills `out` (at
+   most `max` records, TEXT_MAX_GLYPHS are enough), `*width` is the width of the line. Returns how many glyphs. */
+unsigned text_layout(struct text *t, int weight, int px, int x, int baseline, const char *utf8, int maxw,
+                     struct text_pos *out, unsigned max, int *width);
+/* The picture of one glyph: `w` x `h` coverage values (0 to 255, rows without padding; NULL for a glyph with no picture, such
+   as a space). The glyph is drawn with its top at `top` pixels above the baseline and its left edge `left` pixels right of
+   its origin. The memory belongs to the text code and stays valid only until the next call. */
+const uint8_t *text_glyph_bitmap(struct text *t, int weight, int px, uint32_t id, int *w, int *h, int *left, int *top);
+
 #endif

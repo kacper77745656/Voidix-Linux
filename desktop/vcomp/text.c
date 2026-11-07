@@ -237,6 +237,50 @@ static int draw_line(struct text *t, struct canvas *c, uint32_t *pix, int pw, in
 	return (int)((pen + 32) >> 6);
 }
 
+unsigned text_layout(struct text *t, int weight, int px, int x, int baseline, const char *utf8, int maxw,
+                     struct text_pos *out, unsigned max, int *width)
+{
+	*width = 0;
+	struct sized *s = get_sized(t, weight, px);
+	if (!s || maxw <= 0) return 0;
+	struct run line[MAX_BYTES + 1], ell;
+	unsigned n = shape_run(t, s, utf8, line, MAX_BYTES);
+	long total = 0;
+	for (unsigned i = 0; i < n; i++) total += line[i].adv;
+	long limit = (long)maxw << 6;
+	int cut = total > limit;
+	if (cut) {                           /* too wide: keep the letters that fit together with "..." */
+		if (shape_run(t, s, ELLIPSIS, &ell, 1) != 1) return 0;
+		long w = ell.adv;
+		unsigned keep = 0;
+		while (keep < n && w + line[keep].adv <= limit) { w += line[keep].adv; keep++; }
+		n = keep;
+	}
+	unsigned k = 0;
+	long pen = 0;
+	for (unsigned i = 0; i < n && k < max; i++) {
+		out[k++] = (struct text_pos){ line[i].id, x + (int)((pen + line[i].xo + 32) >> 6), baseline - (int)(line[i].yo >> 6) };
+		pen += line[i].adv;
+	}
+	if (cut && k < max) {
+		out[k++] = (struct text_pos){ ell.id, x + (int)((pen + 32) >> 6), baseline };
+		pen += ell.adv;
+	}
+	*width = (int)((pen + 32) >> 6);
+	return k;
+}
+
+const uint8_t *text_glyph_bitmap(struct text *t, int weight, int px, uint32_t id, int *w, int *h, int *left, int *top)
+{
+	*w = *h = *left = *top = 0;
+	struct sized *s = get_sized(t, weight, px);
+	if (!s) return NULL;
+	struct glyph *g = get_glyph(s, id);
+	if (!g->cov) return NULL;
+	*w = g->w; *h = g->h; *left = g->left; *top = g->top;
+	return g->cov;
+}
+
 int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int baseline, const char *utf8,
               uint32_t rgb, struct rect clip, int maxw)
 {

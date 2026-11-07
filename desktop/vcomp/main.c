@@ -4,13 +4,15 @@
    minimise, maximise and close) and a pointer you move with the mouse or
    touchpad.
 
-     vcomp [--test] [--gpu] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]
+   Since milestone 8, step 4b, everything is drawn by the GPU (OpenGL ES through EGL on GBM buffers, gpu.c; Mesa's iris
+   driver): the background, the windows' pictures, title bars, letters, animations, the shell's panels and the pointer.
+   There is no drawing by the CPU any more and no fallback: if the GPU path cannot start, vcomp says why (it is also written
+   to /run/vcomp-gpu.log) and ends at once, a clean end that leaves the rescue terminal on the screen.
+
+     vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N]
            [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]
 
-   --gpu      (milestone 8, step 4a; only with --test) draw the test scene on the GPU (OpenGL ES through EGL on GBM
-              buffers, gpu.c) instead of the CPU. Only the background, the status box, the speed test and the
-              pointer are drawn this way for now; windows are not shown in this mode. What happens is written to
-              /run/vcomp-gpu.log. If the GPU path cannot start, vcomp ends at once (a clean end).
+   --gpu      accepted and ignored (step 4a had the GPU path only behind this switch).
 
    --test     show a status box with what it sees (devices, pointer, keys),
               end when Esc is pressed (and no app has the keyboard) or after
@@ -53,8 +55,7 @@
 
 struct vcomp {
 	struct kms kms;
-	struct gpu gpu;                /* the GPU path (--gpu) */
-	int gpu_on;
+	struct gpu gpu;                /* everything is drawn with this */
 	unsigned bg_tex, box_tex, cur_tex[CUR_COUNT];
 	int box_tex_dirty;
 	struct input input;
@@ -64,12 +65,11 @@ struct vcomp {
 	struct srv *srv;
 	int scale;
 	int lw, lh;                    /* logical size (physical / scale) */
-	struct canvas cv;              /* the shadow picture, physical pixels */
 	struct sprite cursors[CUR_COUNT];   /* the arrow and the double arrows over window edges */
 	int cur_kind;                  /* which of them is shown now */
 	double px, py;                 /* pointer, logical */
 	unsigned buttons;              /* bit 0 left, 1 right, 2 middle */
-	struct rect cursor_rect;       /* where the pointer sprite is drawn now (physical) */
+	struct rect cursor_rect;       /* where the pointer is drawn now (physical) */
 	struct region dmg;
 
 	int test, trace, stress, nobox;
@@ -126,28 +126,9 @@ static void sync_cursor(struct vcomp *v)
 	v->changed = 1;
 }
 
-static void paint(struct vcomp *v, struct rect r)
-{
-	draw_background(&v->cv, r);
-	if (v->srv) srv_paint(v->srv, &v->cv, r);
-	if (v->box.w > 0 && rect_touch(r, v->box)) {
-		int pad = 16;
-		draw_fill(&v->cv, v->box, RGB(0x14, 0x23, 0x3a));
-		for (int i = 0; i < v->box_lines; i++)
-			draw_text16(&v->cv, v->box.x + pad, v->box.y + pad + i * 32, v->box_text[i], RGB(0xe8, 0xea, 0xf0), RGB(0x14, 0x23, 0x3a));
-	}
-	if (v->stress) {                       /* a box that moves every frame, so every frame really differs */
-		struct rect b = { v->stress_x, v->cv.h / 2 - 100, 200, 200 };
-		struct rect c = rect_clip(b, v->cv.w, v->cv.h);
-		draw_fill(&v->cv, (struct rect){ c.x, c.y, c.w, c.h }, RGB(0x4a, 0x7a, 0xc4));
-	}
-	draw_sprite(&v->cv, &v->cursors[v->cur_kind], (int)(v->px * v->scale), (int)(v->py * v->scale), r);
-}
-
 static const char *mode_name(const struct vcomp *v)
 {
-	if (v->gpu_on) return v->kms.blit_mode ? "GPU, mode set every frame" : "GPU, page flipping";
-	return v->kms.blit_mode ? "copying" : "page flipping";
+	return v->kms.blit_mode ? "GPU, mode set every frame" : "GPU, page flipping";
 }
 
 static void state_line(const struct vcomp *v, const char *why)
@@ -162,14 +143,12 @@ static void refresh_box(struct vcomp *v, long now)
 {
 	char (*L)[96] = v->box_text;
 	int n = 0;
-	snprintf(L[n++], 96, v->gpu_on ? "vcomp test (milestone 8, step 4a: GPU)" : "vcomp test (milestone 7, step 3)");
+	snprintf(L[n++], 96, "vcomp test (milestone 8, step 4b: GPU)");
 	snprintf(L[n++], 96, "%s %dx%d %.1f Hz, scale %d = %dx%d", v->kms.driver, v->kms.width, v->kms.height,
 		v->kms.mode.vrefresh ? (double)v->kms.mode.vrefresh : 0.0, v->scale, v->lw, v->lh);
 	snprintf(L[n++], 96, "output: %s, %.0f frames/s", mode_name(v), v->fps);
-	if (v->gpu_on) {
-		snprintf(L[n++], 96, "%.60s", v->gpu.renderer);
-		snprintf(L[n++], 96, "%.40s, %.50s", v->gpu.egl_version, v->gpu.version);
-	}
+	snprintf(L[n++], 96, "%.60s", v->gpu.renderer);
+	snprintf(L[n++], 96, "%.40s, %.50s", v->gpu.egl_version, v->gpu.version);
 	for (int i = 0; i < v->input.ndev && n < 8; i++) {
 		const struct input_device_info *d = &v->input.dev[i];
 		if (!d->keyboard && !d->pointer && !d->touch) continue;
@@ -316,8 +295,8 @@ static void take_screen(struct vcomp *v)
 			return;
 		}
 		v->active = 1;
-		if (v->gpu_on) gpu_reset(&v->gpu);
-		region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
+		gpu_reset(&v->gpu);
+		region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 		srv_set_active(v->srv, 1);
 		v->changed = 1;
 		v->dirty_box = v->test;
@@ -359,16 +338,18 @@ static void gpu_make_box(struct vcomp *v)
 	free(bc.pix);
 }
 
-static void gpu_scene(struct vcomp *v)
+/* The whole picture again, every frame (the GPU does not care about small damage, and a frame's buffer is not the last one). */
+static void scene(struct vcomp *v)
 {
 	struct gpu *g = &v->gpu;
 	gpu_begin(g);
-	gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, v->cv.w, v->cv.h }, GPU_OPAQUE, 1.0f);
+	gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
+	srv_render(v->srv);                      /* windows, popups, the shell's panels, overlays */
 	if (v->box.w > 0) {
 		if (v->box_tex_dirty) gpu_make_box(v);
 		if (v->box_tex) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
 	}
-	if (v->stress) gpu_fill(g, (struct rect){ v->stress_x, v->cv.h / 2 - 100, 200, 200 }, 0x4a7ac4, 1.0f);
+	if (v->stress) gpu_fill(g, (struct rect){ v->stress_x, v->kms.height / 2 - 100, 200, 200 }, 0x4a7ac4, 1.0f);
 	struct rect cr = cursor_box(v);
 	gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
 }
@@ -377,29 +358,22 @@ static void frame(struct vcomp *v, long now)
 {
 	if (v->kms.flip_pending) return;
 	if (v->stress) {
-		v->stress_x = (v->stress_x + 40) % (v->cv.w - 200);
-		region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
+		v->stress_x = (v->stress_x + 40) % (v->kms.width - 200);
+		region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 		v->dirty_box = 1;
 	}
 	if (v->dirty_box && v->test && !v->nobox) refresh_box(v, now);
 	if (!v->dmg.n) return;
 	double t0 = mono_us();
-	if (v->gpu_on) {
-		gpu_scene(v);            /* the whole scene again; the GPU does not care about small damage */
-	} else {
-		for (int i = 0; i < v->dmg.n; i++) {
-			v->dmg.r[i] = rect_clip(v->dmg.r[i], v->cv.w, v->cv.h);
-			paint(v, v->dmg.r[i]);
-		}
-	}
+	scene(v);
 	double t1 = mono_us();
-	int r = v->gpu_on ? gpu_present(&v->gpu, &v->kms) : kms_present(&v->kms, v->cv.pix, &v->dmg);
+	int r = gpu_present(&v->gpu, &v->kms);
 	if (r == 1) return;
 	double t2 = mono_us();
 	v->paint_ms = (t1 - t0) / 1000;
 	v->show_ms = (t2 - t1) / 1000;
 	if (v->show_ms > v->show_worst_ms) v->show_worst_ms = v->show_ms;
-	if (!v->frames) fprintf(stderr, "vcomp: first frame: paint %.1f ms, copy and show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
+	if (!v->frames) fprintf(stderr, "vcomp: first frame: draw %.1f ms, show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
 	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
 	region_clear(&v->dmg);
 	v->frames++;
@@ -411,7 +385,7 @@ static void frame(struct vcomp *v, long now)
 static void srv_damaged(void *ctx, struct rect phys)
 {
 	struct vcomp *v = ctx;
-	region_add(&v->dmg, rect_clip(phys, v->cv.w, v->cv.h));
+	region_add(&v->dmg, rect_clip(phys, v->kms.width, v->kms.height));
 }
 
 static void srv_changed_hook(void *ctx)
@@ -434,7 +408,7 @@ int main(int argc, char **argv)
 	int shell_uid = 0;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test")) v->test = 1;
-		else if (!strcmp(argv[i], "--gpu")) v->gpu_on = 1;
+		else if (!strcmp(argv[i], "--gpu")) { /* the GPU is the only way now */ }
 		else if (!strcmp(argv[i], "--no-box")) v->nobox = 1;
 		else if (!strcmp(argv[i], "--socket-dir") && i + 1 < argc) socket_dir = argv[++i];
 		else if (!strcmp(argv[i], "--font-dir") && i + 1 < argc) font_dir = argv[++i];
@@ -445,7 +419,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--gpu] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]\n"); return 2; }
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -479,36 +453,40 @@ int main(int argc, char **argv)
 	fprintf(stderr, "vcomp: display %s (%s) %dx%d at %u Hz, scale %d: the desktop is %dx%d\n", v->kms.path, v->kms.driver,
 		v->kms.width, v->kms.height, v->kms.mode.vrefresh, v->scale, v->lw, v->lh);
 
-	v->cv.w = v->kms.width; v->cv.h = v->kms.height;
-	v->cv.pix = calloc((size_t)v->cv.w * v->cv.h, 4);
-	double tb = mono_us();
-	draw_background(&v->cv, (struct rect){ 0, 0, 1, 1 });        /* works out the whole slant once */
-	fprintf(stderr, "vcomp: background worked out in %.0f ms\n", (mono_us() - tb) / 1000);
-	for (int k = 0; k < CUR_COUNT; k++) sprite_cursor(&v->cursors[k], v->scale, k);
-	if (v->gpu_on) {
-		char err[256];
-		if (gpu_open(&v->gpu, &v->kms, err, sizeof err)) {
-			fprintf(stderr, "vcomp: the GPU path cannot start: %s (see /run/vcomp-gpu.log)\n", err);
-			link_send(&v->link, "bye");                  /* an ending on purpose, not a crash */
-			kms_close(&v->kms, 1);
-			return 1;
-		}
-		draw_background(&v->cv, (struct rect){ 0, 0, v->cv.w, v->cv.h });
-		v->bg_tex = gpu_texture_new(v->cv.w, v->cv.h, v->cv.pix);
-		for (int k = 0; k < CUR_COUNT; k++) v->cur_tex[k] = gpu_texture_new(v->cursors[k].w, v->cursors[k].h, v->cursors[k].argb);
-		gpu_log("gpu: pictures uploaded (background %dx%d, %d pointer shapes)", v->cv.w, v->cv.h, CUR_COUNT);
+	/* The GPU path comes first and is not optional: with the GPU the pictures below are made, without it there is no desktop. */
+	char err[256];
+	if (gpu_open(&v->gpu, &v->kms, err, sizeof err)) {
+		fprintf(stderr, "vcomp: the GPU path cannot start: %s (see /run/vcomp-gpu.log)\n", err);
+		link_send(&v->link, "bye");                  /* an ending on purpose, not a crash */
+		kms_close(&v->kms);
+		return 1;
 	}
+	{                                                /* the background: worked out once, kept in GPU memory */
+		double tb = mono_us();
+		struct canvas bc = { v->kms.width, v->kms.height, calloc((size_t)v->kms.width * v->kms.height, 4) };
+		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
+		draw_background(&bc, (struct rect){ 0, 0, bc.w, bc.h });
+		v->bg_tex = gpu_texture_new(bc.w, bc.h, bc.pix);
+		free(bc.pix);
+		fprintf(stderr, "vcomp: background worked out in %.0f ms\n", (mono_us() - tb) / 1000);
+	}
+	for (int k = 0; k < CUR_COUNT; k++) {
+		sprite_cursor(&v->cursors[k], v->scale, k);
+		v->cur_tex[k] = gpu_texture_new(v->cursors[k].w, v->cursors[k].h, v->cursors[k].argb);
+	}
+	gpu_log("gpu: pictures uploaded (background %dx%d, %d pointer shapes)", v->kms.width, v->kms.height, CUR_COUNT);
 	v->px = v->lw / 2.0; v->py = v->lh / 2.0;
 	v->cursor_rect = cursor_box(v);
 	v->deadline_ms = mono_ms() + seconds * 1000L;
 	v->dirty_box = v->test;
-	region_add(&v->dmg, (struct rect){ 0, 0, v->cv.w, v->cv.h });
+	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 	struct srv_output so = { .width = v->kms.width, .height = v->kms.height, .scale = v->scale,
 		.refresh_mhz = (int)v->kms.mode.vrefresh * 1000, .mm_w = v->kms.mm_w, .mm_h = v->kms.mm_h };
 	snprintf(so.name, sizeof so.name, "%s", v->kms.conn_name);
 	struct srv_hooks hooks = { v, srv_damaged, srv_changed_hook };
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
-	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; if (v->gpu_on) gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms, 1); return 1; }
+	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
+	srv_set_gpu(v->srv, &v->gpu);
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	srv_set_ping(v->srv, ping_every, ping_stuck);
 	srv_set_shell_uid(v->srv, shell_uid);
@@ -518,7 +496,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "vcomp: first picture shown (%s)\n", mode_name(v));
 
 	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_key, on_devices };
-	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; if (v->gpu_on) gpu_close(&v->gpu, &v->kms, 1); kms_close(&v->kms, 1); return 1; }
+	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; srv_destroy(v->srv); gpu_close(&v->gpu, &v->kms, 1); kms_close(&v->kms); return 1; }
 	fprintf(stderr, "vcomp: input ready, %d devices\n", v->input.ndev);
 	v->changed = 1;
 	link_send(&v->link, "taken");
@@ -535,7 +513,7 @@ int main(int argc, char **argv)
 		poll(p, 6, timeout);
 		now = mono_ms();
 		link_events(v, now);
-		if (p[0].revents && kms_events(&v->kms) && v->gpu_on) gpu_flip_landed(&v->gpu);
+		if (p[0].revents && kms_events(&v->kms)) gpu_flip_landed(&v->gpu);
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
 		if (p[4].revents) srv_dispatch(v->srv);
@@ -570,9 +548,7 @@ int main(int argc, char **argv)
 	if (!v->failed) link_send(&v->link, "bye");                 /* an ending on purpose, not a crash */
 	srv_destroy(v->srv);
 	input_close(&v->input);
-	if (v->active) {
-		if (v->gpu_on) gpu_close(&v->gpu, &v->kms, 1);
-		kms_close(&v->kms, 1);
-	}
+	gpu_close(&v->gpu, &v->kms, v->active);          /* the picture stays on screen for the next program (only if we had the screen) */
+	kms_close(&v->kms);
 	return v->failed ? 1 : 0;
 }

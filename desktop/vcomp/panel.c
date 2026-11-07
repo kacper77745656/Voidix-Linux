@@ -18,16 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-
-static struct rect isect(struct rect a, struct rect b)
-{
-	int x0 = MAX(a.x, b.x), y0 = MAX(a.y, b.y), x1 = MIN(a.x + a.w, b.x + b.w), y1 = MIN(a.y + a.h, b.y + b.h);
-	if (x1 <= x0 || y1 <= y0) return (struct rect){ 0, 0, 0, 0 };
-	return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
-}
-
 /* ---- where a panel is -------------------------------------------------------------------------- */
 
 static struct rect panel_phys(const struct panel *p, int dx, int dy)
@@ -455,13 +445,8 @@ void panel_dismiss(struct srv *s)
 
 /* ---- drawing and animation ------------------------------------------------------------------------------------ */
 
-static void paint_panel_fn(struct srv *s, struct canvas *cv, struct rect clip, void *ctx)
-{
-	struct panel *p = ctx;
-	srv_paint_surface(s, cv, p->surf, clip, surface_phys_rect(s, p->surf), 0);
-}
-
-void panel_paint(struct srv *s, struct canvas *cv, struct rect r)
+/* Each panel is one picture (the shell's own), so a fade needs no off-screen picture: it is drawn with the opacity. */
+void panel_render(struct srv *s)
 {
 	struct panel *p;
 	wl_list_for_each(p, &s->shell.panels, link) {
@@ -469,12 +454,9 @@ void panel_paint(struct srv *s, struct canvas *cv, struct rect r)
 		int a = 256, dx = 0, dy = 0;
 		if (p->an.active) anim_eval(&p->an, s->anim_now, &a, &dx, &dy);
 		if (a <= 0) continue;
-		struct rect f = panel_phys(p, dx, dy);
-		struct rect c = isect(isect(f, r), (struct rect){ 0, 0, cv->w, cv->h });
-		if (rect_empty(c)) continue;
 		int ox = p->x, oy = p->y;
 		p->x += dx; p->y += dy;
-		anim_paint_mixed(s, cv, c, a, paint_panel_fn, p);
+		srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, a >= 256 ? 1.0f : (float)a / 256.0f);
 		p->x = ox; p->y = oy;
 	}
 }

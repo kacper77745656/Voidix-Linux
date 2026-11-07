@@ -2,13 +2,14 @@
    small movement (decided 2026-10-17). srv_set_animation_ms(0) turns them all off (the Settings switch comes
    with milestone 9b; until then the value is fixed at start-up).
 
-   Two kinds of picture are animated:
-   - a window that is there (appearing, coming back from minimised, changing shape): drawn as usual, but on top
-     of a copy of what was under it, then mixed with that copy by the current opacity and shifted by the current
-     offset ("under copy and mix"), so the rounded corners and the picture all fade together;
+   Since milestone 8 step 4b the GPU does the drawing, and two kinds of picture are animated:
+   - a window that is there (appearing, coming back from minimised, changing shape): drawn as usual, but into a picture
+     off-screen (frame, title bar, text and the app's picture, on a transparent background), and that picture is drawn on
+     the screen shifted by the current offset and faded by the current opacity, so the rounded corners and everything
+     else fade together as one;
    - a window that is going away (closed, minimised, or the old look of a window that changes shape): a "ghost",
-     a snapshot of how it looked, drawn on top of the windows and faded out. A ghost is made only for the
-     topmost window, so it never covers a window that was in front of it.
+     a snapshot of how it looked (the same kind of picture, made once), drawn on top of the windows and faded out. A
+     ghost is made only for the topmost window, so it never covers a window that was in front of it.
 
    Everything is worked out from the clock at the moment srv_tick is called, once before each frame, so the
    picture drawn and the damage reported always belong to the same time. */
@@ -25,15 +26,6 @@ static struct rect isect(struct rect a, struct rect b)
 	int x0 = MAX(a.x, b.x), y0 = MAX(a.y, b.y), x1 = MIN(a.x + a.w, b.x + b.w), y1 = MIN(a.y + a.h, b.y + b.h);
 	if (x1 <= x0 || y1 <= y0) return (struct rect){ 0, 0, 0, 0 };
 	return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
-}
-
-/* Mix two pixels (0x00RRGGBB): `alpha` 0 gives `under`, 256 gives `over`. Two colour channels at a time. */
-uint32_t anim_mix(uint32_t under, uint32_t over, unsigned alpha)
-{
-	unsigned ia = 256 - alpha;
-	uint32_t rb = (((under & 0xff00ffu) * ia + (over & 0xff00ffu) * alpha) >> 8) & 0xff00ffu;
-	uint32_t g = (((under & 0x00ff00u) * ia + (over & 0x00ff00u) * alpha) >> 8) & 0x00ff00u;
-	return rb | g;
 }
 
 static int round_div(long v, long d) { return (int)((v >= 0 ? v + d / 2 : v - d / 2) / d); }
@@ -59,17 +51,14 @@ void anim_init(struct srv *s) { s->anim_ms = ANIM_DEFAULT_MS; }
 
 static void ghost_free(struct ghost *g)
 {
-	free(g->pix);
-	g->pix = NULL;
+	if (g->tex) gpu_texture_free(g->tex);
+	g->tex = 0;
 	g->active = 0;
 }
 
 void anim_finish(struct srv *s)
 {
 	for (int i = 0; i < ANIM_GHOSTS; i++) ghost_free(&s->ghosts[i]);
-	free(s->under);
-	s->under = NULL;
-	s->under_cap = 0;
 }
 
 void srv_set_animation_ms(struct srv *s, int ms) { s->anim_ms = ms < 0 ? 0 : ms; }
@@ -127,20 +116,16 @@ static void ghost_add(struct window *w, int a0, int dx0, int dy0, int dy1, int e
 	struct srv *s = w->srv;
 	struct rect f = isect(window_frame_phys(s, w), (struct rect){ 0, 0, s->out.width, s->out.height });
 	if (rect_empty(f)) return;
+	if (!s->gpu) return;
 	struct ghost *g = NULL;
 	for (int i = 0; i < ANIM_GHOSTS && !g; i++) if (!s->ghosts[i].active) g = &s->ghosts[i];
 	if (!g) return;                                   /* too many at once: this one just disappears */
-	uint32_t *pix = malloc((size_t)f.w * f.h * 4);
-	struct canvas sc = { s->out.width, s->out.height, malloc((size_t)s->out.width * s->out.height * 4) };
-	if (!pix || !sc.pix) { free(pix); free(sc.pix); return; }
-	draw_background(&sc, f);
-	s->plain_paint++;
-	srv_paint_stack(s, &sc, f, w);
-	s->plain_paint--;
-	for (int y = 0; y < f.h; y++)
-		memcpy(pix + (size_t)y * f.w, sc.pix + (size_t)(f.y + y) * sc.w + f.x, (size_t)f.w * 4);
-	free(sc.pix);
-	g->pix = pix;
+	unsigned tex = gpu_picture_new(s->gpu, f.w, f.h);
+	if (!tex) return;
+	if (gpu_target_picture(s->gpu, tex, f)) { gpu_texture_free(tex); return; }
+	srv_render_window_plain(s, w);                    /* the window alone, on a transparent picture */
+	gpu_target_screen(s->gpu);
+	g->tex = tex;
 	g->r = f;
 	g->an = (struct anim){ .active = 1, .t0 = seat_now(), .dur = s->anim_ms, .a0 = a0, .a1 = 0, .dx0 = dx0, .dx1 = dx0, .dy0 = dy0, .dy1 = dy1, .ease_in = ease_in };
 	g->shown = f;
@@ -216,62 +201,44 @@ void srv_tick(struct srv *s)
 
 /* ---- drawing ------------------------------------------------------------------------------- */
 
-/* Draw with `fn` inside `area` (physical, on the screen) and mix the result with what was there before by `alpha`. */
-void anim_paint_mixed(struct srv *s, struct canvas *cv, struct rect area, int alpha, anim_paint_fn fn, void *ctx)
-{
-	if (alpha <= 0 || rect_empty(area)) return;
-	if (alpha >= 256) { fn(s, cv, area, ctx); return; }
-	size_t need = (size_t)area.w * area.h;
-	if (need > s->under_cap) {
-		uint32_t *u = realloc(s->under, need * 4);
-		if (!u) return;
-		s->under = u;
-		s->under_cap = need;
-	}
-	for (int y = 0; y < area.h; y++)
-		memcpy(s->under + (size_t)y * area.w, cv->pix + (size_t)(area.y + y) * cv->w + area.x, (size_t)area.w * 4);
-	fn(s, cv, area, ctx);
-	for (int y = 0; y < area.h; y++) {
-		uint32_t *dst = cv->pix + (size_t)(area.y + y) * cv->w + area.x;
-		const uint32_t *und = s->under + (size_t)y * area.w;
-		for (int x = 0; x < area.w; x++) dst[x] = anim_mix(und[x], dst[x], (unsigned)alpha);
-	}
-}
-
-static void paint_window_fn(struct srv *s, struct canvas *cv, struct rect clip, void *ctx)
-{
-	srv_paint_window_plain(s, cv, ctx, clip);
-}
-
-void anim_paint_window(struct srv *s, struct canvas *cv, struct window *w, struct rect r)
+/* The window is drawn where the animation puts it (whole logical pixels): off-screen into the scratch picture, as one picture
+   on a transparent background, and then that picture is put on the screen, faded by the current opacity. */
+void anim_render_window(struct srv *s, struct window *w)
 {
 	int a, dx, dy;
 	anim_eval(&w->an, s->anim_now, &a, &dx, &dy);
 	if (a <= 0) return;
-	struct rect f = shifted_frame(s, w, dx, dy);
-	struct rect c = isect(isect(f, r), (struct rect){ 0, 0, cv->w, cv->h });
-	if (rect_empty(c)) return;
-	int ox = w->x, oy = w->y;                         /* draw it where the animation puts it (whole logical pixels) */
+	int ox = w->x, oy = w->y;
 	w->x += dx; w->y += dy;
-	anim_paint_mixed(s, cv, c, a, paint_window_fn, w);
+	struct rect f = window_frame_phys(s, w);
+	struct gpu *g = s->gpu;
+	unsigned tex = 0;
+	if (a < 256 && !rect_empty(f)) tex = gpu_scratch(g, f.w, f.h);
+	if (tex && gpu_target_picture(g, tex, f) == 0) {
+		srv_render_window_plain(s, w);
+		gpu_target_screen(g);
+		struct gpu_tex_draw d = {
+			.tex = tex, .dst = f, .u0 = 0, .v0 = 0, .u1 = (float)f.w / (float)g->scratch_w, .v1 = (float)f.h / (float)g->scratch_h,
+			.mode = GPU_PREMUL, .alpha = (float)a / 256.0f, .rgba = 1,
+		};
+		gpu_draw_tex(g, &d);
+	} else {
+		srv_render_window_plain(s, w);                /* (too big to fade, or the GPU cannot draw off-screen: no fade) */
+	}
 	w->x = ox; w->y = oy;
 }
 
-void anim_paint_ghosts(struct srv *s, struct canvas *cv, struct rect r)
+void anim_render_ghosts(struct srv *s)
 {
 	for (int i = 0; i < ANIM_GHOSTS; i++) {
 		struct ghost *g = &s->ghosts[i];
-		if (!g->active) continue;
+		if (!g->active || !g->tex) continue;
 		int a, dx, dy;
 		anim_eval(&g->an, s->anim_now, &a, &dx, &dy);
 		if (a <= 0) continue;
 		struct rect d = { g->r.x + dx * s->out.scale, g->r.y + dy * s->out.scale, g->r.w, g->r.h };
-		struct rect c = isect(isect(d, r), (struct rect){ 0, 0, cv->w, cv->h });
-		for (int y = 0; y < c.h; y++) {
-			uint32_t *dst = cv->pix + (size_t)(c.y + y) * cv->w + c.x;
-			const uint32_t *src = g->pix + (size_t)(c.y + y - d.y) * g->r.w + (c.x - d.x);
-			if (a >= 256) memcpy(dst, src, (size_t)c.w * 4);
-			else for (int x = 0; x < c.w; x++) dst[x] = anim_mix(dst[x], src[x], (unsigned)a);
-		}
+		struct gpu_tex_draw td = { .tex = g->tex, .dst = d, .u0 = 0, .v0 = 0, .u1 = 1, .v1 = 1,
+			.mode = GPU_PREMUL, .alpha = (float)a / 256.0f, .rgba = 1 };
+		gpu_draw_tex(s->gpu, &td);
 	}
 }
