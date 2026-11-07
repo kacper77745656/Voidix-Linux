@@ -1,6 +1,6 @@
 name        = mesa
 version     = 26.2.5
-release     = 1
+release     = 2
 description = Mesa: Intel graphics drivers (OpenGL, OpenGL ES, EGL, GBM and Vulkan) for Lunar Lake
 license     = MIT AND Apache-2.0
 url         = https://www.mesa3d.org/

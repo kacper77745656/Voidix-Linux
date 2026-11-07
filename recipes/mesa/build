@@ -3,6 +3,15 @@
 # no VA-API (Mesa has no Intel video decode anyway), no ray tracing; Intel only.
 # LLVM and Clang are used only by the build tools mesa_clc and the precompiled
 # shader compiler, which are not installed; the drivers must not link LLVM.
+# Mesa 26.2.5 still links LLVM into libgallium and the dri target whenever LLVM is
+# enabled, although no LLVM code is compiled for an iris-only build (found in round 5:
+# the first package needed libLLVM.so.22.1 at run time).  Keep LLVM's headers and flags
+# for those two targets but not its library (patch approved by maintainer 2026-11-07).
+P='dep_llvm.partial_dependency(compile_args : true, includes : true)'
+sed -i "s/dep_libdrm, dep_llvm, dep_dl, dep_m,/dep_libdrm, $P, dep_dl, dep_m,/" src/gallium/auxiliary/meson.build
+sed -i "s/dep_libdrm, dep_llvm, dep_thread, idep_xmlconfig,/dep_libdrm, $P, dep_thread, idep_xmlconfig,/" src/gallium/targets/dri/meson.build
+grep -q 'dep_llvm.partial_dependency' src/gallium/auxiliary/meson.build || { echo "mesa: LLVM patch (auxiliary) did not apply"; exit 1; }
+grep -q 'dep_llvm.partial_dependency' src/gallium/targets/dri/meson.build || { echo "mesa: LLVM patch (dri) did not apply"; exit 1; }
 meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
 	-Dplatforms=wayland -Dgallium-drivers=iris -Dvulkan-drivers=intel \
 	-Dopengl=true -Dgles1=disabled -Dgles2=enabled -Degl=enabled -Dgbm=enabled -Dglx=disabled \

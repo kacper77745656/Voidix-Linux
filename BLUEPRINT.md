@@ -1,3 +1,3 @@
 # Development notes
 
-python 3.15.0-2 (libffi for ctypes); BLUEPRINT: round 4 result and kit m8g
+Mesa 26.2.5-2: do not link LLVM into libgallium; BLUEPRINT: round 5 result and kit m8h
