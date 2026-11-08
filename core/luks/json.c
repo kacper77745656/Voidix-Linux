@@ -1,6 +1,7 @@
 /* A small JSON reader (RFC 8259 subset: no surrogate-pair escapes needed
    for LUKS2, but \uXXXX is decoded to UTF-8). See json.h. */
 #include "json.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -200,4 +201,187 @@ long base64_decode(const char *in, uint8_t *out, size_t max)
 		}
 	}
 	return (long)n;
+}
+
+char *base64_encode(const uint8_t *in, size_t n)
+{
+	static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	char *out = malloc((n + 2) / 3 * 4 + 1), *o = out;
+	if (!out) return NULL;
+	for (size_t i = 0; i < n; i += 3) {
+		unsigned v = in[i] << 16 | (i + 1 < n ? in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+		*o++ = tbl[v >> 18];
+		*o++ = tbl[(v >> 12) & 63];
+		*o++ = i + 1 < n ? tbl[(v >> 6) & 63] : '=';
+		*o++ = i + 2 < n ? tbl[v & 63] : '=';
+	}
+	*o = 0;
+	return out;
+}
+
+/* ---- writing ------------------------------------------------------------ */
+
+struct sb { char *p; size_t n, cap; int bad; };
+
+static void sb_add(struct sb *b, const char *s, size_t n)
+{
+	if (b->bad) return;
+	if (b->n + n + 1 > b->cap) {
+		size_t c = b->cap ? b->cap : 256;
+		while (c < b->n + n + 1) c *= 2;
+		char *t = realloc(b->p, c);
+		if (!t) { b->bad = 1; return; }
+		b->p = t;
+		b->cap = c;
+	}
+	memcpy(b->p + b->n, s, n);
+	b->n += n;
+	b->p[b->n] = 0;
+}
+
+static void sb_str(struct sb *b, const char *s)
+{
+	sb_add(b, "\"", 1);
+	for (; *s; s++) {
+		unsigned char c = *s;
+		char t[8];
+		if (c == '"' || c == '\\') { t[0] = '\\'; t[1] = c; sb_add(b, t, 2); }
+		else if (c == '\n') sb_add(b, "\\n", 2);
+		else if (c == '\r') sb_add(b, "\\r", 2);
+		else if (c == '\t') sb_add(b, "\\t", 2);
+		else if (c < 0x20) { int k = snprintf(t, sizeof t, "\\u%04x", c); sb_add(b, t, k); }
+		else sb_add(b, (const char *)&c, 1);
+	}
+	sb_add(b, "\"", 1);
+}
+
+static void sb_node(struct sb *b, const struct jnode *n)
+{
+	switch (n->type) {
+	case J_NULL: sb_add(b, "null", 4); break;
+	case J_BOOL: if (n->num) sb_add(b, "true", 4); else sb_add(b, "false", 5); break;
+	case J_NUM: {
+		char t[32];
+		if (n->str && n->str[0]) sb_add(b, n->str, strlen(n->str));
+		else { int k = snprintf(t, sizeof t, "%lld", n->num); sb_add(b, t, k); }
+		break;
+	}
+	case J_STR: sb_str(b, n->str ? n->str : ""); break;
+	case J_ARR:
+		sb_add(b, "[", 1);
+		for (const struct jnode *c = n->child; c; c = c->next) {
+			sb_node(b, c);
+			if (c->next) sb_add(b, ",", 1);
+		}
+		sb_add(b, "]", 1);
+		break;
+	case J_OBJ:
+		sb_add(b, "{", 1);
+		for (const struct jnode *c = n->child; c; c = c->next) {
+			sb_str(b, c->key ? c->key : "");
+			sb_add(b, ":", 1);
+			sb_node(b, c);
+			if (c->next) sb_add(b, ",", 1);
+		}
+		sb_add(b, "}", 1);
+		break;
+	}
+}
+
+char *json_print(const struct jnode *n)
+{
+	struct sb b = { 0 };
+	sb_add(&b, "", 0);
+	if (n) sb_node(&b, n);
+	if (b.bad) { free(b.p); return NULL; }
+	return b.p;
+}
+
+struct jnode *json_clone(const struct jnode *n)
+{
+	if (!n) return NULL;
+	struct jnode *c = calloc(1, sizeof *c), **tail;
+	if (!c) return NULL;
+	c->type = n->type;
+	c->num = n->num;
+	if (n->key && !(c->key = strdup(n->key))) goto fail;
+	if (n->str && !(c->str = strdup(n->str))) goto fail;
+	tail = &c->child;
+	for (const struct jnode *k = n->child; k; k = k->next) {
+		struct jnode *kc = json_clone(k);
+		if (!kc) goto fail;
+		*tail = kc;
+		tail = &kc->next;
+	}
+	return c;
+fail:
+	json_free(c);
+	return NULL;
+}
+
+struct jnode *json_new_str(const char *s)
+{
+	struct jnode *n = calloc(1, sizeof *n);
+	if (!n) return NULL;
+	n->type = J_STR;
+	if (!(n->str = strdup(s))) { free(n); return NULL; }
+	return n;
+}
+
+struct jnode *json_take(struct jnode *obj, const char *key)
+{
+	if (!obj || obj->type != J_OBJ) return NULL;
+	for (struct jnode **p = &obj->child; *p; p = &(*p)->next) {
+		if ((*p)->key && !strcmp((*p)->key, key)) {
+			struct jnode *n = *p;
+			*p = n->next;
+			n->next = NULL;
+			return n;
+		}
+	}
+	return NULL;
+}
+
+int json_put(struct jnode *obj, const char *key, struct jnode *val)
+{
+	if (!obj || obj->type != J_OBJ || !val) { json_free(val); return -1; }
+	free(val->key);
+	if (!(val->key = strdup(key))) { json_free(val); return -1; }
+	json_free(json_take(obj, key));
+	struct jnode **p = &obj->child;
+	while (*p) p = &(*p)->next;
+	val->next = NULL;
+	*p = val;
+	return 0;
+}
+
+int json_set_str(struct jnode *obj, const char *key, const char *val)
+{
+	struct jnode *n = json_new_str(val);
+	return n ? json_put(obj, key, n) : -1;
+}
+
+int json_arr_add(struct jnode *arr, const char *s)
+{
+	if (!arr || arr->type != J_ARR) return -1;
+	for (struct jnode *c = arr->child; c; c = c->next)
+		if (c->type == J_STR && !strcmp(c->str, s)) return 0;
+	struct jnode *n = json_new_str(s), **p = &arr->child;
+	if (!n) return -1;
+	while (*p) p = &(*p)->next;
+	*p = n;
+	return 0;
+}
+
+void json_arr_del(struct jnode *arr, const char *s)
+{
+	if (!arr || arr->type != J_ARR) return;
+	for (struct jnode **p = &arr->child; *p;) {
+		if ((*p)->type == J_STR && !strcmp((*p)->str, s)) {
+			struct jnode *n = *p;
+			*p = n->next;
+			n->next = NULL;
+			json_free(n);
+		} else p = &(*p)->next;
+	}
 }

@@ -224,7 +224,7 @@ ok("airplane key again: the network programs are started (no resume: vwifi start
 # --- saved settings ---------------------------------------------------------
 time.sleep(2.4)
 st = r(f"{ROOT}/var/power/state")
-ok("settings saved after a quiet moment", st == "volume 15\nbrightness 1", st)
+ok("settings saved after a quiet moment", st == "volume 15\nbrightness 1\nidle-lock 0\nidle-sleep 0", st)
 
 # --- lid: lock, pause Wi-Fi, sleep, wake ------------------------------------
 wifi_cmds.clear()
@@ -292,7 +292,7 @@ def has(o, prefix):
 
 sh = shell_connect()
 o = lines(sh, 0.8)
-ok("the shell is sent the state at once: volume, brightness, airplane mode, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "wifi connected Home-5G"], o)
+ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "wifi connected Home-5G"], o)
 ok("the shell socket is for the shell only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/shell").st_mode & 0o777) == "0o600")
 
 sh.sendall(b"volume 70\n")
@@ -399,11 +399,32 @@ try:
     eof = sh.recv(10, socket.MSG_DONTWAIT) == b""
 except OSError:
     eof = False
-ok("a second shell replaces the first: the first is closed, the second gets the state", len(o2) == 4 and o2[0].startswith("volume") and eof, o2)
+ok("a second client (Settings) gets the state and the first stays open", len(o2) == 5 and o2[0].startswith("volume") and not eof, (o2, eof))
+sh.sendall(b"volume 33\n")
+oa, ob = lines(sh, 0.6), lines(sh2, 0.6)
+ok("what one client changes both are told", has(oa, "volume 33 0") and has(ob, "volume 33 0"), (oa, ob))
+sh3 = shell_connect()
+lines(sh3, 0.6)
+lines(sh, 0.3)
+try:
+    eof_old = sh.recv(10, socket.MSG_DONTWAIT) == b""
+except OSError:
+    eof_old = False
+ok("a third client replaces the oldest of the two", eof_old, eof_old)
 sh.close()
-sh = sh2
+sh2.close()
+sh = sh3
 sh.sendall(b"volume 20\n")
 lines(sh)
+# idle timers over the socket
+sh.sendall(b"idle lock 600\nidle sleep 1800\n")
+o = lines(sh, 0.8)
+ok("idle times are accepted and confirmed", o.count("idle 600 0") == 1 and o.count("idle 600 1800") == 1, o)
+sh.sendall(b"idle lock 999999\nidle sleep -5\n")
+o = lines(sh, 0.8)
+ok("idle times are kept between 0 and 86400 s", has(o, "idle 86400 1800") and has(o, "idle 86400 0"), o)
+sh.sendall(b"idle lock 0\nidle sleep 0\n")
+lines(sh, 0.6)
 sh.close()
 time.sleep(0.5)
 ev(fifo, "key volumeup")
@@ -445,7 +466,7 @@ proc.terminate()
 proc.wait()
 err = proc.stderr.read()
 ok("shell: power off is logged", err.count("desktop shell: powering off") == 1, err[-300:])
-ok("a shell that connected and went is logged", "desktop shell connected" in err)
+ok("a shell that connected and went is logged", "desktop client connected" in err)
 
 # =========================================================================================================================
 # --- who has the screen: the desktop (a separate process) and vterm ------------------------------------------------------
@@ -667,6 +688,27 @@ ok("after waking vterm is told to redraw", until(lambda: t.count("wake") >= 1), 
 ok("shell sleep does not go back to sleep by itself (no lid)", True)
 t.send("unlocked")
 until(lambda: d.rx.count("rx take") == 5)
+
+# 6. idle timers
+sh.sendall(b"idle lock 2\n")
+lines(sh, 0.3)
+ok("idle lock: after 2 s without input the screen is locked", until(lambda: t.count("lock") == 4, 5), t.rx)
+t.send("unlocked")
+until(lambda: d.rx.count("rx take") == 6)
+sh.sendall(b"idle lock 0\nidle sleep 2\n")
+lines(sh, 0.3)
+w(f"{ROOT}/asound/card0/pcm0p/sub0/status", "state: RUNNING\nowner_pid   : 123\n")
+w(f"{ROOT}/sys/power/state", "")
+time.sleep(3.5)
+ok("idle sleep: waits while a sound is playing", r(f"{ROOT}/sys/power/state") == "", r(f"{ROOT}/sys/power/state"))
+w(f"{ROOT}/asound/card0/pcm0p/sub0/status", "closed\n")
+ok("idle sleep: goes to sleep once the sound has stopped", until(lambda: r(f"{ROOT}/sys/power/state") == "freeze", 6), r(f"{ROOT}/sys/power/state"))
+until(lambda: t.count("lock") >= 5)
+t.send("unlocked")
+until(lambda: d.rx.count("rx take") == 7)
+sh.sendall(b"idle sleep 0\n")
+lines(sh, 0.3)
+time.sleep(2.5)                      # the setting is saved after a quiet moment: the next scenarios must not start with a sleep timer
 
 # 6. vterm restarts while the desktop has the screen
 t.close()

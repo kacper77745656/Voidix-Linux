@@ -17,7 +17,7 @@ NET      = net/netlink.o net/rtnl.o
 WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
-PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower
+PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw
 
 all: $(PROGS)
 
@@ -61,6 +61,10 @@ net/vtime: net/vtime.o net/aes_siv.o $(NET)
 power/vpower: power/vpower.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
 
+# Changes the disk password (runs as root, from the Settings app).
+vdiskpw/vdiskpw: vdiskpw/main.o $(LUKS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(CRYPTO)
+
 luks-tool: tools/luks-tool.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
 
@@ -98,6 +102,7 @@ install: all
 	install -Dm644 services/vtime $(DESTDIR)/usr/lib/voidix/services/vtime
 	install -Dm755 power/vpower $(DESTDIR)/usr/bin/vpower
 	install -Dm644 services/vpower $(DESTDIR)/usr/lib/voidix/services/vpower
+	install -Dm755 vdiskpw/vdiskpw $(DESTDIR)/usr/bin/vdiskpw
 	mkdir -p $(DESTDIR)/usr/share/terminfo
 	tic -x -o $(DESTDIR)/usr/share/terminfo vterm/voidix.ti
 	install -Dm644 lib/LICENSE.spleen $(DESTDIR)/usr/share/licenses/spleen/LICENSE
@@ -106,11 +111,11 @@ clean:
 	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.11
+VERSION = 0.12
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vapp/vapp --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=power/vpower \
-		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vapp vlog vterm services net wifi tools power \
+		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vapp/vapp --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=power/vpower --exclude=vdiskpw/vdiskpw \
+		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vapp vlog vterm services net wifi tools power vdiskpw \
 		| gzip -n9 > ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz
 	sum=$$(sha256sum ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz | cut -d' ' -f1); \
 	sed -i "s/^sha256 *=.*/sha256      = $$sum/; s/^version *=.*/version     = $(VERSION)/; s/^source *=.*/source      = voidix-core-$(VERSION).tar.gz/" ../recipes/voidix-core/info

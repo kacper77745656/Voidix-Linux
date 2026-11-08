@@ -1,0 +1,3 @@
+1500 click 314 232
+2000 click 563 571
+3000 shot /work/s-wifi1.ppm

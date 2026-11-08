@@ -1,0 +1,98 @@
+/* vui: widgets for our own apps, on top of vwin and vkit (milestone 9b). "Immediate mode": the app's draw function runs
+ * the widget calls from top to bottom every time the picture is made; a button call draws the button and returns 1 if it
+ * was clicked since the last picture. There is no widget tree to keep in step with the app's own data.
+ *
+ * All sizes are physical pixels. `ui->s` is the scale: write `S(ui, 12)` for "12 logical pixels".
+ * The colours are the desktop shell's.
+ */
+#ifndef VAPPS_VUI_H
+#define VAPPS_VUI_H
+#include "vwin.h"
+
+#define C_BG        VK_RGB(0x181a20)
+#define C_PANEL     VK_RGB(0x12141a)
+#define C_LINE      VK_RGB(0x262a34)
+#define C_BORDER    VK_RGB(0x323642)
+#define C_HOVER     VK_RGB(0x1f3a5f)
+#define C_ACCENT    VK_RGB(0x4a7ac4)
+#define C_LIGHT     VK_RGB(0x8fb4ee)
+#define C_TEXT      VK_RGB(0xe8eaf0)
+#define C_TEXT2     VK_RGB(0x8c93a3)
+#define C_OFF       VK_RGB(0x5f6677)
+#define C_TILE      VK_RGB(0x22252d)
+#define C_FIELD     VK_RGB(0x0d0e12)
+#define C_DANGER    VK_RGB(0xc4524a)
+
+#define VUI_MAX_HITS 256
+#define VUI_MAX_KEYS 16
+
+struct vui_rect { int x, y, w, h; };
+
+struct vui {
+	struct vwin *win;
+	struct vk_canvas *cv;                 /* where widgets draw now (the window, or a scroll area's own picture) */
+	int ox, oy;                           /* where cv's top left is in the window */
+	int s;                                /* scale */
+	struct vk_font *font;
+	int mx, my;                           /* pointer in window coordinates; -1 when outside */
+	int down;                             /* left button held */
+	int click, rclick;                    /* a left / right click completed since the last picture */
+	int click_x, click_y;                 /* where the left button went down */
+	int press;                            /* the left button went down since the last picture */
+	int scroll;                           /* wheel movement since the last picture (physical px) */
+	int had_input;                        /* this picture follows a click, a press or a key */
+	int nid, active, focus;               /* widget numbers in call order; the one being held; the text field with the keys */
+	int hover_id;                         /* the hit under the pointer in the last picture (for deciding redraws) */
+	struct { struct vui_rect r; int id; } hits[VUI_MAX_HITS];
+	int nhits;
+	struct { unsigned code; uint32_t ch; int mods; } keys[VUI_MAX_KEYS];
+	int nkeys;
+	int cursor, anchor;                   /* text field editing (byte offsets) */
+	long long blink0;
+	struct vui_rect clip;                 /* widgets outside it cannot be hit (a scroll area's window) */
+	int clip_on;
+	int shx, shy;                         /* what is added to a widget's x, y to get the window position (a scrolled area: -offset) */
+	struct vk_canvas saved_cv;            /* the window's picture while a scroll area draws into its own */
+	struct vk_canvas *saved_ptr;
+	int saved_ox, saved_oy, saved_shy;
+	struct vk_canvas area;                /* the scroll area's own picture */
+	struct vui_rect area_r;
+};
+#define S(ui, n) ((n) * (ui)->s)
+/* Where a point given to a widget call lands in the current picture (use it when drawing by hand onto ui->cv). */
+#define VX(ui, x) ((x) + (ui)->shx - (ui)->ox)
+#define VY(ui, y) ((y) + (ui)->shy - (ui)->oy)
+
+void vui_init(struct vui *ui, struct vwin *w);
+/* Call these from the window's callbacks. */
+void vui_pointer(struct vui *ui, int what, int x, int y, int button);
+void vui_scroll(struct vui *ui, int dy);
+void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods);
+/* Around one picture. */
+void vui_begin(struct vui *ui, struct vk_canvas *c);
+void vui_end(struct vui *ui);
+
+/* Is the pointer inside this rectangle (and inside the current clip)? */
+int vui_over(struct vui *ui, struct vui_rect r);
+
+int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint32_t col, int weight, int maxw); /* width */
+/* A pushed button: text centred. kind 0 normal, 1 accent (main action), 2 danger. Returns 1 when clicked. */
+int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, int enabled);
+/* An on/off switch at (x, y), 44 x 24 logical. Returns 1 when clicked (the caller changes its value). */
+int vui_toggle(struct vui *ui, int x, int y, int on, int enabled);
+/* A row that can be clicked (selection lists): hover fill, `selected` fill. Returns 1 when clicked. */
+int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius);
+/* A slider, value 0..max. Returns 1 while it is being changed (value updated). */
+int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
+/* A text field. Returns 1 when Enter was pressed in it, -1 when Escape was. `password` shows dots.
+   The field takes the keys while it has the focus (click it to give it the focus; vui_focus sets it from code). */
+int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint);
+void vui_focus(struct vui *ui, int id);
+void vui_focus_next(struct vui *ui);       /* the next text field drawn gets the focus (when a form appears) */
+/* Scrolling: draw everything of the area between begin and end; `*offset` is how far it is scrolled (physical px). The
+   widgets inside use window coordinates as if the area was not scrolled and started at r.x, r.y. */
+void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset);
+void vui_scroll_end(struct vui *ui);
+void vui_divider(struct vui *ui, int x, int y, int w);
+
+#endif

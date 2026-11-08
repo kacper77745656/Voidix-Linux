@@ -2,6 +2,8 @@
 #include "crypto.h"
 #include <argon2.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/random.h>
 #include <string.h>
 
 void wipe(void *p, size_t n)
@@ -167,6 +169,36 @@ int af_merge_sha256(const uint8_t *src, uint8_t *dst, size_t bs, unsigned stripe
 		r = diffuse(b, bs);
 	}
 	for (size_t j = 0; j < bs; j++) dst[j] = b[j] ^ src[bs * i + j];
+	wipe(b, bs);
+	free(b);
+	return r;
+}
+
+int random_bytes(void *p, size_t n)
+{
+	uint8_t *b = p;
+	while (n) {
+		ssize_t r = getrandom(b, n, 0);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) return -1;
+		b += r;
+		n -= r;
+	}
+	return 0;
+}
+
+int af_split_sha256(const uint8_t *src, uint8_t *dst, size_t bs, unsigned stripes)
+{
+	uint8_t *b = calloc(1, bs);
+	if (!b || !stripes) { free(b); return -1; }
+	int r = 0;
+	unsigned i;
+	for (i = 0; i < stripes - 1 && !r; i++) {
+		r = random_bytes(dst + bs * i, bs);
+		for (size_t j = 0; !r && j < bs; j++) b[j] ^= dst[bs * i + j];
+		if (!r) r = diffuse(b, bs);
+	}
+	for (size_t j = 0; !r && j < bs; j++) dst[bs * i + j] = b[j] ^ src[j];
 	wipe(b, bs);
 	free(b);
 	return r;

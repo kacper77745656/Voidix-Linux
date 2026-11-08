@@ -79,6 +79,7 @@ static char p_request[256] = "/run/vinit/request";
 static char p_wifi[256] = "/run/vwifi/control";
 static char p_state_dir[256] = "/var/lib/voidix/power";
 static char p_state[256] = "/var/lib/voidix/power/state";
+static char p_asound[256] = "/proc/asound";
 static int testing;
 
 static long long now_ms(void)
@@ -128,6 +129,11 @@ static int airplane;                    /* off at every start */
 static int bright_step;                 /* 1..BRIGHT_STEPS, 0 = not known yet */
 static int have_saved_volume, have_saved_bright;
 static long long save_at;               /* when to write the state file (0 = nothing to write) */
+/* Idle timers (Settings, milestone 9b): lock the screen / go to sleep after this many seconds without a key, the mouse or
+   the touchpad (0 = never). Saved with the other settings. Sleep waits while a sound is playing. */
+static int idle_lock_s, idle_sleep_s;
+static long long last_input;
+static int idle_recheck_ms = 30000;      /* sleep put off because a sound plays: look again after this long (1 s in the test) */
 
 static void load_state(void)
 {
@@ -138,6 +144,8 @@ static void load_state(void)
 		int v;
 		if (sscanf(line, "volume %d", &v) == 1 && v >= 0 && v <= 100) { volume = v; have_saved_volume = 1; }
 		else if (sscanf(line, "brightness %d", &v) == 1 && v >= 1 && v <= BRIGHT_STEPS) { bright_step = v; have_saved_bright = 1; }
+		else if (sscanf(line, "idle-lock %d", &v) == 1 && v >= 0 && v <= 86400) idle_lock_s = v;
+		else if (sscanf(line, "idle-sleep %d", &v) == 1 && v >= 0 && v <= 86400) idle_sleep_s = v;
 	}
 	fclose(f);
 }
@@ -148,7 +156,7 @@ static void save_state(void)
 	snprintf(tmp, sizeof tmp, "%s.new", p_state);
 	FILE *f = fopen(tmp, "w");
 	if (!f) { say("cannot save settings: %s", strerror(errno)); return; }
-	fprintf(f, "volume %d\nbrightness %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS);
+	fprintf(f, "volume %d\nbrightness %d\nidle-lock %d\nidle-sleep %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s);
 	if (fclose(f) || rename(tmp, p_state)) say("cannot save settings: %s", strerror(errno));
 	save_at = 0;
 }
@@ -203,16 +211,23 @@ static void osd(const char *text, int value, int max) { if (owner != OWN_DESK) v
 
 /* ---- the desktop shell's connection ------------------------------------- */
 
-static int shell_listen_fd = -1, shell_fd = -1;
-static char shell_in[256];
-static size_t shell_inlen;
+/* Two clients at most: the desktop shell, which stays, and the Settings app (root, like the shell), which comes and goes.
+   Everything sent goes to both; each may send commands. */
+#define SHELLS 2
+static int shell_listen_fd = -1;
+static struct shell_client { int fd; char in[256]; size_t inlen; long long since; } shells[SHELLS] = { { .fd = -1 }, { .fd = -1 } };
+static int shell_connected(void)
+{
+	for (int i = 0; i < SHELLS; i++) if (shells[i].fd >= 0) return 1;
+	return 0;
+}
 static char wifi_sent[160];             /* the last "wifi ..." line sent: only changes are sent */
 static long long wifi_poll_at;
 
 static void shell_send(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void shell_send(const char *fmt, ...)
 {
-	if (shell_fd < 0) return;
+	if (!shell_connected()) return;
 	char b[200];
 	va_list ap;
 	va_start(ap, fmt);
@@ -220,9 +235,12 @@ static void shell_send(const char *fmt, ...)
 	va_end(ap);
 	if (n <= 0) return;
 	b[n++] = '\n';
-	if (send(shell_fd, b, n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) {
-		close(shell_fd);
-		shell_fd = -1;
+	for (int i = 0; i < SHELLS; i++) {
+		if (shells[i].fd < 0) continue;
+		if (send(shells[i].fd, b, n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) {
+			close(shells[i].fd);
+			shells[i].fd = -1;
+		}
 	}
 }
 
@@ -231,6 +249,7 @@ static void shell_osd(const char *label, int value, int max) { if (max > 0) shel
 static void shell_volume(void) { shell_send("volume %d %d", volume, muted); }
 static void shell_brightness(void) { if (bright_step) shell_send("brightness %d %d", bright_step, BRIGHT_STEPS); }
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
+static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_s); }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
 
@@ -320,7 +339,7 @@ static void wifi_line(char *out, size_t size)
 /* Tell the shell the Wi-Fi state if it changed (or always when force). */
 static void wifi_publish(int force)
 {
-	if (shell_fd < 0) return;
+	if (!shell_connected()) return;
 	char line[160];
 	wifi_line(line, sizeof line);
 	if (!force && !strcmp(line, wifi_sent)) return;
@@ -739,6 +758,12 @@ static void handle_shell_line(char *line)
 		save_soon();
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "airplane")) {
 		if ((v != 0) != airplane) set_airplane(v != 0, 0);
+	} else if (sscanf(line, "idle lock %d", &v) == 1 || sscanf(line, "idle sleep %d", &v) == 1) {
+		v = v < 0 ? 0 : v > 86400 ? 86400 : v;
+		if (!strncmp(line, "idle lock", 9)) idle_lock_s = v; else idle_sleep_s = v;
+		last_input = now_ms();                           /* the new time counts from now */
+		shell_idle();
+		save_soon();
 	} else if (!strcmp(line, "wifi on") || !strcmp(line, "wifi off")) {
 		wifi_user_off = line[6] == 'f';
 		if (net_running) wifi_pause("user", wifi_user_off);
@@ -750,22 +775,23 @@ static void handle_shell_line(char *line)
 	else if (!strcmp(line, "sleep")) sleep_now(0);
 }
 
-static void shell_read(void)
+static void shell_read(int i)
 {
-	if (shell_fd < 0) return;
-	ssize_t n = recv(shell_fd, shell_in + shell_inlen, sizeof shell_in - 1 - shell_inlen, MSG_DONTWAIT);
-	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(shell_fd); shell_fd = -1; shell_inlen = 0; say("desktop shell gone"); return; }
+	struct shell_client *c = &shells[i];
+	if (c->fd < 0) return;
+	ssize_t n = recv(c->fd, c->in + c->inlen, sizeof c->in - 1 - c->inlen, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(c->fd); c->fd = -1; c->inlen = 0; say("desktop client %d gone", i); return; }
 	if (n < 0) return;
-	shell_inlen += n;
+	c->inlen += n;
 	char *nl;
-	while ((nl = memchr(shell_in, '\n', shell_inlen))) {
+	while (c->fd >= 0 && (nl = memchr(c->in, '\n', c->inlen))) {
 		*nl = 0;
-		handle_shell_line(shell_in);
-		size_t used = nl - shell_in + 1;
-		memmove(shell_in, shell_in + used, shell_inlen - used);
-		shell_inlen -= used;
+		handle_shell_line(c->in);
+		size_t used = nl - c->in + 1;
+		memmove(c->in, c->in + used, c->inlen - used);
+		c->inlen -= used;
 	}
-	if (shell_inlen == sizeof shell_in - 1) shell_inlen = 0;
+	if (c->fd >= 0 && c->inlen == sizeof c->in - 1) c->inlen = 0;
 }
 
 static void accept_shell(void)
@@ -775,13 +801,20 @@ static void accept_shell(void)
 	struct ucred cr;
 	socklen_t l = sizeof cr;
 	if (!testing && (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &l) || cr.uid != 0)) { close(fd); return; }
-	if (shell_fd >= 0) close(shell_fd);
-	shell_fd = fd;
-	shell_inlen = 0;
-	say("desktop shell connected");
+	int slot = -1;
+	for (int i = 0; i < SHELLS && slot < 0; i++) if (shells[i].fd < 0) slot = i;
+	if (slot < 0) {                                  /* both taken: the older one goes (a restarted shell replaces its dead one) */
+		slot = shells[0].since <= shells[1].since ? 0 : 1;
+		close(shells[slot].fd);
+	}
+	shells[slot].fd = fd;
+	shells[slot].inlen = 0;
+	shells[slot].since = now_ms();
+	say("desktop client connected");
 	shell_volume();
 	shell_brightness();
 	shell_airplane();
+	shell_idle();
 	wifi_publish(1);
 	wifi_poll_at = 0;
 	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }
@@ -1200,6 +1233,7 @@ static void hotkeys(int code, int value)
 
 static void handle_event(const struct input_event *ev, int dev)
 {
+	if (ev->type == EV_KEY || ev->type == EV_REL || ev->type == EV_ABS) last_input = now_ms();
 	if (ev->type == EV_KEY) {
 		hotkeys(ev->code, ev->value);
 		if (wanted_key(ev->code)) do_key(ev->code, ev->value, dev);
@@ -1310,6 +1344,7 @@ static void set_paths(const char *root)
 	snprintf(p_wifi, sizeof p_wifi, "%s/run/vwifi/control", root);
 	snprintf(p_state_dir, sizeof p_state_dir, "%s/var/power", root);
 	snprintf(p_state, sizeof p_state, "%s/var/power/state", root);
+	snprintf(p_asound, sizeof p_asound, "%s/asound", root);
 }
 
 static void accept_vterm(void)
@@ -1332,6 +1367,59 @@ static volatile sig_atomic_t lock_now;
 static sigset_t waitmask;
 static void on_usr1(int sig) { (void)sig; lock_now = 1; }
 
+/* A sound is playing: a playback stream in the RUNNING state (the status files under /proc/asound). */
+static int audio_playing(void)
+{
+	char path[600];
+	DIR *d = opendir(p_asound);
+	if (!d) return 0;
+	struct dirent *e;
+	int playing = 0;
+	while (!playing && (e = readdir(d))) {
+		if (strncmp(e->d_name, "card", 4)) continue;
+		for (int pcm = 0; pcm < 8 && !playing; pcm++)
+			for (int sub = 0; sub < 8 && !playing; sub++) {
+				snprintf(path, sizeof path, "%s/%s/pcm%dp/sub%d/status", p_asound, e->d_name, pcm, sub);
+				FILE *f = fopen(path, "r");
+				if (!f) continue;
+				char line[64];
+				if (fgets(line, sizeof line, f) && !strncmp(line, "state: RUNNING", 14)) playing = 1;
+				fclose(f);
+			}
+	}
+	closedir(d);
+	return playing;
+}
+
+/* When the next idle action is due (ms, monotonic), 0 if none. */
+static long long idle_due(void)
+{
+	long long due = 0;
+	if (idle_lock_s && !locked) due = last_input + idle_lock_s * 1000LL;
+	if (idle_sleep_s) {
+		long long d = last_input + idle_sleep_s * 1000LL;
+		if (!due || d < due) due = d;
+	}
+	return due;
+}
+
+static void idle_tick(void)
+{
+	long long now = now_ms();
+	if (idle_sleep_s && now >= last_input + idle_sleep_s * 1000LL) {
+		if (audio_playing()) last_input = now - idle_sleep_s * 1000LL + idle_recheck_ms;      /* look again later */
+		else {
+			say("idle for %d s: sleeping", idle_sleep_s);
+			sleep_now(0);
+			last_input = now_ms();
+			return;
+		}
+	}
+	if (idle_lock_s && !locked && now >= last_input + idle_lock_s * 1000LL) {
+		lock_screen("idle");              /* `locked` stops it repeating; the sleep timer keeps counting from the last input */
+	}
+}
+
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -1344,6 +1432,7 @@ int main(int argc, char **argv)
 	umask(077);
 	if (argc == 3 && !strcmp(argv[1], "--test")) {
 		testing = 1;
+		idle_recheck_ms = 1000;
 		set_paths(argv[2]);
 	} else if (argc != 1) {
 		fprintf(stderr, "usage: vpower [--test DIR]\n");
@@ -1352,6 +1441,7 @@ int main(int argc, char **argv)
 	mkdir(p_state_dir, 0700);
 	mkdir(p_sock_dir, 0700);
 	load_state();
+	last_input = now_ms();
 
 	listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
@@ -1407,15 +1497,19 @@ int main(int argc, char **argv)
 	look_until = now_ms() + 120000;
 
 	for (;;) {
-		struct pollfd p[MAX_IN + 10];
-		int n = 0, idx_listen, idx_vterm = -1, idx_ino, idx_fake, idx_slisten, idx_shell = -1, idx_dlisten, idx_desk = -1;
+		struct pollfd p[MAX_IN + 12];
+		int n = 0, idx_listen, idx_vterm = -1, idx_ino, idx_fake, idx_slisten, idx_dlisten, idx_desk = -1;
 		for (int i = 0; i < nin; i++) p[n++] = (struct pollfd){ .fd = in_dev[i].fd, .events = POLLIN };
 		idx_listen = n; p[n++] = (struct pollfd){ .fd = listen_fd, .events = POLLIN };
 		if (vterm_fd >= 0) { idx_vterm = n; p[n++] = (struct pollfd){ .fd = vterm_fd, .events = POLLIN }; }
 		idx_dlisten = n; p[n++] = (struct pollfd){ .fd = desk_listen_fd, .events = POLLIN };
 		if (desk_fd >= 0) { idx_desk = n; p[n++] = (struct pollfd){ .fd = desk_fd, .events = POLLIN }; }
 		idx_slisten = n; p[n++] = (struct pollfd){ .fd = shell_listen_fd, .events = POLLIN };
-		if (shell_fd >= 0) { idx_shell = n; p[n++] = (struct pollfd){ .fd = shell_fd, .events = POLLIN }; }
+		int idx_shell[SHELLS];
+		for (int i = 0; i < SHELLS; i++) {
+			idx_shell[i] = -1;
+			if (shells[i].fd >= 0) { idx_shell[i] = n; p[n++] = (struct pollfd){ .fd = shells[i].fd, .events = POLLIN }; }
+		}
 		idx_ino = n; p[n++] = (struct pollfd){ .fd = inotify_fd, .events = POLLIN };
 		idx_fake = n; p[n++] = (struct pollfd){ .fd = fake_fd, .events = POLLIN };
 		int idx_wifi = -1;
@@ -1423,7 +1517,7 @@ int main(int argc, char **argv)
 		int wait = -1;
 		if (save_at) { long long d = save_at - now_ms(); wait = d < 0 ? 0 : (int)d; }
 		else if ((!bl_path[0] || snd.fd < 0) && now_ms() < look_until) wait = 5000;   /* look for the screen and sound card (2 minutes) */
-		if (wifi_poll_at && shell_fd >= 0) {           /* the shell's Wi-Fi line is due (after a switch, or right after it connected) */
+		if (wifi_poll_at && shell_connected()) {           /* the shell's Wi-Fi line is due (after a switch, or right after it connected) */
 			long long d = wifi_poll_at - now_ms();
 			if (d < 0) d = 0;
 			if (wait < 0 || d < wait) wait = (int)d;
@@ -1432,6 +1526,10 @@ int main(int argc, char **argv)
 			long long d = wifi_watch_retry - now_ms();
 			if (d < 0) d = 0;
 			if (wait < 0 || d < wait) wait = (int)d;
+		}
+		{
+			long long due = idle_due();
+			if (due) { long long d = due - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
@@ -1449,9 +1547,11 @@ int main(int argc, char **argv)
 		if (p[idx_dlisten].revents & POLLIN) accept_desktop();
 		if (idx_desk >= 0 && (p[idx_desk].revents & (POLLIN | POLLHUP | POLLERR))) desk_read();
 		if (p[idx_slisten].revents & POLLIN) accept_shell();
-		if (idx_shell >= 0 && (p[idx_shell].revents & (POLLIN | POLLHUP | POLLERR))) shell_read();
-		if (shell_fd >= 0 && wifi_poll_at && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = 0; }
+		for (int i = 0; i < SHELLS; i++)
+			if (idx_shell[i] >= 0 && (p[idx_shell[i]].revents & (POLLIN | POLLHUP | POLLERR))) shell_read(i);
+		if (shell_connected() && wifi_poll_at && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = 0; }
 		if (idx_wifi >= 0 && (p[idx_wifi].revents & (POLLIN | POLLHUP | POLLERR))) wifi_watch_read();
+		{ long long due = idle_due(); if (due && now_ms() >= due) idle_tick(); }
 		if (wifi_watch_fd < 0) wifi_watch_open();
 		if (!net_running && wifi_watch_fd >= 0) { close(wifi_watch_fd); wifi_watch_fd = -1; }
 		if (idx_vterm >= 0 && (p[idx_vterm].revents & (POLLIN | POLLHUP | POLLERR))) vterm_read();

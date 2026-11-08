@@ -1,0 +1,443 @@
+/* vui: see vui.h. */
+#define _GNU_SOURCE
+#include "vui.h"
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void vui_init(struct vui *ui, struct vwin *w)
+{
+	memset(ui, 0, sizeof *ui);
+	ui->win = w;
+	ui->font = w->font;
+	ui->s = w->scale;
+	ui->mx = ui->my = -1;
+	ui->focus = -1;
+	ui->active = -1;
+	ui->hover_id = -1;
+}
+
+/* ---- input ------------------------------------------------------------------------------------------------------------- */
+
+static int hit_at(struct vui *ui, int x, int y)
+{
+	for (int i = ui->nhits - 1; i >= 0; i--) {
+		struct vui_rect r = ui->hits[i].r;
+		if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return ui->hits[i].id;
+	}
+	return -1;
+}
+
+void vui_pointer(struct vui *ui, int what, int x, int y, int button)
+{
+	switch (what) {
+	case VW_PTR_LEAVE:
+		ui->mx = ui->my = -1;
+		ui->down = 0;
+		ui->active = -1;
+		vwin_redraw(ui->win);
+		return;
+	case VW_PTR_MOVE:
+		ui->mx = x; ui->my = y;
+		if (ui->down || hit_at(ui, x, y) != ui->hover_id) vwin_redraw(ui->win);
+		return;
+	case VW_PTR_DOWN:
+		ui->mx = x; ui->my = y;
+		if (button == BTN_LEFT) { ui->down = 1; ui->press = 1; ui->click_x = x; ui->click_y = y; }
+		vwin_redraw(ui->win);
+		return;
+	case VW_PTR_UP:
+		ui->mx = x; ui->my = y;
+		if (button == BTN_LEFT) { ui->down = 0; ui->click = 1; }
+		else if (button == BTN_RIGHT) ui->rclick = 1;
+		vwin_redraw(ui->win);
+		return;
+	}
+}
+
+void vui_scroll(struct vui *ui, int dy) { ui->scroll += dy; vwin_redraw(ui->win); }
+
+void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
+{
+	if (ui->nkeys < VUI_MAX_KEYS) {
+		ui->keys[ui->nkeys].code = code;
+		ui->keys[ui->nkeys].ch = ch;
+		ui->keys[ui->nkeys].mods = mods;
+		ui->nkeys++;
+	}
+	ui->blink0 = vwin_now_ms();
+	vwin_redraw(ui->win);
+}
+
+void vui_begin(struct vui *ui, struct vk_canvas *c)
+{
+	ui->s = ui->win->scale;
+	ui->cv = c;
+	ui->ox = ui->oy = 0;
+	ui->shx = ui->shy = 0;
+	ui->nid = 0;
+	ui->nhits = 0;
+	ui->clip_on = 0;
+	ui->had_input = ui->click || ui->rclick || ui->press || ui->nkeys;
+}
+
+void vui_end(struct vui *ui)
+{
+	ui->hover_id = hit_at(ui, ui->mx, ui->my);
+	/* A click or key may have changed what the app shows (a page, a switch): one more picture shows the new state. */
+	if (ui->had_input) vwin_redraw(ui->win);
+	ui->click = ui->rclick = ui->press = 0;
+	ui->scroll = 0;
+	ui->nkeys = 0;
+	if (!ui->down) ui->active = -1;
+	/* A text field with the focus blinks its caret: ask for a picture at the next change. */
+	if (ui->focus >= 0) vwin_wake_at(ui->win, (vwin_now_ms() / 500 + 1) * 500);
+}
+
+/* The widget's place in the window, shifted for a scrolled area. */
+static struct vui_rect screen_rect(struct vui *ui, struct vui_rect r)
+{
+	r.x += ui->shx; r.y += ui->shy;
+	return r;
+}
+
+static int inside(struct vui_rect r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+
+int vui_over(struct vui *ui, struct vui_rect r)
+{
+	struct vui_rect sr = screen_rect(ui, r);
+	if (!inside(sr, ui->mx, ui->my)) return 0;
+	if (ui->clip_on && !inside(ui->clip, ui->mx, ui->my)) return 0;
+	return 1;
+}
+
+/* Register the widget (for hover redraws) and give it a number. Returns the number. */
+static int reg(struct vui *ui, struct vui_rect r)
+{
+	int id = ui->nid++;
+	struct vui_rect sr = screen_rect(ui, r);
+	if (ui->clip_on) {
+		int x0 = sr.x > ui->clip.x ? sr.x : ui->clip.x, y0 = sr.y > ui->clip.y ? sr.y : ui->clip.y;
+		int x1 = sr.x + sr.w < ui->clip.x + ui->clip.w ? sr.x + sr.w : ui->clip.x + ui->clip.w;
+		int y1 = sr.y + sr.h < ui->clip.y + ui->clip.h ? sr.y + sr.h : ui->clip.y + ui->clip.h;
+		if (x1 <= x0 || y1 <= y0) return id;
+		sr = (struct vui_rect){ x0, y0, x1 - x0, y1 - y0 };
+	}
+	if (ui->nhits < VUI_MAX_HITS) { ui->hits[ui->nhits].r = sr; ui->hits[ui->nhits].id = id; ui->nhits++; }
+	return id;
+}
+
+/* Hover, held and clicked for a widget that was registered. */
+static void state(struct vui *ui, int id, struct vui_rect r, int *hover, int *held, int *clicked)
+{
+	int over = vui_over(ui, r);
+	*hover = over && (ui->active < 0 || ui->active == id);
+	if (ui->press && over) ui->active = id;
+	*held = ui->active == id && ui->down;
+	*clicked = 0;
+	if (ui->click && ui->active == id) {
+		*clicked = over;
+		ui->active = -1;
+	}
+}
+
+/* ---- drawing ----------------------------------------------------------------------------------------------------------- */
+
+int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint32_t col, int weight, int maxw)
+{
+	return vk_text(ui->cv, ui->font, weight, px, VX(ui, x), VY(ui, y), h, text, col, maxw);
+}
+
+void vui_divider(struct vui *ui, int x, int y, int w)
+{
+	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)w, (float)(ui->s > 1 ? ui->s : 1), 0, C_LINE);
+}
+
+int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, int enabled)
+{
+	int id = reg(ui, r), hover, held, clicked;
+	state(ui, id, r, &hover, &held, &clicked);
+	if (!enabled) hover = held = clicked = 0;
+	uint32_t fill = kind == 1 ? (held ? C_LIGHT : hover ? VK_RGB(0x5b8bd4) : C_ACCENT)
+	              : kind == 2 ? (held ? VK_RGB(0xe0645c) : hover ? VK_RGB(0xd25a52) : C_DANGER)
+	              : (held ? C_ACCENT : hover ? C_HOVER : VK_RGB(0x2e323d));
+	if (!enabled) fill = C_PANEL;
+	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)S(ui, 8), fill);
+	int px = S(ui, 14);
+	int tw = vk_text_width(ui->font, VK_SEMIBOLD, px, text);
+	if (tw > r.w - S(ui, 12)) tw = r.w - S(ui, 12);
+	vui_text(ui, r.x + (r.w - tw) / 2, r.y, r.h, text, px, enabled ? C_TEXT : C_OFF, VK_SEMIBOLD, r.w - S(ui, 12));
+	return clicked;
+}
+
+int vui_toggle(struct vui *ui, int x, int y, int on, int enabled)
+{
+	struct vui_rect r = { x, y, S(ui, 44), S(ui, 24) };
+	int id = reg(ui, r), hover, held, clicked;
+	state(ui, id, r, &hover, &held, &clicked);
+	if (!enabled) hover = held = clicked = 0;
+	uint32_t track = !enabled ? (on ? VK_RGB(0x2a3f5f) : VK_RGB(0x1d2028)) : on ? (hover ? VK_RGB(0x5b8bd4) : C_ACCENT) : (hover ? VK_RGB(0x3a3f4d) : VK_RGB(0x2c303a));
+	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)r.w, (float)r.h, (float)r.h / 2, track);
+	float kx = on ? (float)(x + r.w - r.h) + (float)S(ui, 3) : (float)x + (float)S(ui, 3);
+	vk_circle(ui->cv, (float)VX(ui, (int)kx) + (float)(r.h - S(ui, 6)) / 2, (float)VY(ui, y) + (float)r.h / 2, (float)(r.h - S(ui, 6)) / 2,
+	          enabled ? C_TEXT : C_OFF);
+	return clicked;
+}
+
+int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius)
+{
+	int id = reg(ui, r), hover, held, clicked;
+	state(ui, id, r, &hover, &held, &clicked);
+	if (selected || hover || held)
+		vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, radius, held ? C_ACCENT : selected ? C_HOVER : VK_RGB(0x1d2028));
+	return clicked;
+}
+
+int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max)
+{
+	int id = reg(ui, r), hover, held, clicked;
+	state(ui, id, r, &hover, &held, &clicked);
+	int changed = 0, pad = S(ui, 8), track = r.w - 2 * pad;
+	if (held && track > 0) {
+		struct vui_rect sr = screen_rect(ui, r);
+		int v = (int)(((long long)(ui->mx - sr.x - pad) * max + track / 2) / track);
+		v = v < 0 ? 0 : v > max ? max : v;
+		if (v != *value) { *value = v; changed = 1; }
+	}
+	int th = S(ui, 6), cy = r.y + r.h / 2;
+	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)track, (float)th, (float)th / 2, VK_RGB(0x2c303a));
+	int fw = max ? (int)((long long)track * *value / max) : 0;
+	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)fw, (float)th, (float)th / 2, C_ACCENT);
+	vk_circle(ui->cv, (float)VX(ui, r.x + pad + fw), (float)VY(ui, cy), (float)S(ui, held || hover ? 9 : 8), C_TEXT);
+	return changed;
+}
+
+/* ---- text field -------------------------------------------------------------------------------------------------------- */
+
+static size_t prev_char(const char *b, size_t i) { if (i) i--; while (i && ((unsigned char)b[i] & 0xc0) == 0x80) i--; return i; }
+static size_t next_char(const char *b, size_t i, size_t n) { if (i < n) i++; while (i < n && ((unsigned char)b[i] & 0xc0) == 0x80) i++; return i; }
+
+/* Width in pixels of the text before byte index upto (a password shows one dot per character). */
+static int width_upto(struct vui *ui, const char *buf, size_t n, int password, int px, size_t upto)
+{
+	if (password) {
+		size_t cc = 0;
+		for (size_t i = 0; i < n && i < upto; i = next_char(buf, i, n)) cc++;
+		return (int)cc * vk_text_width(ui->font, VK_REGULAR, px, "\xe2\x80\xa2");
+	}
+	char tmp[256];
+	size_t cl = upto < sizeof tmp - 1 ? upto : sizeof tmp - 1;
+	memcpy(tmp, buf, cl);
+	tmp[cl] = 0;
+	return vk_text_width(ui->font, VK_REGULAR, px, tmp);
+}
+
+void vui_focus_next(struct vui *ui) { ui->focus = -2; ui->blink0 = vwin_now_ms(); vwin_redraw(ui->win); }
+
+void vui_focus(struct vui *ui, int id)
+{
+	ui->focus = id;
+	ui->cursor = ui->anchor = 0;
+	ui->blink0 = vwin_now_ms();
+	vwin_redraw(ui->win);
+}
+
+static void delete_sel(struct vui *ui, char *buf, size_t *n)
+{
+	size_t a = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->cursor : (size_t)ui->anchor;
+	size_t b = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->anchor : (size_t)ui->cursor;
+	if (a == b) return;
+	memmove(buf + a, buf + b, *n - b + 1);
+	*n -= b - a;
+	ui->cursor = ui->anchor = (int)a;
+}
+
+static void insert_text(struct vui *ui, char *buf, size_t cap, size_t *n, const char *t, size_t tl)
+{
+	delete_sel(ui, buf, n);
+	if (*n + tl + 1 > cap) return;
+	memmove(buf + ui->cursor + tl, buf + ui->cursor, *n - (size_t)ui->cursor + 1);
+	memcpy(buf + ui->cursor, t, tl);
+	*n += tl;
+	ui->cursor += (int)tl;
+	ui->anchor = ui->cursor;
+}
+
+int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint)
+{
+	int id = reg(ui, r), hover, held, clicked, result = 0;
+	state(ui, id, r, &hover, &held, &clicked);
+	if (ui->focus == -2) { ui->focus = id; ui->cursor = ui->anchor = (int)strlen(buf); ui->blink0 = vwin_now_ms(); }
+	if (ui->press && vui_over(ui, r)) {
+		if (ui->focus != id) { ui->focus = id; ui->cursor = ui->anchor = (int)strlen(buf); }
+		ui->blink0 = vwin_now_ms();
+	} else if (ui->press && ui->focus == id) ui->focus = -1;
+	int focused = ui->focus == id;
+	size_t n = strlen(buf);
+	if (focused && (size_t)ui->cursor > n) ui->cursor = ui->anchor = (int)n;   /* only the focused field owns the caret */
+	int px = S(ui, 14), pad = S(ui, 10), tx = r.x + pad, maxw = r.w - 2 * pad;
+	/* A click puts the caret at the character whose left edge is nearest. This happens before this frame's keys are
+	   handled, so keys that arrive together with the click (fast typing) act on the caret in order. */
+	if (ui->press && vui_over(ui, r) && n) {
+		struct vui_rect sr = screen_rect(ui, r);
+		int cw = width_upto(ui, buf, n, password, px, (size_t)ui->cursor);
+		int sx0 = cw > maxw - S(ui, 4) ? cw - (maxw - S(ui, 4)) : 0;
+		int want = ui->mx - sr.x - pad + sx0, best = 0, bestd = 1 << 30;
+		for (size_t i = 0;; i = next_char(buf, i, n)) {
+			int w = width_upto(ui, buf, n, password, px, i);
+			int d = w > want ? w - want : want - w;
+			if (d < bestd) { bestd = d; best = (int)i; }
+			if (i >= n) break;
+		}
+		ui->cursor = ui->anchor = best;
+	}
+	if (focused) {
+		for (int k = 0; k < ui->nkeys; k++) {
+			unsigned code = ui->keys[k].code;
+			uint32_t ch = ui->keys[k].ch;
+			int mods = ui->keys[k].mods, shift = mods & VW_SHIFT, ctrl = mods & VW_CTRL;
+			if (ctrl && code == KEY_A) { ui->anchor = 0; ui->cursor = (int)n; }
+			else if (ctrl && (code == KEY_C || code == KEY_X) && !password) {
+				size_t a = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->cursor : (size_t)ui->anchor;
+				size_t b = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->anchor : (size_t)ui->cursor;
+				if (b > a) {
+					char *t = strndup(buf + a, b - a);
+					if (t) { vwin_clip_set(ui->win, t); free(t); }
+					if (code == KEY_X) { delete_sel(ui, buf, &n); }
+				}
+			} else if (ctrl && code == KEY_V) {
+				char *t = vwin_clip_get(ui->win);
+				if (t) {
+					char *nl = strpbrk(t, "\r\n");
+					if (nl) *nl = 0;
+					insert_text(ui, buf, cap, &n, t, strlen(t));
+					free(t);
+				}
+			} else if (code == KEY_ENTER || code == KEY_KPENTER) result = 1;
+			else if (code == KEY_ESC) result = -1;
+			else if (code == KEY_BACKSPACE) {
+				if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
+				else if (ui->cursor > 0) { ui->anchor = (int)prev_char(buf, (size_t)ui->cursor); delete_sel(ui, buf, &n); }
+			} else if (code == KEY_DELETE) {
+				if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
+				else if ((size_t)ui->cursor < n) { ui->anchor = (int)next_char(buf, (size_t)ui->cursor, n); delete_sel(ui, buf, &n); }
+			} else if (code == KEY_LEFT) {
+				ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor < ui->anchor ? ui->cursor : ui->anchor) : (int)prev_char(buf, (size_t)ui->cursor);
+				if (!shift) ui->anchor = ui->cursor;
+			} else if (code == KEY_RIGHT) {
+				ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor > ui->anchor ? ui->cursor : ui->anchor) : (int)next_char(buf, (size_t)ui->cursor, n);
+				if (!shift) ui->anchor = ui->cursor;
+			} else if (code == KEY_HOME) { ui->cursor = 0; if (!shift) ui->anchor = 0; }
+			else if (code == KEY_END) { ui->cursor = (int)n; if (!shift) ui->anchor = (int)n; }
+			else if (ch >= 32 && ch != 127) {
+				char u[4];
+				int ul = vk_utf8(ch, u, sizeof u);
+				if (ul > 0) insert_text(ui, buf, cap, &n, u, (size_t)ul);
+			}
+			n = strlen(buf);
+		}
+		ui->nkeys = 0;
+	}
+	/* draw */
+	int rad = S(ui, 8);
+	vk_rrect_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)rad, (float)S(ui, 1),
+	                C_FIELD, focused ? C_ACCENT : hover ? C_OFF : C_BORDER);
+	char shown[256];
+	const char *text = buf;
+	if (password) {
+		size_t cnt = 0;
+		for (size_t i = 0; i < n && cnt < sizeof shown / 3 - 1; i = next_char(buf, i, n)) cnt++;
+		shown[0] = 0;
+		for (size_t i = 0; i < cnt; i++) strcat(shown, "\xe2\x80\xa2");
+		text = shown;
+	}
+	/* character positions for the caret and the selection (for a password the dots) */
+	int caret_x = 0, sel_a = 0, sel_b = 0;
+	if (password) {
+		int dot = vk_text_width(ui->font, VK_REGULAR, px, "\xe2\x80\xa2");
+		size_t ci = 0, cc = 0, ac = 0;
+		for (size_t i = 0; i < n; i = next_char(buf, i, n)) { if (i < (size_t)ui->cursor) cc++; if (i < (size_t)ui->anchor) ac++; ci++; }
+		(void)ci;
+		caret_x = (int)cc * dot; sel_a = (int)ac * dot; sel_b = caret_x;
+	} else {
+		char tmp[256];
+		size_t cl = (size_t)ui->cursor < sizeof tmp - 1 ? (size_t)ui->cursor : sizeof tmp - 1;
+		memcpy(tmp, buf, cl); tmp[cl] = 0;
+		caret_x = vk_text_width(ui->font, VK_REGULAR, px, tmp);
+		size_t al = (size_t)ui->anchor < sizeof tmp - 1 ? (size_t)ui->anchor : sizeof tmp - 1;
+		memcpy(tmp, buf, al); tmp[al] = 0;
+		sel_a = vk_text_width(ui->font, VK_REGULAR, px, tmp); sel_b = caret_x;
+	}
+	int scroll_x = caret_x > maxw - S(ui, 4) ? caret_x - (maxw - S(ui, 4)) : 0;
+	if (!n && !focused && hint) vui_text(ui, tx, r.y, r.h, hint, px, C_OFF, VK_REGULAR, maxw);
+	else {
+		if (focused && sel_a != sel_b) {
+			int a = sel_a < sel_b ? sel_a : sel_b, b = sel_a < sel_b ? sel_b : sel_a;
+			vk_rrect(ui->cv, (float)VX(ui, tx + a - scroll_x), (float)VY(ui, r.y + S(ui, 6)), (float)(b - a), (float)(r.h - S(ui, 12)), 2, C_HOVER);
+		}
+		vui_text(ui, tx - scroll_x, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw + scroll_x);
+	}
+	if (focused && ((vwin_now_ms() - ui->blink0) / 500) % 2 == 0)
+		vk_rrect(ui->cv, (float)VX(ui, tx + caret_x - scroll_x), (float)VY(ui, r.y + S(ui, 7)), (float)(S(ui, 1) < 1 ? 1 : S(ui, 1)),
+		         (float)(r.h - S(ui, 14)), 0, C_TEXT);
+	return result;
+}
+
+/* ---- scroll area ------------------------------------------------------------------------------------------------------- */
+
+void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset)
+{
+	int max = content_h > r.h ? content_h - r.h : 0;
+	if (vui_over(ui, r) && ui->scroll) { *offset += ui->scroll; ui->scroll = 0; }
+	if (*offset > max) *offset = max;
+	if (*offset < 0) *offset = 0;
+	ui->area_r = r;
+	ui->area.w = r.w; ui->area.h = r.h;
+	ui->area.pix = calloc((size_t)r.w * r.h, 4);
+	/* The area starts with the window's picture under it, so rounded corners and the background match. */
+	if (ui->area.pix) {
+		struct vk_canvas *w = ui->cv;
+		int sx = VX(ui, r.x), sy = VY(ui, r.y);
+		for (int y = 0; y < r.h; y++) {
+			int wy = sy + y;
+			if (wy < 0 || wy >= w->h) continue;
+			for (int x = 0; x < r.w; x++) {
+				int wx = sx + x;
+				if (wx >= 0 && wx < w->w) ui->area.pix[(size_t)y * r.w + x] = w->pix[(size_t)wy * w->w + wx];
+			}
+		}
+	}
+	ui->saved_cv = *ui->cv;
+	ui->saved_ptr = ui->cv;
+	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
+	if (ui->area.pix) ui->cv = &ui->area;
+	ui->ox = r.x; ui->oy = r.y;
+	ui->shy = -*offset;
+	ui->clip = r;
+	ui->clip_on = 1;
+	/* a scrollbar, drawn by the caller's end call, needs these */
+	ui->area.pix = ui->area.pix;
+}
+
+void vui_scroll_end(struct vui *ui)
+{
+	struct vk_canvas *dst = ui->saved_ptr;
+	if (ui->cv == &ui->area && ui->area.pix) {
+		/* copy the area back (it already held the window's picture) */
+		int sx = ui->area_r.x - ui->saved_ox, sy = ui->area_r.y - ui->saved_oy;
+		for (int y = 0; y < ui->area.h; y++) {
+			int wy = sy + y;
+			if (wy < 0 || wy >= dst->h) continue;
+			for (int x = 0; x < ui->area.w; x++) {
+				int wx = sx + x;
+				if (wx >= 0 && wx < dst->w) dst->pix[(size_t)wy * dst->w + wx] = ui->area.pix[(size_t)y * ui->area.w + x];
+			}
+		}
+		free(ui->area.pix);
+		ui->area.pix = NULL;
+	}
+	ui->cv = dst;
+	ui->ox = ui->saved_ox; ui->oy = ui->saved_oy; ui->shy = ui->saved_shy;
+	ui->clip_on = 0;
+}

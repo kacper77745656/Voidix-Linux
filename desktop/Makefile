@@ -15,7 +15,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vtestwin/vtestwin vglwin/vglwin
+PROGS = vcomp/vcomp vshell/vshell vtestwin/vtestwin vglwin/vglwin vapps/vsettings
 
 all: $(PROGS)
 
@@ -110,11 +110,35 @@ vglwin/main.o: vglwin/main.c vglwin/xdg-shell-client-protocol.h
 vglwin/vglwin: vglwin/main.o vglwin/xdg-shell-protocol.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-egl -lwayland-client -lEGL -lGLESv2 -lm
 
+# vapps: our own apps (milestone 9b): the window and widget code (vwin, vui) shared by Settings and the others, on libwayland
+# and vkit. The protocol files are the same published copies as above.
+vapps/xdg-shell-client-protocol.h: protocol/xdg-shell.xml
+	$(SCANNER) client-header $< $@
+vapps/xdg-shell-protocol.c: protocol/xdg-shell.xml
+	$(SCANNER) private-code $< $@
+vapps/xdg-decoration-unstable-v1-client-protocol.h: protocol/xdg-decoration-unstable-v1.xml
+	$(SCANNER) client-header $< $@
+vapps/xdg-decoration-protocol.c: protocol/xdg-decoration-unstable-v1.xml
+	$(SCANNER) private-code $< $@
+VAPPS_GEN = vapps/xdg-shell-client-protocol.h vapps/xdg-decoration-unstable-v1-client-protocol.h
+vapps/%.o: vapps/%.c $(VAPPS_GEN) $(wildcard vapps/*.h vkit/*.h)
+	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) $(WARN) -c -o $@ $<
+vapps/xdg-shell-protocol.o: vapps/xdg-shell-protocol.c $(VAPPS_GEN)
+	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+vapps/xdg-decoration-protocol.o: vapps/xdg-decoration-protocol.c $(VAPPS_GEN)
+	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+VAPPS_LIB = vapps/vwin.o vapps/vui.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o $(VKIT_OBJS) vcomp/text.o vcomp/draw.o vcomp/spleen.o
+$(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
+vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
 	install -Dm755 vtestwin/vtestwin $(DESTDIR)/usr/bin/vtestwin
 	install -Dm755 vglwin/vglwin $(DESTDIR)/usr/bin/vglwin
+	install -Dm755 vapps/vsettings $(DESTDIR)/usr/bin/vsettings
+	install -Dm644 apps/settings.app $(DESTDIR)/usr/share/apps/settings.app
 	install -Dm644 apps/glwin.app $(DESTDIR)/usr/share/apps/glwin.app
 	install -Dm644 apps/testwin.app $(DESTDIR)/usr/share/apps/testwin.app
 	install -Dm644 apps/testwin-frozen.app $(DESTDIR)/usr/share/apps/testwin-frozen.app
@@ -128,14 +152,14 @@ install: all
 	install -Dm644 apps/trusted $(DESTDIR)/usr/share/voidix/trusted.d/voidix-desktop
 
 clean:
-	rm -f $(PROGS) */*.o vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
+	rm -f $(PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.19
+VERSION = 0.20
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin --exclude='vapps/xdg-*' --exclude=vapps/vsettings \
 		--transform 's,^core/lib,lib,' --transform 's,^tests/wl/wltest.c,vtestwin/vtestwin.c,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell vglwin protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen tests/wl/wltest.c \
+		-cf - Makefile vcomp vkit vshell vglwin vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen tests/wl/wltest.c \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all install clean dist

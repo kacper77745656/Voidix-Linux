@@ -53,6 +53,14 @@ int luks2_probe(int fd, const char *uuid);
    returns its length; returns 0 for a wrong password, -1 on errors. */
 int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
 		 uint8_t key[LUKS2_MAX_KEY], int *slot_used);
+/* Change a password: the keyslot that the old password opens is replaced by one
+   for the new password (fd must be open for writing). Crash-safe: the new
+   keyslot is added and proven first, then the old one is removed, and at every
+   moment a complete header copy exists. Returns 0 on success, 1 if the old
+   password is wrong, -1 on errors (reason in err; when it fails nothing has
+   changed, except for the message that says otherwise). */
+int luks2_change_password(int fd, const char *oldpw, size_t oldlen, const char *newpw, size_t newlen,
+			  char *err, size_t errlen);
 /* The dm-crypt table line for the data segment (device = "major:minor",
    dev_bytes = size of the partition). Returns 0 or -1. */
 #define LUKS2_DM_DISCARDS 1

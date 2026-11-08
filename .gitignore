@@ -32,3 +32,9 @@ desktop/vshell/voidix-shell-v1-*
 tests/vinit/build/
 desktop/vtestwin/
 core/vapp/vapp
+core/vdiskpw/vdiskpw
+desktop/vapps/vsettings
+desktop/vapps/xdg-*
+desktop/vcomp/viewporter-*
+desktop/vcomp/linux-dmabuf-*
+desktop/vglwin/xdg-*

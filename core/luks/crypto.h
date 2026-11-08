@@ -27,6 +27,12 @@ int xts_crypt(struct xts *x, int encrypt, uint8_t *buf, size_t len, unsigned sec
 /* LUKS anti-forensic merge (AF_merge, hash sha256). */
 int af_merge_sha256(const uint8_t *src, uint8_t *dst, size_t blocksize, unsigned stripes);
 
+/* The reverse: split key (blocksize bytes) into stripes blocks that merge back to it
+   (random from getrandom). dst is blocksize*stripes bytes. */
+int af_split_sha256(const uint8_t *src, uint8_t *dst, size_t blocksize, unsigned stripes);
+/* Random bytes from the kernel. */
+int random_bytes(void *p, size_t n);
+
 void wipe(void *p, size_t n);
 
 #endif

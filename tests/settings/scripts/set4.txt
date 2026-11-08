@@ -1,0 +1,11 @@
+1500 click 314 232
+2000 click 563 571
+3000 click 663 620
+3300 type password1
+3600 shot /work/s-join.ppm
+3700 key 28
+4300 click 1110 418
+4700 click 314 328
+5100 click 740 531
+5300 click 740 615
+5700 shot /work/s-idle.ppm

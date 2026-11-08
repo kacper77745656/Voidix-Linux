@@ -193,9 +193,10 @@ out:
 	return r;
 }
 
-int luks2_read(int fd, struct luks2 *h, char *err, size_t errlen)
+/* The newest valid header copy (primary, or the secondary if the primary is
+   damaged or older): hdr_size bytes, malloc'd, JSON NUL-terminated. */
+static uint8_t *load_best(int fd, uint64_t *seqid_out)
 {
-	memset(h, 0, sizeof *h);
 	uint8_t *a = NULL, *b = NULL;
 	uint64_t sa = 0, sb = 0;
 	int ra = check_one(fd, 0, magic1, &a, &sa);
@@ -206,13 +207,22 @@ int luks2_read(int fd, struct luks2 *h, char *err, size_t errlen)
 	for (size_t i = 0; i < sizeof offs / sizeof offs[0] && rb; i++)
 		rb = check_one(fd, offs[i], magic2, &b, &sb);
 	uint8_t *use = (!ra && (rb || sa >= sb)) ? a : (!rb ? b : NULL);
-	if (!use) { free(a); free(b); return set_err(err, errlen, "no valid LUKS2 header"); }
+	if (use && seqid_out) *seqid_out = use == a ? sa : sb;
+	if (use != a) free(a);
+	if (use != b) free(b);
+	return use;
+}
+
+int luks2_read(int fd, struct luks2 *h, char *err, size_t errlen)
+{
+	memset(h, 0, sizeof *h);
+	uint8_t *use = load_best(fd, NULL);
+	if (!use) return set_err(err, errlen, "no valid LUKS2 header");
 	h->hdr_size = be64(use + 8);
 	memcpy(h->label, use + 24, 47);
 	memcpy(h->uuid, use + 168, 39);
 	int r = parse_json(h, (char *)use + BIN_HDR, err, errlen);
-	free(a);
-	free(b);
+	free(use);
 	return r;
 }
 
@@ -221,18 +231,20 @@ static int pread_area(int fd, uint8_t *buf, size_t len, uint64_t off)
 	return pread_all(fd, buf, len, off);
 }
 
+static int slot_kdf(const struct luks2_slot *s, const char *pw, size_t pwlen, uint8_t dk[64])
+{
+	if (s->kdf == 3)
+		return pbkdf2_sha256((const uint8_t *)pw, pwlen, s->salt, s->salt_len, s->iterations, dk, s->area_key_size);
+	return argon2_derive(s->kdf, (const uint8_t *)pw, pwlen, s->salt, s->salt_len,
+			     s->time, s->memory, s->cpus, dk, s->area_key_size);
+}
+
 static int try_slot(int fd, const struct luks2 *h, const struct luks2_slot *s, const char *pw,
 		    size_t pwlen, uint8_t *key)
 {
 	uint8_t dk[64];
 	int r = -1;
-	if (s->kdf == 3) {
-		if (pbkdf2_sha256((const uint8_t *)pw, pwlen, s->salt, s->salt_len, s->iterations, dk, s->area_key_size))
-			return -1;
-	} else if (argon2_derive(s->kdf, (const uint8_t *)pw, pwlen, s->salt, s->salt_len,
-				 s->time, s->memory, s->cpus, dk, s->area_key_size)) {
-		return -1;
-	}
+	if (slot_kdf(s, pw, pwlen, dk)) return -1;
 	size_t afsize = (size_t)s->key_size * s->stripes;
 	size_t rd = (afsize + 511) / 512 * 512;
 	if (rd > s->area_size) { wipe(dk, sizeof dk); return -1; }
@@ -299,4 +311,244 @@ int luks2_dm_table(const struct luks2 *h, const uint8_t *key, unsigned keylen, c
 			 (unsigned long long)(h->seg_offset / 512), opts);
 	wipe(hex, sizeof hex);
 	return n > 0 && (size_t)n < outlen ? 0 : -1;
+}
+
+/* ---- changing a password ------------------------------------------------ */
+
+static void put_be64(uint8_t *p, uint64_t v)
+{
+	for (int i = 7; i >= 0; i--) { p[i] = v & 0xff; v >>= 8; }
+}
+
+static int pwrite_all(int fd, const void *buf, size_t len, uint64_t off)
+{
+	size_t done = 0;
+	while (done < len) {
+		ssize_t r = pwrite(fd, (const char *)buf + done, len - done, off + done);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) return -1;
+		done += r;
+	}
+	return 0;
+}
+
+/* Write both header copies with the given JSON. The secondary goes first, so
+   at every moment at least one copy is complete: a crash leaves the old
+   metadata or the new, never a mixture (the checksum tells them apart, and
+   the higher sequence number wins). base = a valid header (binary part is
+   kept: label, uuid...). */
+static int write_headers(int fd, const uint8_t *base, uint64_t size, uint64_t seqid, const char *json)
+{
+	size_t jl = strlen(json);
+	if (jl + 1 > size - BIN_HDR) return -1;
+	uint8_t *buf = calloc(1, size);
+	if (!buf) return -1;
+	memcpy(buf, base, BIN_HDR);
+	memcpy(buf + BIN_HDR, json, jl);
+	put_be64(buf + 16, seqid);
+	int r = random_bytes(buf + 104, 64);
+	for (int copy = 0; copy < 2 && !r; copy++) {
+		uint64_t off = copy == 0 ? size : 0;        /* secondary first */
+		memcpy(buf, copy == 0 ? magic2 : magic1, 6);
+		put_be64(buf + 256, off);
+		memset(buf + 448, 0, 64);
+		uint8_t sum[32];
+		r = sha256(buf, size, NULL, 0, sum);
+		if (r) break;
+		memcpy(buf + 448, sum, 32);
+		r = pwrite_all(fd, buf, size, off) || fsync(fd);
+	}
+	free(buf);
+	return r ? -1 : 0;
+}
+
+static void id_text(int id, char *out, size_t n) { snprintf(out, n, "%d", id); }
+
+/* Add or remove a keyslot id in the digests' and tokens' keyslot lists. */
+static void relink(struct jnode *root, const char *from, const char *to)
+{
+	static const char *const groups[] = { "digests", "tokens" };
+	for (int g = 0; g < 2; g++) {
+		struct jnode *grp = json_get(root, groups[g]);
+		for (struct jnode *d = grp ? grp->child : NULL; d; d = d->next) {
+			struct jnode *ks = json_get(d, "keyslots");
+			if (!ks || ks->type != J_ARR) continue;
+			int has = 0;
+			for (struct jnode *c = ks->child; c; c = c->next)
+				if (c->type == J_STR && !strcmp(c->str, from)) has = 1;
+			if (!has) continue;
+			if (to) json_arr_add(ks, to);
+		}
+	}
+}
+
+static void unlink_id(struct jnode *root, const char *id)
+{
+	static const char *const groups[] = { "digests", "tokens" };
+	for (int g = 0; g < 2; g++) {
+		struct jnode *grp = json_get(root, groups[g]);
+		for (struct jnode *d = grp ? grp->child : NULL; d; d = d->next)
+			json_arr_del(json_get(d, "keyslots"), id);
+	}
+}
+
+/* First 4096-aligned place in the keyslot area where size bytes fit and no
+   keyslot lies. Returns the offset or 0. */
+static uint64_t free_area(const struct jnode *root, uint64_t hdr_size, uint64_t size, uint64_t seg_offset)
+{
+	uint64_t start = 2 * hdr_size, end = seg_offset;
+	long long ks = json_int(json_get(root, "config"), "keyslots_size");
+	if (ks > 0 && start + (uint64_t)ks < end) end = start + ks;
+	struct jnode *slots = json_get(root, "keyslots");
+	for (uint64_t off = start; off + size <= end; off += 4096) {
+		int clash = 0;
+		for (struct jnode *k = slots ? slots->child : NULL; k && !clash; k = k->next) {
+			struct jnode *a = json_get(k, "area");
+			long long ao = json_int(a, "offset"), as = json_int(a, "size");
+			if (ao < 0 || as < 0) { clash = 1; break; }
+			if (off < (uint64_t)ao + as && (uint64_t)ao < off + size) clash = 1;
+		}
+		if (!clash) return off;
+	}
+	return 0;
+}
+
+int luks2_change_password(int fd, const char *oldpw, size_t oldlen, const char *newpw, size_t newlen,
+			  char *err, size_t errlen)
+{
+	struct luks2 h;
+	uint8_t key[LUKS2_MAX_KEY], key2[LUKS2_MAX_KEY], dk[64];
+	uint8_t *hdr = NULL, *af = NULL;
+	struct jnode *root = NULL;
+	char *orig = NULL, *text = NULL;
+	int rc = -1, slot = -1, wrote_new = 0;
+	size_t rd = 0;
+	memset(key, 0, sizeof key);
+	memset(key2, 0, sizeof key2);
+	memset(dk, 0, sizeof dk);
+
+	if (newlen == oldlen && !memcmp(oldpw, newpw, oldlen)) return set_err(err, errlen, "The new password is the same as the old one.");
+	if (luks2_read(fd, &h, err, errlen)) return -1;
+	int kl = luks2_unlock(fd, &h, oldpw, oldlen, key, &slot);
+	if (kl == 0) { if (err) snprintf(err, errlen, "The current disk password is wrong."); return 1; }
+	if (kl < 0) return set_err(err, errlen, "Could not check the password (not enough memory?).");
+
+	uint64_t seq = 0;
+	hdr = load_best(fd, &seq);
+	if (!hdr) { set_err(err, errlen, "No valid LUKS2 header."); goto out; }
+	uint64_t size = be64(hdr + 8);
+	orig = strdup((char *)hdr + BIN_HDR);
+	root = json_parse(orig ? orig : "");
+	if (!root) { set_err(err, errlen, "The header metadata could not be read."); goto out; }
+
+	const struct luks2_slot *os = NULL;
+	for (int i = 0; i < h.nslots; i++) if (h.slot[i].id == slot) os = &h.slot[i];
+	char oldid[16], newid[16];
+	id_text(slot, oldid, sizeof oldid);
+	struct jnode *slots = json_get(root, "keyslots");
+	struct jnode *oldnode = json_get(slots, oldid);
+	if (!os || !oldnode) { set_err(err, errlen, "The keyslot could not be found."); goto out; }
+
+	int nid = -1;
+	for (int i = 0; i < LUKS2_MAX_SLOTS && nid < 0; i++) {
+		id_text(i, newid, sizeof newid);
+		if (!json_get(slots, newid)) nid = i;
+	}
+	if (nid < 0) { set_err(err, errlen, "All keyslots are in use."); goto out; }
+	id_text(nid, newid, sizeof newid);
+
+	uint64_t off = free_area(root, h.hdr_size, os->area_size, h.seg_offset);
+	if (!off) { set_err(err, errlen, "There is no free room for a new keyslot."); goto out; }
+
+	/* The new keyslot: the old one's settings, a new salt, a new place. */
+	struct luks2_slot ns = *os;
+	if (random_bytes(ns.salt, ns.salt_len)) { set_err(err, errlen, "No random numbers."); goto out; }
+	ns.area_offset = off;
+	char num[24];
+	snprintf(num, sizeof num, "%llu", (unsigned long long)off);
+	char *salt64 = base64_encode(ns.salt, ns.salt_len);
+	struct jnode *nn = json_clone(oldnode);
+	if (!salt64 || !nn || json_set_str(json_get(nn, "area"), "offset", num) ||
+	    json_set_str(json_get(nn, "kdf"), "salt", salt64)) {
+		free(salt64);
+		json_free(nn);
+		set_err(err, errlen, "Out of memory.");
+		goto out;
+	}
+	free(salt64);
+
+	size_t afsize = (size_t)ns.key_size * ns.stripes;
+	rd = (afsize + 511) / 512 * 512;
+	af = malloc(rd);
+	struct xts x;
+	if (!af || rd > ns.area_size || slot_kdf(&ns, newpw, newlen, dk)) {
+		json_free(nn);
+		set_err(err, errlen, "Could not prepare the new keyslot.");
+		goto out;
+	}
+	if (af_split_sha256(key, af, ns.key_size, ns.stripes) || random_bytes(af + afsize, rd - afsize) ||
+	    xts_init(&x, dk, ns.area_key_size)) {
+		json_free(nn);
+		set_err(err, errlen, "Could not prepare the new keyslot.");
+		goto out;
+	}
+	int bad = xts_crypt(&x, 1, af, rd, 512, 0, 1);
+	xts_free(&x);
+	if (bad || pwrite_all(fd, af, rd, off) || fsync(fd)) {
+		json_free(nn);
+		set_err(err, errlen, "Could not write the new keyslot.");
+		goto out;
+	}
+
+	/* Step 1: the header lists both keyslots. */
+	json_put(slots, newid, nn);
+	relink(root, oldid, newid);
+	text = json_print(root);
+	if (!text || write_headers(fd, hdr, size, seq + 1, text)) {
+		set_err(err, errlen, "Could not write the header.");
+		goto out;
+	}
+	wrote_new = 1;
+
+	/* Step 2: prove the new password opens the volume before touching the old keyslot. */
+	struct luks2 h2;
+	int s2 = -1;
+	if (luks2_read(fd, &h2, err, errlen) || luks2_unlock(fd, &h2, newpw, newlen, key2, &s2) != (int)os->key_size ||
+	    s2 != nid || memcmp(key, key2, os->key_size)) {
+		/* Put the old metadata back (with a higher number so it wins). */
+		write_headers(fd, hdr, size, seq + 2, orig);
+		set_err(err, errlen, "The new password could not be verified. Nothing was changed.");
+		goto out;
+	}
+
+	/* Step 3: drop the old keyslot. */
+	json_free(json_take(slots, oldid));
+	unlink_id(root, oldid);
+	free(text);
+	text = json_print(root);
+	if (!text || write_headers(fd, hdr, size, seq + 2, text)) {
+		set_err(err, errlen, "The password was set, but removing the old keyslot failed. Both passwords work.");
+		goto out;
+	}
+	struct luks2 h3;
+	if (luks2_read(fd, &h3, err, errlen)) { set_err(err, errlen, "Could not read the header back."); goto out; }
+
+	/* Step 4: wipe the old keyslot's area. */
+	uint8_t *junk = malloc(os->area_size);
+	if (junk && !random_bytes(junk, os->area_size)) {
+		if (pwrite_all(fd, junk, os->area_size, os->area_offset) == 0) fsync(fd);
+	}
+	free(junk);
+	rc = 0;
+out:
+	(void)wrote_new;
+	wipe(key, sizeof key);
+	wipe(key2, sizeof key2);
+	wipe(dk, sizeof dk);
+	if (af) { wipe(af, rd); free(af); }
+	free(hdr);
+	free(orig);
+	free(text);
+	json_free(root);
+	return rc;
 }

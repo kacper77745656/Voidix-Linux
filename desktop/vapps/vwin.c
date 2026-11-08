@@ -1,0 +1,580 @@
+/* vwin: see vwin.h. */
+#define _GNU_SOURCE
+#include "vwin.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "xdg-shell-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+
+#define MAX_FDS 8
+
+struct buf {
+	struct wl_buffer *b;
+	void *map;
+	size_t size;
+	int w, h;
+	int busy;
+};
+
+struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; };
+
+struct priv {
+	struct vwin *pub;
+	struct wl_display *dpy;
+	struct wl_registry *reg;
+	struct wl_compositor *comp;
+	struct wl_shm *shm;
+	struct xdg_wm_base *wm;
+	struct wl_seat *seat;
+	struct wl_data_device_manager *ddm;
+	struct zxdg_decoration_manager_v1 *dm;
+	struct zxdg_toplevel_decoration_v1 *deco;
+	struct wl_surface *surf;
+	struct xdg_surface *xs;
+	struct xdg_toplevel *top;
+	struct wl_pointer *ptr;
+	struct wl_keyboard *kb;
+	struct wl_data_device *dd;
+	struct wl_data_source *src;
+	struct wl_data_offer *offer;
+	int offer_text;
+	char *clip;                    /* the text we offer */
+	uint32_t serial;               /* newest input serial */
+	int comp_version;
+	int lw, lh;                    /* logical size */
+	int min_w, min_h;
+	int configured, quit, dirty;
+	struct buf bufs[2];
+	long long wake_at;
+	struct watch watches[MAX_FDS];
+	int nwatch;
+	/* key repeat */
+	unsigned rep_code;
+	uint32_t rep_ch;
+	long long rep_next;
+	int rep_rate, rep_delay;
+	int keys_down[8];
+	const char *title, *app_id;
+	int have_output_scale;
+};
+
+long long vwin_now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* ---- pictures ---------------------------------------------------------------------------------------------------------- */
+
+static void buf_release(void *data, struct wl_buffer *b)
+{
+	struct priv *p = data;
+	for (int i = 0; i < 2; i++) if (p->bufs[i].b == b) p->bufs[i].busy = 0;
+}
+static const struct wl_buffer_listener buf_listener = { buf_release };
+
+static void buf_free(struct buf *b)
+{
+	if (b->b) { wl_buffer_destroy(b->b); munmap(b->map, b->size); }
+	memset(b, 0, sizeof *b);
+}
+
+static int buf_make(struct priv *p, struct buf *b, int w, int h)
+{
+	size_t size = (size_t)w * h * 4;
+	int fd = memfd_create("vwin", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, (off_t)size)) { if (fd >= 0) close(fd); return -1; }
+	void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) { close(fd); return -1; }
+	struct wl_shm_pool *pool = wl_shm_create_pool(p->shm, fd, (int32_t)size);
+	b->b = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	wl_buffer_add_listener(b->b, &buf_listener, p);
+	b->map = map; b->size = size; b->w = w; b->h = h; b->busy = 0;
+	return 0;
+}
+
+static void do_draw(struct priv *p)
+{
+	struct vwin *w = p->pub;
+	if (!p->configured || !w->w || !w->h) return;
+	struct buf *b = NULL;
+	for (int i = 0; i < 2; i++) {
+		struct buf *c = &p->bufs[i];
+		if (c->busy) continue;
+		if (c->b && (c->w != w->w || c->h != w->h)) buf_free(c);
+		if (!c->b && buf_make(p, c, w->w, w->h)) return;
+		b = c;
+		break;
+	}
+	if (!b) return;                      /* both are still with the compositor: try again after a release */
+	struct vk_canvas cv = { w->w, w->h, b->map };
+	if (w->ops->draw) w->ops->draw(w, &cv);
+	wl_surface_set_buffer_scale(p->surf, w->scale);
+	wl_surface_attach(p->surf, b->b, 0, 0);
+	wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
+	wl_surface_commit(p->surf);
+	b->busy = 1;
+	p->dirty = 0;
+}
+
+void vwin_redraw(struct vwin *w) { ((struct priv *)w->priv)->dirty = 1; }
+
+/* ---- xdg-shell --------------------------------------------------------------------------------------------------------- */
+
+static void wm_ping(void *d, struct xdg_wm_base *wm, uint32_t serial) { (void)d; xdg_wm_base_pong(wm, serial); }
+static const struct xdg_wm_base_listener wm_listener = { wm_ping };
+
+static void set_size(struct priv *p, int lw, int lh)
+{
+	struct vwin *w = p->pub;
+	if (lw < 1 || lh < 1) return;
+	p->lw = lw; p->lh = lh;
+	int nw = lw * w->scale, nh = lh * w->scale;
+	if (nw != w->w || nh != w->h) {
+		w->w = nw; w->h = nh;
+		if (p->configured && w->ops->resized) w->ops->resized(w);
+		p->dirty = 1;
+	}
+}
+
+static void xs_configure(void *data, struct xdg_surface *xs, uint32_t serial)
+{
+	struct priv *p = data;
+	xdg_surface_ack_configure(xs, serial);
+	if (!p->configured) {
+		p->configured = 1;
+		if (p->pub->ops->resized) p->pub->ops->resized(p->pub);
+	}
+	p->dirty = 1;
+}
+static const struct xdg_surface_listener xs_listener = { xs_configure };
+
+static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
+{
+	struct priv *p = data;
+	(void)t;
+	int act = 0;
+	uint32_t *s;
+	wl_array_for_each(s, states) if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1;
+	p->pub->active = act;
+	if (w > 0 && h > 0) set_size(p, w, h);
+}
+static void top_close(void *data, struct xdg_toplevel *t)
+{
+	struct priv *p = data;
+	(void)t;
+	if (!p->pub->ops->close || p->pub->ops->close(p->pub)) p->quit = 1;
+}
+static void top_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
+static void top_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) { (void)d; (void)t; (void)c; }
+static const struct xdg_toplevel_listener top_listener = { top_configure, top_close, top_bounds, top_caps };
+
+/* The scale: the compositor tells each surface its preferred one (wl_surface v6). */
+static void surf_enter(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
+static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
+static void surf_scale(void *data, struct wl_surface *s, int32_t scale)
+{
+	struct priv *p = data;
+	(void)s;
+	if (scale < 1) scale = 1;
+	if (scale > 4) scale = 4;
+	if (scale == p->pub->scale) return;
+	p->pub->scale = scale;
+	p->have_output_scale = 1;
+	p->pub->w = 0;                       /* force the new size */
+	set_size(p, p->lw, p->lh);
+}
+static void surf_transform(void *d, struct wl_surface *s, uint32_t t) { (void)d; (void)s; (void)t; }
+static const struct wl_surface_listener surf_listener = { surf_enter, surf_leave, surf_scale, surf_transform };
+
+/* ---- the pointer ------------------------------------------------------------------------------------------------------- */
+
+static void send_ptr(struct priv *p, int what, int button)
+{
+	struct vwin *w = p->pub;
+	if (w->ops->pointer) w->ops->pointer(w, what, w->px, w->py, button);
+}
+
+static void p_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
+{
+	struct priv *p = data;
+	(void)ptr; (void)s;
+	p->serial = serial;
+	p->pub->pointer_in = 1;
+	p->pub->px = (int)(wl_fixed_to_double(x) * p->pub->scale);
+	p->pub->py = (int)(wl_fixed_to_double(y) * p->pub->scale);
+	send_ptr(p, VW_PTR_MOVE, 0);
+}
+static void p_leave(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s)
+{
+	struct priv *p = data;
+	(void)ptr; (void)s;
+	p->serial = serial;
+	p->pub->pointer_in = 0;
+	send_ptr(p, VW_PTR_LEAVE, 0);
+}
+static void p_motion(void *data, struct wl_pointer *ptr, uint32_t t, wl_fixed_t x, wl_fixed_t y)
+{
+	struct priv *p = data;
+	(void)ptr; (void)t;
+	p->pub->px = (int)(wl_fixed_to_double(x) * p->pub->scale);
+	p->pub->py = (int)(wl_fixed_to_double(y) * p->pub->scale);
+	send_ptr(p, VW_PTR_MOVE, 0);
+}
+static void p_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32_t t, uint32_t b, uint32_t st)
+{
+	struct priv *p = data;
+	(void)ptr; (void)t;
+	p->serial = serial;
+	send_ptr(p, st == WL_POINTER_BUTTON_STATE_PRESSED ? VW_PTR_DOWN : VW_PTR_UP, (int)b);
+}
+static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis, wl_fixed_t v)
+{
+	struct priv *p = data;
+	struct vwin *w = p->pub;
+	(void)ptr; (void)t;
+	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !w->ops->scroll) return;
+	w->ops->scroll(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
+}
+static void p_frame(void *d, struct wl_pointer *ptr) { (void)d; (void)ptr; }
+static void p_axis_source(void *d, struct wl_pointer *ptr, uint32_t s) { (void)d; (void)ptr; (void)s; }
+static void p_axis_stop(void *d, struct wl_pointer *ptr, uint32_t t, uint32_t a) { (void)d; (void)ptr; (void)t; (void)a; }
+static void p_axis_discrete(void *d, struct wl_pointer *ptr, uint32_t a, int32_t v) { (void)d; (void)ptr; (void)a; (void)v; }
+static const struct wl_pointer_listener ptr_listener = { p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source,
+	p_axis_stop, p_axis_discrete };
+
+/* ---- the keyboard ------------------------------------------------------------------------------------------------------ */
+
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size) { (void)d; (void)k; (void)fmt; (void)size; close(fd); }
+static void k_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
+{
+	struct priv *p = data;
+	(void)k; (void)s; (void)keys;
+	p->serial = serial;
+	if (p->pub->ops->focus) p->pub->ops->focus(p->pub, 1);
+	p->dirty = 1;
+}
+static void k_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
+{
+	struct priv *p = data;
+	(void)k; (void)s;
+	p->serial = serial;
+	p->rep_code = 0;
+	p->pub->mods = 0;
+	if (p->pub->ops->focus) p->pub->ops->focus(p->pub, 0);
+	p->dirty = 1;
+}
+
+static void deliver_key(struct priv *p, unsigned code)
+{
+	struct vwin *w = p->pub;
+	int m = w->mods;
+	uint32_t ch = vk_key_char(code, !!(m & VW_SHIFT), !!(m & VW_CAPS), !!(m & VW_ALTGR));
+	if (m & (VW_CTRL | VW_ALT)) ch = 0;
+	p->rep_ch = ch;
+	if (w->ops->key) w->ops->key(w, code, ch, m);
+}
+
+static int is_modifier(unsigned code)
+{
+	return code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT || code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL ||
+	       code == KEY_LEFTALT || code == KEY_RIGHTALT || code == KEY_LEFTMETA || code == KEY_RIGHTMETA || code == KEY_CAPSLOCK;
+}
+
+static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t st)
+{
+	struct priv *p = data;
+	(void)k; (void)t;
+	p->serial = serial;
+	if (st == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (is_modifier(key)) return;
+		deliver_key(p, key);
+		p->rep_code = key;
+		p->rep_next = vwin_now_ms() + p->rep_delay;
+	} else if (p->rep_code == key) p->rep_code = 0;
+}
+static void k_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp)
+{
+	struct priv *p = data;
+	(void)k; (void)serial; (void)lat; (void)grp;
+	p->pub->mods = (int)((dep & (VW_SHIFT | VW_CTRL | VW_ALT | VW_ALTGR)) | (lock & VW_CAPS));
+}
+static void k_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+	struct priv *p = data;
+	(void)k;
+	p->rep_rate = rate > 0 ? rate : 0;
+	p->rep_delay = delay > 0 ? delay : 400;
+}
+static const struct wl_keyboard_listener kb_listener = { k_keymap, k_enter, k_leave, k_key, k_modifiers, k_repeat };
+
+static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
+{
+	struct priv *p = data;
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !p->ptr) {
+		p->ptr = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(p->ptr, &ptr_listener, p);
+	}
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !p->kb) {
+		p->kb = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(p->kb, &kb_listener, p);
+	}
+}
+static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
+static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
+
+/* ---- the clipboard (plain text) ---------------------------------------------------------------------------------------- */
+
+static void src_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void src_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
+{
+	struct priv *p = data;
+	(void)s; (void)mime;
+	if (p->clip) {
+		size_t n = strlen(p->clip), off = 0;
+		while (off < n) {
+			ssize_t r = write(fd, p->clip + off, n - off);
+			if (r <= 0) break;
+			off += (size_t)r;
+		}
+	}
+	close(fd);
+}
+static void src_cancelled(void *data, struct wl_data_source *s)
+{
+	struct priv *p = data;
+	wl_data_source_destroy(s);
+	if (p->src == s) p->src = NULL;
+}
+static void src_dnd_drop(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_dnd_finished(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+static const struct wl_data_source_listener src_listener = { src_target, src_send, src_cancelled, src_dnd_drop, src_dnd_finished, src_action };
+
+static void offer_offer(void *data, struct wl_data_offer *o, const char *mime)
+{
+	struct priv *p = data;
+	(void)o;
+	if (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING")) p->offer_text = 1;
+}
+static void offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static const struct wl_data_offer_listener offer_listener = { offer_offer, offer_src_actions, offer_action };
+
+static void dd_data_offer(void *data, struct wl_data_device *d, struct wl_data_offer *o)
+{
+	struct priv *p = data;
+	(void)d;
+	p->offer_text = 0;
+	wl_data_offer_add_listener(o, &offer_listener, p);
+}
+static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
+{ (void)d; (void)dd; (void)s; (void)sf; (void)x; (void)y; (void)o; }
+static void dd_leave(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
+static void dd_motion(void *d, struct wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dd; (void)t; (void)x; (void)y; }
+static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
+static void dd_selection(void *data, struct wl_data_device *d, struct wl_data_offer *o)
+{
+	struct priv *p = data;
+	(void)d;
+	if (p->offer) wl_data_offer_destroy(p->offer);
+	p->offer = o;
+	if (!o) p->offer_text = 0;
+}
+static const struct wl_data_device_listener dd_listener = { dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
+
+void vwin_clip_set(struct vwin *w, const char *utf8)
+{
+	struct priv *p = w->priv;
+	if (!p->ddm || !p->dd) return;
+	free(p->clip);
+	p->clip = strdup(utf8 ? utf8 : "");
+	struct wl_data_source *s = wl_data_device_manager_create_data_source(p->ddm);
+	wl_data_source_add_listener(s, &src_listener, p);
+	wl_data_source_offer(s, "text/plain;charset=utf-8");
+	wl_data_source_offer(s, "text/plain");
+	wl_data_device_set_selection(p->dd, s, p->serial);
+	if (p->src) wl_data_source_destroy(p->src);
+	p->src = s;
+	wl_display_flush(p->dpy);
+}
+
+char *vwin_clip_get(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (p->src && p->clip) return strdup(p->clip);        /* our own: no round trip */
+	if (!p->offer || !p->offer_text) return NULL;
+	int fds[2];
+	if (pipe2(fds, O_CLOEXEC)) return NULL;
+	wl_data_offer_receive(p->offer, "text/plain;charset=utf-8", fds[1]);
+	close(fds[1]);
+	wl_display_flush(p->dpy);
+	size_t cap = 4096, n = 0;
+	char *buf = malloc(cap);
+	if (!buf) { close(fds[0]); return NULL; }
+	long long end = vwin_now_ms() + 1500;
+	for (;;) {
+		long long left = end - vwin_now_ms();
+		if (left <= 0) break;
+		struct pollfd pf = { fds[0], POLLIN, 0 };
+		if (poll(&pf, 1, (int)left) <= 0) break;
+		if (n + 4096 > cap) {
+			if (cap > (1u << 24)) break;
+			char *nb = realloc(buf, cap *= 2);
+			if (!nb) break;
+			buf = nb;
+		}
+		ssize_t r = read(fds[0], buf + n, cap - n - 1);
+		if (r <= 0) break;
+		n += (size_t)r;
+	}
+	close(fds[0]);
+	buf[n] = 0;
+	if (!n) { free(buf); return NULL; }
+	return buf;
+}
+
+/* ---- start-up ---------------------------------------------------------------------------------------------------------- */
+
+static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
+{
+	struct priv *p = data;
+	if (!strcmp(iface, "wl_compositor")) { p->comp_version = (int)(version < 6 ? version : 6); p->comp = wl_registry_bind(reg, name, &wl_compositor_interface, (uint32_t)p->comp_version); }
+	else if (!strcmp(iface, "wl_shm")) p->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+	else if (!strcmp(iface, "xdg_wm_base")) p->wm = wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 5 ? version : 5);
+	else if (!strcmp(iface, "wl_seat")) p->seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 7 ? version : 7);
+	else if (!strcmp(iface, "wl_data_device_manager")) p->ddm = wl_registry_bind(reg, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
+	else if (!strcmp(iface, "zxdg_decoration_manager_v1")) p->dm = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+}
+static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
+static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
+
+struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, int min_w, int min_h,
+                         const struct vwin_ops *ops, void *user)
+{
+	struct vwin *w = calloc(1, sizeof *w);
+	struct priv *p = calloc(1, sizeof *p);
+	if (!w || !p) return NULL;
+	w->priv = p; w->ops = ops; w->user = user; w->scale = 1;
+	p->pub = w; p->lw = lw; p->lh = lh; p->min_w = min_w; p->min_h = min_h;
+	p->rep_delay = 400; p->rep_rate = 30;
+	p->title = title; p->app_id = app_id;
+	w->font = vk_font_open(getenv("VWIN_FONTS") ? getenv("VWIN_FONTS") : "/usr/share/fonts/inter");
+	if (!w->font) { fprintf(stderr, "%s: cannot open the Inter fonts\n", app_id); return NULL; }
+	p->dpy = wl_display_connect(NULL);
+	if (!p->dpy) { fprintf(stderr, "%s: cannot reach the compositor\n", app_id); return NULL; }
+	p->reg = wl_display_get_registry(p->dpy);
+	wl_registry_add_listener(p->reg, &reg_listener, p);
+	wl_display_roundtrip(p->dpy);
+	if (!p->comp || !p->shm || !p->wm || !p->seat) { fprintf(stderr, "%s: the compositor lacks something an app needs\n", app_id); return NULL; }
+	xdg_wm_base_add_listener(p->wm, &wm_listener, p);
+	wl_seat_add_listener(p->seat, &seat_listener, p);
+	if (p->ddm) {
+		p->dd = wl_data_device_manager_get_data_device(p->ddm, p->seat);
+		wl_data_device_add_listener(p->dd, &dd_listener, p);
+	}
+	p->surf = wl_compositor_create_surface(p->comp);
+	if (p->comp_version >= 6) wl_surface_add_listener(p->surf, &surf_listener, p);
+	p->xs = xdg_wm_base_get_xdg_surface(p->wm, p->surf);
+	xdg_surface_add_listener(p->xs, &xs_listener, p);
+	p->top = xdg_surface_get_toplevel(p->xs);
+	xdg_toplevel_add_listener(p->top, &top_listener, p);
+	xdg_toplevel_set_title(p->top, title);
+	xdg_toplevel_set_app_id(p->top, app_id);
+	if (min_w > 0 && min_h > 0) xdg_toplevel_set_min_size(p->top, min_w, min_h);
+	if (p->dm) {
+		p->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(p->dm, p->top);
+		zxdg_toplevel_decoration_v1_set_mode(p->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+	w->w = lw; w->h = lh;                    /* scale 1 until the compositor says otherwise */
+	wl_surface_commit(p->surf);
+	wl_display_roundtrip(p->dpy);            /* the first configure and the scale arrive here */
+	if (!p->configured) wl_display_roundtrip(p->dpy);
+	set_size(p, p->lw, p->lh);
+	return w;
+}
+
+void vwin_set_title(struct vwin *w, const char *title) { struct priv *p = w->priv; xdg_toplevel_set_title(p->top, title); wl_display_flush(p->dpy); }
+void vwin_quit(struct vwin *w) { ((struct priv *)w->priv)->quit = 1; }
+void vwin_wake_at(struct vwin *w, long long ms) { ((struct priv *)w->priv)->wake_at = ms; }
+
+int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *, int, void *), void *ud)
+{
+	struct priv *p = w->priv;
+	if (p->nwatch >= MAX_FDS) return -1;
+	p->watches[p->nwatch++] = (struct watch){ fd, cb, ud };
+	return 0;
+}
+void vwin_unwatch_fd(struct vwin *w, int fd)
+{
+	struct priv *p = w->priv;
+	for (int i = 0; i < p->nwatch; i++)
+		if (p->watches[i].fd == fd) { p->watches[i] = p->watches[--p->nwatch]; return; }
+}
+
+void vwin_run(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	while (!p->quit) {
+		if (p->dirty) do_draw(p);
+		while (wl_display_prepare_read(p->dpy) != 0) wl_display_dispatch_pending(p->dpy);
+		if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) { wl_display_cancel_read(p->dpy); break; }
+		struct pollfd pf[1 + MAX_FDS];
+		pf[0] = (struct pollfd){ wl_display_get_fd(p->dpy), POLLIN, 0 };
+		for (int i = 0; i < p->nwatch; i++) pf[1 + i] = (struct pollfd){ p->watches[i].fd, POLLIN, 0 };
+		long long now = vwin_now_ms(), due = -1;
+		if (p->wake_at && (due < 0 || p->wake_at < due)) due = p->wake_at;
+		if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
+		int timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
+		/* A picture we could not make because both buffers were busy is retried when a release arrives (that is an event). */
+		int nready = poll(pf, (nfds_t)(1 + p->nwatch), timeout);
+		if (nready > 0 && (pf[0].revents & (POLLIN | POLLERR | POLLHUP))) {
+			if (wl_display_read_events(p->dpy) < 0) break;
+		} else wl_display_cancel_read(p->dpy);
+		if (wl_display_dispatch_pending(p->dpy) < 0) break;
+		if (nready > 0) {
+			/* a callback may remove watches: look at a copy of the list */
+			struct watch copy[MAX_FDS];
+			int n = p->nwatch;
+			memcpy(copy, p->watches, sizeof copy);
+			for (int i = 0; i < n; i++)
+				if (pf[1 + i].revents & (POLLIN | POLLHUP | POLLERR)) copy[i].cb(w, copy[i].fd, copy[i].ud);
+		}
+		now = vwin_now_ms();
+		if (p->wake_at && now >= p->wake_at) {
+			p->wake_at = 0;
+			if (w->ops->timer) w->ops->timer(w);
+		}
+		if (p->rep_code && p->rep_rate && now >= p->rep_next) {
+			p->rep_next = now + 1000 / p->rep_rate;
+			deliver_key(p, p->rep_code);
+		}
+	}
+}
+
+void vwin_destroy(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	for (int i = 0; i < 2; i++) buf_free(&p->bufs[i]);
+	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
+	xdg_toplevel_destroy(p->top);
+	xdg_surface_destroy(p->xs);
+	wl_surface_destroy(p->surf);
+	wl_display_disconnect(p->dpy);
+	vk_font_close(w->font);
+	free(p->clip);
+	free(p);
+	free(w);
+}
