@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: milestone 9b design round answers
+Blueprint: 9b design round, remaining answers
