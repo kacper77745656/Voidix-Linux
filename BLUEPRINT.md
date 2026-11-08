@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: ending an app ends everything it started (cgroup kill)
+BLUEPRINT: round 14 worked (GPU drawing for apps, desktop at boot); milestone 8 done except XWayland
