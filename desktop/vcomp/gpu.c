@@ -10,6 +10,7 @@
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include <gbm.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -611,6 +612,10 @@ int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max)
 		if (!p_query_modifiers(EGLDPY(g), want[i], 64, mods, ext, &cnt)) continue;
 		for (EGLint j = 0; j < cnt && n < max; j++) {
 			if (ext[j] || mods[j] == DRM_FORMAT_MOD_INVALID) continue;     /* only layouts a plain texture can show */
+			int planes = g->gbm ? gbm_device_get_format_modifier_plane_count(g->gbm, want[i], mods[j]) : 1;
+			if (planes != 1) continue;                                      /* we take one-plane pictures only (an app
+			                                                                   would otherwise pick a layout we refuse) */
+			gpu_log("gpu: dmabuf offers %.4s modifier 0x%016llx", (const char *)&want[i], (unsigned long long)mods[j]);
 			out[n].fourcc = want[i];
 			out[n].modifier = mods[j];
 			n++;
@@ -660,4 +665,12 @@ void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image)
 	GLuint t = tex;
 	if (t) glDeleteTextures(1, &t);
 	if (image && p_destroy_image) p_destroy_image(EGLDPY(g), (EGLImageKHR)image);
+}
+
+int gpu_device_id(struct gpu *g, unsigned long long *dev)
+{
+	struct stat st;
+	if (!g || !g->gbm || fstat(gbm_device_get_fd(g->gbm), &st) || !S_ISCHR(st.st_mode)) return -1;
+	*dev = (unsigned long long)st.st_rdev;
+	return 0;
 }

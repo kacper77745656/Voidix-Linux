@@ -66,6 +66,8 @@ void gpu_texture_free(unsigned tex);
 
 /* Pictures made by apps in GPU memory (linux-dmabuf). A format with the layout (modifier) the GPU takes for it. */
 struct gpu_dmabuf_fmt { uint32_t fourcc; uint64_t modifier; };
+/* The GPU's device number (st_rdev of the DRM device vcomp draws with): apps' Mesa needs it to find the same GPU. 0 on success. */
+int gpu_device_id(struct gpu *g, unsigned long long *dev);
 /* The formats and layouts the GPU can take (at most `max`); 0 if importing does not work. */
 int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max);
 /* Import a picture (the file descriptors stay the caller's). Returns a texture (0: failed) and the EGLImage behind it. */

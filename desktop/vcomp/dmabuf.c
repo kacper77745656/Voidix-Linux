@@ -1,12 +1,16 @@
 /* linux-dmabuf: apps draw with the GPU and hand us the finished picture as a dma-buf (a block of GPU memory). We import
    it as an OpenGL texture and draw it straight, with no copy through the CPU. Browsers and GTK apps on Mesa use this.
-   Version 3 of the protocol: we list the formats and layouts (modifiers) the GPU takes (no "feedback" objects). Only
-   one-plane 32-bit formats are taken (see gpu_dmabuf_formats). */
+   Version 4 of the protocol, with "feedback": it tells apps WHICH GPU to draw with (main_device) and the formats and
+   layouts (modifiers) it takes, in a shared table. Mesa needs the device to use the GPU at all on Wayland (without it, or
+   the old wl_drm protocol, every app fell back to drawing on the CPU: LibreWolf ran "WebRender (Software)" and the laptop
+   got hot; found 2026-11-08). Only one-plane 32-bit formats are taken (see gpu_dmabuf_formats). */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include "linux-dmabuf-v1-server-protocol.h"
 #include <drm/drm_fourcc.h>
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -165,18 +169,89 @@ static void dmabuf_create_params(struct wl_client *client, struct wl_resource *r
 	wl_resource_set_implementation(p->res, &params_impl, p, params_resource_destroy);
 }
 
+/* ---- feedback (version 4) ------------------------------------------------------------------------- */
+
+static int table_fd = -1;                       /* the format table: ndfmt entries of { u32 format, u32 0, u64 modifier } */
+static size_t table_size;
+static unsigned long long gpu_dev;              /* the GPU's device number */
+
+static void feedback_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+static const struct zwp_linux_dmabuf_feedback_v1_interface feedback_impl = { feedback_destroy_req };
+
+/* One feedback object, sent in full at once: the table, the GPU, one tranche with every format and layout, done. The same
+   for every surface (one screen, one GPU). */
+static void send_feedback(struct wl_client *client, struct wl_resource *res, uint32_t id)
+{
+	struct srv *s = wl_resource_get_user_data(res);
+	struct wl_resource *f = wl_resource_create(client, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(res), id);
+	if (!f) { wl_client_post_no_memory(client); return; }
+	wl_resource_set_implementation(f, &feedback_impl, NULL, NULL);
+	struct wl_array dev, idx;
+	wl_array_init(&dev);
+	wl_array_init(&idx);
+	dev_t d = (dev_t)gpu_dev;
+	void *p = wl_array_add(&dev, sizeof d);
+	if (p) memcpy(p, &d, sizeof d);
+	for (int i = 0; i < s->ndfmt; i++) {
+		uint16_t *k = wl_array_add(&idx, sizeof *k);
+		if (k) *k = (uint16_t)i;
+	}
+	zwp_linux_dmabuf_feedback_v1_send_format_table(f, table_fd, (uint32_t)table_size);
+	zwp_linux_dmabuf_feedback_v1_send_main_device(f, &dev);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(f, &dev);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_flags(f, 0);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_formats(f, &idx);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_done(f);
+	zwp_linux_dmabuf_feedback_v1_send_done(f);
+	wl_array_release(&dev);
+	wl_array_release(&idx);
+}
+
+static void dmabuf_get_default_feedback(struct wl_client *client, struct wl_resource *res, uint32_t id)
+{
+	send_feedback(client, res, id);
+}
+
+static void dmabuf_get_surface_feedback(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *surface)
+{
+	(void)surface;
+	send_feedback(client, res, id);
+}
+
+/* The format table lives in a sealed memory file that every app maps read-only. */
+static int make_table(struct srv *s)
+{
+	struct entry { uint32_t format, pad; uint64_t modifier; };
+	table_size = (size_t)s->ndfmt * sizeof(struct entry);
+	int fd = memfd_create("vcomp-dmabuf-formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (fd < 0) return -1;
+	struct entry *e = calloc((size_t)s->ndfmt, sizeof *e);
+	if (!e) { close(fd); return -1; }
+	for (int i = 0; i < s->ndfmt; i++) { e[i].format = s->dfmt[i].fourcc; e[i].modifier = s->dfmt[i].modifier; }
+	ssize_t w = write(fd, e, table_size);
+	free(e);
+	if (w != (ssize_t)table_size) { close(fd); return -1; }
+	fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
+	table_fd = fd;
+	return 0;
+}
+
 static const struct zwp_linux_dmabuf_v1_interface dmabuf_impl = {
 	.destroy = dmabuf_destroy_req,
 	.create_params = dmabuf_create_params,
+	.get_default_feedback = dmabuf_get_default_feedback,
+	.get_surface_feedback = dmabuf_get_surface_feedback,
 };
 
 static void dmabuf_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
 	struct srv *s = data;
-	if (version > 3) version = 3;
+	uint32_t top = table_fd >= 0 ? 4 : 3;
+	if (version > top) version = top;
 	struct wl_resource *r = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, version, id);
 	if (!r) { wl_client_post_no_memory(client); return; }
 	wl_resource_set_implementation(r, &dmabuf_impl, s, NULL);
+	if (version >= 4) return;                 /* version 4: the formats come through feedback only (the protocol says so) */
 	uint32_t last = 0;
 	for (int i = 0; i < s->ndfmt; i++) {
 		uint32_t f = s->dfmt[i].fourcc;
@@ -190,6 +265,8 @@ static void dmabuf_bind(struct wl_client *client, void *data, uint32_t version, 
 /* Called when the GPU is ready (srv_set_gpu): offers the global if the GPU can import pictures. */
 int dmabuf_init(struct srv *s)
 {
+	/* Off switch for trouble: with this file, apps get no GPU buffers (they draw on the CPU, as before 0.16). */
+	if (access("/etc/voidix/vcomp-no-dmabuf", F_OK) == 0) { gpu_log("gpu: dmabuf switched off (/etc/voidix/vcomp-no-dmabuf)"); return 0; }
 	struct gpu_dmabuf_fmt *f = calloc(MAX_FORMATS, sizeof *f);
 	if (!f) return -1;
 	int n = gpu_dmabuf_formats(s->gpu, f, MAX_FORMATS);
@@ -197,6 +274,11 @@ int dmabuf_init(struct srv *s)
 	s->dfmt = f;
 	s->ndfmt = n;
 	gpu_log("gpu: %d dmabuf format/layout pairs offered to apps", n);
-	s->dmabuf_global = wl_global_create(s->display, &zwp_linux_dmabuf_v1_interface, 3, s, dmabuf_bind);
+	int v = 3;
+	if (gpu_device_id(s->gpu, &gpu_dev) == 0 && make_table(s) == 0) {
+		v = 4;
+		gpu_log("gpu: dmabuf feedback on (device %u:%u): apps' Mesa can find the GPU", (unsigned)(gpu_dev >> 8 & 0xfff), (unsigned)(gpu_dev & 0xff));
+	} else gpu_log("gpu: dmabuf feedback OFF (no device number or format table): apps' Mesa cannot find the GPU");
+	s->dmabuf_global = wl_global_create(s->display, &zwp_linux_dmabuf_v1_interface, v, s, dmabuf_bind);
 	return s->dmabuf_global ? 0 : -1;
 }

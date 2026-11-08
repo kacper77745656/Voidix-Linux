@@ -211,6 +211,7 @@ int main(int argc, char **argv)
 	struct srv_hooks hooks = { 0 };
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
+	if (getenv("HH_FAKE_DMABUF")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf only */
 	srv_set_animation_ms(srv, 0);
 	canvas = calloc((size_t)W * H, 4);
 	t0 = now_ms();
