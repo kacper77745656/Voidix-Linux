@@ -25,6 +25,9 @@ export MOZ_LEGACY_PROFILES=1            # one profile folder, ~/.librewolf, no p
 export GTK_A11Y=none                    # no accessibility bus runs
 export GSETTINGS_BACKEND=memory         # no dconf service runs
 export NO_AT_BRIDGE=1
+# Window buttons: vcomp draws the title bar with its buttons on every window, so LibreWolf shows none of its own in the tab
+# row (maintainer, 2026-11-08). GTK reads gtk-decoration-layout from this folder; ":" means no buttons on either side.
+export XDG_CONFIG_DIRS=/usr/share/librewolf/xdg
 # Until the app sandbox exists (milestone 9) the browser runs without its own sandbox: it needs things (kernel features,
 # /proc layout) that are not tested here yet. Touch /etc/voidix/librewolf-sandbox to turn the browser's own sandbox on.
 if [ ! -e /etc/voidix/librewolf-sandbox ]; then
@@ -33,6 +36,8 @@ fi
 exec /usr/lib/librewolf/librewolf "$@"
 SH
 chmod 755 "$DEST/usr/bin/librewolf"
+mkdir -p "$DEST/usr/share/librewolf/xdg/gtk-3.0"
+printf '[Settings]\ngtk-decoration-layout=:\n' > "$DEST/usr/share/librewolf/xdg/gtk-3.0/settings.ini"
 
 cat > "$DEST/usr/share/apps/librewolf.app" <<'APP'
 # LibreWolf, the web browser (package librewolf).
