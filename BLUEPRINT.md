@@ -1,3 +1,3 @@
 # Development notes
 
-LibreWolf 159.0-2: no window buttons of its own (Voidix title bar has them); BLUEPRINT round 11 result, decision and kit m8n
+voidix-desktop 0.13: thin dark grey strip with round buttons, no strip for apps with their own top row; LibreWolf 159.0-3; BLUEPRINT decisions and kit m8o

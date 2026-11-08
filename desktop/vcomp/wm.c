@@ -53,9 +53,9 @@ static void wm_log(const struct window *w, const char *why)
 
 /* ---- the frame's measurements ---------------------------------------------------- */
 
-static void metrics_for(int fullscreen, int maximized, int snap, int *b, int *t, int *r)
+static void metrics_for(int own_top, int fullscreen, int maximized, int snap, int *b, int *t, int *r)
 {
-	if (fullscreen) { *b = 0; *t = 0; *r = 0; }
+	if (fullscreen || own_top) { *b = 0; *t = 0; *r = 0; }   /* own_top: the app draws its top row, edges and corners */
 	else if (maximized) { *b = 0; *t = FR_TITLE_H; *r = 0; }
 	else if (snap) { *b = FR_BORDER; *t = FR_TITLE_H; *r = 0; }
 	else { *b = FR_BORDER; *t = FR_TITLE_H; *r = FR_RADIUS; }
@@ -63,8 +63,12 @@ static void metrics_for(int fullscreen, int maximized, int snap, int *b, int *t,
 
 void window_metrics(const struct window *w, int *border, int *title, int *radius)
 {
-	metrics_for(w->fullscreen, w->maximized, w->snap, border, title, radius);
+	metrics_for(w->own_top, w->fullscreen, w->maximized, w->snap, border, title, radius);
 }
+
+/* Title strip height and border of a window, whatever its state (for placing it). */
+static int win_t(const struct window *w) { return w->own_top ? 0 : FR_TITLE_H; }
+static int win_b(const struct window *w) { return w->own_top ? 0 : FR_BORDER; }
 
 struct rect window_content_rect(const struct window *w)
 {
@@ -176,20 +180,22 @@ static void paint_buttons(struct srv *s, const struct window *w, int ri)
 		struct rect b = phys(s, br[i]);
 		int hover = m->hover_win == w && m->btn_hover == zone && (m->mode == WM_IDLE || (m->mode == WM_PRESS_BTN && m->btn_down == zone));
 		int down = m->mode == WM_PRESS_BTN && m->grab == w && m->btn_down == zone && m->btn_hover == zone && m->hover_win == w;
-		if (hover || down) {
-			uint32_t col = down ? COL_ACCENT : COL_SELECT;
-			gpu_rrect(g, b, col, 1.0f, 0, i == 2 ? ri : 0, 0, 0);
-		}
 		int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+		{                                         /* the round button behind the symbol, as LibreWolf draws its own */
+			int d = FR_BTN_D * sc;
+			uint32_t col = down ? COL_BTN_DOWN : hover ? COL_BTN_HOVER : focused ? COL_BTN : COL_BTN_IDLE;
+			gpu_rrect(g, (struct rect){ cx - d / 2, cy - d / 2, d, d }, col, 1.0f, d / 2, d / 2, d / 2, d / 2);
+		}
+		(void)ri;
 		switch (i) {
 		case 0:
-			fill(s, (struct rect){ cx - 5 * sc, cy - sc / 2, 10 * sc, sc }, fg);
+			fill(s, (struct rect){ cx - 4 * sc, cy - sc / 2, 8 * sc, sc }, fg);
 			break;
 		case 1:
 			if (!w->maximized) {
-				outline(s, (struct rect){ cx - 5 * sc, cy - 5 * sc, 10 * sc, 10 * sc }, sc, fg);
+				outline(s, (struct rect){ cx - 4 * sc, cy - 4 * sc, 8 * sc, 8 * sc }, sc, fg);
 			} else {                              /* two squares, one behind the other */
-				struct rect back = { cx - 3 * sc, cy - 5 * sc, 8 * sc, 8 * sc }, front = { cx - 5 * sc, cy - 3 * sc, 8 * sc, 8 * sc };
+				struct rect back = { cx - 2 * sc, cy - 4 * sc, 6 * sc, 6 * sc }, front = { cx - 4 * sc, cy - 2 * sc, 6 * sc, 6 * sc };
 				fill(s, (struct rect){ back.x, back.y, back.w, sc }, fg);
 				fill(s, (struct rect){ back.x + back.w - sc, back.y, sc, back.h }, fg);
 				fill(s, (struct rect){ back.x, back.y + sc, sc, 2 * sc }, fg);
@@ -198,8 +204,8 @@ static void paint_buttons(struct srv *s, const struct window *w, int ri)
 			}
 			break;
 		default:
-			gpu_line(g, (float)(cx - 5 * sc), (float)(cy - 5 * sc), (float)(cx + 5 * sc), (float)(cy + 5 * sc), (float)sc, fg, 1.0f);
-			gpu_line(g, (float)(cx - 5 * sc), (float)(cy + 5 * sc), (float)(cx + 5 * sc), (float)(cy - 5 * sc), (float)sc, fg, 1.0f);
+			gpu_line(g, (float)(cx - 4 * sc), (float)(cy - 4 * sc), (float)(cx + 4 * sc), (float)(cy + 4 * sc), (float)sc, fg, 1.0f);
+			gpu_line(g, (float)(cx - 4 * sc), (float)(cy + 4 * sc), (float)(cx + 4 * sc), (float)(cy - 4 * sc), (float)sc, fg, 1.0f);
 		}
 	}
 }
@@ -219,7 +225,7 @@ void wm_render_window(struct srv *s, const struct window *w)
 		struct rect cp = phys(s, window_content_rect(w)), pr = surface_phys_rect(s, w->surf);
 		int covered = !w->surf->has_alpha && pr.x <= cp.x && pr.y <= cp.y && pr.x + pr.w >= cp.x + cp.w && pr.y + pr.h >= cp.y + cp.h;
 		int rb = window_corner_phys(s, w);
-		if (!covered || rb) gpu_rrect(s->gpu, cp, COL_BODY, 1.0f, 0, 0, rb, rb);
+		if (!w->own_top && (!covered || rb)) gpu_rrect(s->gpu, cp, COL_BODY, 1.0f, 0, 0, rb, rb);   /* own top row: the app draws all of it */
 	}
 	if (T <= 0) return;
 	struct rect tr = { F.x + B, F.y + B, F.w - 2 * B, T };
@@ -234,9 +240,9 @@ void wm_render_window(struct srv *s, const struct window *w)
 			snprintf(marked, sizeof marked, "(not responding) %s", title);
 			title = marked;
 		}
-		int px = 13 * sc;
-		int tx = tr.x + 12 * sc;
-		int avail = tr.w - 3 * FR_BTN_W * sc - 12 * sc - 8 * sc;
+		int px = 12 * sc;
+		int tx = tr.x + 10 * sc;
+		int avail = tr.w - 3 * FR_BTN_W * sc - 10 * sc - 8 * sc;
 		int base = tr.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, px, tr.h);
 		gpu_text(s->gpu, s->wm.text, TEXT_SEMIBOLD, px, tx, base, title, focused ? COL_TEXT : COL_TEXT_IDLE, 1.0f, tr, avail);
 	}
@@ -343,13 +349,14 @@ static int layout_target(const struct window *w, int *x, int *y, int *cw, int *c
 	const struct srv *s = w->srv;
 	struct rect k = s->work;
 	if (w->fullscreen) { *x = 0; *y = 0; *cw = screen_w(s); *ch = screen_h(s); return 1; }
-	if (w->maximized) { *x = k.x; *y = k.y + FR_TITLE_H; *cw = k.w; *ch = k.h - FR_TITLE_H; return 1; }
+	int T = win_t(w), B = win_b(w);
+	if (w->maximized) { *x = k.x; *y = k.y + T; *cw = k.w; *ch = k.h - T; return 1; }
 	if (w->snap) {
 		int hw = k.w / 2, fx = w->snap == SNAP_LEFT ? k.x : k.x + k.w - hw;
-		*x = fx + FR_BORDER;
-		*y = k.y + FR_BORDER + FR_TITLE_H;
-		*cw = hw - 2 * FR_BORDER;
-		*ch = k.h - FR_TITLE_H - 2 * FR_BORDER;
+		*x = fx + B;
+		*y = k.y + B + T;
+		*cw = hw - 2 * B;
+		*ch = k.h - T - 2 * B;
 		return 1;
 	}
 	return 0;
@@ -393,18 +400,20 @@ void window_layout(struct window *w, int send_configure)
 }
 
 /* A floating window must keep enough of its title bar on the screen to be grabbed. */
-static void clamp_visible(const struct srv *s, int *x, int *y, int cw, int cheight)
+static void clamp_visible(const struct window *w, int *x, int *y, int cw, int cheight)
 {
-	int lw = screen_w(s), lh = screen_h(s);
-	int fw = cw + 2 * FR_BORDER;
-	int fx = *x - FR_BORDER, fy = *y - FR_TITLE_H - FR_BORDER;
+	const struct srv *s = w->srv;
+	int lw = screen_w(s), lh = screen_h(s), T = win_t(w), B = win_b(w);
+	int grab = T ? T : 40;                                   /* an app's own top row: keep about that much on screen */
+	int fw = cw + 2 * B;
+	int fx = *x - B, fy = *y - T - B;
 	(void)cheight;
 	if (fx > lw - 80) fx = lw - 80;
 	if (fx < 80 - fw) fx = 80 - fw;
-	if (fy > lh - FR_TITLE_H - 8) fy = lh - FR_TITLE_H - 8;
+	if (fy > lh - grab - 8) fy = lh - grab - 8;
 	if (fy < s->work.y) fy = s->work.y;
-	*x = fx + FR_BORDER;
-	*y = fy + FR_TITLE_H + FR_BORDER;
+	*x = fx + B;
+	*y = fy + T + B;
 }
 
 /* The state flags are already cleared: put the window back where and how big it was. */
@@ -412,7 +421,7 @@ static void restore_geometry(struct window *w)
 {
 	if (w->restore_set) {
 		int x = w->rx, y = w->ry;
-		clamp_visible(w->srv, &x, &y, w->restore_w, w->restore_h);
+		clamp_visible(w, &x, &y, w->restore_w, w->restore_h);
 		set_position(w, x, y);
 		request_size(w, w->restore_w, w->restore_h);
 		w->restore_set = 0;
@@ -755,8 +764,9 @@ void wm_start_resize(struct srv *s, struct window *w, uint32_t edges)
 
 static void clamp_move(const struct srv *s, struct window *w, int *x, int *y)
 {
+	(void)s;
 	struct rect c = window_content_rect(w);
-	clamp_visible(s, x, y, c.w, c.h);
+	clamp_visible(w, x, y, c.w, c.h);
 }
 
 static void update_snap_candidate(struct srv *s, double lx, double ly)
@@ -787,8 +797,8 @@ static void unsnap_for_drag(struct srv *s, struct window *w, double lx, double l
 	w->maximized = w->fullscreen = 0;
 	w->snap = SNAP_NONE;
 	w->restore_set = 0;
-	int fx = (int)(lx - frac * (rw + 2 * FR_BORDER));
-	int x = fx + FR_BORDER, y = (int)ly - FR_TITLE_H / 2 + FR_TITLE_H + FR_BORDER;
+	int fx = (int)(lx - frac * (rw + 2 * win_b(w)));
+	int x = fx + win_b(w), y = w->own_top ? (int)ly - 16 : (int)ly - FR_TITLE_H / 2 + FR_TITLE_H + FR_BORDER;
 	srv_damage_window(s, w);
 	clamp_move(s, w, &x, &y);
 	w->x = x; w->y = y;
@@ -1083,15 +1093,15 @@ void window_place_new(struct window *w)
 	if (layout_target(w, &x, &y, &cw, &ch)) { w->x = x; w->y = y; return; }
 	struct rect g = xdgs_geometry(w->xs);
 	int lw = screen_w(s), lh = screen_h(s);
-	int fw = g.w + 2 * FR_BORDER, fh = g.h + FR_TITLE_H + 2 * FR_BORDER;
+	int fw = g.w + 2 * win_b(w), fh = g.h + win_t(w) + 2 * win_b(w);
 	int step = 40, n = s->cascade++ % 8;
 	int fx = (lw - fw) / 2 + n * step, fy = (lh - fh) / 2 + n * step;
 	if (fx + fw > lw) fx = lw - fw;
 	if (fy + fh > lh) fy = lh - fh;
 	if (fx < 0) fx = 0;
 	if (fy < 0) fy = 0;
-	w->x = fx + FR_BORDER;
-	w->y = fy + FR_TITLE_H + FR_BORDER;
+	w->x = fx + win_b(w);
+	w->y = fy + win_t(w) + win_b(w);
 }
 
 /* ---- set-up ------------------------------------------------------------------------------------ */

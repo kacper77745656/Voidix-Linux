@@ -19,17 +19,23 @@
 enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 
 /* Window frames (step 5), in logical pixels; the colours are the mock-up's. */
-#define FR_TITLE_H 32                       /* title bar height */
+#define FR_TITLE_H 24                       /* title bar height: the thin strip (maintainer, 2026-11-08; was 32). Apps that draw
+                                               their own top row with the buttons get none (window.own_top). */
 #define FR_BORDER 1                         /* border of a floating or snapped window */
 #define FR_RADIUS 10                        /* corner radius of a floating window */
-#define FR_BTN_W 40                         /* width of each title-bar button */
+#define FR_BTN_W 28                         /* width of each title-bar button (a round button of FR_BTN_D in the middle) */
+#define FR_BTN_D 18                         /* diameter of the round buttons, in the style of LibreWolf's (maintainer, 2026-11-08) */
 #define FR_RESIZE_MARGIN 6                  /* grab area for resizing, outside the border */
 #define FR_RESIZE_CORNER 14                 /* how far along an edge a corner grab reaches */
 #define FR_MIN_W 200                        /* smallest window content when the app asks for nothing */
 #define FR_MIN_H 120
 #define COL_BORDER 0x323642
-#define COL_TITLE_FOCUS 0x151e30
-#define COL_TITLE_IDLE 0x12161f
+#define COL_TITLE_FOCUS 0x2b2b2e            /* dark grey strip (maintainer, 2026-11-08) */
+#define COL_TITLE_IDLE 0x232326
+#define COL_BTN 0x3d3d41                    /* round button, its hover and pressed colours */
+#define COL_BTN_IDLE 0x323236
+#define COL_BTN_HOVER 0x4d4d52
+#define COL_BTN_DOWN 0x5c5c62
 #define COL_TEXT 0xe8eaf0
 #define COL_TEXT_IDLE 0x8c93a3
 #define COL_SELECT 0x1f3a5f
@@ -196,6 +202,8 @@ struct window {
 	int mapped;
 	int x, y;                               /* where the geometry's top-left corner is (logical) */
 	char title[256], app_id[128];           /* from the app: untrusted text */
+	int own_top;                            /* the app draws its own top row with the window buttons (its .app file says
+	                                           titlebar = app): no title strip, border or corners from us */
 	int maximized, fullscreen;
 	int snap;                               /* enum snap: filling the left or right half */
 	int minimized;

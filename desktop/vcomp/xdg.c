@@ -179,11 +179,43 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 	window_title_changed(w);
 }
 
+/* Does the app's description file (/usr/share/apps/ID.app, written by its package) say it draws its own top row with the
+   window buttons ("titlebar = app")? Then vcomp draws no title strip for its windows (maintainer, 2026-11-08: buttons in the
+   app's own top row, like Apple; a thin dark grey strip only for apps without one). The app id is untrusted text: only a
+   plain file name is looked up. */
+static int app_draws_top_row(const char *id)
+{
+	size_t n = strlen(id);
+	if (n == 0 || n > 64 || id[0] == '.') return 0;
+	for (size_t i = 0; i < n; i++) {
+		unsigned char ch = (unsigned char)id[i];
+		if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return 0;
+	}
+	char path[128];
+	snprintf(path, sizeof path, "/usr/share/apps/%s.app", id);
+	FILE *f = fopen(path, "r");
+	if (!f) return 0;
+	char line[256];
+	int own = 0;
+	while (fgets(line, sizeof line, f)) {
+		char k[32], v[32];
+		if (sscanf(line, " %31[a-z] = %31s", k, v) == 2 && !strcmp(k, "titlebar")) own = !strcmp(v, "app");
+	}
+	fclose(f);
+	return own;
+}
+
 static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, const char *id)
 {
 	(void)c;
 	struct window *w = wl_resource_get_user_data(r);
 	snprintf(w->app_id, sizeof w->app_id, "%s", id);
+	int own = app_draws_top_row(w->app_id);
+	if (own != w->own_top) {
+		if (w->mapped) srv_damage_window(w->srv, w);
+		w->own_top = own;
+		if (w->mapped) { window_layout(w, 1); srv_damage_window(w->srv, w); }
+	}
 }
 
 static void toplevel_show_window_menu(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y)
@@ -657,7 +689,8 @@ int xdg_precommit(struct surface *sf)
 			struct window *w = xs->win;
 			struct srv *s = xs->srv;
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION)
-				xdg_toplevel_send_configure_bounds(w->res, s->work.w - 2 * FR_BORDER, s->work.h - FR_TITLE_H - 2 * FR_BORDER);
+				xdg_toplevel_send_configure_bounds(w->res, s->work.w - (w->own_top ? 0 : 2 * FR_BORDER),
+				                                   s->work.h - (w->own_top ? 0 : FR_TITLE_H + 2 * FR_BORDER));
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
 				struct wl_array caps;
 				wl_array_init(&caps);
