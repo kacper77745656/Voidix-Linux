@@ -99,7 +99,8 @@ struct surface *sub_pick(struct srv *s, struct surface *root, double lx, double 
 		int ox, oy;
 		surface_origin(s, root, &ox, &oy);
 		double x = lx - ox, y = ly - oy;
-		int w = (int)(((long)root->bw + root->scale - 1) / root->scale), h = (int)(((long)root->bh + root->scale - 1) / root->scale);
+		int w, h;
+		surface_logical_size(root, &w, &h);
 		if (x < 0 || y < 0 || x >= w || y >= h) continue;
 		if (!rgn_contains(root->input, (int)floor(x), (int)floor(y))) continue;
 		*sx = x; *sy = y;

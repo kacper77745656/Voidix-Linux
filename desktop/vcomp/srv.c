@@ -8,7 +8,9 @@
    wl_shm_buffer_begin_access), and the app can reuse its buffer at once. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include "viewporter-server-protocol.h"
 #include <errno.h>
+#include <math.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +78,11 @@ struct rect surface_phys_rect(const struct srv *s, const struct surface *sf)
 	if (!surface_visible(sf)) return (struct rect){ 0, 0, 0, 0 };
 	int ox, oy, os = s->out.scale, bs = sf->scale;
 	surface_origin(s, sf, &ox, &oy);
+	if (sf->vp.has_src || sf->vp.has_dst) {
+		int lw, lh;
+		surface_logical_size(sf, &lw, &lh);
+		return (struct rect){ ox * os, oy * os, lw * os, lh * os };
+	}
 	return (struct rect){ ox * os, oy * os, (int)(((long)sf->bw * os + bs - 1) / bs), (int)(((long)sf->bh * os + bs - 1) / bs) };
 }
 
@@ -148,6 +155,16 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 		.v0 = (float)(y0 - pr.y) * k / (float)sf->bh, .v1 = (float)(y1 - pr.y) * k / (float)sf->bh,
 		.mode = sf->has_alpha ? GPU_PREMUL : GPU_OPAQUE, .alpha = alpha, .rgba = sf->dbuf != NULL,
 	};
+	if ((sf->vp.has_src || sf->vp.has_dst) && pr.w > 0 && pr.h > 0) {
+		/* Cropped and/or stretched (wp_viewport): the part of the picture the viewport names fills the whole rectangle pr. */
+		double sx = 0, sy = 0, sw = (double)sf->bw / sf->scale, sh = (double)sf->bh / sf->scale;
+		if (sf->vp.has_src) { sx = sf->vp.sx; sy = sf->vp.sy; sw = sf->vp.sw; sh = sf->vp.sh; }
+		double bx = sx * sf->scale, by = sy * sf->scale, bwid = sw * sf->scale, bhei = sh * sf->scale;
+		d.u0 = (float)((bx + (x0 - pr.x) * bwid / pr.w) / sf->bw);
+		d.u1 = (float)((bx + (x1 - pr.x) * bwid / pr.w) / sf->bw);
+		d.v0 = (float)((by + (y0 - pr.y) * bhei / pr.h) / sf->bh);
+		d.v1 = (float)((by + (y1 - pr.y) * bhei / pr.h) / sf->bh);
+	}
 	if (corner > 0) { d.mask = only; d.rad_br = d.rad_bl = corner; }
 	gpu_draw_tex(s->gpu, &d);
 }
@@ -528,6 +545,24 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 		return;
 	}
 	if (ps->scale != s->scale) { s->scale = ps->scale; changed = full = 1; }
+	if (ps->vp.has_src || ps->vp.has_dst || s->vp.has_src || s->vp.has_dst) {
+		const struct vport *v = &ps->vp;
+		if (v->has_src && !v->has_dst && (v->sw != floor(v->sw) || v->sh != floor(v->sh))) {
+			if (s->viewport) wl_resource_post_error(s->viewport, WP_VIEWPORT_ERROR_BAD_SIZE, "the source size is not a whole number and there is no destination size");
+			return;
+		}
+		if (v->has_src && surface_has_picture(s) &&
+		    (v->sx + v->sw > (double)s->bw / s->scale + 1e-6 || v->sy + v->sh > (double)s->bh / s->scale + 1e-6)) {
+			if (s->viewport) wl_resource_post_error(s->viewport, WP_VIEWPORT_ERROR_OUT_OF_BUFFER, "the source rectangle reaches outside the buffer");
+			return;
+		}
+		if (v->has_src != s->vp.has_src || v->has_dst != s->vp.has_dst || v->dw != s->vp.dw || v->dh != s->vp.dh ||
+		    v->sx != s->vp.sx || v->sy != s->vp.sy || v->sw != s->vp.sw || v->sh != s->vp.sh) {
+			s->vp = *v;
+			changed = full = 1;
+		}
+		if (s->vp.has_src || s->vp.has_dst) full = 1;           /* damage is in buffer pixels: a scaled picture is redrawn whole */
+	}
 	ps->ndmg = 0; ps->dmg_full = 0;
 	if (ps->has_input) {
 		free(s->input);
@@ -586,6 +621,7 @@ void surface_cache_commit(struct surface *s)
 		src->has_buffer = 0;
 	}
 	dst->scale = src->scale;
+	dst->vp = src->vp;
 	if (dst->dmg_full || src->dmg_full || dst->ndmg + src->ndmg > SRV_MAX_DMG) { dst->dmg_full = 1; dst->ndmg = 0; }
 	else { memcpy(dst->dmg + dst->ndmg, src->dmg, (size_t)src->ndmg * sizeof src->dmg[0]); dst->ndmg += src->ndmg; }
 	src->ndmg = 0; src->dmg_full = 0;
@@ -652,6 +688,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	xdg_surface_gone(s);
 	panel_surface_gone(s);
 	sub_surface_gone(s);
+	viewport_surface_gone(s);
 	srv_damage_phys(srv, was);
 	struct frame_cb *cb, *tmp;
 	wl_list_for_each_safe(cb, tmp, &s->frames, link) wl_resource_destroy(cb->res);
@@ -770,7 +807,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s)) {
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
 		free(s);

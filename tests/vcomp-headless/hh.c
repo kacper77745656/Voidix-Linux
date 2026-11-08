@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS finger V" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <linux/input-event-codes.h>
@@ -34,14 +34,20 @@ static uint32_t *canvas;
 static void blit(const struct surface *sf, int ox, int oy)
 {
 	if (!sf->pix) return;                       /* GPU buffers cannot be blitted here */
-	int w = sf->bw / sf->scale, h = sf->bh / sf->scale;
+	int w, h;
+	surface_logical_size(sf, &w, &h);
+	double vx = 0, vy = 0, vw = (double)sf->bw / sf->scale, vh = (double)sf->bh / sf->scale;   /* the part of the picture shown (surface units) */
+	if (sf->vp.has_src) { vx = sf->vp.sx; vy = sf->vp.sy; vw = sf->vp.sw; vh = sf->vp.sh; }
 	for (int y = 0; y < h; y++) {
 		int cy = oy + y;
 		if (cy < 0 || cy >= H) continue;
 		for (int x = 0; x < w; x++) {
 			int cx = ox + x;
 			if (cx < 0 || cx >= W) continue;
-			uint32_t s = sf->pix[(size_t)(y * sf->scale) * sf->bw + (size_t)x * sf->scale];
+			int bx = (int)(vx + x * vw / w) * sf->scale, by = (int)(vy + y * vh / h) * sf->scale;
+			if (bx >= sf->bw) bx = sf->bw - 1;
+			if (by >= sf->bh) by = sf->bh - 1;
+			uint32_t s = sf->pix[(size_t)by * sf->bw + (size_t)bx];
 			uint32_t *d = &canvas[(size_t)cy * W + cx];
 			if (!sf->has_alpha) { *d = s | 0xff000000u; continue; }
 			unsigned a = s >> 24;
@@ -103,7 +109,10 @@ static void dump_tree(struct surface *sf, int depth)
 		if (e == &sf->self) {
 			int ox, oy;
 			surface_origin(srv, sf, &ox, &oy);
-			fprintf(stderr, "hh:   %*ssurface %p at %d,%d size %dx%d scale %d %s%s%s\n", depth * 2, "", (void *)sf, ox, oy, sf->bw, sf->bh, sf->scale,
+			int lw, lh;
+			surface_logical_size(sf, &lw, &lh);
+			fprintf(stderr, "hh:   %*ssurface %p at %d,%d buffer %dx%d scale %d shown as %dx%d%s %s%s%s\n", depth * 2, "", (void *)sf, ox, oy, sf->bw, sf->bh, sf->scale, lw, lh,
+			        sf->vp.has_src || sf->vp.has_dst ? " (viewport)" : "",
 			        sf->pix ? "shm" : sf->dbuf ? "dmabuf" : "empty", sf->input ? " input-region" : "", sf->sub && sf->sub->sync ? " sync" : "");
 		} else if (e->surf) dump_tree(e->surf, depth + 1);
 	}
@@ -156,6 +165,8 @@ static void run_step(struct step *st)
 	} else if (!strcmp(st->cmd, "chord")) {         /* hold the first key, tap the second */
 		int a, b;
 		if (sscanf(st->arg, "%d %d", &a, &b) == 2) { srv_key(srv, a, 1, t); press(b, 0, t); srv_key(srv, a, 0, t); }
+	} else if (!strcmp(st->cmd, "finger")) {                 /* two-finger scrolling: a few steps of V pixels, then the fingers lift */
+		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, (uint32_t)t + 50); }
 	} else if (!strcmp(st->cmd, "wheel")) {
 		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "quit")) quit = 1;
@@ -189,7 +200,8 @@ int main(int argc, char **argv)
 		if (sscanf(line, "%ld %15s %255[^\n]", &st->ms, st->cmd, st->arg) >= 2) nsteps++;
 	}
 	fclose(fp);
-	struct srv_output out = { .width = W, .height = H, .scale = 1, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
+	int SC = getenv("HH_SCALE") ? atoi(getenv("HH_SCALE")) : 1;
+	struct srv_output out = { .width = W, .height = H, .scale = SC, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
 	snprintf(out.name, sizeof out.name, "HH-1");
 	struct srv_hooks hooks = { 0 };
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);

@@ -404,7 +404,8 @@ int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
 	wl_list_for_each_reverse(p, &s->shell.panels, link) {                /* topmost first */
 		if (!p->shown || !p->surf || !surface_has_picture(p->surf)) continue;
 		const struct surface *sf = p->surf;
-		int w = (int)(((long)sf->bw + sf->scale - 1) / sf->scale), hh = (int)(((long)sf->bh + sf->scale - 1) / sf->scale);
+		int w, hh;
+		surface_logical_size(sf, &w, &hh);
 		if (lx < p->x || ly < p->y || lx >= p->x + w || ly >= p->y + hh) continue;
 		double sx = lx - p->x, sy = ly - p->y;
 		if (sf->has_alpha && sf->pix) {

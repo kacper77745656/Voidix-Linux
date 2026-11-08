@@ -22,7 +22,9 @@ struct rect xdgs_geometry(const struct xdgs *xs)
 	if (xs->geom_set) return xs->geom;
 	const struct surface *sf = xs->surf;
 	if (!sf || !surface_has_picture(sf)) return (struct rect){ 0, 0, 0, 0 };
-	return (struct rect){ 0, 0, sf->bw / sf->scale, sf->bh / sf->scale };
+	int w, h;
+	surface_logical_size(sf, &w, &h);
+	return (struct rect){ 0, 0, w, h };
 }
 
 struct window *surface_window(const struct surface *sf)

@@ -70,6 +70,13 @@ struct rgn *rgn_new(void);
 struct rgn *rgn_copy(const struct rgn *r);
 int rgn_contains(const struct rgn *r, int x, int y);                   /* r == NULL: everything */
 
+/* Cropping and scaling set through wp_viewport (viewport.c): the part of the picture to show (in surface units, so after the
+   buffer scale) and the size it gets on the screen. Both unset: the whole picture at its own size. */
+struct vport {
+	int has_src; double sx, sy, sw, sh;
+	int has_dst; int dw, dh;
+};
+
 /* The state a surface collects between commits. A synchronized subsurface keeps a second copy (`cache`) until its parent commits. */
 struct pstate {
 	int has_buffer;                         /* attach was called */
@@ -77,6 +84,7 @@ struct pstate {
 	struct wl_listener buffer_destroy;
 	int listening;
 	int scale;
+	struct vport vp;
 	struct { struct rect r; int in_buffer; } dmg[SRV_MAX_DMG];   /* damage, in surface or buffer pixels */
 	int ndmg, dmg_full;
 	struct wl_list frames;
@@ -131,6 +139,8 @@ struct surface {
 	int tex_w, tex_h;
 	int dirty_y0, dirty_y1;                 /* rows of `pix` the GPU copy lacks (none when y1 <= y0) */
 	int scale;                              /* buffer scale */
+	struct vport vp;                        /* cropping and scaling that is in force */
+	struct wl_resource *viewport;           /* its wp_viewport, if any (viewport.c) */
 	int has_alpha;
 	struct wl_list frames;                  /* frame callbacks to answer after the next picture */
 
@@ -143,6 +153,14 @@ struct surface {
 };
 
 static inline int surface_has_picture(const struct surface *sf) { return sf->pix || sf->dbuf; }
+
+/* The size the surface has on the screen, in surface units (not pixels): the viewport's size if it has one, else the picture's. */
+static inline void surface_logical_size(const struct surface *sf, int *w, int *h)
+{
+	if (sf->vp.has_dst) { *w = sf->vp.dw; *h = sf->vp.dh; }
+	else if (sf->vp.has_src) { *w = (int)sf->vp.sw; *h = (int)sf->vp.sh; }
+	else { *w = (int)(((long)sf->bw + sf->scale - 1) / sf->scale); *h = (int)(((long)sf->bh + sf->scale - 1) / sf->scale); }
+}
 
 /* xdg_surface: the shared part of windows and popups */
 struct xdgs {
@@ -368,6 +386,8 @@ struct rgn *region_of(struct wl_resource *res);                                 
 
 /* dmabuf.c: linux-dmabuf */
 int dmabuf_init(struct srv *s);
+int viewport_init(struct srv *s);                                                       /* wp_viewporter */
+void viewport_surface_gone(struct surface *sf);                                        /* the surface is destroyed: its viewport goes dead */
 struct dbuf *dbuf_of(struct wl_resource *buffer);                                      /* NULL if the wl_buffer is not a dmabuf one */
 void dbuf_ref(struct dbuf *d);
 void dbuf_unref(struct dbuf *d);

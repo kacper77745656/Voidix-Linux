@@ -14,6 +14,7 @@
 #include "keymap.h"
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -271,6 +272,20 @@ void srv_pointer_axis(struct srv *s, double h, double v, int wheel, uint32_t tim
 {
 	struct seat *st = &s->seat;
 	struct surface *t = st->ptr_focus;
+	static int nlog;
+	if (nlog < 12) {                                         /* the first few scroll events, for the log: where did they go? */
+		int n = 0;
+		struct wl_resource *q;
+		if (t) FOR_CLIENT(q, &st->pointers, t->client) n++;
+		static FILE *lf;
+		if (!lf) lf = fopen("/run/vcomp-input.log", "w");
+		for (int k = 0; k < 2; k++) {
+			FILE *o = k ? lf : stderr;
+			if (o) { fprintf(o, "vcomp: scroll h=%.2f v=%.2f %s, pointer focus %s, %d wl_pointer objects\n", h, v, wheel ? "wheel" : "fingers",
+			                t ? "yes" : "NONE", n); fflush(o); }
+		}
+		nlog++;
+	}
 	if (!t) return;
 	struct wl_resource *r;
 	FOR_CLIENT(r, &st->pointers, t->client) {

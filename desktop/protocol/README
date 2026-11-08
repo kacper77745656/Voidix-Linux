@@ -18,3 +18,9 @@ memory instead of copying it through shared memory. Copied unchanged from waylan
 (stable/linux-dmabuf/, the same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.linux-dmabuf).
 vcomp offers version 3 of it (the list of formats and layouts, no "feedback" objects) and only 32-bit one-plane
 formats (ARGB8888, XRGB8888, ABGR8888, XBGR8888).
+
+viewporter.xml: lets an app crop and stretch its picture to a size it names (wp_viewport). Firefox-based browsers need it on a
+screen with a 2x scale: they draw the page at the real pixel size and tell us the smaller size it should have on the screen;
+without it the page showed twice too big and cut off. Copied unchanged from wayland-protocols 1.49 (stable/viewporter/, the
+same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.viewporter). vcomp offers version 1. Not offered: the
+fractional-scale protocol (the screen scale is a whole number).
