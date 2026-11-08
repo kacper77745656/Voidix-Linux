@@ -21,12 +21,13 @@ struct rect xdgs_geometry(const struct xdgs *xs)
 {
 	if (xs->geom_set) return xs->geom;
 	const struct surface *sf = xs->surf;
-	if (!sf || !sf->pix) return (struct rect){ 0, 0, 0, 0 };
+	if (!sf || !surface_has_picture(sf)) return (struct rect){ 0, 0, 0, 0 };
 	return (struct rect){ 0, 0, sf->bw / sf->scale, sf->bh / sf->scale };
 }
 
 struct window *surface_window(const struct surface *sf)
 {
+	for (int i = 0; sf->sub && sf->sub->parent && i < 64; i++) sf = sf->sub->parent;   /* a part of a window belongs to the window */
 	if (sf->win) return sf->win;
 	const struct popup *p = sf->pop;
 	for (int depth = 0; p && depth < 64; depth++) {
@@ -754,8 +755,8 @@ static void wm_get_xdg_surface(struct wl_client *client, struct wl_resource *res
 {
 	struct srv *s = ((struct wmbase *)wl_resource_get_user_data(res))->srv;
 	struct surface *sf = wl_resource_get_user_data(surface);
-	if (sf->xs || sf->role != ROLE_NONE) { wl_resource_post_error(res, XDG_WM_BASE_ERROR_ROLE, "the surface already has a role"); return; }
-	if (sf->pix || (sf->p.has_buffer && sf->p.buffer)) {
+	if (sf->xs || sf->sub || sf->role != ROLE_NONE) { wl_resource_post_error(res, XDG_WM_BASE_ERROR_ROLE, "the surface already has a role"); return; }
+	if (surface_has_picture(sf) || (sf->p.has_buffer && sf->p.buffer)) {
 		wl_resource_post_error(res, XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE, "the surface already has a picture");
 		return;
 	}

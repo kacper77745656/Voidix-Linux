@@ -1,0 +1,10 @@
+name        = xorgproto
+version     = 2025.1
+release     = 1
+description = X.Org protocol headers (header files only: the X11 protocols the client libraries are built against)
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/x/xorgproto/xorgproto_2025.1.orig.tar.gz
+sha256      = d6f89f65bafb8c9b735e0515882b8a1511e8e864dde5e9513e191629369f2256
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi

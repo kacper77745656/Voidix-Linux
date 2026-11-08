@@ -1,0 +1,10 @@
+name        = cairo
+version     = 1.18.4
+release     = 1
+description = cairo: 2D vector drawing library (GTK draws with it), with X11 (Xlib) and PNG support
+license     = LGPL-2.1-only OR MPL-1.1
+url         = https://www.cairographics.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/c/cairo/cairo_1.18.4.orig.tar.xz
+sha256      = 445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pixman freetype fontconfig libpng expat glib pcre2 libffi zlib xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXext libXrender

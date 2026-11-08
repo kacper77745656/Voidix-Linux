@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "libX11 is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-docs --disable-specs --without-doxygen --without-xmlto --without-fop --without-xsltproc
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+# xorgproto already provides this header; one owner per file
+rm -f "$DEST/usr/include/X11/extensions/XKBgeom.h"
+find "$DEST" -name '*.la' -delete

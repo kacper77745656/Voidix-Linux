@@ -8,10 +8,10 @@
 
    Clipboard: the app that has the keyboard focus may set it, and only that
    app is offered the contents, so an app in the background cannot read what
-   you copied. Apps get raw key codes (we send "no keymap"; libxkbcommon is
-   not part of this milestone). */
+   you copied. Apps get a UK keyboard map (keymap_gb.c) and work out the letters themselves. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include "keymap.h"
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
@@ -243,8 +243,9 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 		}
 		if (st->buttons_down == 0) {
 			struct window *w = window_of(target);
+			struct surface *root = target ? surface_root(target) : NULL;
 			if (w && w != s->active) seat_focus_window(s, w);
-			else if (w && target->pop == NULL && st->kb_focus != target && !popup_grab_active(s)) seat_set_kb_focus(s, target);
+			else if (w && root->pop == NULL && st->kb_focus != root && !popup_grab_active(s)) seat_set_kb_focus(s, root);
 		}
 		st->buttons_down++;
 	} else {
@@ -374,7 +375,7 @@ static void seat_get_keyboard(struct wl_client *client, struct wl_resource *res,
 	if (!r) { wl_client_post_no_memory(client); return; }
 	wl_resource_set_implementation(r, &keyboard_impl, s, unlink_resource);
 	wl_list_insert(&s->seat.keyboards, wl_resource_get_link(r));
-	wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP, s->seat.keymap_fd, 1);
+	wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, s->seat.keymap_fd, (uint32_t)vcomp_keymap_size);
 	if (wl_resource_get_version(r) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) wl_keyboard_send_repeat_info(r, 25, 600);
 	struct surface *f = s->seat.kb_focus;
 	if (f && f->client == client) keyboard_enter(s, r, f);
@@ -548,7 +549,7 @@ int seat_init(struct srv *s)
 	st->px = s->out.width / s->out.scale / 2.0;
 	st->py = s->out.height / s->out.scale / 2.0;
 	st->keymap_fd = memfd_create("vcomp-keymap", MFD_CLOEXEC);
-	if (st->keymap_fd < 0 || write(st->keymap_fd, "", 1) != 1) return -1;
+	if (st->keymap_fd < 0 || write(st->keymap_fd, vcomp_keymap, vcomp_keymap_size) != (ssize_t)vcomp_keymap_size) return -1;
 	if (!wl_global_create(s->display, &wl_seat_interface, 7, s, seat_bind)) return -1;
 	if (!wl_global_create(s->display, &wl_data_device_manager_interface, 3, s, mgr_bind)) return -1;
 	return 0;

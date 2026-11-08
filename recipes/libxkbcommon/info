@@ -1,0 +1,10 @@
+name        = libxkbcommon
+version     = 1.13.1
+release     = 1
+description = libxkbcommon: keyboard layout handling for programs that read key codes (GTK needs it on Wayland)
+license     = MIT
+url         = https://xkbcommon.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxkbcommon/libxkbcommon_1.13.1.orig.tar.gz
+sha256      = 6802621c81b674e468d2346a8f6d9a48ba5c154b72434a1c9e1a3eaa29f36fb5
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi bison

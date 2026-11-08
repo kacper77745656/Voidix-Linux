@@ -1,0 +1,16 @@
+hh: vcomp's Wayland server without a screen (milestone 8, steps 4c to 6)
+
+It runs the server code of vcomp (srv.c, xdg.c, seat.c, wm.c, sub.c, dmabuf.c, ...) with no GPU, so real programs can be
+tried in Claude's workspace: apps connect, draw into shared memory, get the pointer and the keyboard; hh answers frame
+requests, plays a script of events and writes the picture the apps made (windows and subsurfaces blended on the CPU)
+to a PPM file. GPU buffers (dmabuf) and everything drawn by the GPU cannot be tried this way.
+
+Used on 2026-11-08 with the real LibreWolf 159.0-1 on Voidix's own GTK 3.24.52, in a root made with
+`vx --root DIR install --nodeps` from the package repository, entered with chroot (/dev and /proc bind-mounted):
+LibreWolf started, mapped its window (a main surface and a subsurface for the page), took mouse clicks (the page is a
+subsurface with an empty input region: clicks fall through to the window), typed text (UK keymap), opened its menu
+(a popup), maximised and restored (Windows key + Up/Down), and closed cleanly.
+
+Build (inside the root, source tree in /work): sh tests/vcomp-headless/build.sh
+Run: ./hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]; script lines are "MS command args":
+  shot FILE | move X Y | click X Y | key CODE | type TEXT | chord KEY1 KEY2 | wheel V | info | quit

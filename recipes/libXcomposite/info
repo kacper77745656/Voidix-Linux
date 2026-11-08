@@ -1,0 +1,10 @@
+name        = libXcomposite
+version     = 0.4.6
+release     = 1
+description = libXcomposite: X Composite extension client library
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxcomposite/libxcomposite_0.4.6.orig.tar.gz
+sha256      = 3599dfcd96cd48d45e6aeb08578aa27636fa903f480f880c863622c2b352d076
+build-needs = xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXfixes

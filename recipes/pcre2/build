@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "pcre2 is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --enable-jit
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

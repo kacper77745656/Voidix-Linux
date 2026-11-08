@@ -1,0 +1,209 @@
+/* hh: vcomp's Wayland server without a screen, for trying real apps in the workspace (milestone 8, step 5/6).
+   It runs the server code of vcomp (srv.c, xdg.c, seat.c, wm.c, sub.c, dmabuf.c ...) with no GPU, answers frame
+   requests 60 times a second, plays a script of pointer and key events, and writes the picture the apps made
+   (windows and their subsurfaces, blended on the CPU) to a PPM file.
+
+   usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
+   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS info" | "MS quit" */
+#define _GNU_SOURCE
+#include "srv_priv.h"
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+struct step { long ms; char cmd[16]; char arg[256]; };
+static struct step steps[512];
+static int nsteps, next_step;
+static struct srv *srv;
+static struct wl_event_source *tick_src;
+static long t0;
+static int W = 1920, H = 1080;
+static int quit;
+
+static long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+static uint32_t *canvas;
+
+static void blit(const struct surface *sf, int ox, int oy)
+{
+	if (!sf->pix) return;                       /* GPU buffers cannot be blitted here */
+	int w = sf->bw / sf->scale, h = sf->bh / sf->scale;
+	for (int y = 0; y < h; y++) {
+		int cy = oy + y;
+		if (cy < 0 || cy >= H) continue;
+		for (int x = 0; x < w; x++) {
+			int cx = ox + x;
+			if (cx < 0 || cx >= W) continue;
+			uint32_t s = sf->pix[(size_t)(y * sf->scale) * sf->bw + (size_t)x * sf->scale];
+			uint32_t *d = &canvas[(size_t)cy * W + cx];
+			if (!sf->has_alpha) { *d = s | 0xff000000u; continue; }
+			unsigned a = s >> 24;
+			if (a == 255) { *d = s; continue; }
+			unsigned ia = 255 - a, o = 0xff000000u;
+			for (int sh = 0; sh <= 16; sh += 8) {
+				unsigned v = ((s >> sh) & 255) + ((((*d) >> sh) & 255) * ia + 127) / 255;
+				if (v > 255) v = 255;
+				o |= v << sh;
+			}
+			*d = o;
+		}
+	}
+}
+
+static void blit_tree(struct surface *sf)
+{
+	struct subsurf *e;
+	wl_list_for_each(e, &sf->stack, link) {
+		if (e == &sf->self) {
+			int ox, oy;
+			surface_origin(srv, sf, &ox, &oy);
+			blit(sf, ox, oy);
+		} else if (e->surf) blit_tree(e->surf);
+	}
+}
+
+static void shot(const char *file)
+{
+	for (long i = 0; i < (long)W * H; i++) canvas[i] = 0xff303030u;
+	struct window *w;
+	wl_list_for_each_reverse(w, &srv->windows, link) {
+		if (!w->mapped || !w->surf || w->minimized) continue;
+		struct rect f = window_frame_rect(w);
+		for (int y = f.y; y < f.y + f.h && y < H; y++)
+			for (int x = f.x; x < f.x + f.w && x < W; x++)
+				if (x >= 0 && y >= 0) canvas[(size_t)y * W + x] = 0xff151e30u;
+		blit_tree(w->surf);
+	}
+	struct popup *p;
+	wl_list_for_each_reverse(p, &srv->popups, link)
+		if (p->mapped && p->surf) blit_tree(p->surf);
+	FILE *fp = fopen(file, "wb");
+	if (!fp) { perror(file); return; }
+	fprintf(fp, "P6\n%d %d\n255\n", W, H);
+	for (long i = 0; i < (long)W * H; i++) {
+		uint32_t c = canvas[i];
+		unsigned char px[3] = { (c >> 16) & 255, (c >> 8) & 255, c & 255 };
+		fwrite(px, 1, 3, fp);
+	}
+	fclose(fp);
+	fprintf(stderr, "hh: wrote %s\n", file);
+}
+
+static void dump_tree(struct surface *sf, int depth)
+{
+	struct subsurf *e;
+	wl_list_for_each(e, &sf->stack, link) {
+		if (e == &sf->self) {
+			int ox, oy;
+			surface_origin(srv, sf, &ox, &oy);
+			fprintf(stderr, "hh:   %*ssurface %p at %d,%d size %dx%d scale %d %s%s%s\n", depth * 2, "", (void *)sf, ox, oy, sf->bw, sf->bh, sf->scale,
+			        sf->pix ? "shm" : sf->dbuf ? "dmabuf" : "empty", sf->input ? " input-region" : "", sf->sub && sf->sub->sync ? " sync" : "");
+		} else if (e->surf) dump_tree(e->surf, depth + 1);
+	}
+}
+
+static void info(void)
+{
+	struct window *w;
+	int n = 0;
+	wl_list_for_each(w, &srv->windows, link) {
+		n++;
+		fprintf(stderr, "hh: window '%s' app_id '%s' mapped=%d at %d,%d\n", w->title, w->app_id, w->mapped, w->x, w->y);
+		if (w->surf) dump_tree(w->surf, 0);
+	}
+	fprintf(stderr, "hh: %d windows, %d clients, kb focus %p\n", n, srv_client_count(srv), (void *)srv->seat.kb_focus);
+}
+
+static const struct { char c; int code; int shift; } keys[] = {
+	{'a',KEY_A,0},{'b',KEY_B,0},{'c',KEY_C,0},{'d',KEY_D,0},{'e',KEY_E,0},{'f',KEY_F,0},{'g',KEY_G,0},{'h',KEY_H,0},{'i',KEY_I,0},{'j',KEY_J,0},
+	{'k',KEY_K,0},{'l',KEY_L,0},{'m',KEY_M,0},{'n',KEY_N,0},{'o',KEY_O,0},{'p',KEY_P,0},{'q',KEY_Q,0},{'r',KEY_R,0},{'s',KEY_S,0},{'t',KEY_T,0},
+	{'u',KEY_U,0},{'v',KEY_V,0},{'w',KEY_W,0},{'x',KEY_X,0},{'y',KEY_Y,0},{'z',KEY_Z,0},{'0',KEY_0,0},{'1',KEY_1,0},{'2',KEY_2,0},{'3',KEY_3,0},
+	{'4',KEY_4,0},{'5',KEY_5,0},{'6',KEY_6,0},{'7',KEY_7,0},{'8',KEY_8,0},{'9',KEY_9,0},{'.',KEY_DOT,0},{'/',KEY_SLASH,0},{' ',KEY_SPACE,0},{'-',KEY_MINUS,0},
+	{':',KEY_SEMICOLON,1},{'\n',KEY_ENTER,0},{'\t',KEY_TAB,0},
+};
+
+static void press(int code, int shift, long t)
+{
+	if (shift) srv_key(srv, KEY_LEFTSHIFT, 1, t);
+	srv_key(srv, code, 1, t);
+	srv_key(srv, code, 0, t);
+	if (shift) srv_key(srv, KEY_LEFTSHIFT, 0, t);
+}
+
+static void run_step(struct step *st)
+{
+	long t = now_ms() - t0;
+	double x, y;
+	if (!strcmp(st->cmd, "shot")) shot(st->arg);
+	else if (!strcmp(st->cmd, "info")) info();
+	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
+	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {
+		srv_pointer_motion(srv, x, y, (uint32_t)t);
+		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);
+		srv_pointer_button(srv, BTN_LEFT, 0, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "key")) press(atoi(st->arg), 0, t);
+	else if (!strcmp(st->cmd, "type")) {
+		for (const char *c = st->arg; *c; c++)
+			for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+				if (keys[i].c == *c) press(keys[i].code, keys[i].shift, t);
+	} else if (!strcmp(st->cmd, "chord")) {         /* hold the first key, tap the second */
+		int a, b;
+		if (sscanf(st->arg, "%d %d", &a, &b) == 2) { srv_key(srv, a, 1, t); press(b, 0, t); srv_key(srv, a, 0, t); }
+	} else if (!strcmp(st->cmd, "wheel")) {
+		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "quit")) quit = 1;
+	else fprintf(stderr, "hh: bad script line: %s %s\n", st->cmd, st->arg);
+	srv_flush(srv);
+}
+
+static int on_tick(void *data)
+{
+	(void)data;
+	long t = now_ms() - t0;
+	srv_tick(srv);
+	srv_frame_done(srv, (uint32_t)t);
+	while (next_step < nsteps && steps[next_step].ms <= t) run_step(&steps[next_step++]);
+	wl_event_source_timer_update(tick_src, 16);
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc < 4) { fprintf(stderr, "usage: hh SOCKET_DIR FONT_DIR SCRIPT [W H]\n"); return 2; }
+	if (argc >= 6) { W = atoi(argv[4]); H = atoi(argv[5]); }
+	FILE *fp = fopen(argv[3], "r");
+	if (!fp) { perror(argv[3]); return 2; }
+	char line[400];
+	while (fgets(line, sizeof line, fp) && nsteps < 512) {
+		struct step *st = &steps[nsteps];
+		char *nl = strchr(line, '\n');
+		if (nl) *nl = 0;
+		st->arg[0] = 0;
+		if (sscanf(line, "%ld %15s %255[^\n]", &st->ms, st->cmd, st->arg) >= 2) nsteps++;
+	}
+	fclose(fp);
+	struct srv_output out = { .width = W, .height = H, .scale = 1, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
+	snprintf(out.name, sizeof out.name, "HH-1");
+	struct srv_hooks hooks = { 0 };
+	srv = srv_create(&out, &hooks, argv[1], argv[2]);
+	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
+	srv_set_animation_ms(srv, 0);
+	canvas = calloc((size_t)W * H, 4);
+	t0 = now_ms();
+	tick_src = wl_event_loop_add_timer(srv->loop, on_tick, NULL);
+	wl_event_source_timer_update(tick_src, 16);
+	fprintf(stderr, "hh: listening on %s/%s\n", argv[1], srv_socket_name(srv));
+	while (!quit) {
+		wl_display_flush_clients(srv->display);
+		wl_event_loop_dispatch(srv->loop, 100);
+	}
+	srv_destroy(srv);
+	return 0;
+}

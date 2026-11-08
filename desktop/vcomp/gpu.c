@@ -5,6 +5,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
@@ -560,4 +561,103 @@ void gpu_flip_landed(struct gpu *g)
 void gpu_reset(struct gpu *g)
 {
 	if (g->queued) { gbm_surface_release_buffer(g->gs, g->queued); g->queued = NULL; }
+}
+
+/* ---- pictures from apps in GPU memory (linux-dmabuf) ---------------------------------------------------------------------- */
+
+static PFNEGLCREATEIMAGEKHRPROC p_create_image;
+static PFNEGLDESTROYIMAGEKHRPROC p_destroy_image;
+static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_image_target;
+static PFNEGLQUERYDMABUFFORMATSEXTPROC p_query_formats;
+static PFNEGLQUERYDMABUFMODIFIERSEXTPROC p_query_modifiers;
+static int dmabuf_checked, dmabuf_ok;
+
+static int has_word(const char *list, const char *word)
+{
+	if (!list) return 0;
+	size_t n = strlen(word);
+	for (const char *p = list; (p = strstr(p, word)); p += n)
+		if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == 0)) return 1;
+	return 0;
+}
+
+static int dmabuf_check(struct gpu *g)
+{
+	if (dmabuf_checked) return dmabuf_ok;
+	dmabuf_checked = 1;
+	const char *e = eglQueryString(EGLDPY(g), EGL_EXTENSIONS);
+	const char *gl = (const char *)glGetString(GL_EXTENSIONS);
+	int ok = has_word(e, "EGL_EXT_image_dma_buf_import") && has_word(e, "EGL_EXT_image_dma_buf_import_modifiers") &&
+	         has_word(e, "EGL_KHR_image_base") && has_word(gl, "GL_OES_EGL_image");
+	p_create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+	p_destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+	p_image_target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+	p_query_formats = (PFNEGLQUERYDMABUFFORMATSEXTPROC)eglGetProcAddress("eglQueryDmaBufFormatsEXT");
+	p_query_modifiers = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+	dmabuf_ok = ok && p_create_image && p_destroy_image && p_image_target && p_query_formats && p_query_modifiers;
+	gpu_log("gpu: dmabuf import %s", dmabuf_ok ? "works" : "is not available");
+	return dmabuf_ok;
+}
+
+int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max)
+{
+	if (!dmabuf_check(g)) return 0;
+	static const uint32_t want[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888 };
+	int n = 0;
+	for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+		EGLuint64KHR mods[64];
+		EGLBoolean ext[64];
+		EGLint cnt = 0;
+		if (!p_query_modifiers(EGLDPY(g), want[i], 64, mods, ext, &cnt)) continue;
+		for (EGLint j = 0; j < cnt && n < max; j++) {
+			if (ext[j] || mods[j] == DRM_FORMAT_MOD_INVALID) continue;     /* only layouts a plain texture can show */
+			out[n].fourcc = want[i];
+			out[n].modifier = mods[j];
+			n++;
+		}
+	}
+	return n;
+}
+
+unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_t modifier, int nplanes,
+                           const int *fds, const uint32_t *offsets, const uint32_t *strides, void **image)
+{
+	*image = NULL;
+	if (!dmabuf_check(g) || nplanes < 1 || nplanes > 1) return 0;           /* the formats we take have one plane */
+	EGLint a[32];
+	int n = 0;
+	a[n++] = EGL_WIDTH; a[n++] = w;
+	a[n++] = EGL_HEIGHT; a[n++] = h;
+	a[n++] = EGL_LINUX_DRM_FOURCC_EXT; a[n++] = (EGLint)fourcc;
+	a[n++] = EGL_DMA_BUF_PLANE0_FD_EXT; a[n++] = fds[0];
+	a[n++] = EGL_DMA_BUF_PLANE0_OFFSET_EXT; a[n++] = (EGLint)offsets[0];
+	a[n++] = EGL_DMA_BUF_PLANE0_PITCH_EXT; a[n++] = (EGLint)strides[0];
+	a[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT; a[n++] = (EGLint)(modifier & 0xffffffffu);
+	a[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT; a[n++] = (EGLint)(modifier >> 32);
+	a[n++] = EGL_NONE;
+	EGLImageKHR img = p_create_image(EGLDPY(g), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, a);
+	if (img == EGL_NO_IMAGE_KHR) { gpu_log("gpu: dmabuf import %dx%d failed (EGL 0x%x)", w, h, eglGetError()); return 0; }
+	GLuint t = 0;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	p_image_target(GL_TEXTURE_2D, (GLeglImageOES)img);
+	if (glGetError() != GL_NO_ERROR) {
+		gpu_log("gpu: dmabuf texture %dx%d failed", w, h);
+		glDeleteTextures(1, &t);
+		p_destroy_image(EGLDPY(g), img);
+		return 0;
+	}
+	*image = img;
+	return t;
+}
+
+void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image)
+{
+	GLuint t = tex;
+	if (t) glDeleteTextures(1, &t);
+	if (image && p_destroy_image) p_destroy_image(EGLDPY(g), (EGLImageKHR)image);
 }

@@ -1,0 +1,20 @@
+[ -n "$VX_HOST" ] && { echo "cairo is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dxlib=enabled \
+	-Dxcb=disabled \
+	-Dfontconfig=enabled \
+	-Dfreetype=enabled \
+	-Dpng=enabled \
+	-Dzlib=enabled \
+	-Dglib=enabled \
+	-Dtests=disabled \
+	-Dlzo=disabled \
+	-Dspectre=disabled \
+	-Dsymbol-lookup=disabled \
+	-Dgtk2-utils=disabled \
+	-Dquartz=disabled \
+	-Ddwrite=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# packages put nothing under /etc or /var (defaults live in /usr)
+rm -rf "$DEST/etc" "$DEST/var"

@@ -1,0 +1,10 @@
+name        = gtk3
+version     = 3.24.52
+release     = 1
+description = GTK 3.24: the toolkit LibreWolf draws its window with (Wayland and X11 backends; no Broadway, CUPS, introspection or demos)
+license     = LGPL-2.0-or-later
+url         = https://www.gtk.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/g/gtk+3.0/gtk+3.0_3.24.52.orig.tar.xz
+sha256      = 80931fa472a77b9a164f6740e3c0b444fac6770054632d35a7ff9d679e5e7b9f
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi glib pcre2 cairo pixman freetype fontconfig libpng expat xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXext libXrender libXfixes libXi libXrandr libXcursor libXcomposite libXdamage pango harfbuzz fribidi gdk-pixbuf libepoxy mesa libdrm libpciaccess zstd zstd-libs libwayland wayland-protocols libxkbcommon at-spi2-core dbus libxml2

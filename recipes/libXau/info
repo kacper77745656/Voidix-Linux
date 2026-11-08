@@ -1,0 +1,10 @@
+name        = libXau
+version     = 1.0.11
+release     = 1
+description = libXau: X11 authorization file library
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxau/libxau_1.0.11.orig.tar.gz
+sha256      = 3a321aaceb803577a4776a5efe78836eb095a9e44bbc7a465d29463e1a14f189
+build-needs = xorgproto

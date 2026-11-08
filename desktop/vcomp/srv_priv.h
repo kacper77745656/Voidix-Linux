@@ -63,24 +63,69 @@ struct ghost {
 
 struct frame_cb { struct wl_resource *res; struct wl_list link; };
 
+/* A set of rectangles an app made with wl_region (add and subtract, in the order it asked). */
+#define RGN_MAX_OPS 256
+struct rgn { int n; struct { int add; struct rect r; } op[]; };
+struct rgn *rgn_new(void);
+struct rgn *rgn_copy(const struct rgn *r);
+int rgn_contains(const struct rgn *r, int x, int y);                   /* r == NULL: everything */
+
+/* The state a surface collects between commits. A synchronized subsurface keeps a second copy (`cache`) until its parent commits. */
+struct pstate {
+	int has_buffer;                         /* attach was called */
+	struct wl_resource *buffer;             /* NULL: detach */
+	struct wl_listener buffer_destroy;
+	int listening;
+	int scale;
+	struct { struct rect r; int in_buffer; } dmg[SRV_MAX_DMG];   /* damage, in surface or buffer pixels */
+	int ndmg, dmg_full;
+	struct wl_list frames;
+	int has_input;                          /* set_input_region was called */
+	struct rgn *input;                      /* NULL with has_input: the whole surface */
+};
+
+/* A subsurface (wl_subsurface): a surface drawn at a place inside another surface. Every surface has one of these for itself
+   in `stack` too (res == NULL), so "above" and "below" the parent can be told. */
+struct subsurf {
+	struct surface *surf;
+	struct surface *parent;                 /* NULL for a surface's own entry */
+	struct wl_resource *res;                /* wl_subsurface */
+	struct wl_list link;                    /* in parent->stack, bottom first */
+	int x, y;                               /* where its top-left corner is inside the parent (logical pixels, the parent's own coordinates) */
+	int pend_x, pend_y, pend_set;           /* set_position: applied when the parent commits */
+	int sync;                               /* synchronized mode (the default) */
+};
+
+/* A picture an app made in GPU memory (linux-dmabuf): imported once as an OpenGL texture. */
+struct dbuf {
+	struct srv *srv;
+	struct wl_resource *res;                /* the wl_buffer; NULL once the app destroyed it */
+	int refs;
+	int w, h;
+	uint32_t fourcc;
+	uint64_t modifier;
+	int has_alpha;
+	unsigned tex;
+	void *image;                            /* EGLImage behind the texture */
+};
+
 struct surface {
 	struct srv *srv;
 	struct wl_resource *res;                /* the wl_surface */
 	struct wl_client *client;
 	struct wl_list link;                    /* srv->surfaces */
 
-	struct {                                /* pending state: applied at the next commit */
-		int has_buffer;                     /* attach was called */
-		struct wl_resource *buffer;         /* NULL: detach */
-		struct wl_listener buffer_destroy;
-		int listening;
-		int scale;
-		struct { struct rect r; int in_buffer; } dmg[SRV_MAX_DMG];   /* damage, in surface or buffer pixels */
-		int ndmg, dmg_full;
-		struct wl_list frames;
-	} p;
+	struct pstate p;                        /* pending state: applied at the next commit */
+	struct pstate cache;                    /* a synchronized subsurface: what its last commit changed, until the parent commits */
+	int has_cache;
+	struct rgn *input;                      /* where the surface takes pointer input; NULL: everywhere */
 
-	uint32_t *pix;                          /* our copy of the last committed picture, 0xAARRGGBB */
+	struct subsurf *sub;                    /* set when this surface is a subsurface */
+	struct subsurf self;                    /* this surface's own place in `stack` */
+	struct wl_list stack;                   /* subsurf entries, bottom first: the subsurfaces below it, itself, those above it */
+
+	uint32_t *pix;                          /* our copy of the last committed picture (shared memory), 0xAARRGGBB */
+	struct dbuf *dbuf;                      /* or the last committed picture in GPU memory (then pix is NULL) */
 	int bw, bh;                             /* its size in buffer pixels */
 	unsigned tex;                           /* the same picture in GPU memory (made when it is first drawn), tex_w x tex_h */
 	int tex_w, tex_h;
@@ -96,6 +141,8 @@ struct surface {
 	struct panel *panel;                    /* a surface of the desktop shell (panel.c) */
 	int entered;                            /* wl_surface.enter was sent */
 };
+
+static inline int surface_has_picture(const struct surface *sf) { return sf->pix || sf->dbuf; }
 
 /* xdg_surface: the shared part of windows and popups */
 struct xdgs {
@@ -252,7 +299,7 @@ struct seat {
 	struct surface *kb_focus;
 	uint32_t keys[SRV_MAX_KEYS]; int nkeys; /* keys held down */
 	uint32_t mods_depressed, mods_locked;
-	int keymap_fd;                          /* a one-byte file: we send "no keymap" (raw key codes) */
+	int keymap_fd;                          /* a file holding the keyboard map (keymap_gb.c), sent to every keyboard */
 	struct data_source *selection;
 };
 
@@ -289,6 +336,9 @@ struct srv {
 	struct rect work;                       /* where maximised windows go (logical); the whole screen until the pill exists */
 	int cascade;
 	struct gpu *gpu;                        /* what everything is drawn with */
+	struct wl_global *subcomp_global, *dmabuf_global;
+	struct gpu_dmabuf_fmt *dfmt;            /* the pictures-in-GPU-memory formats (and layouts) apps may use */
+	int ndfmt;
 	int ncallbacks;
 	int anim_ms;                            /* length of every animation; 0: all changes are instant */
 	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
@@ -305,6 +355,30 @@ void surface_origin(const struct srv *s, const struct surface *sf, int *ox, int 
 int surface_visible(const struct surface *sf);
 void surface_send_enter(struct srv *s, struct surface *sf);
 void srv_changed(struct srv *s);
+
+/* sub.c: subsurfaces, regions */
+int sub_init(struct srv *s);
+void sub_surface_init(struct surface *sf);
+void sub_surface_gone(struct surface *sf);
+int sub_effectively_sync(const struct surface *sf);
+void sub_after_commit(struct surface *sf);                                            /* a surface committed: positions and the cached state of its subsurfaces */
+void sub_render(struct srv *s, struct surface *root, struct rect only, int corner, float alpha);   /* the surface and its subsurfaces, bottom first */
+struct surface *sub_pick(struct srv *s, struct surface *root, double lx, double ly, double *sx, double *sy);   /* topmost surface of the tree at a logical point */
+struct rgn *region_of(struct wl_resource *res);                                       /* the rectangles of a wl_region (NULL if it is not one) */
+
+/* dmabuf.c: linux-dmabuf */
+int dmabuf_init(struct srv *s);
+struct dbuf *dbuf_of(struct wl_resource *buffer);                                      /* NULL if the wl_buffer is not a dmabuf one */
+void dbuf_ref(struct dbuf *d);
+void dbuf_unref(struct dbuf *d);
+
+/* srv.c: committing */
+void surface_cache_commit(struct surface *s);                                          /* a synchronized subsurface's commit: keep it for later */
+void surface_apply_cache(struct surface *s);                                           /* the cached state of a synchronized subsurface goes live */
+unsigned surface_texture(struct srv *s, struct surface *sf);
+void surface_release_picture(struct surface *sf);
+void surface_drop_cache(struct surface *s);                                            /* forget what a synchronized subsurface kept */
+struct surface *surface_root(struct surface *sf);                                      /* the window's (or popup's, panel's) own surface above a subsurface */
 
 /* Drawing on the GPU (srv.c). */
 void srv_render_window_plain(struct srv *s, struct window *w);   /* frame and picture, no animation */

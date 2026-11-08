@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "libXfixes is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-docs --disable-specs --without-doxygen --without-xmlto --without-fop --without-xsltproc
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

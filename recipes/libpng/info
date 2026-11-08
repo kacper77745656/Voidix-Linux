@@ -1,0 +1,10 @@
+name        = libpng
+version     = 1.6.59
+release     = 1
+description = libpng: PNG image library
+license     = Libpng
+url         = http://www.libpng.org/pub/png/libpng.html
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libp/libpng1.6/libpng1.6_1.6.59.orig.tar.gz
+sha256      = 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
+build-needs = zlib

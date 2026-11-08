@@ -64,6 +64,15 @@ void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
 void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);
 void gpu_texture_free(unsigned tex);
 
+/* Pictures made by apps in GPU memory (linux-dmabuf). A format with the layout (modifier) the GPU takes for it. */
+struct gpu_dmabuf_fmt { uint32_t fourcc; uint64_t modifier; };
+/* The formats and layouts the GPU can take (at most `max`); 0 if importing does not work. */
+int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max);
+/* Import a picture (the file descriptors stay the caller's). Returns a texture (0: failed) and the EGLImage behind it. */
+unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_t modifier, int nplanes,
+                           const int *fds, const uint32_t *offsets, const uint32_t *strides, void **image);
+void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image);
+
 /* Pictures the GPU draws itself. gpu_picture_new makes an empty one (0 if it failed or off-screen drawing does not work);
    gpu_target_picture then sends drawing into it: `area`, a rectangle of the screen's coordinates, becomes the whole
    picture (so area.w x area.h must be its size, or less for a scratch picture), and it is cleared to transparent.

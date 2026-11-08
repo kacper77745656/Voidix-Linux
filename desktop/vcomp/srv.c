@@ -41,16 +41,21 @@ void srv_damage_phys(struct srv *s, struct rect r)
 
 int surface_visible(const struct surface *sf)
 {
-	return sf->pix && ((sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped) || (sf->panel && sf->panel->visible));
+	if (!surface_has_picture(sf)) return 0;
+	if (sf->sub) return sf->sub->parent && surface_visible(sf->sub->parent);
+	return (sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped) || (sf->panel && sf->panel->visible);
 }
 
 /* Logical position of the surface's top-left corner (windows and popups
    are placed by their geometry, which may start inside the surface). */
 void surface_origin(const struct srv *s, const struct surface *sf, int *ox, int *oy)
 {
-	(void)s;
 	*ox = *oy = 0;
-	if (sf->panel) {
+	if (sf->sub) {                          /* inside its parent */
+		if (sf->sub->parent) surface_origin(s, sf->sub->parent, ox, oy);
+		*ox += sf->sub->x;
+		*oy += sf->sub->y;
+	} else if (sf->panel) {
 		*ox = sf->panel->x;
 		*oy = sf->panel->y;
 	} else if (sf->win && sf->xs) {
@@ -90,12 +95,17 @@ static struct rect buf_to_phys(const struct srv *s, const struct surface *sf, st
 
 /* ---- drawing -------------------------------------------------------------- */
 
-void srv_set_gpu(struct srv *s, struct gpu *g) { s->gpu = g; }
+void srv_set_gpu(struct srv *s, struct gpu *g)
+{
+	s->gpu = g;
+	if (g && !s->dmabuf_global) dmabuf_init(s);
+}
 
 /* The surface's picture in GPU memory, brought up to date (made the first time, or when the picture changed size; else only
    the rows that changed are sent). 0 if there is no picture. */
-static unsigned surface_texture(struct srv *s, struct surface *sf)
+unsigned surface_texture(struct srv *s, struct surface *sf)
 {
+	if (sf->dbuf) return s->gpu ? sf->dbuf->tex : 0;
 	if (!sf->pix || !s->gpu || sf->bw < 1 || sf->bh < 1) return 0;
 	if (!sf->tex || sf->tex_w != sf->bw || sf->tex_h != sf->bh) {
 		if (sf->tex) gpu_texture_free(sf->tex);
@@ -136,7 +146,7 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 		.tex = tex, .dst = { x0, y0, x1 - x0, y1 - y0 },
 		.u0 = (float)(x0 - pr.x) * k / (float)sf->bw, .u1 = (float)(x1 - pr.x) * k / (float)sf->bw,
 		.v0 = (float)(y0 - pr.y) * k / (float)sf->bh, .v1 = (float)(y1 - pr.y) * k / (float)sf->bh,
-		.mode = sf->has_alpha ? GPU_PREMUL : GPU_OPAQUE, .alpha = alpha,
+		.mode = sf->has_alpha ? GPU_PREMUL : GPU_OPAQUE, .alpha = alpha, .rgba = sf->dbuf != NULL,
 	};
 	if (corner > 0) { d.mask = only; d.rad_br = d.rad_bl = corner; }
 	gpu_draw_tex(s->gpu, &d);
@@ -147,7 +157,7 @@ void srv_render_window_plain(struct srv *s, struct window *w)
 	wm_render_window(s, w);                                /* border, title bar and the body behind the picture */
 	struct rect cp = window_content_rect(w);
 	struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
-	srv_render_surface(s, w->surf, only, window_corner_phys(s, w), 1.0f);
+	sub_render(s, w->surf, only, window_corner_phys(s, w), 1.0f);
 }
 
 void srv_render(struct srv *s)
@@ -155,14 +165,14 @@ void srv_render(struct srv *s)
 	if (!s->gpu) return;
 	struct window *w;
 	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first */
-		if (!w->mapped || !w->surf || w->minimized || !w->surf->pix) continue;
+		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
 		if (w->an.active) anim_render_window(s, w);
 		else srv_render_window_plain(s, w);
 	}
 	anim_render_ghosts(s);                                    /* windows that are going away, fading out on top */
 	struct popup *p;
 	wl_list_for_each_reverse(p, &s->popups, link)
-		if (p->mapped && p->surf) srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, 1.0f);
+		if (p->mapped && p->surf) sub_render(s, p->surf, surface_phys_rect(s, p->surf), 0, 1.0f);
 	panel_render(s);                                          /* the desktop shell: above windows and their menus */
 	wm_render_overlays(s);
 }
@@ -198,34 +208,104 @@ int srv_wants_frame(const struct srv *s)
 	return 0;
 }
 
-/* ---- wl_region (kept only so apps can create one; the shapes are not used) */
+/* ---- wl_region ------------------------------------------------------------- */
+
+struct rgn *rgn_new(void)
+{
+	struct rgn *r = calloc(1, sizeof *r + RGN_MAX_OPS * sizeof r->op[0]);
+	return r;
+}
+
+struct rgn *rgn_copy(const struct rgn *r)
+{
+	struct rgn *c = rgn_new();
+	if (c && r) { c->n = r->n; memcpy(c->op, r->op, (size_t)r->n * sizeof r->op[0]); }
+	return c;
+}
+
+int rgn_contains(const struct rgn *r, int x, int y)
+{
+	if (!r) return 1;
+	int in = 0;
+	for (int i = 0; i < r->n; i++) {
+		const struct rect *b = &r->op[i].r;
+		if (x >= b->x && y >= b->y && x < b->x + b->w && y < b->y + b->h) in = r->op[i].add;
+	}
+	return in;
+}
+
+static const struct wl_region_interface region_impl;
+
+struct rgn *region_of(struct wl_resource *res)
+{
+	if (!res || !wl_resource_instance_of(res, &wl_region_interface, &region_impl)) return NULL;
+	return wl_resource_get_user_data(res);
+}
 
 static void region_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
-static void region_add_req(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)c; (void)r; (void)x; (void)y; (void)w; (void)h; }
-
-static const struct wl_region_interface region_impl = { region_destroy_req, region_add_req, region_add_req };
+static void region_op(struct wl_resource *r, int add, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+	struct rgn *g = wl_resource_get_user_data(r);
+	if (!g || w <= 0 || h <= 0 || g->n >= RGN_MAX_OPS) return;
+	g->op[g->n].add = add;
+	g->op[g->n].r = (struct rect){ x, y, w, h };
+	g->n++;
+}
+static void region_add_req(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)c; region_op(r, 1, x, y, w, h); }
+static void region_sub_req(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)c; region_op(r, 0, x, y, w, h); }
+static void region_free(struct wl_resource *r) { free(wl_resource_get_user_data(r)); }
+static const struct wl_region_interface region_impl = { region_destroy_req, region_add_req, region_sub_req };
 
 /* ---- wl_surface ------------------------------------------------------------ */
 
 static void pending_buffer_destroyed(struct wl_listener *l, void *data)
 {
 	(void)data;
-	struct surface *s = wl_container_of(l, s, p.buffer_destroy);
+	struct pstate *ps = wl_container_of(l, ps, buffer_destroy);
 	wl_list_remove(&l->link);
 	wl_list_init(&l->link);
-	s->p.listening = 0;
-	s->p.buffer = NULL;      /* the app destroyed it before the commit: the commit shows nothing new */
-	s->p.has_buffer = 0;
+	ps->listening = 0;
+	ps->buffer = NULL;      /* the app destroyed it before the commit: the commit shows nothing new */
+	ps->has_buffer = 0;
 }
 
-static void drop_pending_buffer(struct surface *s)
+static void ps_init(struct pstate *ps)
 {
-	if (s->p.listening) {
-		wl_list_remove(&s->p.buffer_destroy.link);
-		wl_list_init(&s->p.buffer_destroy.link);
-		s->p.listening = 0;
+	memset(ps, 0, sizeof *ps);
+	ps->scale = 1;
+	wl_list_init(&ps->frames);
+	wl_list_init(&ps->buffer_destroy.link);
+}
+
+static void ps_drop_buffer(struct pstate *ps)
+{
+	if (ps->listening) {
+		wl_list_remove(&ps->buffer_destroy.link);
+		wl_list_init(&ps->buffer_destroy.link);
+		ps->listening = 0;
 	}
-	s->p.buffer = NULL;
+	ps->buffer = NULL;
+}
+
+static void ps_set_buffer(struct pstate *ps, struct wl_resource *buffer)
+{
+	ps_drop_buffer(ps);
+	ps->has_buffer = 1;
+	ps->buffer = buffer;
+	if (buffer) {
+		ps->buffer_destroy.notify = pending_buffer_destroyed;
+		wl_resource_add_destroy_listener(buffer, &ps->buffer_destroy);
+		ps->listening = 1;
+	}
+}
+
+static void ps_free(struct pstate *ps)
+{
+	ps_drop_buffer(ps);
+	struct frame_cb *cb, *tmp;
+	wl_list_for_each_safe(cb, tmp, &ps->frames, link) wl_resource_destroy(cb->res);
+	free(ps->input);
+	ps->input = NULL;
 }
 
 static void surface_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
@@ -238,14 +318,7 @@ static void surface_attach(struct wl_client *c, struct wl_resource *res, struct 
 		wl_resource_post_error(res, WL_SURFACE_ERROR_INVALID_OFFSET, "attach with an offset needs wl_surface.offset");
 		return;
 	}
-	drop_pending_buffer(s);
-	s->p.has_buffer = 1;
-	s->p.buffer = buffer;
-	if (buffer) {
-		s->p.buffer_destroy.notify = pending_buffer_destroyed;
-		wl_resource_add_destroy_listener(buffer, &s->p.buffer_destroy);
-		s->p.listening = 1;
-	}
+	ps_set_buffer(&s->p, buffer);
 }
 
 static void add_damage(struct surface *s, int32_t x, int32_t y, int32_t w, int32_t h, int in_buffer)
@@ -280,7 +353,22 @@ static void surface_frame(struct wl_client *client, struct wl_resource *res, uin
 	wl_list_insert(s->p.frames.prev, &cb->link);
 }
 
-static void surface_set_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region) { (void)c; (void)res; (void)region; }
+static void surface_set_opaque_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region) { (void)c; (void)res; (void)region; }
+
+/* The input region takes effect at the next commit; no region (NULL) means the whole surface. */
+static void surface_set_input_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region)
+{
+	(void)c;
+	struct surface *s = wl_resource_get_user_data(res);
+	struct rgn *copy = NULL;
+	if (region) {
+		copy = rgn_copy(region_of(region));
+		if (!copy) { wl_client_post_no_memory(c); return; }
+	}
+	free(s->p.input);
+	s->p.input = copy;
+	s->p.has_input = 1;
+}
 
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *res, int32_t t)
 {
@@ -299,15 +387,28 @@ static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *re
 
 static void surface_offset(struct wl_client *c, struct wl_resource *res, int32_t x, int32_t y) { (void)c; (void)res; (void)x; (void)y; }
 
+/* Give back the picture the surface held (a shared-memory copy or a GPU buffer). */
+void surface_release_picture(struct surface *s)
+{
+	if (s->pix) { free(s->pix); s->pix = NULL; }
+	if (s->dbuf) {
+		if (s->dbuf->res) wl_buffer_send_release(s->dbuf->res);
+		dbuf_unref(s->dbuf);
+		s->dbuf = NULL;
+	}
+	s->bw = s->bh = 0;
+	surface_free_texture(s);
+}
+
 /* Copy what changed of a shared-memory picture into our own copy. 0: done;
    -1: the app was sent an error (or we ran out of memory) and the commit stops. */
-static int take_picture(struct surface *s, struct rect *out, int *nout, int *full)
+static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, int *nout, int *full)
 {
-	struct wl_shm_buffer *sb = wl_shm_buffer_get(s->p.buffer);
-	if (!sb) { wl_resource_post_error(s->res, WL_DISPLAY_ERROR_INVALID_OBJECT, "only shared-memory buffers are supported"); return -1; }
+	struct wl_shm_buffer *sb = wl_shm_buffer_get(ps->buffer);
+	if (!sb) { wl_resource_post_error(s->res, WL_DISPLAY_ERROR_INVALID_OBJECT, "only shared-memory and dmabuf buffers are supported"); return -1; }
 	int w = wl_shm_buffer_get_width(sb), h = wl_shm_buffer_get_height(sb), stride = wl_shm_buffer_get_stride(sb);
 	uint32_t fmt = wl_shm_buffer_get_format(sb);
-	int scale = s->p.scale;
+	int scale = ps->scale;
 	if (w < 1 || h < 1 || w > SRV_MAX_SIZE || h > SRV_MAX_SIZE || (long)w * h > SRV_MAX_PIXELS) {
 		wl_client_post_no_memory(s->client);
 		return -1;
@@ -328,18 +429,18 @@ static int take_picture(struct surface *s, struct rect *out, int *nout, int *ful
 	}
 	/* The damage, in buffer pixels. */
 	struct rect list[SRV_MAX_DMG];
-	int n = 0, all = resized || s->p.dmg_full;
-	for (int i = 0; i < s->p.ndmg && !all; i++) {
-		struct rect r = s->p.dmg[i].r;
+	int n = 0, all = resized || ps->dmg_full;
+	for (int i = 0; i < ps->ndmg && !all; i++) {
+		struct rect r = ps->dmg[i].r;
 		long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
-		if (!s->p.dmg[i].in_buffer) { x0 *= scale; y0 *= scale; x1 *= scale; y1 *= scale; }
+		if (!ps->dmg[i].in_buffer) { x0 *= scale; y0 *= scale; x1 *= scale; y1 *= scale; }
 		if (x0 < 0) x0 = 0;
 		if (y0 < 0) y0 = 0;
 		if (x1 > w) x1 = w;
 		if (y1 > h) y1 = h;
 		if (x1 > x0 && y1 > y0) list[n++] = (struct rect){ (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
 	}
-	if (!n && !all && s->p.ndmg == 0 && !s->pix) all = 1;
+	if (!n && !all && ps->ndmg == 0 && !s->pix) all = 1;
 	wl_shm_buffer_begin_access(sb);
 	const uint8_t *data = wl_shm_buffer_get_data(sb);
 	if (all) {
@@ -376,41 +477,73 @@ static int take_picture(struct surface *s, struct rect *out, int *nout, int *ful
 	return 0;
 }
 
-static void surface_commit(struct wl_client *client, struct wl_resource *res)
+/* A new GPU picture: it replaces whatever the surface showed (the old buffer goes back to the app). */
+static int take_dmabuf(struct surface *s, struct pstate *ps, struct dbuf *d)
 {
-	(void)client;
-	struct surface *s = wl_resource_get_user_data(res);
-	struct srv *srv = s->srv;
-	if (xdg_precommit(s)) return;
+	if (d->w % ps->scale || d->h % ps->scale) {
+		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size %dx%d is not a multiple of the scale %d", d->w, d->h, ps->scale);
+		return -1;
+	}
+	if (s->dbuf != d) {
+		if (s->dbuf && s->dbuf->res) wl_buffer_send_release(s->dbuf->res);
+		if (s->dbuf) dbuf_unref(s->dbuf);
+		dbuf_ref(d);
+		s->dbuf = d;
+	}
+	if (s->pix) { free(s->pix); s->pix = NULL; }
+	surface_free_texture(s);
+	s->bw = d->w; s->bh = d->h;
+	s->has_alpha = d->has_alpha;
+	return 0;
+}
 
+/* Make a state live: the picture, its size, input region and frame callbacks. `ps` is s->p, or the cache of a subsurface. */
+static void apply_state(struct surface *s, struct pstate *ps, int roles)
+{
+	struct srv *srv = s->srv;
 	struct rect old = surface_phys_rect(srv, s);
 	struct rect dmg[SRV_MAX_DMG];
 	int ndmg = 0, full = 0, changed = 0;
 
-	if (s->p.has_buffer) {
-		if (!s->p.buffer) {
-			if (s->pix) { free(s->pix); s->pix = NULL; s->bw = s->bh = 0; surface_free_texture(s); changed = 1; }
+	if (ps->has_buffer) {
+		if (!ps->buffer) {
+			if (surface_has_picture(s)) { surface_release_picture(s); changed = 1; }
 		} else {
-			struct wl_resource *buf = s->p.buffer;
-			if (take_picture(s, dmg, &ndmg, &full)) { drop_pending_buffer(s); s->p.has_buffer = 0; return; }
-			wl_buffer_send_release(buf);
+			struct wl_resource *buf = ps->buffer;
+			struct dbuf *d = dbuf_of(buf);
+			if (d) {
+				if (take_dmabuf(s, ps, d)) { ps_drop_buffer(ps); ps->has_buffer = 0; return; }
+				full = 1;
+			} else {
+				if (take_picture(s, ps, dmg, &ndmg, &full)) { ps_drop_buffer(ps); ps->has_buffer = 0; return; }
+				if (s->dbuf) { dbuf_unref(s->dbuf); s->dbuf = NULL; }
+				wl_buffer_send_release(buf);
+			}
 			changed = 1;
 		}
-		drop_pending_buffer(s);
-		s->p.has_buffer = 0;
-	} else if (s->p.scale != s->scale && s->pix && (s->bw % s->p.scale || s->bh % s->p.scale)) {
-		wl_resource_post_error(res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size is not a multiple of the new scale");
+		ps_drop_buffer(ps);
+		ps->has_buffer = 0;
+	} else if (ps->scale != s->scale && surface_has_picture(s) && (s->bw % ps->scale || s->bh % ps->scale)) {
+		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size is not a multiple of the new scale");
 		return;
 	}
-	if (s->p.scale != s->scale) { s->scale = s->p.scale; changed = full = 1; }
-	s->p.ndmg = 0; s->p.dmg_full = 0;
-	if (!wl_list_empty(&s->p.frames)) {
-		wl_list_insert_list(s->frames.prev, &s->p.frames);
-		wl_list_init(&s->p.frames);
+	if (ps->scale != s->scale) { s->scale = ps->scale; changed = full = 1; }
+	ps->ndmg = 0; ps->dmg_full = 0;
+	if (ps->has_input) {
+		free(s->input);
+		s->input = ps->input;
+		ps->input = NULL;
+		ps->has_input = 0;
+	}
+	if (!wl_list_empty(&ps->frames)) {
+		wl_list_insert_list(s->frames.prev, &ps->frames);
+		wl_list_init(&ps->frames);
 	}
 
-	xdg_postcommit(s, s->pix != NULL);
-	panel_postcommit(s);
+	if (roles) {
+		xdg_postcommit(s, surface_has_picture(s));
+		panel_postcommit(s);
+	}
 
 	struct rect neu = surface_phys_rect(srv, s);
 	if (!rect_eq(old, neu)) {
@@ -424,13 +557,77 @@ static void surface_commit(struct wl_client *client, struct wl_resource *res)
 	srv_changed(srv);
 }
 
+void surface_drop_cache(struct surface *s)
+{
+	if (!s->has_cache) return;
+	if (s->cache.has_buffer && s->cache.buffer) {
+		struct dbuf *d = dbuf_of(s->cache.buffer);
+		if (d || wl_shm_buffer_get(s->cache.buffer)) wl_buffer_send_release(s->cache.buffer);
+	}
+	ps_free(&s->cache);
+	s->has_cache = 0;
+}
+
+struct surface *surface_root(struct surface *sf)
+{
+	for (int i = 0; sf->sub && sf->sub->parent && i < 64; i++) sf = sf->sub->parent;
+	return sf;
+}
+
+/* A synchronized subsurface commits: what it collected is kept, merged with what an earlier commit kept, until the parent commits. */
+void surface_cache_commit(struct surface *s)
+{
+	struct pstate *src = &s->p, *dst = &s->cache;
+	if (!s->has_cache) { ps_init(dst); s->has_cache = 1; }
+	if (src->has_buffer) {
+		if (dst->has_buffer && dst->buffer) wl_buffer_send_release(dst->buffer);   /* the earlier kept one was never shown */
+		ps_set_buffer(dst, src->buffer);
+		ps_drop_buffer(src);
+		src->has_buffer = 0;
+	}
+	dst->scale = src->scale;
+	if (dst->dmg_full || src->dmg_full || dst->ndmg + src->ndmg > SRV_MAX_DMG) { dst->dmg_full = 1; dst->ndmg = 0; }
+	else { memcpy(dst->dmg + dst->ndmg, src->dmg, (size_t)src->ndmg * sizeof src->dmg[0]); dst->ndmg += src->ndmg; }
+	src->ndmg = 0; src->dmg_full = 0;
+	if (src->has_input) {
+		free(dst->input);
+		dst->input = src->input;
+		dst->has_input = 1;
+		src->input = NULL;
+		src->has_input = 0;
+	}
+	if (!wl_list_empty(&src->frames)) {
+		wl_list_insert_list(dst->frames.prev, &src->frames);
+		wl_list_init(&src->frames);
+	}
+}
+
+void surface_apply_cache(struct surface *s)
+{
+	if (!s->has_cache) return;
+	s->has_cache = 0;
+	apply_state(s, &s->cache, 0);
+	ps_free(&s->cache);
+	sub_after_commit(s);
+}
+
+static void surface_commit(struct wl_client *client, struct wl_resource *res)
+{
+	(void)client;
+	struct surface *s = wl_resource_get_user_data(res);
+	if (xdg_precommit(s)) return;
+	if (s->sub && sub_effectively_sync(s)) { surface_cache_commit(s); return; }
+	apply_state(s, &s->p, 1);
+	sub_after_commit(s);
+}
+
 static const struct wl_surface_interface surface_impl = {
 	.destroy = surface_destroy_req,
 	.attach = surface_attach,
 	.damage = surface_damage,
 	.frame = surface_frame,
-	.set_opaque_region = surface_set_region,
-	.set_input_region = surface_set_region,
+	.set_opaque_region = surface_set_opaque_region,
+	.set_input_region = surface_set_input_region,
 	.commit = surface_commit,
 	.set_buffer_transform = surface_set_buffer_transform,
 	.set_buffer_scale = surface_set_buffer_scale,
@@ -454,12 +651,15 @@ static void surface_resource_destroy(struct wl_resource *res)
 	seat_surface_gone(srv, s);
 	xdg_surface_gone(s);
 	panel_surface_gone(s);
+	sub_surface_gone(s);
 	srv_damage_phys(srv, was);
 	struct frame_cb *cb, *tmp;
 	wl_list_for_each_safe(cb, tmp, &s->frames, link) wl_resource_destroy(cb->res);
-	wl_list_for_each_safe(cb, tmp, &s->p.frames, link) wl_resource_destroy(cb->res);
-	drop_pending_buffer(s);
+	ps_free(&s->p);
+	if (s->has_cache) ps_free(&s->cache);
 	surface_free_texture(s);
+	if (s->dbuf) dbuf_unref(s->dbuf);
+	free(s->input);
 	free(s->pix);
 	wl_list_remove(&s->link);
 	free(s);
@@ -475,10 +675,10 @@ static void compositor_create_surface(struct wl_client *client, struct wl_resour
 	if (!s) { wl_client_post_no_memory(client); return; }
 	s->srv = srv;
 	s->client = client;
-	s->scale = s->p.scale = 1;
+	s->scale = 1;
 	wl_list_init(&s->frames);
-	wl_list_init(&s->p.frames);
-	wl_list_init(&s->p.buffer_destroy.link);
+	ps_init(&s->p);
+	sub_surface_init(s);
 	s->res = wl_resource_create(client, &wl_surface_interface, wl_resource_get_version(res), id);
 	if (!s->res) { free(s); wl_client_post_no_memory(client); return; }
 	wl_resource_set_implementation(s->res, &surface_impl, s, surface_resource_destroy);
@@ -493,7 +693,9 @@ static void compositor_create_region(struct wl_client *client, struct wl_resourc
 {
 	struct wl_resource *r = wl_resource_create(client, &wl_region_interface, wl_resource_get_version(res), id);
 	if (!r) { wl_client_post_no_memory(client); return; }
-	wl_resource_set_implementation(r, &region_impl, NULL, NULL);
+	struct rgn *g = rgn_new();
+	if (!g) { wl_resource_destroy(r); wl_client_post_no_memory(client); return; }
+	wl_resource_set_implementation(r, &region_impl, g, region_free);
 }
 
 static const struct wl_compositor_interface compositor_impl = { compositor_create_surface, compositor_create_region, NULL };
@@ -568,7 +770,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s)) {
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
 		free(s);

@@ -1,0 +1,10 @@
+name        = xcb-proto
+version     = 1.17.0
+release     = 1
+description = xcb-proto: the X protocol descriptions libxcb is generated from (build-time data, installed for libxcb)
+license     = MIT
+url         = https://xcb.freedesktop.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/x/xcb-proto/xcb-proto_1.17.0.orig.tar.gz
+sha256      = 392d3c9690f8c8202a68fdb89c16fd55159ab8d65000a6da213f4a1576e97a16
+build-needs = python zlib bzip2-libs xz-libs libffi

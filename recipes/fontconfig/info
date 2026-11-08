@@ -1,0 +1,10 @@
+name        = fontconfig
+version     = 2.17.1
+release     = 1
+description = fontconfig: finds fonts and picks substitutes (fonts are searched in /usr/share/fonts)
+license     = MIT
+url         = https://www.fontconfig.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/f/fontconfig/fontconfig_2.17.1.orig.tar.gz
+sha256      = f07504cef87f171ee1748352e2df9b9f125352f620fa0d03a9284306ea2c40a4
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi freetype expat gperf

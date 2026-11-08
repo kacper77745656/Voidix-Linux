@@ -1,0 +1,10 @@
+name        = at-spi2-core
+version     = 2.62.1
+release     = 1
+description = at-spi2-core: accessibility library (ATK, libatspi and the ATK bridge GTK links; no accessibility service runs)
+license     = LGPL-2.1-or-later
+url         = https://gitlab.gnome.org/GNOME/at-spi2-core
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/a/at-spi2-core/at-spi2-core_2.62.1.orig.tar.xz
+sha256      = cca6b6a86e4389d89b370288761ce2385ddeceb10c4412da78689bc30c88af2d
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi glib pcre2 dbus expat libxml2

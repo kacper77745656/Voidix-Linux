@@ -1,0 +1,10 @@
+name        = libX11
+version     = 1.8.14
+release     = 1
+description = libX11: the X11 client library (client side only, no X server; LibreWolf links it even when it runs on Wayland)
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libx11/libx11_1.8.14.orig.tar.gz
+sha256      = ebb8a58549ddde50aa2e742b3b256557f451053d173be8dbfc2e8ac078eee1d6
+build-needs = xorgproto xtrans libXau libXdmcp libxcb python zlib bzip2-libs xz-libs libffi

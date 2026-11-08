@@ -1,0 +1,10 @@
+name        = libXrender
+version     = 0.9.13
+release     = 1
+description = libXrender: X Render extension client library
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxrender/libxrender_0.9.13.orig.tar.gz
+sha256      = bf264b683d1e49ff9a6bc03af13baa430a556d943731a2b1ac2439dae4fea205
+build-needs = xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11

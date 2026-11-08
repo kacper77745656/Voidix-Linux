@@ -1,0 +1,17 @@
+[ -n "$VX_HOST" ] && { echo "pango is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dintrospection=disabled \
+	-Dbuild-testsuite=false \
+	-Dbuild-examples=false \
+	-Dfontconfig=enabled \
+	-Dcairo=enabled \
+	-Dxft=disabled \
+	-Dlibthai=disabled \
+	-Dsysprof=disabled \
+	-Dfreetype=enabled \
+	-Ddocumentation=false \
+	-Dman-pages=false
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# packages put nothing under /etc or /var (defaults live in /usr)
+rm -rf "$DEST/etc" "$DEST/var"

@@ -83,7 +83,7 @@ struct rect window_frame_rect(const struct window *w)
 
 struct rect window_frame_phys(const struct srv *s, const struct window *w)
 {
-	if (!w->mapped || w->minimized || !w->xs || !w->surf || !w->surf->pix) return (struct rect){ 0, 0, 0, 0 };
+	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return (struct rect){ 0, 0, 0, 0 };
 	return phys(s, window_frame_rect(w));
 }
 
@@ -131,13 +131,13 @@ static void damage_button(struct srv *s, const struct window *w, int zone)
 
 void window_title_changed(struct window *w)
 {
-	if (w->mapped && !w->minimized && w->xs && w->surf && w->surf->pix) damage_logical(w->srv, title_rect(w));
+	if (w->mapped && !w->minimized && w->xs && w->surf && surface_has_picture(w->surf)) damage_logical(w->srv, title_rect(w));
 	srv_changed(w->srv);
 }
 
 void window_focus_changed(struct window *w)
 {
-	if (w && w->mapped && !w->minimized && w->xs && w->surf && w->surf->pix) damage_logical(w->srv, title_rect(w));
+	if (w && w->mapped && !w->minimized && w->xs && w->surf && surface_has_picture(w->surf)) damage_logical(w->srv, title_rect(w));
 }
 
 /* ---- painting -------------------------------------------------------------------- */
@@ -206,7 +206,7 @@ static void paint_buttons(struct srv *s, const struct window *w, int ri)
 
 void wm_render_window(struct srv *s, const struct window *w)
 {
-	if (!w->mapped || w->minimized || !w->xs || !w->surf || !w->surf->pix) return;
+	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return;
 	int b, t, rad, sc = s->out.scale;
 	window_metrics(w, &b, &t, &rad);
 	struct rect F = window_frame_phys(s, w);
@@ -578,6 +578,9 @@ struct hit wm_hit(struct srv *s, double lx, double ly)
 			surface_origin(s, p->surf, &ox, &oy);
 			h.zone = Z_CONTENT; h.surf = p->surf; h.win = surface_window(p->surf);
 			h.sx = lx - ox; h.sy = ly - oy;
+			double tx, ty;
+			struct surface *t = sub_pick(s, p->surf, lx, ly, &tx, &ty);       /* a subsurface of the popup may be under the pointer */
+			if (t) { h.surf = t; h.sx = tx; h.sy = ty; }
 			return h;
 		}
 	}
@@ -594,6 +597,9 @@ struct hit wm_hit(struct srv *s, double lx, double ly)
 			int ox, oy;
 			surface_origin(s, w->surf, &ox, &oy);
 			h.zone = Z_CONTENT; h.surf = w->surf; h.sx = lx - ox; h.sy = ly - oy;
+			double tx, ty;
+			struct surface *t = sub_pick(s, w->surf, lx, ly, &tx, &ty);       /* the topmost part of the window that takes input here */
+			if (t) { h.surf = t; h.sx = tx; h.sy = ty; }
 			return h;
 		}
 		if (tr.h > 0 && lx >= tr.x && ly >= tr.y && lx < tr.x + tr.w && ly < tr.y + tr.h) {

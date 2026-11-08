@@ -12,3 +12,9 @@ The build runs wayland-scanner (from our libwayland package) on it to produce th
 xdg-decoration-unstable-v1.xml: lets an app say who draws its title bar. vcomp always draws it (server side),
 whatever the app asks for. Also copied unchanged from wayland-protocols 1.49 (unstable/xdg-decoration/, the
 same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.xdg-decoration).
+
+linux-dmabuf-v1.xml: lets an app that draws with the GPU (Mesa) give us its finished picture as a block of GPU
+memory instead of copying it through shared memory. Copied unchanged from wayland-protocols 1.49
+(stable/linux-dmabuf/, the same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.linux-dmabuf).
+vcomp offers version 3 of it (the list of formats and layouts, no "feedback" objects) and only 32-bit one-plane
+formats (ARGB8888, XRGB8888, ABGR8888, XBGR8888).

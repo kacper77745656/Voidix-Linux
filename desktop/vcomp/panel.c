@@ -23,7 +23,7 @@
 static struct rect panel_phys(const struct panel *p, int dx, int dy)
 {
 	const struct srv *s = p->srv;
-	if (!p->visible || !p->surf || !p->surf->pix) return (struct rect){ 0, 0, 0, 0 };
+	if (!p->visible || !p->surf || !surface_has_picture(p->surf)) return (struct rect){ 0, 0, 0, 0 };
 	struct rect r = surface_phys_rect(s, p->surf);          /* panels are "visible" to surface_visible while p->visible */
 	r.x += dx * s->out.scale;
 	r.y += dy * s->out.scale;
@@ -89,7 +89,7 @@ static void panel_hide_now(struct panel *p, uint32_t effect)
 	if (!p->shown) return;
 	p->shown = 0;
 	if (!p->visible) return;
-	if (!s->anim_ms || !p->surf || !p->surf->pix) {
+	if (!s->anim_ms || !p->surf || !surface_has_picture(p->surf)) {
 		panel_damage_now(p);
 		p->visible = 0;
 		p->an.active = 0;
@@ -113,7 +113,7 @@ static void panel_set_position(struct wl_client *c, struct wl_resource *r, int32
 	struct panel *p = wl_resource_get_user_data(r);
 	if (!p) return;
 	p->pend_set = 1; p->pend_x = x; p->pend_y = y; p->pend_animate = animate != 0;
-	if (!p->surf || !p->surf->pix) { p->x = x; p->y = y; p->pend_set = 0; }     /* no picture yet: nothing to slide */
+	if (!p->surf || !surface_has_picture(p->surf)) { p->x = x; p->y = y; p->pend_set = 0; }     /* no picture yet: nothing to slide */
 }
 
 static void panel_show_req(struct wl_client *c, struct wl_resource *r, uint32_t effect)
@@ -223,7 +223,7 @@ static void shell_get_panel(struct wl_client *client, struct wl_resource *res, u
 	if (!s || s->shell.res != res) return;
 	struct surface *sf = wl_resource_get_user_data(surface);
 	if (layer > 2) { wl_resource_post_error(res, VOIDIX_SHELL_ERROR_BAD_LAYER, "no such layer"); return; }
-	if (sf->role != ROLE_NONE || sf->xs || sf->pix || sf->p.has_buffer) {
+	if (sf->role != ROLE_NONE || sf->xs || surface_has_picture(sf) || sf->p.has_buffer) {
 		wl_resource_post_error(res, VOIDIX_SHELL_ERROR_ROLE, "the surface already has a role or a picture");
 		return;
 	}
@@ -362,7 +362,7 @@ void shell_sync(struct srv *s)
 	if (!sh->res) return;
 	struct window *w;
 	wl_list_for_each_reverse(w, &s->windows, link) {                    /* bottom first, so the oldest are announced first */
-		if (!w->mapped || !w->surf || !w->surf->pix) continue;
+		if (!w->mapped || !w->surf || !surface_has_picture(w->surf)) continue;
 		if (!w->id) w->id = ++sh->next_window_id;
 		uint32_t fl = window_flags(s, w);
 		const char *title = w->title, *app = w->app_id;
@@ -376,7 +376,7 @@ void shell_sync(struct srv *s)
 	/* Full screen: the topmost window that is on the screen covers it. */
 	int fs = 0;
 	wl_list_for_each(w, &s->windows, link)
-		if (w->mapped && w->surf && w->surf->pix && !w->minimized) { fs = w->fullscreen; break; }
+		if (w->mapped && w->surf && surface_has_picture(w->surf) && !w->minimized) { fs = w->fullscreen; break; }
 	if (fs != sh->fs_sent) {
 		sh->fs_sent = fs;
 		voidix_shell_send_fullscreen(sh->res, (uint32_t)fs);
@@ -402,12 +402,12 @@ int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
 {
 	struct panel *p;
 	wl_list_for_each_reverse(p, &s->shell.panels, link) {                /* topmost first */
-		if (!p->shown || !p->surf || !p->surf->pix) continue;
+		if (!p->shown || !p->surf || !surface_has_picture(p->surf)) continue;
 		const struct surface *sf = p->surf;
 		int w = (int)(((long)sf->bw + sf->scale - 1) / sf->scale), hh = (int)(((long)sf->bh + sf->scale - 1) / sf->scale);
 		if (lx < p->x || ly < p->y || lx >= p->x + w || ly >= p->y + hh) continue;
 		double sx = lx - p->x, sy = ly - p->y;
-		if (sf->has_alpha) {
+		if (sf->has_alpha && sf->pix) {
 			long bx = (long)(sx * sf->scale), by = (long)(sy * sf->scale);
 			if (bx >= sf->bw) bx = sf->bw - 1;
 			if (by >= sf->bh) by = sf->bh - 1;
@@ -450,7 +450,7 @@ void panel_render(struct srv *s)
 {
 	struct panel *p;
 	wl_list_for_each(p, &s->shell.panels, link) {
-		if (!p->visible || !p->surf || !p->surf->pix) continue;
+		if (!p->visible || !p->surf || !surface_has_picture(p->surf)) continue;
 		int a = 256, dx = 0, dy = 0;
 		if (p->an.active) anim_eval(&p->an, s->anim_now, &a, &dx, &dy);
 		if (a <= 0) continue;

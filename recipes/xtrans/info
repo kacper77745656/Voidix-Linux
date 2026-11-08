@@ -1,0 +1,9 @@
+name        = xtrans
+version     = 1.6.0
+release     = 1
+description = X Transport Interface headers (header files only; libX11 and libxcb's friends are built against them)
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/x/xtrans/xtrans_1.6.0.orig.tar.gz
+sha256      = 936b74c60b19c317c3f3cb1b114575032528dbdaf428740483200ea874c2ca0a

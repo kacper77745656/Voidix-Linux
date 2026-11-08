@@ -1,0 +1,10 @@
+name        = libXfixes
+version     = 6.0.0
+release     = 1
+description = libXfixes: X Fixes extension client library
+license     = MIT
+url         = https://www.x.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxfixes/libxfixes_6.0.0.orig.tar.gz
+sha256      = 82045da5625350838390c9440598b90d69c882c324ca92f73af9f0e992cb57c7
+build-needs = xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11

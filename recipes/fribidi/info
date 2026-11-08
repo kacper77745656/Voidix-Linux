@@ -1,0 +1,10 @@
+name        = fribidi
+version     = 1.0.16
+release     = 1
+description = GNU FriBidi: right-to-left text ordering (Pango uses it)
+license     = LGPL-2.1-or-later
+url         = https://github.com/fribidi/fribidi
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/f/fribidi/fribidi_1.0.16.orig.tar.xz
+sha256      = 1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi

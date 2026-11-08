@@ -8,9 +8,10 @@
    keyboard focus may set or read it), and xdg-shell (windows and popups).
    Window management (step 5, wm.c): title bars drawn by vcomp, moving,
    resizing, snapping, minimise, maximise, close, Alt+Tab, Alt+F4 and Windows
-   key + arrows. Everything is drawn by the GPU (gpu.h, since milestone 8 step 4b); apps still hand over their pictures
-   in shared memory (GPU buffers: linux-dmabuf, step 4c). Not supported yet: sub-surfaces, GPU buffers, client-drawn
-   cursors, drag and drop. */
+   key + arrows. Everything is drawn by the GPU (gpu.h, since milestone 8 step 4b). Since step 4c (voidix-desktop 0.10):
+   subsurfaces (sub.c; synchronized and desynchronized, stacking order, positions), input regions (wl_region), pictures
+   from apps in GPU memory (linux-dmabuf version 3, dmabuf.c) next to shared memory, and a real UK keyboard map (xkb_v1,
+   keymap_gb.c). Not supported yet: client-drawn cursors, drag and drop, fractional scale, viewporter. */
 #ifndef VCOMP_SRV_H
 #define VCOMP_SRV_H
 #include <stdint.h>

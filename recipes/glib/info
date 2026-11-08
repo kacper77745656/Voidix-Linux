@@ -1,0 +1,10 @@
+name        = glib
+version     = 2.88.2
+release     = 1
+description = GLib: the base library of GTK (GObject, GIO and the main loop); no message bus, no translations, no libmount
+license     = LGPL-2.1-or-later
+url         = https://gitlab.gnome.org/GNOME/glib
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/g/glib2.0/glib2.0_2.88.2.orig.tar.xz
+sha256      = cf3f215a640c8a4257f14317586b8f1fdd25a10a93cb4bdda147c0f9ad88e74f
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pcre2

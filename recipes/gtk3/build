@@ -1,0 +1,26 @@
+[ -n "$VX_HOST" ] && { echo "gtk3 is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dx11_backend=true \
+	-Dwayland_backend=true \
+	-Dbroadway_backend=false \
+	-Dwin32_backend=false \
+	-Dquartz_backend=false \
+	-Dintrospection=false \
+	-Ddemos=false \
+	-Dexamples=false \
+	-Dtests=false \
+	-Dinstalled_tests=false \
+	-Dgtk_doc=false \
+	-Dman=false \
+	-Dxinerama=no \
+	-Dcloudproviders=false \
+	-Dprofiler=false \
+	-Dtracker3=false \
+	-Dcolord=no \
+	-Dprint_backends=file \
+	-Dbuiltin_immodules=all
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# packages put nothing under /etc or /var (defaults live in /usr)
+rm -rf "$DEST/etc" "$DEST/var"
+glib-compile-schemas "$DEST/usr/share/glib-2.0/schemas"

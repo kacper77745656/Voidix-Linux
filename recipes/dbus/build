@@ -1,0 +1,22 @@
+[ -n "$VX_HOST" ] && { echo "dbus is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dmessage_bus=false \
+	-Dtools=false \
+	-Dsystemd=disabled \
+	-Dxml_docs=disabled \
+	-Ddoxygen_docs=disabled \
+	-Dducktype_docs=disabled \
+	-Dqt_help=disabled \
+	-Dmodular_tests=disabled \
+	-Dselinux=disabled \
+	-Dapparmor=disabled \
+	-Dlibaudit=disabled \
+	-Dinstalled_tests=false \
+	-Dasserts=false \
+	-Dchecks=false \
+	-Dstats=false \
+	-Dverbose_mode=false
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# packages put nothing under /etc or /var (defaults live in /usr)
+rm -rf "$DEST/etc" "$DEST/var"

@@ -1,9 +1,9 @@
 name        = voidix-desktop
-version     = 0.9
+version     = 0.10
 release     = 1
-description = Voidix desktop programs: vcomp (compositor: screen (everything drawn by the GPU through Mesa: OpenGL ES on GBM buffers, since 0.9), mouse, touchpad, keyboard, a Wayland server for apps, window management: title bars, move, resize, snap, minimise, Alt+Tab, panels for the shell, hand-over of the screen to the rescue terminal and lock screen, a stuck app marked and ended by its close button) and the services that start them and vshell (the desktop shell: pill with the open apps, home menu, quick panel, level bar, notification cards), and vtestwin (a plain test window with two home-menu entries, for the laptop round until real apps exist)
+description = Voidix desktop programs: vcomp (compositor: screen (everything drawn by the GPU through Mesa: OpenGL ES on GBM buffers, since 0.9; since 0.10 also apps made of parts: subsurfaces, input regions, GPU buffers from apps (linux-dmabuf), a real UK keyboard map), mouse, touchpad, keyboard, a Wayland server for apps, window management: title bars, move, resize, snap, minimise, Alt+Tab, panels for the shell, hand-over of the screen to the rescue terminal and lock screen, a stuck app marked and ended by its close button) and the services that start them and vshell (the desktop shell: pill with the open apps, home menu, quick panel, level bar, notification cards), and vtestwin (a plain test window with two home-menu entries, for the laptop round until real apps exist)
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
-source      = voidix-desktop-0.9.tar.gz
-sha256      = 3517f9e6c631456f1d79754f47e91533d3c97bf3969a93712ba609c937b39a8d
+source      = voidix-desktop-0.10.tar.gz
+sha256      = 4354ecd907971fe889837c9c2bc8d5344a19240ef9438311ae049798c77616e6
 needs       = inter-font mesa
 build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs mesa libdrm libpciaccess zstd

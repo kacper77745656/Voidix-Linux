@@ -1,0 +1,11 @@
+[ -n "$VX_HOST" ] && { echo "libepoxy is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dtests=false \
+	-Ddocs=false \
+	-Dglx=yes \
+	-Degl=yes \
+	-Dx11=true
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# packages put nothing under /etc or /var (defaults live in /usr)
+rm -rf "$DEST/etc" "$DEST/var"

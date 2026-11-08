@@ -78,7 +78,7 @@ static int topmost_visible(const struct srv *s, const struct window *w)
 {
 	const struct window *c;
 	wl_list_for_each(c, &s->windows, link)
-		if (c->mapped && c->surf && c->surf->pix && !c->minimized) return c == w;
+		if (c->mapped && c->surf && surface_has_picture(c->surf) && !c->minimized) return c == w;
 	return 0;
 }
 
@@ -106,7 +106,7 @@ static void start_live(struct window *w)
 void anim_window_in(struct window *w)
 {
 	struct srv *s = w->srv;
-	if (!s->anim_ms || !w->mapped || w->minimized || !w->surf || !w->surf->pix) return;
+	if (!s->anim_ms || !w->mapped || w->minimized || !w->surf || !surface_has_picture(w->surf)) return;
 	start_live(w);
 }
 
@@ -156,7 +156,7 @@ void anim_window_out(struct window *w)
 void anim_window_change(struct window *w)
 {
 	struct srv *s = w->srv;
-	if (!s->anim_ms || !w->mapped || w->minimized || !w->surf || !w->surf->pix) return;
+	if (!s->anim_ms || !w->mapped || w->minimized || !w->surf || !surface_has_picture(w->surf)) return;
 	int a, dx, dy;
 	stop_live(w, &a, &dx, &dy);
 	if (a > 0 && topmost_visible(s, w)) ghost_add(w, a, dx, dy, dy, 0);    /* the old look stays in place and fades out */

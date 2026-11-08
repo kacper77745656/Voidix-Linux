@@ -1,0 +1,10 @@
+name        = libxcb
+version     = 1.17.0
+release     = 1
+description = libxcb: the X protocol C binding (client library; X11 libraries are built on it, Firefox links it even on Wayland)
+license     = MIT
+url         = https://xcb.freedesktop.org/
+# Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb_1.17.0.orig.tar.gz
+sha256      = 2c69287424c9e2128cb47ffe92171e10417041ec2963bceafb65cb3fcf8f0b85
+build-needs = xorgproto libXau libXdmcp xcb-proto python zlib bzip2-libs xz-libs libffi

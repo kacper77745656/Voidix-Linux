@@ -1,0 +1,43 @@
+[ -n "$VX_HOST" ] && { echo "librewolf is built in normal mode only"; exit 1; }
+# The AppImage is a self-extracting file; its own runtime unpacks it (no FUSE needed). What we keep is the folder usr/bin
+# of the image: the program, its libraries (libxul.so ...) and its data (omni.ja, browser, defaults, distribution).
+A=librewolf-159.0-1-linux-x86_64-appimage.AppImage
+chmod +x "$A"
+./"$A" --appimage-extract > /dev/null
+R=squashfs-root
+[ -x "$R/usr/bin/librewolf" ] || { echo "the AppImage did not unpack"; exit 1; }
+L="$DEST/usr/lib/librewolf"
+mkdir -p "$L" "$DEST/usr/bin" "$DEST/usr/share/apps" "$DEST/usr/share/librewolf"
+cp -a "$R"/usr/bin/. "$L"/
+# the image's folders are private (0700): everyone must be able to read and run the program
+find "$L" -type d -exec chmod 755 {} +
+find "$L" -type f -exec chmod go+r {} +
+cp "$R/librewolf.png" "$DEST/usr/share/librewolf/librewolf.png"
+
+# The start script: what the browser needs to know about this desktop. The environment an app gets from the desktop is
+# small (see core/vinit/launch.c), so everything else is set here.
+cat > "$DEST/usr/bin/librewolf" <<'SH'
+#!/bin/sh
+# LibreWolf on the Voidix desktop.
+export MOZ_ENABLE_WAYLAND=1             # draw on Wayland (vcomp), not through X11
+export GDK_BACKEND=wayland
+export MOZ_LEGACY_PROFILES=1            # one profile folder, ~/.librewolf, no per-installation profiles
+export GTK_A11Y=none                    # no accessibility bus runs
+export GSETTINGS_BACKEND=memory         # no dconf service runs
+export NO_AT_BRIDGE=1
+# Until the app sandbox exists (milestone 9) the browser runs without its own sandbox: it needs things (kernel features,
+# /proc layout) that are not tested here yet. Touch /etc/voidix/librewolf-sandbox to turn the browser's own sandbox on.
+if [ ! -e /etc/voidix/librewolf-sandbox ]; then
+	export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1
+fi
+exec /usr/lib/librewolf/librewolf "$@"
+SH
+chmod 755 "$DEST/usr/bin/librewolf"
+
+cat > "$DEST/usr/share/apps/librewolf.app" <<'APP'
+# LibreWolf, the web browser (package librewolf).
+name    = LibreWolf
+command = /usr/bin/librewolf
+icon    = /usr/share/librewolf/librewolf.png
+windows = many
+APP
