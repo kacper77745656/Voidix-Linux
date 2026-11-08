@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS finger V" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <linux/input-event-codes.h>
@@ -156,6 +156,11 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {
 		srv_pointer_motion(srv, x, y, (uint32_t)t);
 		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);
+		srv_pointer_button(srv, BTN_LEFT, 0, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "down") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {   /* press and hold (drag: down, move..., up) */
+		srv_pointer_motion(srv, x, y, (uint32_t)t);
+		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "up")) {
 		srv_pointer_button(srv, BTN_LEFT, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "key")) press(atoi(st->arg), 0, t);
 	else if (!strcmp(st->cmd, "type")) {

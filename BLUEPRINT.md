@@ -1,3 +1,3 @@
 # Development notes
 
-voidix-desktop 0.14: darker matte window buttons; BLUEPRINT round 13 and kit m8p
+voidix-desktop 0.15 (Bluetooth tile text), headless drag test, BLUEPRINT: break work, kit m8q, preparation for the next design questions

@@ -81,7 +81,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 	char st[96];
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
-	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available yet", 0, 1);
+	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
 	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh));
 	slider(sh, c, 1, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, sh->muted ? 0 : sh->volume);
 }
