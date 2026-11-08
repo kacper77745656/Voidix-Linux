@@ -529,7 +529,8 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[3 + MAX_CLI];
+		struct pollfd pf[3 + MAX_CLI + MAX_LAUNCHES];
+		int ln_i[MAX_LAUNCHES];
 		int np = 0, wl_i, pw_i = -1, ls_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
@@ -538,7 +539,9 @@ int main(int argc, char **argv)
 			cl_i[i] = -1;
 			if (clis[i].fd > 0) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i].fd, .events = POLLIN };
 		}
+		np = launches_pollfds(sh, pf, ln_i, np);
 		long long now = now_ms(), dl = data_next_deadline(sh);
+		if (launches_deadline(sh) < dl) dl = launches_deadline(sh);
 		long long c = cards_next_deadline(sh);
 		if (c < dl) dl = c;
 		if (sh->rep_code && sh->rep_at < dl) dl = sh->rep_at;
@@ -556,6 +559,7 @@ int main(int argc, char **argv)
 		if (r > 0) {
 			if (pw_i >= 0 && (pf[pw_i].revents & (POLLIN | POLLHUP | POLLERR))) power_read(sh);
 			if (ls_i >= 0 && (pf[ls_i].revents & POLLIN)) clis_accept(sh, lfd);
+			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
 				if (cl_i[i] >= 0 && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, &clis[i]);
 		}
@@ -563,6 +567,7 @@ int main(int argc, char **argv)
 		for (int i = 0; i < MAX_CLI; i++)
 			if (clis[i].fd > 0 && now >= clis[i].born + 2000) { close(clis[i].fd); clis[i].fd = 0; }       /* a client that says nothing */
 		data_tick(sh, now);
+		launches_tick(sh, now);
 		cards_tick(sh, now);
 		repeat_tick(sh, now);
 	}

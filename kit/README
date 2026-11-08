@@ -1,0 +1,5 @@
+The scripts every laptop kit carries (copied into each build-kit-*.tar next to the round's own next.sh):
+  go.sh         unpacks the newest /boot/tools/build-kit-*.tar into /root/kit (once) and runs its next.sh
+  build-set.sh  builds a list of recipes from the kit on Voidix, in order, skipping finished ones, stopping at the first failure
+Kept here so they are reviewed and versioned with the rest of the code (code review 2026-11-08); the kit tarballs on the
+artifacts branch hold copies.

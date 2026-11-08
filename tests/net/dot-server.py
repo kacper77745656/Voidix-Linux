@@ -8,7 +8,9 @@ Usage: python3 -I tests/net/dot-server.py DIR PORT [--wrong-name] [--fuzz] [--ce
 Answers:   NAME.test A -> 192.0.2.(len(NAME)), AAAA -> 2001:db8::1,
            nx.test -> NXDOMAIN, big.test TXT -> ~1500 bytes, ttl3.test A
            with TTL 3, slow.test answered after 2 s. Answers to a batch of
-           pipelined questions go back in reverse order.
+           pipelined questions go back in reverse order. quiet.test: the first
+           connection that is asked it goes silent for good (a dead
+           connection that still looks open); later connections answer it.
            --fuzz: answers are randomly corrupted.
 Logs one line per question to stdout:
   Q name type length padded=0|1 ecs=0|1 opts=CODES
@@ -126,8 +128,13 @@ def answer(q):
     return m, lname == 'slow.test'
 
 
+quiet_done = False
+
+
 def client(conn):
+    global quiet_done
     buf = b''
+    quiet = False
     conn.settimeout(120)
     try:
         while True:
@@ -140,6 +147,11 @@ def client(conn):
                 n = struct.unpack('>H', buf[:2])[0]
                 batch.append(buf[2:2 + n])
                 buf = buf[2 + n:]
+            if quiet:
+                continue
+            if not quiet_done and any(b'\x05quiet\x04test' in q for q in batch):
+                quiet_done = quiet = True
+                continue
             answers = [answer(q) for q in batch]
             for m, slow in reversed(answers):     # out of order on purpose
                 if slow:

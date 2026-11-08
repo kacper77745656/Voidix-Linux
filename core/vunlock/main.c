@@ -205,7 +205,7 @@ static int unlock(struct ui *u, const char *disk, char *dmpath, size_t dmlen)
 	hexuuid[j] = 0;
 	snprintf(dmuuid, sizeof dmuuid, "CRYPT-LUKS2-%s-%s", hexuuid, ROOT_NAME);
 	uint64_t sectors;
-	int r = luks2_dm_table(&h, key, kl, dev, bytes, 1, table, sizeof table, &sectors);
+	int r = luks2_dm_table(&h, key, kl, dev, bytes, LUKS2_DM_DISCARDS | LUKS2_DM_NO_QUEUES, table, sizeof table, &sectors);
 	wipe(key, sizeof key);
 	if (r == 0) r = dm_create_crypt(ROOT_NAME, dmuuid, sectors, table, dmpath, dmlen);
 	wipe(table, sizeof table);

@@ -8,6 +8,7 @@
  */
 #ifndef VSHELL_SHELL_H
 #define VSHELL_SHELL_H
+#include <poll.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <wayland-client.h>
@@ -98,6 +99,8 @@ struct app {
 	char command[256];
 	char icon[256];                    /* a PNG file, or "vk:NAME" for a drawing of vkit's */
 	int trusted, network, many;
+	int join;                          /* `join = yes`: a second start runs inside the running app (else only one copy) */
+	long long starting_until;          /* asked to start and no window yet: more clicks start nothing until then (0: not) */
 	int vk_icon;                       /* vkit icon, VK_ICON_NONE if it is a file */
 	struct vk_image *img;              /* the PNG at img_px (loaded when first drawn) */
 	int img_px, img_tried;
@@ -175,7 +178,11 @@ struct ctx {
 
 /* ---- the shell --------------------------------------------------------------------------------------------------------- */
 
+#define MAX_LAUNCHES 4
+struct launch { int fd; int app; long long until; };   /* a start asked of vinit, its answer not read yet (fd 0: free) */
+
 struct shell {
+	struct launch launches[MAX_LAUNCHES];
 	struct wl_display *dpy;
 	struct wl_registry *reg;
 	struct wl_compositor *comp;
@@ -248,6 +255,12 @@ struct win *window_find(struct shell *sh, uint32_t id);
 struct win *window_active(struct shell *sh);
 struct win *window_latest_of(struct shell *sh, const char *app_id);
 int windows_of(struct shell *sh, const char *app_id);
+int app_starting(struct shell *sh, const char *app_id);
+int app_trusted(const char *id);
+int launches_pollfds(struct shell *sh, struct pollfd *pf, int *idx, int np);
+void launches_events(struct shell *sh, const struct pollfd *pf, const int *idx);
+long long launches_deadline(struct shell *sh);
+void launches_tick(struct shell *sh, long long now);
 void clock_update(struct shell *sh, long long now);
 void battery_update(struct shell *sh);
 void power_connect(struct shell *sh);

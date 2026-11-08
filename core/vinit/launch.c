@@ -33,6 +33,11 @@
 
 static const char *apps_dir = "/usr/share/apps";
 
+#define MAX_WAITING 8
+static struct waiting { int c, ep; long long until; char why[160]; } waiting[MAX_WAITING] = {
+	{ -1, -1, 0, "" }, { -1, -1, 0, "" }, { -1, -1, 0, "" }, { -1, -1, 0, "" },
+	{ -1, -1, 0, "" }, { -1, -1, 0, "" }, { -1, -1, 0, "" }, { -1, -1, 0, "" } };
+
 int launch_listen(const char *path, const char *dir)
 {
 	if (dir) apps_dir = dir;
@@ -160,6 +165,9 @@ void launch_serve(int lfd)
 
 	int ep[2];
 	if (pipe2(ep, O_CLOEXEC)) { answer(c, "error no resources"); close(c); return; }
+	int slot = -1;
+	for (int i = 0; i < MAX_WAITING; i++) if (waiting[i].c < 0) { slot = i; break; }
+	if (slot < 0) { close(ep[0]); close(ep[1]); answer(c, "error too many requests"); close(c); return; }
 	pid_t pid = fork();
 	if (pid < 0) { close(ep[0]); close(ep[1]); answer(c, "error no resources"); close(c); return; }
 	if (pid == 0) {
@@ -167,15 +175,49 @@ void launch_serve(int lfd)
 		child(&cr, buf + 7, ep[1]);
 	}
 	close(ep[1]);
-	char why[160] = "";
-	struct pollfd ef = { .fd = ep[0], .events = POLLIN };
-	/* The pipe closes when the program starts (close-on-exec): silence is success; text is the reason it failed. */
-	if (poll(&ef, 1, 500) > 0) {
-		ssize_t r = read(ep[0], why, sizeof why - 1);
-		if (r > 0) why[r] = 0;
+	/* The pipe closes when the program starts (close-on-exec): silence is success; text is the reason it failed. Process 1
+	   does not wait for it here: the main loop watches the pipe (launch_pollfds) and answers then, or after 0.5 s. */
+	fcntl(ep[0], F_SETFL, O_NONBLOCK);
+	waiting[slot] = (struct waiting){ c, ep[0], now + 500, "" };
+}
+
+static void finish(struct waiting *w)
+{
+	if (w->why[0]) answer(w->c, "error %s", w->why);
+	else answer(w->c, "ok");
+	close(w->c);
+	close(w->ep);
+	w->c = w->ep = -1;
+}
+
+int launch_pollfds(struct pollfd *p, int max)
+{
+	int n = 0;
+	for (int i = 0; i < MAX_WAITING && n < max; i++)
+		if (waiting[i].c >= 0) p[n++] = (struct pollfd){ .fd = waiting[i].ep, .events = POLLIN };
+	return n;
+}
+
+void launch_events(void)
+{
+	for (int i = 0; i < MAX_WAITING; i++) {
+		struct waiting *w = &waiting[i];
+		if (w->c < 0) continue;
+		size_t have = strlen(w->why);
+		ssize_t r = read(w->ep, w->why + have, sizeof w->why - 1 - have);
+		if (r > 0) { w->why[have + r] = 0; continue; }   /* more may follow until the pipe closes */
+		if (r == 0 || (r < 0 && errno != EAGAIN)) finish(w);
 	}
-	close(ep[0]);
-	if (why[0]) answer(c, "error %s", why);
-	else answer(c, "ok");
-	close(c);
+}
+
+long long launch_deadline(void)
+{
+	long long d = -1;
+	for (int i = 0; i < MAX_WAITING; i++) if (waiting[i].c >= 0 && (d < 0 || waiting[i].until < d)) d = waiting[i].until;
+	return d;
+}
+
+void launch_timeouts(long long now)
+{
+	for (int i = 0; i < MAX_WAITING; i++) if (waiting[i].c >= 0 && now >= waiting[i].until) finish(&waiting[i]);
 }

@@ -208,7 +208,7 @@ void ctx_open_pill(struct shell *sh, int item, int x, int y)
 		}
 		add_sep(c);
 	}
-	if (a && a->many) add(c, "New window", CTX_NEW_WINDOW, a->id, 0);
+	if (a && a->many && (a->join || app_trusted(a->id))) add(c, "New window", CTX_NEW_WINDOW, a->id, 0);
 	if (a) {
 		if (is_pinned(sh, a->id)) add(c, "Unpin from bar", CTX_UNPIN, a->id, 0);
 		else add(c, "Pin to bar", CTX_PIN, a->id, 0);
@@ -241,7 +241,7 @@ void ctx_open_home_row(struct shell *sh, int app, int x, int y)
 	struct app *a = &sh->apps[app];
 	if (is_pinned(sh, a->id)) add(c, "Unpin from bar", CTX_UNPIN, a->id, 0);
 	else add(c, "Pin to bar", CTX_PIN, a->id, 0);
-	if (a->many && windows_of(sh, a->id) > 0) add(c, "New window", CTX_NEW_WINDOW, a->id, 0);
+	if (a->many && (a->join || app_trusted(a->id)) && windows_of(sh, a->id) > 0) add(c, "New window", CTX_NEW_WINDOW, a->id, 0);
 	open_at(sh, x, y, 1);
 }
 

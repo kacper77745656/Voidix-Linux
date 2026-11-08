@@ -5,6 +5,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <poll.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -71,6 +73,7 @@ static int parse_app(struct shell *sh, const char *dir, const char *file, struct
 		else if (!strcmp(key, "trusted")) a->trusted = yes(val);
 		else if (!strcmp(key, "network")) a->network = yes(val);
 		else if (!strcmp(key, "windows")) a->many = !strcmp(val, "many");
+		else if (!strcmp(key, "join")) a->join = !strcmp(val, "yes");
 	}
 	fclose(f);
 	if (!valid_id(a->id) || !a->command[0]) { shell_log("app file %s ignored (%s)", file, !valid_id(a->id) ? "bad name" : "no command"); return -1; }
@@ -230,6 +233,8 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 		w->stamp = ++sh->stamp;
 	}
 	snprintf(w->app_id, sizeof w->app_id, "%s", app_id ? app_id : "");
+	struct app *ap = app_by_id(sh, w->app_id);
+	if (ap) ap->starting_until = 0;                        /* its window is here: it has started */
 	snprintf(w->title, sizeof w->title, "%s", title ? title : "");
 	if ((flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE) && !(w->flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) w->stamp = ++sh->stamp;
 	w->flags = flags;
@@ -258,6 +263,13 @@ struct win *window_latest_of(struct shell *sh, const char *app_id)
 		if (w->used && !strcmp(w->app_id, app_id) && (!best || w->stamp > best->stamp)) best = w;
 	}
 	return best;
+}
+
+/* Asked to start, and no window yet (at most 20 s): another click starts nothing (maintainer, 2026-11-08: never two copies). */
+int app_starting(struct shell *sh, const char *app_id)
+{
+	struct app *a = app_by_id(sh, app_id);
+	return a && a->starting_until && now_ms() < a->starting_until;
 }
 
 int windows_of(struct shell *sh, const char *app_id)
@@ -464,7 +476,7 @@ static int in_list(const char *path, const char *id)
 	return yes;
 }
 
-static int app_trusted(const char *id)
+int app_trusted(const char *id)
 {
 	DIR *d = opendir("/usr/share/voidix/trusted.d");
 	if (d) {
@@ -512,29 +524,78 @@ int launch_app(struct shell *sh, struct app *a)
 	return launch_app_now(sh, a);
 }
 
-/* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". Returns 0 or -1. */
+/* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". The answer is read later from
+   the main loop (launches_events), so the shell never waits for it (maintainer, 2026-11-08). Returns 0, or -1 if vinit cannot be
+   reached at all. A start that is still under way (no window yet) is not asked for again. */
+#define START_MS 20000
 int launch_app_now(struct shell *sh, struct app *a)
 {
+	long long now = now_ms();
+	if (a->starting_until && now < a->starting_until) { shell_log("%s is still starting: not started again", a->id); return 0; }
+	int slot = -1;
+	for (int i = 0; i < MAX_LAUNCHES; i++) if (sh->launches[i].fd <= 0) { slot = i; break; }
+	if (slot < 0) { shell_log("cannot start %s: too many starts at once", a->id); return -1; }
 	int fd = unix_connect(sh->launch_path, 0);
 	if (fd < 0) { shell_log("cannot start %s: no connection to vinit (%s)", a->id, strerror(errno)); return -1; }
-	struct timeval tv = { 1, 0 };            /* vinit answers within about 0.8 s even when the program starts slowly (cold stick) */
-	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 	char msg[100];
 	int n = snprintf(msg, sizeof msg, "launch %s\n", a->id);
-	char buf[200] = "";
-	int ok = -1;
-	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL) == n) {
-		ssize_t r = recv(fd, buf, sizeof buf - 1, 0);
-		if (r > 0) { buf[r] = 0; ok = !strncmp(buf, "ok", 2) ? 0 : -1; }
+	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) != n) {
+		shell_log("cannot start %s: %s", a->id, strerror(errno));
+		close(fd);
+		return -1;
 	}
-	close(fd);
-	if (ok) {
-		char *nl = strchr(buf, '\n');
-		if (nl) *nl = 0;
-		shell_log("cannot start %s: %s", a->id, buf[0] ? buf : "no answer");
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	sh->launches[slot] = (struct launch){ fd, (int)(a - sh->apps), now + 3000 };
+	a->starting_until = now + START_MS;
+	return 0;
+}
+
+static void launch_done(struct shell *sh, struct launch *l, const char *answer)
+{
+	struct app *a = l->app >= 0 && l->app < sh->napps ? &sh->apps[l->app] : NULL;
+	close(l->fd);
+	l->fd = 0;
+	if (!a || !strncmp(answer, "ok", 2)) return;
+	a->starting_until = 0;
+	shell_log("cannot start %s: %s", a->id, answer[0] ? answer : "no answer");
+	char t[160];
+	snprintf(t, sizeof t, "Could not start %s", a->name);
+	cards_notify(sh, "close", t, "The system would not start it. The reason is in the log.");
+}
+
+int launches_pollfds(struct shell *sh, struct pollfd *pf, int *idx, int np)
+{
+	for (int i = 0; i < MAX_LAUNCHES; i++) {
+		idx[i] = -1;
+		if (sh->launches[i].fd > 0) { idx[i] = np; pf[np++] = (struct pollfd){ .fd = sh->launches[i].fd, .events = POLLIN }; }
 	}
-	return ok;
+	return np;
+}
+
+void launches_events(struct shell *sh, const struct pollfd *pf, const int *idx)
+{
+	for (int i = 0; i < MAX_LAUNCHES; i++) {
+		struct launch *l = &sh->launches[i];
+		if (idx[i] < 0 || l->fd <= 0 || !(pf[idx[i]].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+		char buf[200] = "";
+		ssize_t r = recv(l->fd, buf, sizeof buf - 1, MSG_DONTWAIT);
+		if (r < 0 && errno == EAGAIN) continue;
+		if (r > 0) { buf[r] = 0; buf[strcspn(buf, "\n")] = 0; }
+		launch_done(sh, l, buf);
+	}
+}
+
+long long launches_deadline(struct shell *sh)
+{
+	long long d = LLONG_MAX;
+	for (int i = 0; i < MAX_LAUNCHES; i++) if (sh->launches[i].fd > 0 && sh->launches[i].until < d) d = sh->launches[i].until;
+	return d;
+}
+
+void launches_tick(struct shell *sh, long long now)
+{
+	for (int i = 0; i < MAX_LAUNCHES; i++)
+		if (sh->launches[i].fd > 0 && now >= sh->launches[i].until) launch_done(sh, &sh->launches[i], "");
 }
 
 /* ---- timers --------------------------------------------------------------------------------------------------------------- */

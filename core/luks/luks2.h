@@ -55,6 +55,8 @@ int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
 		 uint8_t key[LUKS2_MAX_KEY], int *slot_used);
 /* The dm-crypt table line for the data segment (device = "major:minor",
    dev_bytes = size of the partition). Returns 0 or -1. */
+#define LUKS2_DM_DISCARDS 1
+#define LUKS2_DM_NO_QUEUES 2
 int luks2_dm_table(const struct luks2 *h, const uint8_t *key, unsigned keylen, const char *device,
 		   uint64_t dev_bytes, int allow_discards, char *out, size_t outlen, uint64_t *sectors);
 

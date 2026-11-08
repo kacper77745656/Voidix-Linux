@@ -245,6 +245,7 @@ void bar_activate_app(struct shell *sh, const char *app_id, int app)
 {
 	int n = windows_of(sh, app_id);
 	if (n == 0) {
+		if (app_starting(sh, app_id)) return;                   /* still starting: a second click starts nothing */
 		if (app >= 0 && launch_app(sh, &sh->apps[app]) != 0) {
 			char t[160];
 			snprintf(t, sizeof t, "Could not start %s", sh->apps[app].name);

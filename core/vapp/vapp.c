@@ -12,8 +12,12 @@
    sound card's playback devices: never the microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
-   A second start of an app that is already running joins the running sandbox (so a browser's "new window" request reaches
-   the browser that is already open).
+   Starting an app that is already running: an app whose description says `join = yes` gets the second command inside the
+   running sandbox. For every other app (LibreWolf: a second copy cannot reach the first without D-Bus and only fights it over
+   the profile) the old copy is ended and a fresh one started. The shell only asks to start an app that has no window, so the
+   old copy is one that is closing (the 5 seconds after its last window) or a leftover (maintainer, 2026-11-08: it must not be
+   possible to end up with two copies, nor with a start that disappears with the closing copy).
+   Two starts of the same app at the same moment are taken one after the other (a lock per app in /run/vapp).
 
    For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
    root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps). */
@@ -40,6 +44,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define APPS_GID 20000                  /* the group that owns ~/Downloads (shared by all apps) */
@@ -53,6 +58,7 @@ static const char *state_dir = "/var/lib/voidix/apps";
 static const char *apps_dir = "/usr/share/apps";
 static int errfd = 3;
 static int logfd = -1;                  /* /run/vapp/ID.log, opened outside the sandbox and handed to the app */
+static int lockfd = -1;                 /* /run/vapp/ID.lock, held while this start is being made (one start at a time per app) */
 
 /* ---- small helpers -------------------------------------------------------------------------------------------------- */
 
@@ -209,7 +215,7 @@ static uid_t app_uid(const char *id)
 
 /* ---- the app's description file ------------------------------------------------------------------------------------- */
 
-struct desc { char command[512]; char name[96]; };
+struct desc { char command[512]; char name[96]; int join; };
 
 static void read_desc(const char *id, struct desc *d)
 {
@@ -220,6 +226,7 @@ static void read_desc(const char *id, struct desc *d)
 	char line[600];
 	int lines = 0;
 	d->command[0] = d->name[0] = 0;
+	d->join = 0;
 	while (fgets(line, sizeof line, f) && lines++ < 64) {
 		char *hash = strchr(line, '#');
 		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
@@ -231,6 +238,7 @@ static void read_desc(const char *id, struct desc *d)
 		trim(val);
 		if (!strcmp(key, "command")) snprintf(d->command, sizeof d->command, "%s", val);
 		else if (!strcmp(key, "name")) snprintf(d->name, sizeof d->name, "%s", val);
+		else if (!strcmp(key, "join")) d->join = !strcmp(val, "yes");
 	}
 	fclose(f);
 	if (d->command[0] != '/') fail("the command of %s is missing or not a full path", id);
@@ -338,6 +346,33 @@ static int group_empty(const char *cg)
 	int x, empty = fscanf(f, "%d", &x) != 1;
 	fclose(f);
 	return empty;
+}
+
+static int group_count(const char *cg)
+{
+	char p[600];
+	snprintf(p, sizeof p, "%s/cgroup.procs", cg);
+	FILE *f = fopen(p, "re");
+	if (!f) return 0;
+	int x, n = 0;
+	while (fscanf(f, "%d", &x) == 1) n++;
+	fclose(f);
+	return n;
+}
+
+/* End everything in the app's group (an old copy that is closing, or a leftover) and wait until it is empty (at most 5 s). */
+static void end_old_copy(const char *id, const char *cg)
+{
+	int n = group_count(cg);
+	char p[600];
+	snprintf(p, sizeof p, "%s/cgroup.kill", cg);
+	if (write_file(p, "1")) fail("cannot end the old copy of %s: %s", id, strerror(errno));
+	for (int i = 0; i < 100 && !group_empty(cg); i++) {
+		struct timespec t = { 0, 50 * 1000 * 1000 };
+		nanosleep(&t, NULL);
+	}
+	if (!group_empty(cg)) fail("the old copy of %s did not end", id);
+	fprintf(stderr, "vapp: %s: was still running without a window (closing, or left over): ended it (%d processes) to start a fresh one\n", id, n);
 }
 
 /* ---- the sandbox's file system ------------------------------------------------------------------------------------- */
@@ -576,6 +611,7 @@ static void become_app(uid_t uid, const char *home, const char *id, const struct
 static void sandbox_init(uid_t uid, const char *id, const struct desc *d) __attribute__((noreturn));
 static void sandbox_init(uid_t uid, const char *id, const struct desc *d)
 {
+	if (lockfd >= 0) { close(lockfd); lockfd = -1; }   /* the start is done for the next vapp once the parent has written the pid */
 	pid_t app = fork();
 	if (app < 0) fail("cannot start the app: %s", strerror(errno));
 	if (app == 0) become_app(uid, "/home/app", id, d);
@@ -660,12 +696,20 @@ int main(int argc, char **argv)
 	if (write_file(p, CPU_MAX)) fprintf(stderr, "vapp: %s: no CPU budget (%s)\n", id, strerror(errno));
 
 	if (trust) {                                       /* our own apps: own user and group, no sandbox */
+		fprintf(stderr, "vapp: %s: started (one of Voidix's own apps: no sandbox)\n", id);
 		cg_join(cg);
 		become_app(uid, w.priv, id, &d);
 	}
+	char lp2[300];
+	snprintf(lp2, sizeof lp2, "/run/vapp/%s.lock", id);
+	lockfd = open(lp2, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (lockfd >= 0) flock(lockfd, LOCK_EX);          /* a second start of this app waits here until this one is made */
 	pid_t holder = running_holder(id, cg);
-	if (holder) join(holder, uid, id, cg, &d);
-	if (!group_empty(cg)) fprintf(stderr, "vapp: %s: its group still has processes but no sandbox; starting a new one\n", id);
+	if (holder && d.join) {
+		fprintf(stderr, "vapp: %s: started inside its running sandbox (process %d)\n", id, (int)holder);
+		join(holder, uid, id, cg, &d);
+	}
+	if (!group_empty(cg)) end_old_copy(id, cg);
 
 	cg_join(cg);
 	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net ? 0 : CLONE_NEWNET);
@@ -686,5 +730,6 @@ int main(int argc, char **argv)
 	snprintf(pf, sizeof pf, "/run/vapp/%s.pid", id);
 	snprintf(num, sizeof num, "%d\n", (int)init);
 	put_file(pf, num, 0600);
+	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? "allowed" : "not allowed");
 	_exit(0);
 }

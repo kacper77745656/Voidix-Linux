@@ -39,6 +39,7 @@
 #define QUERY_MS     5000
 #define CONNECT_MS   5000
 #define IDLE_MS      60000
+#define STALL_MS     3000               /* a question sent this long ago with nothing heard back: the connection is dead */
 #define PAD_BLOCK    128
 
 struct server { struct sockaddr_storage addr; socklen_t len; };
@@ -233,6 +234,7 @@ struct pending {
 	uint8_t key[300]; size_t keylen;
 	long long deadline;
 	int sent;                               /* written to the current connection */
+	long long sent_at;
 };
 static struct pending pend[MAX_PENDING];
 
@@ -294,6 +296,7 @@ enum { UP_DOWN, UP_CONNECTING, UP_HANDSHAKE, UP_READY };
 static int up_state = UP_DOWN, up_fd = -1;
 static long long up_deadline, up_idle_at, up_retry_at;
 static int up_failures;
+static long long up_last_rx;            /* when the server last sent anything on this connection */
 static mbedtls_ssl_config conf;
 static mbedtls_x509_crt ca;
 static mbedtls_ssl_context ssl;
@@ -367,6 +370,8 @@ static void up_connect(void)
 	if (up_fd < 0) { up_failed(strerror(errno)); return; }
 	int one = 1;
 	setsockopt(up_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+	unsigned uto = 10000;                   /* unacknowledged data for 10 s: the kernel gives the connection up */
+	setsockopt(up_fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &uto, sizeof uto);
 	if (connect(up_fd, (struct sockaddr *)&s->addr, s->len) && errno != EINPROGRESS) {
 		up_failed(strerror(errno));
 		return;
@@ -389,6 +394,7 @@ static void up_handshake(void)
 	}
 	up_state = UP_READY;
 	up_failures = 0;
+	up_last_rx = now_ms();
 	if (quiet) say("%s: reached again", server_name);
 	quiet = 0;
 	up_idle_at = now_ms() + IDLE_MS;
@@ -425,6 +431,7 @@ static void up_send_pending(void)
 		if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) return;
 		if (r != (int)len + 2) { up_failed("write failed"); return; }
 		p->sent = 1;
+		p->sent_at = now_ms();
 	}
 	up_idle_at = now_ms() + IDLE_MS;
 }
@@ -482,6 +489,7 @@ static void up_read(void)
 			return;
 		}
 		up_inlen += r;
+		up_last_rx = now_ms();
 		while (up_inlen >= 2 && up_inlen >= 2 + get16(up_in)) {
 			size_t n = get16(up_in);
 			up_got(up_in + 2, n);
@@ -668,6 +676,9 @@ int main(int argc, char **argv)
 		for (int i = 0; i < MAX_PENDING; i++) if (pend[i].used && pend[i].deadline < next) next = pend[i].deadline;
 		if (up_state == UP_CONNECTING || up_state == UP_HANDSHAKE) { if (up_deadline < next) next = up_deadline; }
 		if (up_state == UP_READY && up_idle_at < next) next = up_idle_at;
+		if (up_state == UP_READY)
+			for (int i = 0; i < MAX_PENDING; i++)
+				if (pend[i].used && pend[i].sent && pend[i].sent_at + STALL_MS < next) next = pend[i].sent_at + STALL_MS;
 		if (up_retry_at > t && up_retry_at < next) next = up_retry_at;
 		int wait = next > t ? (int)(next - t) : 0;
 		if (up_state == UP_READY && mbedtls_ssl_get_bytes_avail(&ssl)) wait = 0;
@@ -721,6 +732,19 @@ int main(int argc, char **argv)
 		for (int i = 0; i < MAX_PENDING; i++)
 			if (pend[i].used && pend[i].deadline <= t) { answer_error(&pend[i], 2); pend[i].used = 0; }
 		if ((up_state == UP_CONNECTING || up_state == UP_HANDSHAKE) && up_deadline <= t) up_failed("no answer");
+		/* A connection that went dead without a word (the Wi-Fi reconnected with a new address, a router forgot it): questions
+		   on it are never answered. Seen as: a question sent STALL_MS ago and nothing heard since. Drop it and ask again on a
+		   new one (maintainer "nothing loading" after reconnects, found in the review of 2026-11-08). */
+		if (up_state == UP_READY) {
+			int stalled = 0;
+			for (int i = 0; i < MAX_PENDING; i++)
+				if (pend[i].used && pend[i].sent && t - pend[i].sent_at >= STALL_MS && up_last_rx <= pend[i].sent_at) stalled = 1;
+			if (stalled) {
+				say("%s: no answer on the connection: making a new one", server_name);
+				up_close();                     /* the questions are sent again on the new connection */
+				up_connect();
+			}
+		}
 		if (up_state == UP_READY && up_idle_at <= t) {
 			int any = 0;
 			for (int i = 0; i < MAX_PENDING; i++) any |= pend[i].used;

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <sys/wait.h>
+#include <time.h>
 
 void logmsg(const char *fmt, ...)
 {
@@ -32,8 +33,17 @@ int main(int argc, char **argv)
 	if (fd < 0) { perror("launchd: listen"); return 1; }
 	printf("ready\n");
 	fflush(stdout);
-	for (;;) {
-		struct pollfd p = { .fd = fd, .events = POLLIN };
-		if (poll(&p, 1, -1) > 0) launch_serve(fd);
+	for (;;) {                                         /* like vinit's main loop: the listening socket and the waiting starts */
+		struct pollfd p[9] = { { .fd = fd, .events = POLLIN } };
+		int np = 1 + launch_pollfds(p + 1, 8);
+		long long d = launch_deadline();
+		struct timespec t;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		long long now = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+		int timeout = d < 0 ? -1 : d > now ? (int)(d - now) : 0;
+		if (poll(p, np, timeout) > 0 && (p[0].revents & POLLIN)) launch_serve(fd);
+		launch_events();
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		launch_timeouts(t.tv_sec * 1000LL + t.tv_nsec / 1000000);
 	}
 }

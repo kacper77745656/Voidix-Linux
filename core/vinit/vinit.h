@@ -36,6 +36,7 @@ struct service {
 	long long started_ms, retry_at_ms;
 	int fails;                  /* quick failures in a row (back-off) */
 	int held;                   /* stopped on request (`vinit stop`): not restarted until `vinit start` */
+	int restart_once;           /* asked to restart (vinit restart): start again once even with restart = no */
 	unsigned restarts;
 };
 
@@ -50,5 +51,10 @@ int split_args(char *cmd, char **argv, int max);
 /* launch.c: the socket the desktop shell asks to start apps */
 int launch_listen(const char *path, const char *apps_dir);
 void launch_serve(int listen_fd);
+struct pollfd;
+int launch_pollfds(struct pollfd *p, int max);   /* the starts being waited on (their error pipes) */
+void launch_events(void);
+long long launch_deadline(void);                 /* the earliest answer due, -1 if none */
+void launch_timeouts(long long now_ms);
 
 #endif

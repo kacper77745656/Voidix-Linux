@@ -282,10 +282,14 @@ int luks2_dm_table(const struct luks2 *h, const uint8_t *key, unsigned keylen, c
 	*sectors = len / 512;
 	char hex[2 * LUKS2_MAX_KEY + 1];
 	for (unsigned i = 0; i < keylen; i++) snprintf(hex + 2 * i, 3, "%02x", key[i]);
-	int nopt = (allow_discards ? 1 : 0) + (h->sector_size != 512 ? 1 : 0);
-	char opts[64] = "";
+	/* flags: LUKS2_DM_DISCARDS passes TRIM through; LUKS2_DM_NO_QUEUES does the encryption in the caller's context instead
+	   of handing every read and write to kernel worker threads (lower latency on flash; maintainer, 2026-11-08). */
+	int discards = (allow_discards & LUKS2_DM_DISCARDS) != 0, noq = (allow_discards & LUKS2_DM_NO_QUEUES) != 0;
+	int nopt = discards + (noq ? 2 : 0) + (h->sector_size != 512 ? 1 : 0);
+	char opts[96] = "";
 	if (nopt)
-		snprintf(opts, sizeof opts, " %d%s%s", nopt, allow_discards ? " allow_discards" : "",
+		snprintf(opts, sizeof opts, " %d%s%s%s", nopt, discards ? " allow_discards" : "",
+			 noq ? " no_read_workqueue no_write_workqueue" : "",
 			 h->sector_size != 512 ? (h->sector_size == 4096 ? " sector_size:4096" :
 			 h->sector_size == 2048 ? " sector_size:2048" : " sector_size:1024") : "");
 	/* LUKS2 counts IVs in 512-byte units even with bigger sectors

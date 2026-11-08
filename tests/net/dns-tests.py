@@ -144,6 +144,14 @@ t0 = time.time()
 r = query('slow.test')
 check('slow answer (2 s) still delivered', a_records(r) == ['192.0.2.4'] and time.time() - t0 >= 1.9)
 
+# A connection that dies without a word (Wi-Fi reconnected with a new address): vdns notices and uses a new one.
+t0 = time.time()
+r = query('quiet.test', timeout=8)
+dt = time.time() - t0
+check('dead connection: vdns makes a new one and the question is answered (within 5 s)', a_records(r) == ['192.0.2.5'] and dt < 5.5, (r, dt))
+r = query('afterquiet.test')
+check('after that, questions are answered at once', a_records(r) == ['192.0.2.10'], r)
+
 # Bad input from programs must not hurt.
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 for i in range(3000):

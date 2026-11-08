@@ -13,6 +13,7 @@
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@ struct app {
 	int had_windows;
 	long long hidden_since;     /* 0 = not hidden */
 	long long nowin_since;      /* 0 = has windows */
+	int nowin_holder;           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
 };
 
 struct cl { struct wl_client *c; int app; struct wl_listener gone; };
@@ -119,6 +121,20 @@ static void app_of_pid(pid_t pid, char *id, size_t n)
 		break;
 	}
 	fclose(f);
+}
+
+/* Which sandbox the app runs in now (vapp writes its first process to /run/vapp/ID.pid); 0 if none (Voidix's own apps). A new
+   start of the app (vapp ends a closing copy and makes a fresh sandbox) changes it. */
+static int sandbox_of(const char *id)
+{
+	char p[300];
+	snprintf(p, sizeof p, "/run/vapp/%s.pid", id);
+	FILE *f = fopen(p, "re");
+	if (!f) return 0;
+	int pid = 0;
+	if (fscanf(f, "%d", &pid) != 1) pid = 0;
+	fclose(f);
+	return pid;
 }
 
 static void client_gone(struct wl_listener *l, void *data)
@@ -257,6 +273,7 @@ static void slow_checks(void)
 		if (!populated && !still_client) {
 			snprintf(p, sizeof p, "%s/%s", cg_root, apps[a].id);
 			if (e && rmdir(p) == 0) dbg("app %s ended (its group is removed)", apps[a].id);
+			else if (e) dbg("app %s: its group could not be removed (%s)", apps[a].id, strerror(errno));
 			apps[a].used = 0;
 		}
 	}
@@ -319,9 +336,11 @@ void apps_tick(struct srv *s)
 		if (!p->used) continue;
 		if (windows[a]) { p->had_windows = 1; p->nowin_since = 0; }
 		else if (p->had_windows) {                                      /* its last window closed */
-			if (!p->nowin_since) { p->nowin_since = now; dbg("app %s has no windows left: ended in 5 s", p->id); }
+			if (!p->nowin_since) { p->nowin_since = now; p->nowin_holder = sandbox_of(p->id); dbg("app %s has no windows left: ended in 5 s", p->id); }
 			else if (now - p->nowin_since >= GRACE_MS) {
-				if (write_cg(p->id, "cgroup.kill", "1") == 0) dbg("app %s ended (5 s after its last window)", p->id);
+				if (sandbox_of(p->id) != p->nowin_holder)                   /* started again meanwhile: the new copy stays */
+					dbg("app %s was started again before its 5 s were over: the new copy is not ended", p->id);
+				else if (write_cg(p->id, "cgroup.kill", "1") == 0) dbg("app %s ended (5 s after its last window)", p->id);
 				p->had_windows = 0;
 				p->nowin_since = 0;
 				p->frozen = 0;

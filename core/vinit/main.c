@@ -276,7 +276,7 @@ static void child(struct service *s, int out)
 	sigfillset(&all);
 	sigprocmask(SIG_UNBLOCK, &all, NULL);
 	setsid();
-	int null = open("/dev/null", O_RDWR);
+	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
 	dup2(null, 0);
 	dup2(out, 1);
 	dup2(out, 2);
@@ -435,7 +435,11 @@ static void confirm_boot(void)
 	while (n < 16 && fgets(lines[n], sizeof lines[n], f)) n++;
 	fclose(f);
 	FILE *o = fopen(BOOT_STATE ".new", "w");
-	if (!o) return;
+	if (!o) {                        /* cannot record it: say so once, and do not try again in a loop */
+		logmsg("cannot record the successful boot in %s: %s\n", BOOT_STATE, strerror(errno));
+		boot_confirmed = 1;
+		return;
+	}
 	for (int i = 0; i < n; i++) {
 		if (!strncmp(lines[i], "tries", 5)) fprintf(o, "tries = 0\n");
 		else fputs(lines[i], o);
@@ -455,6 +459,11 @@ static void exited(struct service *s, int status)
 	if (WIFEXITED(status)) logmsg("%s stopped (exit code %d) after %lld s\n", s->name, WEXITSTATUS(status), ran / 1000);
 	else logmsg("%s stopped (signal %d) after %lld s\n", s->name, WTERMSIG(status), ran / 1000);
 	s->pid = 0;
+	if (s->restart_once && !s->held) {                 /* `vinit restart` of a service that is otherwise not restarted */
+		s->restart_once = 0;
+		start(s);
+		return;
+	}
 	if (!s->restart || s->held) { s->state = S_STOPPED; write_status(); return; }
 	/* Restart: quickly if it ran a while, otherwise back off 1, 2, 4 ... 30 s. */
 	if (ran > 10000) s->fails = 0;
@@ -481,7 +490,7 @@ static void handle_request(void)
 			struct service *s = &sv[i];
 			if (!strcmp(cmd, "restart")) {
 				s->held = 0;
-				if (s->state == S_RUNNING) { s->fails = 0; kill(-s->pid, SIGTERM); }
+				if (s->state == S_RUNNING) { s->fails = 0; s->restart_once = 1; kill(-s->pid, SIGTERM); }
 				else if (s->state != S_DISABLED) { s->fails = 0; start(s); }
 			} else if (!strcmp(cmd, "stop")) {
 				s->held = 1;
@@ -563,8 +572,8 @@ int main(int argc, char **argv)
 	start_ready();
 
 	for (;;) {
-		struct pollfd p[MAX_SERVICES + 2];
-		struct service *who[MAX_SERVICES + 2];
+		struct pollfd p[MAX_SERVICES + 2 + 8];
+		struct service *who[MAX_SERVICES + 2 + 8];
 		int n = 0;
 		p[n++] = (struct pollfd){ .fd = sfd, .events = POLLIN };
 		int lslot = -1;
@@ -579,13 +588,24 @@ int main(int argc, char **argv)
 				due = s->started_ms + s->boot_ok_after * 1000LL;
 			if (due >= 0 && (next < 0 || due < next)) next = due;
 		}
+		int nfirst_launch = n;
+		n += launch_pollfds(p + n, 8);
+		long long ld = launch_deadline();
+		if (ld >= 0 && (next < 0 || ld < next)) next = ld;
 		int timeout = next < 0 ? -1 : (next > now ? (int)(next - now) : 0);
 		poll(p, n, timeout);
+		launch_events();
+		launch_timeouts(now_ms());
+		n = nfirst_launch;
 
 		for (int i = 1; i < n; i++) {
-			if (!(p[i].revents & POLLIN)) continue;
-			if (i == lslot) launch_serve(lfd);
-			else forward_output(who[i], 0);
+			if (i == lslot) { if (p[i].revents & POLLIN) launch_serve(lfd); continue; }
+			if (p[i].revents & POLLIN) forward_output(who[i], 0);
+			else if (p[i].revents & (POLLHUP | POLLERR)) {   /* it closed its output but runs on: stop watching it */
+				forward_output(who[i], 1);
+				close(who[i]->out);
+				who[i]->out = -1;
+			}
 		}
 		struct signalfd_siginfo si;
 		while (read(sfd, &si, sizeof si) == sizeof si) {
