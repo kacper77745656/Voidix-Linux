@@ -172,7 +172,7 @@ static void paint_buttons(struct srv *s, const struct window *w, int ri)
 	int sc = s->out.scale;
 	struct wm *m = &s->wm;
 	int focused = s->active == w;
-	uint32_t fg = focused ? COL_TEXT : COL_TEXT_IDLE;
+	uint32_t fg = focused ? COL_BTN_SYM : COL_BTN_SYM_IDLE;
 	struct rect tl = title_rect(w), br[3];
 	button_rects(tl, br);
 	for (int i = 0; i < 3; i++) {

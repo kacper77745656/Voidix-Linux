@@ -32,10 +32,12 @@ enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 #define COL_BORDER 0x323642
 #define COL_TITLE_FOCUS 0x2b2b2e            /* dark grey strip (maintainer, 2026-11-08) */
 #define COL_TITLE_IDLE 0x232326
-#define COL_BTN 0x3d3d41                    /* round button, its hover and pressed colours */
-#define COL_BTN_IDLE 0x323236
-#define COL_BTN_HOVER 0x4d4d52
-#define COL_BTN_DOWN 0x5c5c62
+#define COL_BTN 0x353539                    /* round button, its hover and pressed colours: matte, only a little lighter than */
+#define COL_BTN_IDLE 0x2d2d31               /* the strip (maintainer, 2026-11-08: "a bit too glowing, ... matte just darker") */
+#define COL_BTN_HOVER 0x414146
+#define COL_BTN_DOWN 0x4b4b51
+#define COL_BTN_SYM 0xa9a9b0                /* the symbols on the buttons (softer than the title text) */
+#define COL_BTN_SYM_IDLE 0x7a7a81
 #define COL_TEXT 0xe8eaf0
 #define COL_TEXT_IDLE 0x8c93a3
 #define COL_SELECT 0x1f3a5f
