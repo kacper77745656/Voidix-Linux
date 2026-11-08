@@ -199,6 +199,7 @@ struct window {
 	struct xdgs *xs;
 	struct surface *surf;
 	struct wl_resource *res;                /* xdg_toplevel */
+	uint32_t close_at;                      /* asked to close: if its app has not answered by then, the app is ended (0: no) */
 	struct wl_list link;                    /* srv->windows, topmost first */
 	int linked;
 	int mapped;
@@ -331,8 +332,9 @@ struct seat {
 	struct data_source *selection;
 };
 
-/* One xdg_wm_base binding (one per app, mostly): is the app still answering? A ping goes out now and then; an app that has
-   not answered one for a while is marked, and closing one of its windows then ends the app (see window_close). */
+/* One xdg_wm_base binding (one per app, mostly): is the app still answering? A ping goes out when the user does something
+   with the app; an app that has not answered within a while is marked "not responding", and an app that does not answer
+   within 5 s of being asked to close a window is ended (see window_close). */
 struct wmbase {
 	struct wl_list link;
 	struct srv *srv;
@@ -400,8 +402,10 @@ int dmabuf_init(struct srv *s);
 int viewport_init(struct srv *s);
 void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
 int apps_client_frozen(struct wl_client *c);
+long apps_next_ms(void);                                                                /* -1: no timer needed */
 void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */
 void dbg_tick(void);
+long dbg_next_ms(void);                 /* -1: nothing to watch */
 void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));                                                       /* wp_viewporter */
 void viewport_surface_gone(struct surface *sf);                                        /* the surface is destroyed: its viewport goes dead */
 struct dbuf *dbuf_of(struct wl_resource *buffer);                                      /* NULL if the wl_buffer is not a dmabuf one */
@@ -487,7 +491,11 @@ void wm_render_overlays(struct srv *s);
 
 /* xdg.c */
 int xdg_init(struct srv *s);
-void xdg_ping_tick(struct srv *s, uint32_t now);            /* send pings, mark apps that do not answer */
+void xdg_ping_tick(struct srv *s, uint32_t now);
+void window_end_app(struct window *w);                      /* wm.c: end the app of a window that did not close */
+void xdg_ping_client(struct srv *s, struct wl_client *c, int force);   /* the user did something with this app: is it answering? */
+long xdg_next_ms(struct srv *s, uint32_t now);              /* when xdg_ping_tick must run again (-1: never) */
+void apps_closing(struct wl_client *c);                     /* apps.c: one of its windows is being closed: keep it awake */            /* send pings, mark apps that do not answer */
 int window_unresponsive(const struct window *w);
 int xdg_precommit(struct surface *sf);                  /* 1: the commit was refused (error sent) */
 void xdg_postcommit(struct surface *sf, int has_content);

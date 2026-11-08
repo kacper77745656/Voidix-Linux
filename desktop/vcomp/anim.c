@@ -165,6 +165,16 @@ void anim_window_change(struct window *w)
 
 /* ---- every frame --------------------------------------------------------------------------- */
 
+long srv_next_ms(struct srv *s)
+{
+	long best = xdg_next_ms(s, seat_now());
+	long d = apps_next_ms();
+	if (d >= 0 && (best < 0 || d < best)) best = d;
+	d = dbg_next_ms();
+	if (d >= 0 && (best < 0 || d < best)) best = d;
+	return best;
+}
+
 void srv_tick(struct srv *s)
 {
 	uint32_t now = seat_now();

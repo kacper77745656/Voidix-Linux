@@ -84,7 +84,14 @@ void dbg_init(struct srv *s)
 	wl_display_add_client_created_listener(s->display, &created_listener);
 }
 
-/* Called often (srv_tick): has a process that disconnected really ended? */
+/* How soon dbg_tick wants to run again: every 100 ms while a process that disconnected is being watched, else never. */
+long dbg_next_ms(void)
+{
+	for (int i = 0; i < DBG_MAX_WATCH; i++) if (watch[i].pid) return 100;
+	return -1;
+}
+
+/* Called after every event (srv_tick): has a process that disconnected really ended? */
 void dbg_tick(void)
 {
 	double t = now_s();

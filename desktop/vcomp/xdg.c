@@ -836,23 +836,35 @@ static void wm_pong(struct wl_client *c, struct wl_resource *r, uint32_t serial)
 	}
 }
 
-void xdg_ping_tick(struct srv *s, uint32_t now)
+/* Pings go out only when the user does something with an app (a click or a key in it, or closing one of its windows), at
+   most once every ping_every_ms per app outside closing: an app nobody touches is never woken just to be asked (maintainer,
+   2026-11-08: no needless wake-ups). An app that has not answered within ping_stuck_ms is "not responding". */
+void xdg_ping_client(struct srv *s, struct wl_client *c, int force)
 {
+	if (!c || apps_client_frozen(c)) return;
+	uint32_t now = seat_now();
 	struct wmbase *b;
 	int sent = 0;
 	wl_list_for_each(b, &s->wmbases, link) {
-		if (apps_client_frozen(wl_resource_get_client(b->res))) {   /* frozen on purpose: not "not responding" */
-			if (b->pinging) b->sent_ms = now;
-			continue;
-		}
-		if (!b->pinging) {
-			if ((int32_t)(now - b->next_ms) < 0) continue;
-			b->serial = ++s->ping_serial;
-			b->pinging = 1;
-			b->sent_ms = now;
-			xdg_wm_base_send_ping(b->res, b->serial);
-			sent = 1;
-		} else if (!b->stuck && (uint32_t)(now - b->sent_ms) >= s->ping_stuck_ms) {
+		if (wl_resource_get_client(b->res) != c || b->pinging) continue;
+		if (!force && (int32_t)(now - b->next_ms) < 0) continue;
+		b->serial = ++s->ping_serial;
+		b->pinging = 1;
+		b->sent_ms = now;
+		xdg_wm_base_send_ping(b->res, b->serial);
+		sent = 1;
+	}
+	if (sent) wl_display_flush_clients(s->display);
+}
+
+
+void xdg_ping_tick(struct srv *s, uint32_t now)
+{
+	struct wmbase *b;
+	wl_list_for_each(b, &s->wmbases, link) {
+		if (!b->pinging) continue;
+		if (apps_client_frozen(wl_resource_get_client(b->res))) { b->sent_ms = now; continue; }   /* frozen on purpose */
+		if (!b->stuck && (uint32_t)(now - b->sent_ms) >= s->ping_stuck_ms) {
 			b->stuck = 1;
 			pid_t pid = 0;
 			uid_t uid;
@@ -863,7 +875,35 @@ void xdg_ping_tick(struct srv *s, uint32_t now)
 			srv_changed(s);
 		}
 	}
-	if (sent) wl_display_flush_clients(s->display);
+	/* Windows asked to close: an app that has not answered since is ended (maintainer, 2026-11-08: ask first, end after 5 s). */
+	struct window *w, *tmp;
+	wl_list_for_each_safe(w, tmp, &s->windows, link) {
+		if (!w->close_at || (int32_t)(now - w->close_at) < 0) continue;
+		w->close_at = 0;
+		if (!w->xs || !w->xs->wm_base) continue;
+		struct wmbase *wb = wl_resource_get_user_data(w->xs->wm_base);
+		if (wb && wb->pinging) { window_end_app(w); return; }          /* (the window list changed: the rest waits for the next round) */
+	}
+}
+
+long xdg_next_ms(struct srv *s, uint32_t now)
+{
+	long best = -1;
+	struct wmbase *b;
+	wl_list_for_each(b, &s->wmbases, link) {
+		if (!b->pinging || b->stuck) continue;
+		long d = (long)s->ping_stuck_ms - (long)(uint32_t)(now - b->sent_ms);
+		if (d < 0) d = 0;
+		if (best < 0 || d < best) best = d;
+	}
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->close_at) continue;
+		long d = (int32_t)(w->close_at - now);
+		if (d < 0) d = 0;
+		if (best < 0 || d < best) best = d;
+	}
+	return best;
 }
 
 /* The window belongs to an app that does not answer. */
@@ -891,7 +931,7 @@ static void wm_bind(struct wl_client *client, void *data, uint32_t version, uint
 	b->res = wl_resource_create(client, &xdg_wm_base_interface, MIN(version, 7), id);
 	if (!b->res) { free(b); wl_client_post_no_memory(client); return; }
 	b->srv = s;
-	b->next_ms = seat_now() + s->ping_every_ms;
+	b->next_ms = seat_now();
 	wl_list_insert(&s->wmbases, &b->link);
 	wl_resource_set_implementation(b->res, &wm_impl, b, wmbase_destroy);
 }

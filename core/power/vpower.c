@@ -328,6 +328,37 @@ static void wifi_publish(int force)
 	shell_send("wifi %s", line);
 }
 
+/* The watch connection: vwifi says "changed" when its state changes, and only then is the shell told again (instead of
+   asking vwifi every 2 s; maintainer, 2026-11-08: no needless wake-ups). Made again when vwifi (re)starts. */
+static int wifi_watch_fd = -1;
+static long long wifi_watch_retry;
+
+static void wifi_watch_open(void)
+{
+	if (wifi_watch_fd >= 0 || !net_running || now_ms() < wifi_watch_retry) return;
+	wifi_watch_retry = now_ms() + 2000;
+	int fd = wifi_open(500);
+	if (fd < 0) return;
+	if (send(fd, "watch\n", 6, MSG_NOSIGNAL) != 6) { close(fd); return; }
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	wifi_watch_fd = fd;
+	wifi_publish(0);                                  /* what it is now */
+}
+
+static void wifi_watch_read(void)
+{
+	char b[256];
+	ssize_t n = recv(wifi_watch_fd, b, sizeof b - 1, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {   /* vwifi stopped or restarted */
+		close(wifi_watch_fd);
+		wifi_watch_fd = -1;
+		wifi_watch_retry = now_ms() + 500;
+		wifi_publish(0);
+		return;
+	}
+	if (n > 0) { b[n] = 0; if (strstr(b, "changed")) wifi_publish(0); }
+}
+
 static void wifi_pause(const char *why, int on)
 {
 	if (!net_running) return;                        /* vwifi is stopped (Wi-Fi off): nothing to pause or resume */
@@ -363,9 +394,12 @@ static int ends_with(const char *s, const char *tail)
 	return a >= b && !strcmp(s + a - b, tail);
 }
 
+static void snd_setup_all(void);
+
 /* Find the first card that has a master volume (called again if none yet). */
 static void snd_find(void)
 {
+	snd_setup_all();
 	if (snd.fd >= 0) return;
 	for (int c = 0; c < 32; c++) {
 		char path[300];
@@ -413,7 +447,62 @@ static void snd_find(void)
 	}
 }
 
-/* Percent to steps the way amixer counts them (see vsound). */
+/* What vsound did once at start-up, now done here (code review 2026-11-08: one program fewer): on every sound card, every
+   recording (capture) switch off, and the speaker and headphone paths fully open (Master sets the level). Done once per
+   card, when it appears. */
+static int snd_cards_done;                 /* bit per card already set up */
+
+static void snd_setup_card(int fd)
+{
+	struct snd_ctl_elem_list list;
+	memset(&list, 0, sizeof list);
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0 || !list.count) return;
+	struct snd_ctl_elem_id *ids = calloc(list.count, sizeof *ids);
+	if (!ids) return;
+	list.space = list.count;
+	list.pids = ids;
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0) { free(ids); return; }
+	int mics = 0;
+	for (unsigned i = 0; i < list.used; i++) {
+		struct snd_ctl_elem_info in;
+		memset(&in, 0, sizeof in);
+		in.id = ids[i];
+		if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &in) < 0 || !(in.access & SNDRV_CTL_ELEM_ACCESS_WRITE)) continue;
+		const char *name = (const char *)in.id.name;
+		int is_bool = in.type == SNDRV_CTL_ELEM_TYPE_BOOLEAN ||
+		              (in.type == SNDRV_CTL_ELEM_TYPE_INTEGER && in.value.integer.min == 0 && in.value.integer.max == 1);
+		struct snd_ctl_elem_value val;
+		memset(&val, 0, sizeof val);
+		val.id = in.id;
+		long v;
+		if (is_bool && ends_with(name, "Capture Switch")) { v = 0; mics++; }
+		else if ((in.type == SNDRV_CTL_ELEM_TYPE_INTEGER || in.type == SNDRV_CTL_ELEM_TYPE_BOOLEAN) &&
+		         (!strcmp(name, "Speaker Playback Switch") || !strcmp(name, "Headphone Playback Switch"))) v = 1;
+		else if (in.type == SNDRV_CTL_ELEM_TYPE_INTEGER &&
+		         (!strcmp(name, "Speaker Playback Volume") || !strcmp(name, "Headphone Playback Volume"))) v = in.value.integer.max;
+		else continue;
+		for (unsigned k = 0; k < in.count && k < 128; k++) val.value.integer.value[k] = v;
+		ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &val);
+	}
+	free(ids);
+	say("sound card set up: %d recording switch%s off, speaker and headphone paths open", mics, mics == 1 ? "" : "es");
+}
+
+static void snd_setup_all(void)
+{
+	for (int c = 0; c < 32; c++) {
+		if (snd_cards_done & (1 << c)) continue;
+		char path[300];
+		snprintf(path, sizeof path, "%s/controlC%d", p_snd, c);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd < 0) continue;
+		snd_setup_card(fd);
+		close(fd);
+		snd_cards_done |= 1 << c;
+	}
+}
+
+/* Percent to steps the way amixer counts them. */
 static long percent_steps(long range, int percent)
 {
 	long x = range * percent, q = x / 100, r = x % 100;
@@ -435,20 +524,6 @@ static void snd_apply_mic(void)
 	snd_find();
 	if (snd.fd < 0) return;
 	for (int i = 0; i < snd.ncap; i++) snd_write(snd.cap[i], snd.capcount[i], mic_on ? 1 : 0);
-}
-
-/* The volume the card has now, as a multiple of the step (when nothing was saved). */
-static void snd_read_volume(void)
-{
-	snd_find();
-	if (snd.fd < 0 || snd.vmax <= snd.vmin) return;
-	struct snd_ctl_elem_value val;
-	memset(&val, 0, sizeof val);
-	val.id.numid = snd.vol_id;
-	if (ioctl(snd.fd, SNDRV_CTL_IOCTL_ELEM_READ, &val) < 0) return;
-	double pct = 100.0 * (val.value.integer.value[0] - snd.vmin) / (snd.vmax - snd.vmin);
-	volume = (int)(pct / VOLUME_STEP + 0.5) * VOLUME_STEP;
-	if (volume > 100) volume = 100;
 }
 
 static void show_volume(void)
@@ -494,7 +569,7 @@ static void set_airplane(int on, int show)
 	if (net_running) wifi_pause("airplane", airplane);
 	net_services();
 	shell_airplane();
-	wifi_poll_at = 0;                                    /* tell the shell what the Wi-Fi did */
+	wifi_poll_at = now_ms();                                    /* tell the shell what the Wi-Fi did */
 	if (show) osd(airplane ? "Airplane mode on: Wi-Fi off" : "Airplane mode off: Wi-Fi on", airplane ? 1 : 0, -1);
 	say("airplane mode %s", airplane ? "on" : "off");
 }
@@ -581,6 +656,22 @@ static void bright_key(int key)
 	save_soon();
 }
 
+/* ---- the processor's energy preference ----------------------------------------------------------------------- */
+
+/* The same on battery and on the charger, like Apple (maintainer, 2026-11-08): "balance_performance" (Intel's balanced
+   setting: boosts when something is done, settles when idle). Battery saving comes later with a Power Saver mode. */
+static void cpu_energy(void)
+{
+	int done = 0, failed = 0;
+	for (int c = 0; c < 256; c++) {
+		char p[400];
+		snprintf(p, sizeof p, "%s/devices/system/cpu/cpu%d/cpufreq/energy_performance_preference", p_sys, c);
+		if (access(p, F_OK)) { if (c > 64) break; continue; }
+		if (write_file(p, "balance_performance")) failed++; else done++;
+	}
+	if (done || failed) say("processor energy preference: balanced on %d cores%s", done, failed ? " (some refused)" : "");
+}
+
 /* ---- battery -------------------------------------------------------------- */
 
 static void battery_limit(void)
@@ -652,7 +743,7 @@ static void handle_shell_line(char *line)
 		wifi_user_off = line[6] == 'f';
 		if (net_running) wifi_pause("user", wifi_user_off);
 		net_services();
-		wifi_poll_at = 0;
+		wifi_poll_at = now_ms();
 	} else if (!strcmp(line, "poweroff")) request_shutdown(0, "desktop shell");
 	else if (!strcmp(line, "reboot")) request_shutdown(1, "desktop shell");
 	else if (!strcmp(line, "lock")) { if (!locked) lock_screen("desktop shell"); }
@@ -692,7 +783,7 @@ static void accept_shell(void)
 	shell_brightness();
 	shell_airplane();
 	wifi_publish(1);
-	wifi_poll_at = now_ms() + 2000;
+	wifi_poll_at = 0;
 	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }
 }
 
@@ -1101,7 +1192,8 @@ static void hotkeys(int code, int value)
 	int ctrl = kdown[KEY_LEFTCTRL] || kdown[KEY_RIGHTCTRL];
 	int alt = kdown[KEY_LEFTALT];
 	int meta = kdown[KEY_LEFTMETA] || kdown[KEY_RIGHTMETA];
-	if (ctrl && alt && code == KEY_F2) rescue_key(1);
+	if (ctrl && alt && code == KEY_DELETE) request_shutdown(1, "Ctrl+Alt+Delete");   /* (vterm no longer reads the keys while hidden) */
+	else if (ctrl && alt && code == KEY_F2) rescue_key(1);
 	else if (ctrl && alt && code == KEY_F1) rescue_key(0);
 	else if (meta && !alt && !ctrl && code == KEY_L) { if (!locked) lock_screen("Windows+L"); }
 }
@@ -1235,13 +1327,19 @@ static void accept_vterm(void)
 	else if (owner == OWN_DESK) vterm_send("hide");   /* ... or while the desktop has the screen */
 }
 
+static long long look_until;            /* the sound card and backlight are looked for until then */
 static volatile sig_atomic_t lock_now;
+static sigset_t waitmask;
 static void on_usr1(int sig) { (void)sig; lock_now = 1; }
 
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGUSR1, on_usr1);          /* root only: lock the screen now, no sleep (a test aid) */
+	sigset_t usr1;                     /* SIGUSR1 only arrives inside ppoll, so it can never be missed between the check and the wait */
+	sigemptyset(&usr1);
+	sigaddset(&usr1, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &usr1, &waitmask);
 	setvbuf(stderr, NULL, _IOLBF, 0);
 	umask(077);
 	if (argc == 3 && !strcmp(argv[1], "--test")) {
@@ -1299,13 +1397,14 @@ int main(int argc, char **argv)
 	if (!nin && fake_fd < 0) say("no lid switch or hardware keys found (yet)");
 
 	battery_limit();
+	cpu_energy();
 	/* Brightness, volume: saved values, or what the machine has now. */
 	bl_apply();
-	if (have_saved_volume) snd_apply_volume();
-	else snd_read_volume();
+	snd_apply_volume();                 /* the saved volume, or 40% (what vsound used to set at every start) */
 	snd_apply_mic();
 	say("volume %d%%, brightness %d/%d, microphone off", volume, bright_step ? bright_step : 0, BRIGHT_STEPS);
 	if (!testing) drop_everything();
+	look_until = now_ms() + 120000;
 
 	for (;;) {
 		struct pollfd p[MAX_IN + 10];
@@ -1319,19 +1418,27 @@ int main(int argc, char **argv)
 		if (shell_fd >= 0) { idx_shell = n; p[n++] = (struct pollfd){ .fd = shell_fd, .events = POLLIN }; }
 		idx_ino = n; p[n++] = (struct pollfd){ .fd = inotify_fd, .events = POLLIN };
 		idx_fake = n; p[n++] = (struct pollfd){ .fd = fake_fd, .events = POLLIN };
+		int idx_wifi = -1;
+		if (wifi_watch_fd >= 0) { idx_wifi = n; p[n++] = (struct pollfd){ .fd = wifi_watch_fd, .events = POLLIN }; }
 		int wait = -1;
 		if (save_at) { long long d = save_at - now_ms(); wait = d < 0 ? 0 : (int)d; }
-		else if (!bl_path[0] || snd.fd < 0) wait = 5000;    /* keep looking for the screen and the sound card */
-		if (shell_fd >= 0) {                           /* the Wi-Fi state is looked at every two seconds while a shell listens */
+		else if ((!bl_path[0] || snd.fd < 0) && now_ms() < look_until) wait = 5000;   /* look for the screen and sound card (2 minutes) */
+		if (wifi_poll_at && shell_fd >= 0) {           /* the shell's Wi-Fi line is due (after a switch, or right after it connected) */
 			long long d = wifi_poll_at - now_ms();
+			if (d < 0) d = 0;
+			if (wait < 0 || d < wait) wait = (int)d;
+		}
+		if (net_running && wifi_watch_fd < 0) {       /* vwifi is (re)starting: look for it again soon */
+			long long d = wifi_watch_retry - now_ms();
 			if (d < 0) d = 0;
 			if (wait < 0 || d < wait) wait = (int)d;
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (want_settle) wait = 0;
-		if (wait < 0 || wait > 5000) wait = 5000;      /* wake now and then (also covers a signal that came just before) */
-		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
+		/* No wake-ups when nothing is pending (the old 5 s heartbeat is gone; ppoll lets SIGUSR1 in only while waiting). */
+		struct timespec ts = { wait / 1000, (wait % 1000) * 1000000L };
+		if (ppoll(p, n, wait < 0 ? NULL : &ts, &waitmask) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		if (lock_now) {
 			lock_now = 0;
 			lock_screen("lock requested (signal): locking without sleeping");
@@ -1343,7 +1450,10 @@ int main(int argc, char **argv)
 		if (idx_desk >= 0 && (p[idx_desk].revents & (POLLIN | POLLHUP | POLLERR))) desk_read();
 		if (p[idx_slisten].revents & POLLIN) accept_shell();
 		if (idx_shell >= 0 && (p[idx_shell].revents & (POLLIN | POLLHUP | POLLERR))) shell_read();
-		if (shell_fd >= 0 && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = now_ms() + 2000; }
+		if (shell_fd >= 0 && wifi_poll_at && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = 0; }
+		if (idx_wifi >= 0 && (p[idx_wifi].revents & (POLLIN | POLLHUP | POLLERR))) wifi_watch_read();
+		if (wifi_watch_fd < 0) wifi_watch_open();
+		if (!net_running && wifi_watch_fd >= 0) { close(wifi_watch_fd); wifi_watch_fd = -1; }
 		if (idx_vterm >= 0 && (p[idx_vterm].revents & (POLLIN | POLLHUP | POLLERR))) vterm_read();
 		if (inotify_fd >= 0 && (p[idx_ino].revents & POLLIN)) {
 			char b[4096];
@@ -1364,7 +1474,7 @@ int main(int argc, char **argv)
 		if (start_wait_until && now_ms() >= start_wait_until) { start_wait_until = 0; desktop_gone(0, "did not start"); }
 		if (want_settle) settle();
 		if (save_at && now_ms() >= save_at) save_state();
-		if (!bl_path[0]) { bl_find(); if (bl_path[0]) bl_apply(); }
-		if (snd.fd < 0) { snd_find(); if (snd.fd >= 0) { if (have_saved_volume) snd_apply_volume(); snd_apply_mic(); } }
+		if (!bl_path[0] && now_ms() < look_until) { bl_find(); if (bl_path[0]) bl_apply(); }
+		if (snd.fd < 0 && now_ms() < look_until) { snd_find(); if (snd.fd >= 0) { snd_apply_volume(); snd_apply_mic(); } }
 	}
 }

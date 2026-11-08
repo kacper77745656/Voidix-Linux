@@ -1,6 +1,6 @@
 name        = librewolf
 version     = 159.0
-release     = 4
+release     = 5
 description = LibreWolf 159.0-1: the Firefox-based web browser with privacy settings on by default. Taken from the project's official AppImage (the program files only; its GTK, Mesa and other libraries are Voidix packages). Runs on the Wayland desktop through GTK 3. Started by the home menu entry "LibreWolf" (/usr/bin/librewolf is a small script that sets the environment for Voidix).
 license     = MPL-2.0
 url         = https://librewolf.net/

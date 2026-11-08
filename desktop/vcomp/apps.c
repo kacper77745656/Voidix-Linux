@@ -34,7 +34,9 @@ struct app {
 	int had_windows;
 	long long hidden_since;     /* 0 = not hidden */
 	long long nowin_since;      /* 0 = has windows */
-	int nowin_holder;           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
+	int nowin_holder;
+	int awake_hidden;
+	long long closing_until;    /* a window of it is being closed: not frozen until then */           /* hidden, but kept running (sound, background list) */           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
 };
 
 struct cl { struct wl_client *c; int app; struct wl_listener gone; };
@@ -43,7 +45,8 @@ static struct app apps[MAX_APPS];
 static struct cl *clients[MAX_CLIENTS];
 static char cg_root[256] = "/sys/fs/cgroup/apps";
 static int ready;
-static long long slow_at;                 /* next time for the slow checks (sound, the background list, empty groups) */
+static long long slow_at;                 /* next look at apps that may have ended */
+static long long sound_at;                /* next look at sound and the background list (while an app is hidden) */
 static char background[2048];             /* the list file's contents */
 static char sounding[MAX_APPS];           /* per app: playing sound (from the last slow check) */
 
@@ -161,6 +164,11 @@ static int app_of_client(struct wl_client *wc)
 	char id[64];
 	app_of_pid(pid, id, sizeof id);
 	int a = id[0] ? find_app(id, 1) : -1;
+	if (a >= 0 && apps[a].nowin_since) {          /* a new connection while its 5 s run: a fresh copy is starting, it stays */
+		dbg("app %s connects again during its last 5 s: started again, not ended", apps[a].id);
+		apps[a].had_windows = 0;
+		apps[a].nowin_since = 0;
+	}
 	if (free_slot >= 0) {
 		struct cl *c = calloc(1, sizeof *c);
 		if (c) {
@@ -172,6 +180,17 @@ static int app_of_client(struct wl_client *wc)
 		}
 	}
 	return a;
+}
+
+static void freeze(int a, int on, const char *why);
+
+/* One of the app's windows is being closed: thaw it and keep it awake for 6 s so it can answer and close. */
+void apps_closing(struct wl_client *wc)
+{
+	int a = app_of_client(wc);
+	if (a < 0) return;
+	apps[a].closing_until = ms_now() + 6000;
+	freeze(a, 0, "a window is being closed");
 }
 
 int apps_client_frozen(struct wl_client *wc)
@@ -247,7 +266,7 @@ static void scan_sound(void)
 	closedir(d);
 }
 
-static void slow_checks(void)
+static void read_background(void)
 {
 	background[0] = 0;
 	FILE *f = fopen("/etc/voidix/background", "re");
@@ -256,10 +275,20 @@ static void slow_checks(void)
 		background[n] = 0;
 		fclose(f);
 	}
-	scan_sound();
-	/* Forget apps whose group is gone or empty (they ended), and remove empty groups. */
+}
+
+static int app_has_client(int a)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] && clients[i]->app == a) return 1;
+	return 0;
+}
+
+/* Forget apps whose group is gone or empty (they ended), and remove empty groups. Only apps without a connection to the
+   compositor can have ended, so only those are looked at. */
+static void check_ended(void)
+{
 	for (int a = 0; a < MAX_APPS; a++) {
-		if (!apps[a].used) continue;
+		if (!apps[a].used || app_has_client(a)) continue;
 		char p[512], line[64];
 		snprintf(p, sizeof p, "%s/%s/cgroup.events", cg_root, apps[a].id);
 		FILE *e = fopen(p, "re");
@@ -268,12 +297,13 @@ static void slow_checks(void)
 			while (fgets(line, sizeof line, e)) if (!strncmp(line, "populated 1", 11)) populated = 1;
 			fclose(e);
 		}
-		int still_client = 0;
-		for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] && clients[i]->app == a) still_client = 1;
-		if (!populated && !still_client) {
+		if (!populated) {
 			snprintf(p, sizeof p, "%s/%s", cg_root, apps[a].id);
-			if (e && rmdir(p) == 0) dbg("app %s ended (its group is removed)", apps[a].id);
-			else if (e) dbg("app %s: its group could not be removed (%s)", apps[a].id, strerror(errno));
+			if (e && rmdir(p) != 0) {                   /* e.g. started again this very moment: keep it */
+				dbg("app %s: its group could not be removed (%s)", apps[a].id, strerror(errno));
+				continue;
+			}
+			if (e) dbg("app %s ended (its group is removed)", apps[a].id);
 			apps[a].used = 0;
 		}
 	}
@@ -310,11 +340,31 @@ static int something_left(struct rect r, const struct rect *cover, int ncover)
 	return n > 0;
 }
 
+/* Nothing here runs on a timer when nothing is going on (maintainer, 2026-11-08: no needless wake-ups): the compositor calls this
+   after every event, and apps_next_ms says when it must be called again without one (a hidden app's 400 ms, the 5 s after
+   a last window, once a second while an app is kept awake only by its sound or has just ended). */
+static long long wake_at;                 /* 0 = no need to be called without an event */
+
+static void want_wake(long long t) { if (!wake_at || t < wake_at) wake_at = t; }
+
+long apps_next_ms(void)
+{
+	if (!wake_at) return -1;
+	long long d = wake_at - ms_now();
+	return d < 0 ? 0 : (long)d;
+}
+
 void apps_tick(struct srv *s)
 {
 	setup();
 	long long now = ms_now();
-	if (now >= slow_at) { slow_checks(); slow_at = now + 1000; }
+	wake_at = 0;
+	int any_ended = 0;
+	for (int a = 0; a < MAX_APPS; a++) if (apps[a].used && !app_has_client(a)) any_ended = 1;
+	if (any_ended) {                                             /* an app lost its connection: has it ended? */
+		if (now >= slow_at) { check_ended(); slow_at = now + 1000; }
+		for (int a = 0; a < MAX_APPS; a++) if (apps[a].used && !app_has_client(a)) want_wake(slow_at);
+	}
 
 	int windows[MAX_APPS] = { 0 }, visible[MAX_APPS] = { 0 };
 	struct rect above[MAX_RECTS];
@@ -331,6 +381,15 @@ void apps_tick(struct srv *s)
 		}
 		if (nabove < MAX_RECTS) above[nabove++] = f;
 	}
+	/* An app that has just become hidden: look at sound and the background list now, before deciding (once a second after
+	   that while it is kept awake by them). */
+	int look = 0;
+	for (int a = 0; a < MAX_APPS; a++) {
+		struct app *p = &apps[a];
+		if (!p->used || !windows[a] || visible[a] || p->frozen) continue;
+		if ((!p->hidden_since && !p->awake_hidden) || (p->awake_hidden && now >= sound_at)) look = 1;
+	}
+	if (look) { scan_sound(); read_background(); sound_at = now + 1000; }
 	for (int a = 0; a < MAX_APPS; a++) {
 		struct app *p = &apps[a];
 		if (!p->used) continue;
@@ -345,17 +404,24 @@ void apps_tick(struct srv *s)
 				p->nowin_since = 0;
 				p->frozen = 0;
 			}
+			if (p->nowin_since) want_wake(p->nowin_since + GRACE_MS);
 			freeze(a, 0, "no windows");                                /* thawed for its 5 seconds, so it can save */
 			continue;
 		}
 		if (!windows[a]) continue;                                     /* starting up: nothing to judge yet */
-		int keep = visible[a] || sounding[a] || listed_background(p->id);
+		int closing = now < p->closing_until;
+		if (closing) want_wake(p->closing_until);
+		int keep = visible[a] || closing || sounding[a] || listed_background(p->id);
 		if (keep) {
 			p->hidden_since = 0;
-			freeze(a, 0, visible[a] ? "visible" : sounding[a] ? "playing sound" : "may run in background");
+			p->awake_hidden = !visible[a];
+			freeze(a, 0, visible[a] ? "visible" : closing ? "closing a window" : sounding[a] ? "playing sound" : "may run in background");
+			if (!visible[a]) want_wake(sound_at);                     /* hidden but awake: look again in a second */
 		} else {
+			p->awake_hidden = 0;
 			if (!p->hidden_since) p->hidden_since = now;
 			if (now - p->hidden_since >= HIDE_MS) freeze(a, 1, s->screen_away ? "screen away" : "not visible");
+			else want_wake(p->hidden_since + HIDE_MS);
 		}
 	}
 }

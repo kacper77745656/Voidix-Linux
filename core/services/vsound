@@ -1,7 +1,0 @@
-# Sound at start-up: every recording (microphone) switch off, volume 40%.
-# Runs once. Starts as root only to open the sound card's control device,
-# then drops to an unprivileged user (see core/sound/vsound.c).
-about = sound start-up settings (mic off, volume 40%)
-run = /usr/bin/vsound
-needs = vlog
-restart = no

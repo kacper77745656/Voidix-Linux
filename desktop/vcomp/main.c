@@ -71,6 +71,9 @@ struct vcomp {
 	unsigned buttons;              /* bit 0 left, 1 right, 2 middle */
 	struct rect cursor_rect;       /* where the pointer is drawn now (physical) */
 	struct region dmg;
+	int hwcur;                     /* the display shows the pointer (kms cursor plane): it is not in the picture */
+	struct rect hist[4];           /* what changed in each of the last frames (newest first), for drawing only part of the screen */
+	int nhist;
 
 	int test, trace, stress, nobox;
 	double paint_ms, show_ms, show_worst_ms;
@@ -119,6 +122,7 @@ static void sync_cursor(struct vcomp *v)
 	int k = v->srv ? srv_cursor_kind(v->srv) : CUR_ARROW;
 	if (k < 0 || k >= CUR_COUNT) k = CUR_ARROW;
 	if (k == v->cur_kind) return;
+	if (v->hwcur) { v->cur_kind = k; kms_cursor_shape(&v->kms, k); v->cursor_rect = cursor_box(v); return; }
 	region_add(&v->dmg, v->cursor_rect);
 	v->cur_kind = k;
 	v->cursor_rect = cursor_box(v);
@@ -181,10 +185,15 @@ static void move_to(struct vcomp *v, double x, double y)
 	if (y < 0) y = 0;
 	if (x > v->lw - 1) x = v->lw - 1;
 	if (y > v->lh - 1) y = v->lh - 1;
-	region_add(&v->dmg, v->cursor_rect);
 	v->px = x; v->py = y;
-	v->cursor_rect = cursor_box(v);
-	region_add(&v->dmg, v->cursor_rect);
+	if (v->hwcur) {                       /* the display moves it: nothing to draw */
+		v->cursor_rect = cursor_box(v);
+		kms_cursor_move(&v->kms, (int)(v->px * v->scale), (int)(v->py * v->scale));
+	} else {
+		region_add(&v->dmg, v->cursor_rect);
+		v->cursor_rect = cursor_box(v);
+		region_add(&v->dmg, v->cursor_rect);
+	}
 	v->dirty_box = v->test;
 	v->changed = 1;
 }
@@ -296,6 +305,7 @@ static void take_screen(struct vcomp *v)
 		}
 		v->active = 1;
 		gpu_reset(&v->gpu);
+		v->nhist = 0;                         /* draw the whole picture again */
 		region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 		srv_set_active(v->srv, 1);
 		v->changed = 1;
@@ -350,8 +360,26 @@ static void scene(struct vcomp *v)
 		if (v->box_tex) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
 	}
 	if (v->stress) gpu_fill(g, (struct rect){ v->stress_x, v->kms.height / 2 - 100, 200, 200 }, 0x4a7ac4, 1.0f);
-	struct rect cr = cursor_box(v);
-	gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
+	if (!v->hwcur) {
+		struct rect cr = cursor_box(v);
+		gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
+	}
+}
+
+/* Which part of the screen this frame must draw: what changed now, plus what changed since the buffer being drawn into was
+   last shown (its age). Unknown age, or a buffer older than the history: the whole screen. */
+static void frame_clip(struct vcomp *v)
+{
+	struct rect now = { 0, 0, 0, 0 };
+	for (int i = 0; i < v->dmg.n; i++) now = rect_empty(now) ? v->dmg.r[i] : rect_union(now, v->dmg.r[i]);
+	int age = gpu_buffer_age(&v->gpu);
+	struct rect clip = now;
+	if (age < 1 || age - 1 > v->nhist) clip = (struct rect){ 0, 0, v->kms.width, v->kms.height };
+	else for (int i = 0; i < age - 1; i++) if (!rect_empty(v->hist[i])) clip = rect_empty(clip) ? v->hist[i] : rect_union(clip, v->hist[i]);
+	gpu_set_clip(&v->gpu, clip.x, clip.y, clip.w, clip.h);
+	memmove(v->hist + 1, v->hist, sizeof v->hist[0] * 3);    /* remember this frame's change for the buffers after it */
+	v->hist[0] = now;
+	if (v->nhist < 4) v->nhist++;
 }
 
 static void frame(struct vcomp *v, long now)
@@ -365,6 +393,7 @@ static void frame(struct vcomp *v, long now)
 	if (v->dirty_box && v->test && !v->nobox) refresh_box(v, now);
 	if (!v->dmg.n) return;
 	double t0 = mono_us();
+	frame_clip(v);
 	scene(v);
 	double t1 = mono_us();
 	int r = gpu_present(&v->gpu, &v->kms);
@@ -477,6 +506,8 @@ int main(int argc, char **argv)
 	gpu_log("gpu: pictures uploaded (background %dx%d, %d pointer shapes)", v->kms.width, v->kms.height, CUR_COUNT);
 	v->px = v->lw / 2.0; v->py = v->lh / 2.0;
 	v->cursor_rect = cursor_box(v);
+	v->hwcur = kms_cursor_init(&v->kms, v->cursors, CUR_COUNT) == 0;
+	if (v->hwcur) kms_cursor_move(&v->kms, (int)(v->px * v->scale), (int)(v->py * v->scale));
 	v->deadline_ms = mono_ms() + seconds * 1000L;
 	v->dirty_box = v->test;
 	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
@@ -506,10 +537,15 @@ int main(int argc, char **argv)
 		long now = mono_ms();
 		struct pollfd p[6] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
 				       { v->link.fd, POLLIN } };
-		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : 500;
-		if (!v->active) timeout = 500;
+		/* No wake-ups when nothing is going on (maintainer, 2026-11-08): only what is pending sets a time limit. */
+		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : -1;
+		if (!v->active) timeout = -1;
+		long sn = srv_next_ms(v->srv);
+		if (sn >= 0 && (timeout < 0 || sn < timeout)) timeout = (int)sn;
+		if (v->link.fd < 0 && v->link.path[0] && link_expected(&v->link) && (timeout < 0 || timeout > 2000)) timeout = 2000;   /* vpower back? */
+		if (v->test && (timeout < 0 || timeout > 500)) timeout = 500;                       /* the test box shows a clock */
 		int frame_ms = v->kms.mode.vrefresh ? 1000 / (int)v->kms.mode.vrefresh : 16;
-		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && timeout > frame_ms) timeout = frame_ms;
+		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
 		poll(p, 6, timeout);
 		now = mono_ms();
 		link_events(v, now);

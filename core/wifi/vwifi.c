@@ -87,7 +87,7 @@ static int attempts;
 static char note[160];
 static struct { uint8_t bssid[6]; long long until; } avoid[16];
 
-static struct client { int fd; char in[1024]; size_t inlen; int want_scan; } clients[MAX_CLIENTS];
+static struct client { int fd; char in[1024]; size_t inlen; int want_scan; int watch; } clients[MAX_CLIENTS];
 static int ctl_fd = -1;
 static int user_scan;                   /* a scan for `wifi scan` is running */
 
@@ -270,8 +270,10 @@ static void new_mac(void)
 
 static void wait_retry(void)
 {
-	static const int delay[] = { 1000, 2000, 5000, 10000, 30000, 60000 };
-	int i = attempts < 6 ? attempts : 5;
+	/* Fewer searches when nothing saved is near (maintainer, 2026-11-08): from 1 s up to every 5 minutes. A switch of the Wi-Fi,
+	   waking up or a new saved network starts again from the beginning. */
+	static const int delay[] = { 1000, 2000, 5000, 10000, 30000, 60000, 120000, 300000 };
+	int i = attempts < 8 ? attempts : 7;
 	state = ST_WAIT;
 	deadline = now_ms() + delay[i];
 }
@@ -573,6 +575,9 @@ static void command(struct client *c, char *line)
 				reply(c, "wrong-password %s\n", ssid);
 			}
 		reply(c, "end\n");
+	} else if (!strcmp(argv[0], "watch")) {             /* stay connected and hear "changed" when the state changes (vpower) */
+		c->watch = 1;
+		reply(c, "ok\nend\n");
 	} else if (!strcmp(argv[0], "list")) {
 		for (int i = 0; i < nnets; i++) {
 			char ssid[65];
@@ -658,6 +663,7 @@ static void client_close(struct client *c)
 	c->fd = -1;
 	c->inlen = 0;
 	c->want_scan = 0;
+	c->watch = 0;
 }
 
 static void client_read(struct client *c)
@@ -704,6 +710,18 @@ static void scan_finished(int ok)
 			if (ok) send_scan(&clients[i]);
 			else reply(&clients[i], "error the scan was stopped\nend\n");
 		}
+}
+
+/* Tell the watchers (vpower, for the shell) when the state or the network changed: instead of being asked every 2 s. */
+static void notify_watchers(void)
+{
+	static int last_state = -1, last_net = -2, last_bad = -1;
+	int bad = 0;
+	for (int i = 0; i < nnets; i++) bad += nets[i].bad_password;
+	if (state == last_state && curnet == last_net && bad == last_bad) return;
+	last_state = state; last_net = curnet; last_bad = bad;
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		if (clients[i].fd >= 0 && clients[i].watch) send(clients[i].fd, "changed\n", 8, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 /* ---- events ----------------------------------------------------------- */
@@ -901,5 +919,6 @@ int main(int argc, char **argv)
 			while (wl_next_event(&wl, &ev) != WL_EV_NONE) event(&ev);
 		}
 		if (deadline && now_ms() >= deadline) timeout();
+		notify_watchers();
 	}
 }

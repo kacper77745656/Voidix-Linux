@@ -21,6 +21,11 @@
 
 #define EGLDPY(g) ((EGLDisplay)(g)->dpy)
 
+static int has_word(const char *list, const char *word);
+#ifndef EGL_BUFFER_AGE_EXT
+#define EGL_BUFFER_AGE_EXT 0x313D
+#endif
+
 /* ---- log ------------------------------------------------------------- */
 
 static FILE *logfile;
@@ -234,6 +239,8 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	if (!eglInitialize(dpy, &maj, &min)) { snprintf(err, errn, "eglInitialize failed (0x%x)", eglGetError()); g->dpy = NULL; goto fail; }
 	snprintf(g->egl_version, sizeof g->egl_version, "EGL %d.%d", maj, min);
 	snprintf(g->vendor, sizeof g->vendor, "%s", eglQueryString(dpy, EGL_VENDOR) ? eglQueryString(dpy, EGL_VENDOR) : "?");
+	g->have_age = has_word(eglQueryString(dpy, EGL_EXTENSIONS), "EGL_EXT_buffer_age") && access("/etc/voidix/vcomp-full-redraw", F_OK) != 0;
+	gpu_log("gpu: %s", g->have_age ? "only the changed part of the screen is drawn (buffer age)" : "the whole screen is drawn every frame");
 	gpu_log("gpu: %s, vendor %s", g->egl_version, g->vendor);
 	if (!eglBindAPI(EGL_OPENGL_ES_API)) { snprintf(err, errn, "OpenGL ES is not available through EGL"); goto fail; }
 
@@ -387,6 +394,10 @@ void gpu_target_screen(struct gpu *g)
 {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, g->w, g->h);
+	if (g->clip_on) {                                /* GL counts rows from the bottom */
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(g->clip_x, g->h - (g->clip_y + g->clip_h), g->clip_w, g->clip_h);
+	} else glDisable(GL_SCISSOR_TEST);
 	g->tw = (float)g->w; g->th = (float)g->h;
 	g->ox = g->oy = 0;
 	g->flip = 1;
@@ -435,6 +446,24 @@ unsigned gpu_scratch(struct gpu *g, int w, int h)
 void gpu_begin(struct gpu *g)
 {
 	gpu_target_screen(g);
+}
+
+int gpu_buffer_age(struct gpu *g)
+{
+	if (!g->have_age) return 0;
+	EGLint age = 0;
+	if (!eglQuerySurface(EGLDPY(g), (EGLSurface)g->surf, EGL_BUFFER_AGE_EXT, &age)) return 0;
+	return age > 0 ? age : 0;
+}
+
+void gpu_set_clip(struct gpu *g, int x, int y, int w, int h)
+{
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (x + w > g->w) w = g->w - x;
+	if (y + h > g->h) h = g->h - y;
+	g->clip_on = w > 0 && h > 0 && !(x == 0 && y == 0 && w == g->w && h == g->h);
+	g->clip_x = x; g->clip_y = y; g->clip_w = w; g->clip_h = h;
 }
 
 /* ---- drawing calls ---- */

@@ -1,11 +1,14 @@
 # Lid, power button and hardware keys (volume, brightness, microphone,
 # airplane mode): lid closed = lock screen and sleep, power button = clean
-# power off. Runs as root but gives up every capability once started
-# (see core/power/vpower.c). Remembers volume and brightness.
+# power off. Also the sound settings at start-up (every microphone switch
+# off, volume 40% or the saved one; was vsound until 0.11) and the
+# processor's energy preference (balanced). Runs as root but gives up every
+# capability once started (see core/power/vpower.c). Remembers volume and
+# brightness.
 about = lid, power button, keys, sleep
 run = /usr/bin/vpower
 user = root
-needs = vlog vsound
+needs = vlog
 restart = always
 state-dir = /var/lib/voidix/power
 state-dir = /run/vpower

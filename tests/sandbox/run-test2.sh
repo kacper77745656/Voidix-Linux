@@ -1,5 +1,7 @@
 #!/bin/sh
-# Two apps: LibreWolf (sandboxed) and the test window (trusted), plus a second LibreWolf start that joins the first.
+# Two apps: LibreWolf (sandboxed) and the test window (trusted), plus a second LibreWolf start while the first runs: since
+# 2026-11-08 (code review) that ends the first copy and starts a fresh one (no joining; the shell never asks while a window
+# is open). The trusted test window runs in the foreground of its vapp (no sandbox to hold it), so it is started with &.
 V=/home/claude/build/vroot
 unshare -m sh -c "
 mount --make-rprivate /
@@ -15,7 +17,7 @@ chroot $V /usr/bin/sh -c 'mkdir -p /run/vcomp; cd /work && VCOMP_APPS_CGROUP=/sy
 sleep 1.5
 chroot $V \$E /work/vapp librewolf || echo vapp1-exit=\$?
 sleep 20
-chroot $V \$E /work/vapp testwin || echo vapp2-exit=\$?
+chroot $V \$E /work/vapp testwin &
 sleep 2
 echo testwin: \$(cat $V/sys/fs/cgroup/vxtest/apps/testwin/cgroup.procs | head -1 | xargs -I{} awk '/^Uid/{print \"uid\", \$2}' /proc/{}/status)
 sleep 11

@@ -66,6 +66,9 @@ void srv_set_ping(struct srv *s, unsigned every_ms, unsigned stuck_ms);
 /* Only a program running as this user may bind the shell protocol (the desktop shell); -1: anyone. */
 void srv_set_shell_uid(struct srv *s, int uid);
 int srv_animating(const struct srv *s);
+/* How long until srv_tick must run again even if nothing happens (pings waiting for an answer, an app's 400 ms or 5 s, a
+   window being closed): milliseconds, or -1 if only an event can change anything. */
+long srv_next_ms(struct srv *s);
 
 /* A picture has just been shown: answer the apps' frame requests. */
 void srv_frame_done(struct srv *s, uint32_t time_ms);

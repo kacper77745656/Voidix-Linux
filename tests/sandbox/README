@@ -5,7 +5,11 @@ built in it as /work/hh, and vapp as /work/vapp or installed). Each runs in its 
 run-test.sh    LibreWolf through vapp: own user, own namespaces, empty network when denied, its own sandbox (seccomp on
                its content processes), a page loaded from its private folder.
 run-test2.sh   two apps: LibreWolf (sandboxed) and the test window (trusted); maximising the test window freezes LibreWolf,
-               closing it thaws LibreWolf; a second LibreWolf start joins the running sandbox.
+               closing it thaws LibreWolf; a second LibreWolf start ends the first copy and starts a fresh one.
+run-test4.sh   (review fixes) LibreWolf closed with Alt+F4 and started again at once: the new copy stays; Voidix's
+               LibreWolf settings load without a configuration error.
+run-test5.sh   (review fixes) LibreWolf stuck (stopped) when closed, then started again: the stuck copy is ended first
+               and the new one stays.
 run-test3.sh   a trusted app that leaves a helper process behind: its whole group is ended 5 s after its last window.
 run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
 run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,

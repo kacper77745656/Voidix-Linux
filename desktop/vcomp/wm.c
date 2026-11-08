@@ -551,11 +551,23 @@ void window_activate(struct window *w)
 	wm_log(w, "activate");
 }
 
-/* The close button, Alt+F4 and the shell's close all end up here. A window of an app that does not answer cannot be asked
-   to close: the app is ended (decided 2026-10-18; the title bar has told the user that it is not responding). */
+/* The close button, Alt+F4 and the shell's close all end up here. The app is asked to close the window (and pinged). If it
+   has not answered within 5 seconds, it is ended (maintainer, 2026-11-08; before, an app already marked "not responding" was
+   ended at once, which cut LibreWolf off while it was only busy on the slow stick). */
 void window_close(struct window *w)
 {
-	if (!window_unresponsive(w)) { window_send_close(w); return; }
+	struct wl_client *c = w->res ? wl_resource_get_client(w->res) : NULL;
+	if (!c) return;
+	apps_closing(c);                                  /* a frozen app is thawed so it can close */
+	window_send_close(w);
+	xdg_ping_client(w->srv, c, 1);
+	w->close_at = seat_now() + 5000;
+	if (!w->close_at) w->close_at = 1;
+}
+
+/* End the app of a window that did not answer after it was asked to close. */
+void window_end_app(struct window *w)
+{
 	struct wl_client *c = w->res ? wl_resource_get_client(w->res) : NULL;
 	if (!c) return;
 	struct srv *s = w->srv;
@@ -563,7 +575,8 @@ void window_close(struct window *w)
 	uid_t uid;
 	gid_t gid;
 	wl_client_get_credentials(c, &pid, &uid, &gid);
-	fprintf(stderr, "vcomp: ending the app \"%s\" (process %d): it did not answer\n", w->app_id[0] ? w->app_id : w->title, (int)pid);
+	fprintf(stderr, "vcomp: ending the app \"%s\" (process %d): asked to close, it did not answer within 5 s\n", w->app_id[0] ? w->app_id : w->title, (int)pid);
+	dbg("ending app pid %d: it did not answer within 5 s of being asked to close \"%.60s\"", (int)pid, w->title);
 	if (pid > 1 && pid != getpid() && kill(pid, SIGKILL))
 		fprintf(stderr, "vcomp: cannot end process %d: %s; cutting its connection instead\n", (int)pid, strerror(errno));
 	wl_client_destroy(c);                             /* its windows go now, not when the process has been cleaned up (w is gone) */
@@ -721,8 +734,7 @@ int wm_pointer_press(struct srv *s, const struct hit *h, unsigned code)
 		break;
 	}
 	case Z_BTN_MIN: case Z_BTN_MAX: case Z_BTN_CLOSE:
-		/* The title-bar buttons act the moment they are pressed (maintainer, 2026-10-18); the grab only takes the release.
-		   (window_close of a stuck app ends the connection and with it the window and the grab: nothing below uses w.) */
+		/* The title-bar buttons act the moment they are pressed (maintainer, 2026-10-18); the grab only takes the release. */
 		begin_grab(s, w, WM_IDLE, code);
 		if (h->zone == Z_BTN_MIN) window_minimize(w);
 		else if (h->zone == Z_BTN_MAX) toggle_maximize(w);

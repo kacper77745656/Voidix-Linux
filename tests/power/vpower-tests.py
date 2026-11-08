@@ -60,6 +60,16 @@ os.mkfifo(f"{ROOT}/events")
 wifi_cmds = []
 wifi_state = ["connected", "486f6d652d3547"]      # what the fake answers to "status": state, network (hex)
 wifi_status_asked = [0]
+wifi_watchers = []                                 # connections that sent "watch": told "changed" by wifi_changed()
+
+
+def wifi_changed():
+    for c in list(wifi_watchers):
+        try:
+            c.sendall(b"changed\n")
+        except OSError:
+            wifi_watchers.remove(c)
+
 wsrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 wsrv.bind(f"{ROOT}/run/vwifi/control")
 wsrv.listen(4)
@@ -74,6 +84,10 @@ def serve_wifi():
         c.settimeout(1)
         try:
             line = c.makefile().readline().strip()
+            if line == "watch":                         # stays open, like vwifi
+                c.sendall(b"ok\nend\n")
+                wifi_watchers.append(c)
+                continue
             if line == "status":
                 wifi_status_asked[0] += 1
                 c.sendall(("state %s\n%s" % (wifi_state[0], "network %s\n" % wifi_state[1] if wifi_state[1] else "") + "scan_count 3\nend\n").encode())
@@ -352,18 +366,26 @@ ok("the airplane key tells the shell too", has(o, "airplane 1"), o)
 ev(fifo, "key rfkill")
 lines(sh, 0.8)
 
-# the Wi-Fi state is looked at now and then; only changes are passed on
-wifi_state[:] = ["connecting", ""]
-o = lines(sh, 2.8)
-ok("Wi-Fi change is passed on, without a network name when not connected", [l for l in o if l.startswith("wifi")] == ["wifi connecting -"], o)
+# vwifi says "changed" on its watch connection; only then is the state looked at, and only changes are passed on
 before = wifi_status_asked[0]
 o = lines(sh, 2.8)
-ok("an unchanged Wi-Fi state is looked at again but not repeated", wifi_status_asked[0] > before and not has(o, "wifi"), (before, wifi_status_asked[0], o))
+ok("nothing changes: vwifi is not asked again (no polling)", wifi_status_asked[0] == before and not has(o, "wifi"), (before, wifi_status_asked[0], o))
+ok("vpower keeps one watch connection open", len(wifi_watchers) >= 1, len(wifi_watchers))
+wifi_state[:] = ["connecting", ""]
+wifi_changed()
+o = lines(sh, 0.8)
+ok("Wi-Fi change is passed on, without a network name when not connected", [l for l in o if l.startswith("wifi")] == ["wifi connecting -"], o)
+before = wifi_status_asked[0]
+wifi_changed()
+o = lines(sh, 0.8)
+ok("a 'changed' with the same state is looked at but not repeated", wifi_status_asked[0] > before and not has(o, "wifi"), (before, wifi_status_asked[0], o))
 wifi_state[:] = ["connected", "480069"]
-o = lines(sh, 2.8)
+wifi_changed()
+o = lines(sh, 0.8)
 ok("a network name with an unprintable byte is made safe", [l for l in o if l.startswith("wifi")] == ["wifi connected H?i"], o)
 wifi_state[:] = ["connected", "486f6d652d3547"]
-lines(sh, 2.8)
+wifi_changed()
+lines(sh, 0.8)
 
 sh.sendall(b"volume abc\nnonsense\n" + b"x" * 300 + b"\nvolume 15\n")
 o = lines(sh, 0.8)

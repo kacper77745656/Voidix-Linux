@@ -257,6 +257,7 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 		if (st->buttons_down > 0) st->buttons_down--;
 	}
 	struct surface *target = st->ptr_focus;
+	if (target && pressed) xdg_ping_client(s, target->client, 0);     /* clicking in it: is it answering? */
 	if (target) {
 		uint32_t serial = srv_next_serial(s);
 		struct wl_resource *r;
@@ -376,6 +377,7 @@ int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms)
 	if (wm_key(s, code, pressed)) { srv_flush(s); return 1; }      /* a window-management shortcut: the app does not see it */
 	struct surface *f = st->kb_focus;
 	if (!f) return 0;
+	if (pressed) xdg_ping_client(s, f->client, 0);                 /* typing into it: is it answering? */
 	uint32_t serial = srv_next_serial(s);
 	struct wl_resource *r;
 	FOR_CLIENT(r, &st->keyboards, f->client) {

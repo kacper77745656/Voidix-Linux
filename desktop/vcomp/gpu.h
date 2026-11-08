@@ -44,6 +44,9 @@ struct gpu {
 	int scratch_w, scratch_h;
 	int max_tex;                     /* largest picture side the GPU accepts */
 	struct gpu_atlas *atlas;         /* the letters (gpu_text.c) */
+	int have_age;                    /* EGL_EXT_buffer_age: how old the buffer being drawn into is can be asked */
+	int clip_on;                     /* drawing on the screen only changes this rectangle (the rest of the buffer is kept) */
+	int clip_x, clip_y, clip_w, clip_h;
 };
 
 /* How the pixels of a picture are meant (all pictures are 32 bits, one pixel in memory as B, G, R, A). */
@@ -87,6 +90,12 @@ unsigned gpu_scratch(struct gpu *g, int w, int h);
 
 /* One frame: gpu_begin, the drawing calls (in order, later ones over earlier ones), then gpu_present. */
 void gpu_begin(struct gpu *g);
+/* How many frames ago the buffer about to be drawn into was last shown (1: the last frame); 0 if unknown (draw everything).
+   Ask before gpu_begin. */
+int gpu_buffer_age(struct gpu *g);
+/* Only this rectangle (physical pixels) of the screen is drawn in this frame (the rest of the buffer still holds the right
+   picture); w <= 0 draws the whole screen. Call before gpu_begin. */
+void gpu_set_clip(struct gpu *g, int x, int y, int w, int h);
 
 struct gpu_tex_draw {
 	unsigned tex;

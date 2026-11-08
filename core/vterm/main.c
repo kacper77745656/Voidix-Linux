@@ -185,6 +185,7 @@ static int start_terminal(void);
 static int ensure_display(int wait_ms)
 {
 	hidden = 0;
+	if (kb.n == 0 && kb.watch < 0) kbd_open(&kb, 0);   /* the keyboards again (closed while hidden) */
 	if (!have_screen && open_display(wait_ms)) return 0;
 	if (!started && start_terminal()) exit(1);
 	return 1;
@@ -196,6 +197,9 @@ static void go_hidden(void)
 	if (have_screen) screen_close(&scr, 1);
 	have_screen = 0;
 	hidden = 1;
+	/* While the desktop has the screen the keys are not ours: stop reading them, so a key press does not wake this program
+	   (code review 2026-11-08). Ctrl+Alt+Delete is vpower's then. */
+	kbd_close(&kb);
 	lk.active = 0;
 	banner[0] = 0;
 	countdown_end = 0;
