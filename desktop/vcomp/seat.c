@@ -268,48 +268,78 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 	srv_flush(s);
 }
 
-void srv_pointer_axis(struct srv *s, double h, double v, int wheel, uint32_t time_ms)
+/* Is this client still connected? (A client remembered between events may have gone in the meantime.) */
+static int client_alive(struct srv *s, struct wl_client *c)
+{
+	struct wl_client *x;
+	wl_client_for_each(x, wl_display_get_client_list(s->display)) if (x == c) return 1;
+	return 0;
+}
+
+/* Scrolling: wheel clicks, or two fingers on the touchpad. A finger scroll is a sequence that ends with a stop per axis
+   (fingers lifted); the stop always goes to the app that got the scroll, even if the pointer has moved to another app in
+   between, so no app is left thinking a scroll is still going on. Each sequence is written to /run/vcomp-debug.log. */
+void srv_pointer_axis(struct srv *s, double h, double v, int wheel, int stop, uint32_t time_ms)
 {
 	struct seat *st = &s->seat;
+	static struct wl_client *seq_client;                     /* the app the current finger scroll went to */
+	static int seq_on, seq_n;
+	static double seq_v, seq_h;
+	static uint32_t last_ms;
 	struct surface *t = st->ptr_focus;
-	static int nlog;
-	if (nlog < 12) {                                         /* the first few scroll events, for the log: where did they go? */
-		int n = 0;
-		struct wl_resource *q;
-		if (t) FOR_CLIENT(q, &st->pointers, t->client) n++;
-		static FILE *lf;
-		if (!lf) lf = fopen("/run/vcomp-input.log", "w");
-		for (int k = 0; k < 2; k++) {
-			FILE *o = k ? lf : stderr;
-			if (o) { fprintf(o, "vcomp: scroll h=%.2f v=%.2f %s, pointer focus %s, %d wl_pointer objects\n", h, v, wheel ? "wheel" : "fingers",
-			                t ? "yes" : "NONE", n); fflush(o); }
-		}
-		nlog++;
+	struct wl_client *to = t ? t->client : NULL;
+	int moving = h != 0 || v != 0;
+
+	if (moving && (!seq_on || time_ms - last_ms > 1000)) {   /* a new scroll starts */
+		struct window *w = t ? surface_window(t) : NULL;
+		pid_t pid = 0; uid_t u; gid_t g;
+		if (to) wl_client_get_credentials(to, &pid, &u, &g);
+		dbg("scroll starts (%s): %s", wheel ? "wheel" : "fingers",
+		    !t ? "NOT SENT: no window has the pointer" : w ? w->title : "to a surface that is not a window");
+		if (t) dbg("  ... to app pid %d", (int)pid);
+		seq_on = 1; seq_n = 0; seq_v = seq_h = 0;
+		seq_client = wheel ? NULL : to;
 	}
-	if (!t) return;
-	struct wl_resource *r;
-	FOR_CLIENT(r, &st->pointers, t->client) {
-		int ver = wl_resource_get_version(r);
-		if (!wheel && h == 0 && v == 0) {                       /* the fingers lifted: scrolling stopped */
-			if (ver >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
-				wl_pointer_send_axis_stop(r, time_ms, WL_POINTER_AXIS_VERTICAL_SCROLL);
-				wl_pointer_send_axis_stop(r, time_ms, WL_POINTER_AXIS_HORIZONTAL_SCROLL);
-				ptr_frame(r);
+	if (moving) { seq_n++; seq_v += v; seq_h += h; last_ms = time_ms; }
+	if (moving && !wheel && seq_client && to != seq_client) {
+		dbg("  the pointer moved to another app during the scroll; the rest goes to the new one, the stop to both");
+		seq_client = to;
+	}
+
+	struct wl_client *targets[2] = { to, NULL };
+	if (stop && seq_client && seq_client != to && client_alive(s, seq_client)) targets[1] = seq_client;
+	for (int ti = 0; ti < 2; ti++) {
+		if (!targets[ti]) continue;
+		struct wl_resource *r;
+		FOR_CLIENT(r, &st->pointers, targets[ti]) {
+			int ver = wl_resource_get_version(r);
+			int sent = 0;
+			if (moving && ti == 0) {
+				if (ver >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
+					wl_pointer_send_axis_source(r, wheel ? WL_POINTER_AXIS_SOURCE_WHEEL : WL_POINTER_AXIS_SOURCE_FINGER);
+				double k = wheel ? 10.0 : 1.0;                  /* a wheel click is worth 10 units, as other compositors do */
+				if (v != 0) {
+					wl_pointer_send_axis(r, time_ms, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(v * k));
+					if (wheel && ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && (int)lround(v)) wl_pointer_send_axis_discrete(r, WL_POINTER_AXIS_VERTICAL_SCROLL, (int)lround(v));
+				}
+				if (h != 0) {
+					wl_pointer_send_axis(r, time_ms, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(h * k));
+					if (wheel && ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && (int)lround(h)) wl_pointer_send_axis_discrete(r, WL_POINTER_AXIS_HORIZONTAL_SCROLL, (int)lround(h));
+				}
+				sent = 1;
 			}
-			continue;
+			if (stop && ver >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
+				if (!sent && ver >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) wl_pointer_send_axis_source(r, WL_POINTER_AXIS_SOURCE_FINGER);
+				if (stop & 1) wl_pointer_send_axis_stop(r, time_ms, WL_POINTER_AXIS_VERTICAL_SCROLL);
+				if (stop & 2) wl_pointer_send_axis_stop(r, time_ms, WL_POINTER_AXIS_HORIZONTAL_SCROLL);
+				sent = 1;
+			}
+			if (sent) ptr_frame(r);
 		}
-		if (ver >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
-			wl_pointer_send_axis_source(r, wheel ? WL_POINTER_AXIS_SOURCE_WHEEL : WL_POINTER_AXIS_SOURCE_FINGER);
-		double k = wheel ? 10.0 : 1.0;                          /* a wheel click is worth 10 units, as other compositors do */
-		if (v != 0) {
-			wl_pointer_send_axis(r, time_ms, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(v * k));
-			if (wheel && ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && (int)lround(v)) wl_pointer_send_axis_discrete(r, WL_POINTER_AXIS_VERTICAL_SCROLL, (int)lround(v));
-		}
-		if (h != 0) {
-			wl_pointer_send_axis(r, time_ms, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(h * k));
-			if (wheel && ver >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && (int)lround(h)) wl_pointer_send_axis_discrete(r, WL_POINTER_AXIS_HORIZONTAL_SCROLL, (int)lround(h));
-		}
-		ptr_frame(r);
+	}
+	if (stop && seq_on && !wheel) {
+		dbg("scroll ends: %d steps, %.0f down, %.0f right%s", seq_n, seq_v, seq_h, targets[0] || targets[1] ? "" : " (the stop went nowhere: no app)");
+		seq_on = 0; seq_client = NULL;
 	}
 	srv_flush(s);
 }

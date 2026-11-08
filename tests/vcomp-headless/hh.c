@@ -166,9 +166,9 @@ static void run_step(struct step *st)
 		int a, b;
 		if (sscanf(st->arg, "%d %d", &a, &b) == 2) { srv_key(srv, a, 1, t); press(b, 0, t); srv_key(srv, a, 0, t); }
 	} else if (!strcmp(st->cmd, "finger")) {                 /* two-finger scrolling: a few steps of V pixels, then the fingers lift */
-		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, (uint32_t)t + 50); }
+		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, 1, (uint32_t)t + 50); }
 	} else if (!strcmp(st->cmd, "wheel")) {
-		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, (uint32_t)t);
+		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "quit")) quit = 1;
 	else fprintf(stderr, "hh: bad script line: %s %s\n", st->cmd, st->arg);
 	srv_flush(srv);

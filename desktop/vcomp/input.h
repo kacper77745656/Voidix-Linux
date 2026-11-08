@@ -18,7 +18,8 @@ struct input_handlers {
 	void (*motion)(void *ctx, double dx, double dy);          /* relative move, already accelerated */
 	void (*motion_abs)(void *ctx, double fx, double fy);      /* absolute pointer, 0..1 of the screen */
 	void (*button)(void *ctx, unsigned code, int pressed);    /* Linux BTN_* code */
-	void (*scroll)(void *ctx, double h, double v, int wheel); /* wheel: clicks (v120 / 120); else pixels */
+	void (*scroll)(void *ctx, double h, double v, int wheel, int stop); /* wheel: clicks (v120 / 120); else pixels.
+	                                                                     stop: fingers lifted, 1 = vertical, 2 = horizontal scrolling ended */
 	void (*key)(void *ctx, unsigned code, int pressed);       /* Linux KEY_* code */
 	void (*devices_changed)(void *ctx);
 };

@@ -93,7 +93,12 @@ void window_raise(struct window *w)
 
 void window_send_close(struct window *w)
 {
-	if (w->res) xdg_toplevel_send_close(w->res);
+	if (w->res) {
+		pid_t pid = 0; uid_t u; gid_t g;
+		wl_client_get_credentials(wl_resource_get_client(w->res), &pid, &u, &g);
+		dbg("asked app pid %d to close its window \"%.60s\"", (int)pid, w->title);
+		xdg_toplevel_send_close(w->res);
+	}
 	srv_flush(w->srv);
 }
 
@@ -270,6 +275,7 @@ static const struct xdg_toplevel_interface toplevel_impl = {
 static void toplevel_resource_destroy(struct wl_resource *res)
 {
 	struct window *w = wl_resource_get_user_data(res);
+	dbg("window \"%.60s\" is gone", w->title);
 	if (w->deco) {                       /* the decoration object has to be destroyed first */
 		struct wl_resource *d = w->deco;
 		w->deco = NULL;

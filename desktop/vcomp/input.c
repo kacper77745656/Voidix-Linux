@@ -182,18 +182,25 @@ void input_dispatch(struct input *in)
 			struct libinput_event_pointer *p = libinput_event_get_pointer_event(ev);
 			int wheel = libinput_event_get_type(ev) == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
 			double h = 0, v = 0;
+			int stop = 0;
 			if (wheel) {
 				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL))
 					h = libinput_event_pointer_get_scroll_value_v120(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL) / 120.0;
 				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
 					v = libinput_event_pointer_get_scroll_value_v120(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) / 120.0;
 			} else {
-				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL))
+				/* An axis that is present with the value 0 means scrolling on that axis has ended (fingers lifted).
+				   One event can end one axis and still move the other, so the end is passed per axis. */
+				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)) {
 					h = libinput_event_pointer_get_scroll_value(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
-				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
+					if (h == 0) stop |= 2;
+				}
+				if (libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)) {
 					v = libinput_event_pointer_get_scroll_value(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+					if (v == 0) stop |= 1;
+				}
 			}
-			if (in->h.scroll) in->h.scroll(in->ctx, h, v, wheel);
+			if (in->h.scroll) in->h.scroll(in->ctx, h, v, wheel, stop);
 			break;
 		}
 		case LIBINPUT_EVENT_KEYBOARD_KEY: {

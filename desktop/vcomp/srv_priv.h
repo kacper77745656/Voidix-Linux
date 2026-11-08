@@ -386,7 +386,10 @@ struct rgn *region_of(struct wl_resource *res);                                 
 
 /* dmabuf.c: linux-dmabuf */
 int dmabuf_init(struct srv *s);
-int viewport_init(struct srv *s);                                                       /* wp_viewporter */
+int viewport_init(struct srv *s);
+void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */
+void dbg_tick(void);
+void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));                                                       /* wp_viewporter */
 void viewport_surface_gone(struct surface *sf);                                        /* the surface is destroyed: its viewport goes dead */
 struct dbuf *dbuf_of(struct wl_resource *buffer);                                      /* NULL if the wl_buffer is not a dmabuf one */
 void dbuf_ref(struct dbuf *d);

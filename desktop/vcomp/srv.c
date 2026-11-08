@@ -804,6 +804,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 		return NULL;
 	}
 	snprintf(s->socket, sizeof s->socket, "%s", name);
+	dbg_init(s);
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||

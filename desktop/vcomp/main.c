@@ -222,7 +222,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 	sync_cursor(v);
 }
 
-static void on_scroll(void *ctx, double h, double vv, int wheel)
+static void on_scroll(void *ctx, double h, double vv, int wheel, int stop)
 {
 	struct vcomp *v = ctx;
 	(void)wheel;
@@ -231,7 +231,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel)
 	v->wheel_h += h; v->wheel_v += vv;
 	v->dirty_box = v->test;
 	v->changed = 1;
-	srv_pointer_axis(v->srv, h, vv, wheel, (uint32_t)mono_ms());
+	srv_pointer_axis(v->srv, h, vv, wheel, stop, (uint32_t)mono_ms());
 }
 
 static void on_key(void *ctx, unsigned code, int pressed)
