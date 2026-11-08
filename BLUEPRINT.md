@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m9b and ledger row
+Blueprint: round 16 results, stick slowness numbers, order of work
