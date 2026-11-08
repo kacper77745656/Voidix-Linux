@@ -6,9 +6,12 @@
      poweroff | reboot          ask process 1 to power off / restart
      vinit status               show the services
      vinit restart NAME         restart one service
+     vinit stop NAME...         stop services until `vinit start` (vpower does this for the network while Wi-Fi is off)
+     vinit start NAME...        start stopped services
      vinit launch APP           start an app from /usr/share/apps/APP.app, as the desktop shell does */
 #define _GNU_SOURCE
 #include "vinit.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -83,9 +86,12 @@ static int client(int argc, char **argv)
 		fclose(f);
 		return 0;
 	}
-	if (argc == 3 && !strcmp(argv[1], "restart")) {
+	if (argc >= 3 && (!strcmp(argv[1], "restart") || !strcmp(argv[1], "start") || !strcmp(argv[1], "stop"))) {
+		char line[512];
+		int n = snprintf(line, sizeof line, "%s", argv[1]);
+		for (int i = 2; i < argc && n < (int)sizeof line - 70; i++) n += snprintf(line + n, sizeof line - (size_t)n, " %.63s", argv[i]);
 		FILE *f = fopen(REQUEST, "w");
-		if (!f || fprintf(f, "restart %s\n", argv[2]) < 0 || fclose(f) || kill(1, SIGHUP)) {
+		if (!f || fprintf(f, "%s\n", line) < 0 || fclose(f) || kill(1, SIGHUP)) {
 			perror("vinit");
 			return 1;
 		}
@@ -107,11 +113,58 @@ static int client(int argc, char **argv)
 		fputs(ans, stdout);
 		return strncmp(ans, "ok", 2) ? 1 : 0;
 	}
-	fprintf(stderr, "usage: vinit status | vinit restart NAME | vinit launch APP | poweroff | reboot\n");
+	fprintf(stderr, "usage: vinit status | vinit restart|start|stop NAME... | vinit launch APP | poweroff | reboot\n");
 	return 2;
 }
 
 /* ---- early setup ------------------------------------------------------ */
+
+static int write_text(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t n = write(fd, text, strlen(text));
+	close(fd);
+	return n == (ssize_t)strlen(text) ? 0 : -1;
+}
+
+/* Control groups for apps (milestone 9): /sys/fs/cgroup/apps holds one group per running app (made by vapp), with the
+   CPU controller on so each app can be held to its CPU budget, and the compositor freezes and ends them there. */
+static void cgroups(void)
+{
+	if (mount("cgroup2", "/sys/fs/cgroup", "cgroup2", MS_NOSUID | MS_NODEV | MS_NOEXEC, "nsdelegate") && errno != EBUSY) {
+		logmsg("cgroup2: %s (apps run without budgets)\n", strerror(errno));
+		return;
+	}
+	if (write_text("/sys/fs/cgroup/cgroup.subtree_control", "+cpu +pids")) logmsg("cgroup2: cannot turn on cpu and pids: %s\n", strerror(errno));
+	mkdir("/sys/fs/cgroup/apps", 0755);
+	if (write_text("/sys/fs/cgroup/apps/cgroup.subtree_control", "+cpu +pids")) logmsg("cgroup2 apps: %s\n", strerror(errno));
+}
+
+/* Devices apps may use (milestone 9): apps run as their own users, all in the group "apps" (20000). Without udev the kernel
+   makes every device file root's only (0600), so the GPU's render nodes and the sound card's control and playback devices
+   are given to that group (0660). The microphone (capture devices, pcmC*D*c) and the screen (dri/card*) stay root's. */
+#define APPS_GID 20000
+static void app_devices(void)
+{
+	const char *dirs[] = { "/dev/dri", "/dev/snd" };
+	for (int d = 0; d < 2; d++) {
+		DIR *dir = opendir(dirs[d]);
+		if (!dir) continue;
+		struct dirent *e;
+		while ((e = readdir(dir))) {
+			const char *n = e->d_name;
+			size_t l = strlen(n);
+			int ok = d == 0 ? !strncmp(n, "renderD", 7)
+			                : !strncmp(n, "controlC", 8) || !strcmp(n, "timer") || (!strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p');
+			if (!ok) continue;
+			char p[300];
+			snprintf(p, sizeof p, "%s/%s", dirs[d], n);
+			if (chown(p, 0, APPS_GID) || chmod(p, 0660)) logmsg("%s: %s\n", p, strerror(errno));
+		}
+		closedir(dir);
+	}
+}
 
 static void mounts(void)
 {
@@ -129,6 +182,8 @@ static void mounts(void)
 	symlink("/proc/self/fd/1", "/dev/stdout");
 	symlink("/proc/self/fd/2", "/dev/stderr");
 	mkdir("/run/vinit", 0755);
+	cgroups();
+	app_devices();
 }
 
 /* The hardware clock holds UK local time (decided 2026-10-15, as Windows
@@ -400,7 +455,7 @@ static void exited(struct service *s, int status)
 	if (WIFEXITED(status)) logmsg("%s stopped (exit code %d) after %lld s\n", s->name, WEXITSTATUS(status), ran / 1000);
 	else logmsg("%s stopped (signal %d) after %lld s\n", s->name, WTERMSIG(status), ran / 1000);
 	s->pid = 0;
-	if (!s->restart) { s->state = S_STOPPED; write_status(); return; }
+	if (!s->restart || s->held) { s->state = S_STOPPED; write_status(); return; }
 	/* Restart: quickly if it ran a while, otherwise back off 1, 2, 4 ... 30 s. */
 	if (ran > 10000) s->fails = 0;
 	long long delay = ran > 10000 ? 200 : 1000LL << (s->fails < 5 ? s->fails : 5);
@@ -416,12 +471,27 @@ static void handle_request(void)
 {
 	FILE *f = fopen(REQUEST, "r");
 	if (!f) return;
-	char cmd[32], name[64];
-	if (fscanf(f, "%31s %63s", cmd, name) == 2 && !strcmp(cmd, "restart")) {
-		int i = find(name);
-		if (i < 0) logmsg("restart: no service %s\n", name);
-		else if (sv[i].state == S_RUNNING) { sv[i].fails = 0; kill(-sv[i].pid, SIGTERM); }
-		else if (sv[i].state != S_DISABLED) { sv[i].fails = 0; start(&sv[i]); }
+	char line[512], cmd[32] = "";
+	if (fgets(line, sizeof line, f)) {
+		char *save = NULL, *t = strtok_r(line, " \t\n", &save);
+		if (t) snprintf(cmd, sizeof cmd, "%s", t);
+		while ((t = strtok_r(NULL, " \t\n", &save))) {
+			int i = find(t);
+			if (i < 0) { logmsg("%s: no service %s\n", cmd, t); continue; }
+			struct service *s = &sv[i];
+			if (!strcmp(cmd, "restart")) {
+				s->held = 0;
+				if (s->state == S_RUNNING) { s->fails = 0; kill(-s->pid, SIGTERM); }
+				else if (s->state != S_DISABLED) { s->fails = 0; start(s); }
+			} else if (!strcmp(cmd, "stop")) {
+				s->held = 1;
+				if (s->state == S_RUNNING) { logmsg("stopping %s (on request)\n", s->name); kill(-s->pid, SIGTERM); }
+				else if (s->state == S_BACKOFF) { s->state = S_STOPPED; write_status(); }
+			} else if (!strcmp(cmd, "start")) {
+				s->held = 0;
+				if (s->state != S_RUNNING && s->state != S_DISABLED) { s->fails = 0; start(s); }
+			} else logmsg("unknown request %s\n", cmd);
+		}
 	}
 	fclose(f);
 	unlink(REQUEST);

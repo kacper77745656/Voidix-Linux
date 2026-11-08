@@ -1,0 +1,690 @@
+/* vapp: starts one desktop app the way milestone 9 decided (maintainer, 2026-11-08). Run by vinit (as root, for the desktop
+   shell) instead of the app itself: `vapp ID`, with file descriptor 3 as the error pipe vinit waits on (silence = started).
+
+   Every app:
+     - runs as its own user (one user number per app, kept in /var/lib/voidix/apps/uids), never as root;
+     - runs in its own control group /sys/fs/cgroup/apps/ID: at most half the processor (cpu.max 4 of 8 cores); the
+       compositor freezes the group while the app is not visible and ends the whole group 5 s after its last window closed;
+     - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
+   An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
+   but without the sandbox. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
+   root holding only /usr (read-only), a few /etc files written for it, the devices it needs (the GPU's render node, the
+   sound card's playback devices: never the microphone), /sys read-only, its own /tmp, /run and /var, its folder as
+   /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
+   the shell at its first start) it also gets its own empty network: nothing to connect to.
+   A second start of an app that is already running joins the running sandbox (so a browser's "new window" request reaches
+   the browser that is already open).
+
+   For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
+   root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps). */
+#define _GNU_SOURCE
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <net/if.h>
+#include <pwd.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define APPS_GID 20000                  /* the group that owns ~/Downloads (shared by all apps) */
+#define UID_FIRST 20001
+#define UID_LAST 29999
+#define CPU_MAX "400000 100000"         /* 4 cores' worth of time per 100 ms: half of the 8 */
+#define TIMEZONE "Europe/London"
+
+static const char *cg_root = "/sys/fs/cgroup/apps";
+static const char *state_dir = "/var/lib/voidix/apps";
+static const char *apps_dir = "/usr/share/apps";
+static int errfd = 3;
+static int logfd = -1;                  /* /run/vapp/ID.log, opened outside the sandbox and handed to the app */
+
+/* ---- small helpers -------------------------------------------------------------------------------------------------- */
+
+static void fail(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
+static void fail(const char *fmt, ...)
+{
+	char b[200];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(b, sizeof b, fmt, ap);
+	va_end(ap);
+	if (errfd >= 0) (void)!write(errfd, b, strlen(b));
+	fprintf(stderr, "vapp: %s\n", b);
+	_exit(127);
+}
+
+static int valid_id(const char *s)
+{
+	size_t n = strlen(s);
+	if (!n || n > 63 || s[0] == '.') return 0;
+	for (size_t i = 0; i < n; i++)
+		if (!(isalnum((unsigned char)s[i]) || s[i] == '-' || s[i] == '_' || s[i] == '.')) return 0;
+	return 1;
+}
+
+static void trim(char *s)
+{
+	size_t n = strlen(s);
+	while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+	char *p = s;
+	while (*p && isspace((unsigned char)*p)) p++;
+	if (p != s) memmove(s, p, strlen(p) + 1);
+}
+
+static int write_file(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t n = write(fd, text, strlen(text));
+	close(fd);
+	return n == (ssize_t)strlen(text) ? 0 : -1;
+}
+
+static int put_file(const char *path, const char *text, mode_t mode)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+	if (fd < 0) return -1;
+	ssize_t n = write(fd, text, strlen(text));
+	close(fd);
+	return n == (ssize_t)strlen(text) ? 0 : -1;
+}
+
+static int copy_file(const char *from, const char *to)
+{
+	char buf[8192];
+	int in = open(from, O_RDONLY | O_CLOEXEC);
+	if (in < 0) return -1;
+	int out = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (out < 0) { close(in); return -1; }
+	ssize_t n;
+	int ok = 0;
+	while ((n = read(in, buf, sizeof buf)) > 0)
+		if (write(out, buf, (size_t)n) != n) { ok = -1; break; }
+	close(in);
+	close(out);
+	return ok;
+}
+
+/* Does a list file name this app? One app id per line; '#' starts a comment. */
+static int listed_in(const char *path, const char *id)
+{
+	FILE *f = fopen(path, "re");
+	if (!f) return 0;
+	char line[256];
+	int yes = 0;
+	while (!yes && fgets(line, sizeof line, f)) {
+		char *h = strchr(line, '#');
+		if (h) *h = 0;
+		for (char *t = strtok(line, " \t\r\n"); t; t = strtok(NULL, " \t\r\n"))
+			if (!strcmp(t, id)) { yes = 1; break; }
+	}
+	fclose(f);
+	return yes;
+}
+
+static int trusted(const char *id)
+{
+	DIR *d = opendir("/usr/share/voidix/trusted.d");
+	if (d) {
+		struct dirent *e;
+		while ((e = readdir(d))) {
+			if (e->d_name[0] == '.') continue;
+			char p[512];
+			snprintf(p, sizeof p, "/usr/share/voidix/trusted.d/%s", e->d_name);
+			if (listed_in(p, id)) { closedir(d); return 1; }
+		}
+		closedir(d);
+	}
+	return listed_in("/etc/voidix/trusted", id);
+}
+
+/* The internet decision for an app: /etc/voidix/network has lines "ID allow" or "ID deny" (the last one counts). */
+static int net_allowed(const char *id)
+{
+	FILE *f = fopen("/etc/voidix/network", "re");
+	if (!f) return 0;
+	char line[256], a[64], b[16];
+	int allow = 0;
+	while (fgets(line, sizeof line, f))
+		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) allow = !strcmp(b, "allow");
+	fclose(f);
+	return allow;
+}
+
+static void mkdir_p(const char *path, mode_t m)
+{
+	char t[300];
+	snprintf(t, sizeof t, "%s", path);
+	for (char *p = t + 1; *p; p++)
+		if (*p == '/') { *p = 0; mkdir(t, 0755); *p = '/'; }
+	mkdir(t, m);
+}
+
+/* The app's user number: kept per app id in STATE/uids ("ID UID"), new ones get the next free number. */
+static uid_t app_uid(const char *id)
+{
+	char path[300];
+	mkdir_p(state_dir, 0755);
+	snprintf(path, sizeof path, "%s/uids", state_dir);
+	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) fail("cannot open %s: %s", path, strerror(errno));
+	flock(fd, LOCK_EX);
+	FILE *f = fdopen(fd, "r+");
+	if (!f) fail("cannot read %s", path);
+	char line[256], a[64];
+	unsigned u, top = UID_FIRST - 1;
+	uid_t found = 0;
+	while (fgets(line, sizeof line, f))
+		if (sscanf(line, "%63s %u", a, &u) == 2) {
+			if (!strcmp(a, id)) found = u;
+			if (u > top) top = u;
+		}
+	if (!found) {
+		if (top >= UID_LAST) fail("no free user numbers for apps");
+		found = top + 1;
+		fseek(f, 0, SEEK_END);
+		fprintf(f, "%s %u\n", id, (unsigned)found);
+		fflush(f);
+		fsync(fd);
+	}
+	fclose(f);                                    /* also unlocks */
+	return found;
+}
+
+/* ---- the app's description file ------------------------------------------------------------------------------------- */
+
+struct desc { char command[512]; char name[96]; };
+
+static void read_desc(const char *id, struct desc *d)
+{
+	char path[300];
+	snprintf(path, sizeof path, "%s/%s.app", apps_dir, id);
+	FILE *f = fopen(path, "re");
+	if (!f) fail("no app %s", id);
+	char line[600];
+	int lines = 0;
+	d->command[0] = d->name[0] = 0;
+	while (fgets(line, sizeof line, f) && lines++ < 64) {
+		char *hash = strchr(line, '#');
+		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
+		char *eq = strchr(line, '=');
+		if (!eq) continue;
+		*eq = 0;
+		char *key = line, *val = eq + 1;
+		trim(key);
+		trim(val);
+		if (!strcmp(key, "command")) snprintf(d->command, sizeof d->command, "%s", val);
+		else if (!strcmp(key, "name")) snprintf(d->name, sizeof d->name, "%s", val);
+	}
+	fclose(f);
+	if (d->command[0] != '/') fail("the command of %s is missing or not a full path", id);
+}
+
+static int split_args(char *cmd, char **argv, int max)
+{
+	int n = 0;
+	for (char *t = strtok(cmd, " \t"); t && n < max - 1; t = strtok(NULL, " \t")) argv[n++] = t;
+	argv[n] = NULL;
+	return n;
+}
+
+/* The GPU's render nodes and the speakers belong to the apps' group (vinit does it at boot; again here, because the sound
+   card can appear after vinit looked). The microphone (capture) and the screen (card*) stay root's. */
+static void app_devices(void)
+{
+	const char *dirs[] = { "/dev/dri", "/dev/snd" };
+	for (int d = 0; d < 2; d++) {
+		DIR *dir = opendir(dirs[d]);
+		if (!dir) continue;
+		struct dirent *e;
+		while ((e = readdir(dir))) {
+			const char *n = e->d_name;
+			size_t l = strlen(n);
+			int ok = d == 0 ? !strncmp(n, "renderD", 7)
+			                : !strncmp(n, "controlC", 8) || !strcmp(n, "timer") || (!strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p');
+			if (!ok) continue;
+			char p[300];
+			snprintf(p, sizeof p, "%s/%s", dirs[d], n);
+			struct stat st;
+			if (!stat(p, &st) && (st.st_gid != APPS_GID || (st.st_mode & 0777) != 0660)) {
+				(void)!chown(p, 0, APPS_GID);
+				chmod(p, 0660);
+			}
+		}
+		closedir(dir);
+	}
+}
+
+/* ---- folders ------------------------------------------------------------------------------------------------------------ */
+
+struct where { char home[256], priv[320], downloads[300]; };
+
+static void folders(const char *id, uid_t uid, struct where *w)
+{
+	const char *h = getenv("VAPP_HOME");
+	if (!h || !h[0]) {
+		struct passwd *pw = getpwuid(0);
+		h = pw && pw->pw_dir && pw->pw_dir[0] ? pw->pw_dir : "/home/voidix";
+	}
+	snprintf(w->home, sizeof w->home, "%s", h);
+	char apps[300];
+	snprintf(apps, sizeof apps, "%s/.apps", w->home);
+	if (mkdir(apps, 0711) && errno != EEXIST) fail("cannot make %s: %s", apps, strerror(errno));
+	chmod(apps, 0711);
+	snprintf(w->priv, sizeof w->priv, "%s/%s", apps, id);
+	if (mkdir(w->priv, 0700) && errno != EEXIST) fail("cannot make %s: %s", w->priv, strerror(errno));
+	if (chown(w->priv, uid, uid) || chmod(w->priv, 0700)) fail("cannot give %s to the app: %s", w->priv, strerror(errno));
+	snprintf(w->downloads, sizeof w->downloads, "%s/Downloads", w->home);
+	if (mkdir(w->downloads, 02775) && errno != EEXIST) fail("cannot make %s: %s", w->downloads, strerror(errno));
+	struct stat st;
+	if (!stat(w->downloads, &st) && (st.st_gid != APPS_GID || (st.st_mode & 07777) != 02775)) {
+		(void)!chown(w->downloads, (uid_t)-1, APPS_GID);
+		chmod(w->downloads, 02775);
+	}
+}
+
+/* ---- the control group -------------------------------------------------------------------------------------------- */
+
+static void cg_join(const char *cg)
+{
+	char p[600], pid[24];
+	snprintf(p, sizeof p, "%s/cgroup.procs", cg);
+	snprintf(pid, sizeof pid, "%d", (int)getpid());
+	if (write_file(p, pid)) fail("cannot enter the app's control group %s: %s", cg, strerror(errno));
+}
+
+/* The process that holds the app's sandbox (written when it was made), if it is still in the group. */
+static pid_t running_holder(const char *id, const char *cg)
+{
+	char p[600];
+	snprintf(p, sizeof p, "/run/vapp/%s.pid", id);
+	FILE *f = fopen(p, "re");
+	if (!f) return 0;
+	int pid = 0;
+	if (fscanf(f, "%d", &pid) != 1) pid = 0;
+	fclose(f);
+	if (pid <= 0) return 0;
+	snprintf(p, sizeof p, "%s/cgroup.procs", cg);
+	f = fopen(p, "re");
+	if (!f) return 0;
+	int x, in = 0;
+	while (fscanf(f, "%d", &x) == 1) if (x == pid) { in = 1; break; }
+	fclose(f);
+	return in ? pid : 0;
+}
+
+static int group_empty(const char *cg)
+{
+	char p[600];
+	snprintf(p, sizeof p, "%s/cgroup.procs", cg);
+	FILE *f = fopen(p, "re");
+	if (!f) return 1;
+	int x, empty = fscanf(f, "%d", &x) != 1;
+	fclose(f);
+	return empty;
+}
+
+/* ---- the sandbox's file system ------------------------------------------------------------------------------------- */
+
+static void must_mount(const char *src, const char *dst, const char *type, unsigned long flags, const char *data)
+{
+	if (mount(src, dst, type, flags, data)) fail("cannot mount %s on %s: %s", src ? src : type, dst, strerror(errno));
+}
+
+static void bind_ro(const char *src, const char *dst, unsigned long extra)
+{
+	must_mount(src, dst, NULL, MS_BIND | MS_REC, NULL);
+	must_mount(NULL, dst, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | extra, NULL);
+}
+
+/* Bind one device node (or socket) onto an empty file at dst. Missing sources are skipped. */
+static void bind_node(const char *src, const char *dst)
+{
+	struct stat st;
+	if (stat(src, &st)) return;
+	int fd = open(dst, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) close(fd);
+	if (mount(src, dst, NULL, MS_BIND, NULL)) fprintf(stderr, "vapp: cannot pass %s: %s\n", src, strerror(errno));
+}
+
+static void mkd(const char *p, mode_t m, uid_t u)
+{
+	if (mkdir(p, m) && errno != EEXIST) fail("cannot make %s: %s", p, strerror(errno));
+	chmod(p, m);
+	if (u) (void)!chown(p, u, u);
+}
+
+/* The sound card's devices an app may use: control and playback. Capture devices (pcmC*D*c: the microphone) and anything
+   else are left out (maintainer, 2026-11-08: no microphone for sandboxed apps). */
+static int sound_ok(const char *n)
+{
+	if (!strncmp(n, "controlC", 8) || !strcmp(n, "timer")) return 1;
+	size_t l = strlen(n);
+	return !strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p';
+}
+
+static void make_dev(const char *R)
+{
+	char d[600], s[400];
+	snprintf(d, sizeof d, "%s/dev", R);
+	must_mount("tmpfs", d, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=0755,size=64k");
+	static const char *plain[] = { "null", "zero", "full", "random", "urandom" };
+	for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
+		snprintf(s, sizeof s, "/dev/%s", plain[i]);
+		snprintf(d, sizeof d, "%s/dev/%s", R, plain[i]);
+		bind_node(s, d);
+	}
+	snprintf(d, sizeof d, "%s/dev/dri", R);
+	mkd(d, 0755, 0);
+	DIR *dir = opendir("/dev/dri");
+	struct dirent *e;
+	if (dir) {
+		while ((e = readdir(dir)))
+			if (!strncmp(e->d_name, "renderD", 7)) {         /* drawing only, never the screen itself (card*) */
+				snprintf(s, sizeof s, "/dev/dri/%s", e->d_name);
+				snprintf(d, sizeof d, "%s/dev/dri/%s", R, e->d_name);
+				bind_node(s, d);
+			}
+		closedir(dir);
+	}
+	snprintf(d, sizeof d, "%s/dev/snd", R);
+	mkd(d, 0755, 0);
+	dir = opendir("/dev/snd");
+	if (dir) {
+		while ((e = readdir(dir)))
+			if (sound_ok(e->d_name)) {
+				snprintf(s, sizeof s, "/dev/snd/%s", e->d_name);
+				snprintf(d, sizeof d, "%s/dev/snd/%s", R, e->d_name);
+				bind_node(s, d);
+			}
+		closedir(dir);
+	}
+	snprintf(d, sizeof d, "%s/dev/shm", R);
+	mkd(d, 01777, 0);
+	must_mount("shm", d, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	static const char *links[][2] = { { "/proc/self/fd", "fd" }, { "/proc/self/fd/0", "stdin" }, { "/proc/self/fd/1", "stdout" },
+	                                   { "/proc/self/fd/2", "stderr" } };
+	for (size_t i = 0; i < 4; i++) {
+		snprintf(d, sizeof d, "%s/dev/%s", R, links[i][1]);
+		(void)!symlink(links[i][0], d);
+	}
+}
+
+static void make_etc(const char *R, const char *id, uid_t uid)
+{
+	char d[600], t[600];
+	snprintf(d, sizeof d, "%s/etc", R);
+	must_mount("tmpfs", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=256k");
+	snprintf(d, sizeof d, "%s/etc/passwd", R);
+	snprintf(t, sizeof t, "root:x:0:0:root:/:/usr/bin/false\n%s:x:%u:%u:%s:/home/app:/usr/bin/false\n", id, (unsigned)uid, (unsigned)uid, id);
+	put_file(d, t, 0644);
+	snprintf(d, sizeof d, "%s/etc/group", R);
+	snprintf(t, sizeof t, "root:x:0:\napps:x:%u:%s\n%s:x:%u:\n", APPS_GID, id, id, (unsigned)uid);
+	put_file(d, t, 0644);
+	snprintf(d, sizeof d, "%s/etc/hostname", R);
+	put_file(d, "voidix\n", 0644);
+	static const char *copy[] = { "hosts", "resolv.conf", "nsswitch.conf", "ld.so.cache", "protocols", "services" };
+	for (size_t i = 0; i < sizeof copy / sizeof *copy; i++) {
+		char s[200];
+		snprintf(s, sizeof s, "/etc/%s", copy[i]);
+		snprintf(d, sizeof d, "%s/etc/%s", R, copy[i]);
+		copy_file(s, d);                               /* follows links (resolv.conf may point into /run) */
+	}
+	snprintf(d, sizeof d, "%s/etc/hosts", R);
+	if (access(d, F_OK)) put_file(d, "127.0.0.1 localhost voidix\n::1 localhost voidix\n", 0644);
+	snprintf(d, sizeof d, "%s/etc/voidix", R);         /* switches apps may look at (e.g. librewolf-no-sandbox) */
+	mkd(d, 0755, 0);
+	DIR *dir = opendir("/etc/voidix");
+	if (dir) {
+		struct dirent *e;
+		while ((e = readdir(dir)))
+			if (!strncmp(e->d_name, id, strlen(id)) && e->d_name[strlen(id)] == '-') {   /* only this app's own switches */
+				char s[600];
+				snprintf(s, sizeof s, "/etc/voidix/%s", e->d_name);
+				snprintf(d, sizeof d, "%s/etc/voidix/%s", R, e->d_name);
+				copy_file(s, d);
+			}
+		closedir(dir);
+	}
+	snprintf(d, sizeof d, "%s/etc", R);
+	must_mount(NULL, d, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+}
+
+static void host_link(const char *R, const char *name)
+{
+	char host[64], l[256], d[600];
+	snprintf(host, sizeof host, "/%s", name);
+	ssize_t n = readlink(host, l, sizeof l - 1);
+	if (n <= 0) return;                                /* not a link on this system: nothing to copy */
+	l[n] = 0;
+	snprintf(d, sizeof d, "%s/%s", R, name);
+	(void)!symlink(l, d);
+}
+
+/* Build the new root at R (a fresh tmpfs) and switch into it. Runs as process 1 of the new process namespace. */
+static void make_root(const char *R, const char *id, uid_t uid, const struct where *w)
+{
+	char d[600];
+	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) fail("cannot make mounts private: %s", strerror(errno));
+	mkd("/run/vapp", 0700, 0);
+	mkd(R, 0700, 0);
+	must_mount("vapp", R, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=1m");
+	static const char *dirs[] = { "usr", "etc", "dev", "proc", "sys", "tmp", "var", "run", "home", ".oldroot" };
+	for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+		snprintf(d, sizeof d, "%s/%s", R, dirs[i]);
+		mkd(d, 0755, 0);
+	}
+	snprintf(d, sizeof d, "%s/usr", R);
+	bind_ro("/usr", d, MS_NOSUID | MS_NODEV);
+	static const char *links[] = { "bin", "sbin", "lib", "lib64" };
+	for (size_t i = 0; i < 4; i++) host_link(R, links[i]);
+	make_etc(R, id, uid);
+	make_dev(R);
+	snprintf(d, sizeof d, "%s/sys", R);
+	must_mount("/sys", d, NULL, MS_BIND, NULL);        /* not recursive: no cgroups, no debug or security file systems */
+	must_mount(NULL, d, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	snprintf(d, sizeof d, "%s/tmp", R);
+	must_mount("tmp", d, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	snprintf(d, sizeof d, "%s/var", R);
+	must_mount("var", d, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+	snprintf(d, sizeof d, "%s/var/tmp", R);
+	mkd(d, 01777, 0);
+	snprintf(d, sizeof d, "%s/var/cache", R);
+	mkd(d, 0755, uid);
+	snprintf(d, sizeof d, "%s/run", R);
+	must_mount("run", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755");
+	snprintf(d, sizeof d, "%s/run/vcomp", R);
+	mkd(d, 0700, uid);
+	snprintf(d, sizeof d, "%s/run/vcomp/wayland-0", R);
+	bind_node("/run/vcomp/wayland-0", d);              /* the compositor: the only way out besides the internet */
+	snprintf(d, sizeof d, "%s/home/app", R);
+	mkd(d, 0700, uid);
+	must_mount(w->priv, d, NULL, MS_BIND, NULL);
+	must_mount(NULL, d, NULL, MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV, NULL);
+	char inner[600];
+	snprintf(inner, sizeof inner, "%s/Downloads", w->priv);     /* the mount point inside the app's folder */
+	if (mkdir(inner, 0755) == 0 || errno == EEXIST) (void)!chown(inner, uid, uid);
+	snprintf(d, sizeof d, "%s/home/app/Downloads", R);
+	must_mount(w->downloads, d, NULL, MS_BIND, NULL);
+	must_mount(NULL, d, NULL, MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV, NULL);
+
+	if (chdir(R)) fail("cannot enter the new root: %s", strerror(errno));
+	if (syscall(SYS_pivot_root, ".", ".oldroot")) fail("cannot switch to the new root: %s", strerror(errno));
+	if (chroot(".") || chdir("/")) fail("cannot enter the new root: %s", strerror(errno));
+	if (umount2("/.oldroot", MNT_DETACH)) fail("cannot leave the old root: %s", strerror(errno));
+	rmdir("/.oldroot");
+	must_mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	must_mount(NULL, "/", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL);   /* the root itself: read-only */
+}
+
+static void loopback_up(void)
+{
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0) return;
+	struct ifreq ifr = { 0 };
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "lo");
+	if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
+		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+		ioctl(s, SIOCSIFFLAGS, &ifr);
+	}
+	close(s);
+}
+
+/* ---- becoming the app ------------------------------------------------------------------------------------------------ */
+
+static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d) __attribute__((noreturn));
+static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d)
+{
+	gid_t groups[1] = { APPS_GID };
+	if (setgroups(1, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));
+	if (setuid(0) == 0) fail("the app could become root again");
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	umask(007);                                        /* shared with the apps group: files in Downloads stay usable by other apps */
+	char env_home[300], env_user[80], cmd[512], *argv[32];
+	snprintf(env_home, sizeof env_home, "HOME=%s", home);
+	snprintf(env_user, sizeof env_user, "USER=%s", id);
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, env_home, env_user, "XDG_RUNTIME_DIR=/run/vcomp",
+	                "WAYLAND_DISPLAY=wayland-0", NULL };
+	snprintf(cmd, sizeof cmd, "%s", d->command);
+	split_args(cmd, argv, 32);
+	if (chdir(home)) { if (chdir("/")) {} }
+	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+	if (null >= 0) dup2(null, 0);
+	int out = logfd >= 0 ? logfd : null;                /* what the app prints goes to /run/vapp/ID.log (outside the sandbox) */
+	if (out >= 0) { dup2(out, 1); dup2(out, 2); }
+	execve(argv[0], argv, env);
+	fail("cannot run %s: %s", argv[0], strerror(errno));
+}
+
+/* Process 1 of the sandbox: start the app, wait for everything, end when the app's own process ends. */
+static void sandbox_init(uid_t uid, const char *id, const struct desc *d) __attribute__((noreturn));
+static void sandbox_init(uid_t uid, const char *id, const struct desc *d)
+{
+	pid_t app = fork();
+	if (app < 0) fail("cannot start the app: %s", strerror(errno));
+	if (app == 0) become_app(uid, "/home/app", id, d);
+	close(errfd);
+	errfd = -1;
+	prctl(PR_SET_NAME, "vapp-init", 0, 0, 0);
+	/* It only waits from here on: no root inside the sandbox at all. */
+	gid_t groups[1] = { APPS_GID };
+	if (setgroups(1, groups) || setgid(uid) || setuid(uid)) { kill(app, SIGKILL); _exit(126); }
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	sigset_t all;
+	sigfillset(&all);
+	sigprocmask(SIG_BLOCK, &all, NULL);
+	for (;;) {
+		int st;
+		pid_t p = waitpid(-1, &st, 0);
+		if (p == app) _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+		if (p < 0 && errno == ECHILD) _exit(0);
+	}
+}
+
+/* An app that is already running: join its sandbox (its namespaces and group) and start the command there. */
+static void join(pid_t holder, uid_t uid, const char *id, const char *cg, const struct desc *d) __attribute__((noreturn));
+static void join(pid_t holder, uid_t uid, const char *id, const char *cg, const struct desc *d)
+{
+	static const char *ns[] = { "ipc", "uts", "net", "pid", "mnt" };
+	int fds[5];
+	for (int i = 0; i < 5; i++) {
+		char p[64];
+		snprintf(p, sizeof p, "/proc/%d/ns/%s", (int)holder, ns[i]);
+		fds[i] = open(p, O_RDONLY | O_CLOEXEC);
+		if (fds[i] < 0) fail("cannot reach the running %s: %s", id, strerror(errno));
+	}
+	char rp[64];
+	snprintf(rp, sizeof rp, "/proc/%d/root", (int)holder);
+	int rootfd = open(rp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);      /* the sandbox's own root (it was pivoted into) */
+	if (rootfd < 0) fail("cannot reach the running %s: %s", id, strerror(errno));
+	cg_join(cg);
+	for (int i = 0; i < 5; i++) {
+		if (setns(fds[i], 0)) fail("cannot join the running %s (%s): %s", id, ns[i], strerror(errno));
+		close(fds[i]);
+	}
+	if (fchdir(rootfd) || chroot(".") || chdir("/")) fail("cannot enter the running %s: %s", id, strerror(errno));
+	close(rootfd);
+	pid_t p = fork();                                  /* the pid namespace applies to children */
+	if (p < 0) fail("cannot start: %s", strerror(errno));
+	if (p == 0) become_app(uid, "/home/app", id, d);
+	_exit(0);
+}
+
+int main(int argc, char **argv)
+{
+	if (fcntl(errfd, F_GETFD) < 0) errfd = -1;
+	else fcntl(errfd, F_SETFD, FD_CLOEXEC);
+	if (argc != 2 || !valid_id(argv[1])) fail("usage: vapp ID");
+	if (getenv("VAPP_CGROUP")) cg_root = getenv("VAPP_CGROUP");
+	if (getenv("VAPP_STATE")) state_dir = getenv("VAPP_STATE");
+	if (getenv("VAPP_APPS")) apps_dir = getenv("VAPP_APPS");
+	const char *id = argv[1];
+	struct desc d;
+	read_desc(id, &d);
+	int trust = trusted(id);
+	int net = trust || net_allowed(id);
+	uid_t uid = app_uid(id);
+	struct where w;
+	folders(id, uid, &w);
+	app_devices();
+
+	mkdir("/run/vapp", 0700);
+	char lp[300];
+	snprintf(lp, sizeof lp, "/run/vapp/%s.log", id);
+	logfd = open(lp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (logfd >= 0 && lseek(logfd, 0, SEEK_END) > 4 * 1024 * 1024) (void)!ftruncate(logfd, 0);   /* keep it small (/run is memory) */
+	if (logfd >= 0) dup2(logfd, 2);                    /* vapp's own messages go there too */
+
+	char cg[400];
+	mkdir(cg_root, 0755);
+	snprintf(cg, sizeof cg, "%s/%s", cg_root, id);
+	if (mkdir(cg, 0755) && errno != EEXIST) fail("cannot make the control group %s: %s", cg, strerror(errno));
+	char p[450];
+	snprintf(p, sizeof p, "%s/cpu.max", cg);
+	if (write_file(p, CPU_MAX)) fprintf(stderr, "vapp: %s: no CPU budget (%s)\n", id, strerror(errno));
+
+	if (trust) {                                       /* our own apps: own user and group, no sandbox */
+		cg_join(cg);
+		become_app(uid, w.priv, id, &d);
+	}
+	pid_t holder = running_holder(id, cg);
+	if (holder) join(holder, uid, id, cg, &d);
+	if (!group_empty(cg)) fprintf(stderr, "vapp: %s: its group still has processes but no sandbox; starting a new one\n", id);
+
+	cg_join(cg);
+	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net ? 0 : CLONE_NEWNET);
+	if (unshare(flags)) fail("cannot make the sandbox: %s", strerror(errno));
+	if (!net) loopback_up();
+	(void)!sethostname("voidix", 6);
+	pid_t init = fork();
+	if (init < 0) fail("cannot make the sandbox: %s", strerror(errno));
+	if (init == 0) {
+		char R[300];
+		snprintf(R, sizeof R, "/run/vapp/%s.root", id);
+		make_root(R, id, uid, &w);
+		sandbox_init(uid, id, &d);
+	}
+	/* Outside: remember who holds the sandbox (for joining later). */
+	mkdir("/run/vapp", 0700);
+	char pf[300], num[24];
+	snprintf(pf, sizeof pf, "/run/vapp/%s.pid", id);
+	snprintf(num, sizeof num, "%d\n", (int)init);
+	put_file(pf, num, 0600);
+	_exit(0);
+}

@@ -841,6 +841,10 @@ void xdg_ping_tick(struct srv *s, uint32_t now)
 	struct wmbase *b;
 	int sent = 0;
 	wl_list_for_each(b, &s->wmbases, link) {
+		if (apps_client_frozen(wl_resource_get_client(b->res))) {   /* frozen on purpose: not "not responding" */
+			if (b->pinging) b->sent_ms = now;
+			continue;
+		}
 		if (!b->pinging) {
 			if ((int32_t)(now - b->next_ms) < 0) continue;
 			b->serial = ++s->ping_serial;

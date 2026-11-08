@@ -359,6 +359,7 @@ struct srv {
 	uint32_t ping_serial;
 	int shell_uid;                          /* only this user may bind the shell protocol (-1: anyone) */
 	struct window *active;                  /* the window that has the keyboard focus */
+	int screen_away;                        /* the lock screen or the rescue terminal has the screen */
 	struct seat seat;
 	struct wm wm;
 	struct rect work;                       /* where maximised windows go (logical); the whole screen until the pill exists */
@@ -397,6 +398,8 @@ struct rgn *region_of(struct wl_resource *res);                                 
 /* dmabuf.c: linux-dmabuf */
 int dmabuf_init(struct srv *s);
 int viewport_init(struct srv *s);
+void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
+int apps_client_frozen(struct wl_client *c);
 void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */
 void dbg_tick(void);
 void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));                                                       /* wp_viewporter */

@@ -29,9 +29,9 @@ export NO_AT_BRIDGE=1
 # 2026-11-08: buttons in the app's own top row, like Apple, on the right; the .app file below says "titlebar = app").
 # GTK reads gtk-decoration-layout from this folder: minimise, maximise, close on the right, nothing on the left.
 export XDG_CONFIG_DIRS=/usr/share/librewolf/xdg
-# Until the app sandbox exists (milestone 9) the browser runs without its own sandbox: it needs things (kernel features,
-# /proc layout) that are not tested here yet. Touch /etc/voidix/librewolf-sandbox to turn the browser's own sandbox on.
-if [ ! -e /etc/voidix/librewolf-sandbox ]; then
+# The browser's own sandbox is on (maintainer, 2026-11-08: both sandboxes, the Voidix one around the browser and the browser's
+# own one around its web pages). If it ever breaks pages, touch /etc/voidix/librewolf-no-sandbox to switch it off.
+if [ -e /etc/voidix/librewolf-no-sandbox ]; then
 	export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1
 fi
 exec /usr/lib/librewolf/librewolf "$@"

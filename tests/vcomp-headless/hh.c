@@ -87,6 +87,9 @@ static void shot(const char *file)
 				if (x >= 0 && y >= 0) canvas[(size_t)y * W + x] = 0xff151e30u;
 		blit_tree(w->surf);
 	}
+	struct panel *pn;                                            /* the desktop shell's panels (pill, menus, cards) */
+	wl_list_for_each_reverse(pn, &srv->shell.panels, link)
+		if (pn->shown && pn->surf) blit_tree(pn->surf);
 	struct popup *p;
 	wl_list_for_each_reverse(p, &srv->popups, link)
 		if (p->mapped && p->surf) blit_tree(p->surf);

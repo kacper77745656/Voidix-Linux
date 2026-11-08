@@ -146,6 +146,7 @@ void seat_focus_window(struct srv *s, struct window *w)
 void srv_set_active(struct srv *s, int active)
 {
 	struct seat *st = &s->seat;
+	s->screen_away = !active;
 	if (!active) {
 		panel_dismiss(s);
 		for (int guard = 0; st->nkeys > 0 && guard < SRV_MAX_KEYS + 1; guard++) srv_key(s, st->keys[0], 0, 0);

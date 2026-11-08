@@ -35,6 +35,7 @@ struct service {
 	size_t buflen;
 	long long started_ms, retry_at_ms;
 	int fails;                  /* quick failures in a row (back-off) */
+	int held;                   /* stopped on request (`vinit stop`): not restarted until `vinit start` */
 	unsigned restarts;
 };
 

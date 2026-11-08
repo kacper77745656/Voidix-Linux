@@ -1,0 +1,14 @@
+Workspace checks of milestone 9 (sandboxing), 2026-11-08. They need Claude's test root (a Voidix root made with
+`vx --root DIR install --nodeps` of the real packages, incl. LibreWolf, plus the headless compositor tests/vcomp-headless/hh
+built in it as /work/hh, and vapp as /work/vapp or installed). Each runs in its own mount namespace, with cgroup2 mounted.
+
+run-test.sh    LibreWolf through vapp: own user, own namespaces, empty network when denied, its own sandbox (seccomp on
+               its content processes), a page loaded from its private folder.
+run-test2.sh   two apps: LibreWolf (sandboxed) and the test window (trusted); maximising the test window freezes LibreWolf,
+               closing it thaws LibreWolf; a second LibreWolf start joins the running sandbox.
+run-test3.sh   a trusted app that leaves a helper process behind: its whole group is ended 5 s after its last window.
+run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
+run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,
+               freezing on minimise.
+Not checkable here: the CPU budget (the workspace's CPU controller is in cgroup v1), the real GPU and sound devices,
+LibreWolf's user namespaces (the test root is itself a chroot, where the kernel refuses them).

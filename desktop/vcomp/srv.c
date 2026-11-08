@@ -207,7 +207,7 @@ void srv_frame_done(struct srv *s, uint32_t time_ms)
 {
 	struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link) {
-		if (!surface_visible(sf)) continue;
+		if (!surface_visible(sf) || apps_client_frozen(sf->client)) continue;   /* a frozen app gets its callbacks when it thaws */
 		struct frame_cb *cb, *tmp;
 		wl_list_for_each_safe(cb, tmp, &sf->frames, link) {
 			wl_callback_send_done(cb->res, time_ms);
@@ -221,7 +221,7 @@ int srv_wants_frame(const struct srv *s)
 {
 	const struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link)
-		if (surface_visible(sf) && !wl_list_empty(&sf->frames)) return 1;
+		if (surface_visible(sf) && !wl_list_empty(&sf->frames) && !apps_client_frozen(sf->client)) return 1;
 	return 0;
 }
 
@@ -794,7 +794,8 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	const char *dir = socket_dir ? socket_dir : getenv("XDG_RUNTIME_DIR");
 	if (!dir || !*dir) dir = "/run/vcomp";
-	mkdir(dir, 0755);
+	mkdir(dir, 0711);
+	chmod(dir, 0711);                       /* apps run as their own users (milestone 9): they may reach the socket, not list the folder */
 	setenv("XDG_RUNTIME_DIR", dir, 1);
 	const char *name = wl_display_add_socket_auto(s->display);
 	if (!name) {
@@ -803,6 +804,13 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 		free(s);
 		return NULL;
 	}
+	{
+		char sp[300];
+		snprintf(sp, sizeof sp, "%s/%s", dir, name);
+		if (chmod(sp, 0666)) fprintf(stderr, "vcomp: cannot open the socket to apps: %s\n", strerror(errno));
+	}
+	/* A frozen app reads nothing: let messages for it wait in a larger buffer instead of disconnecting it at 4 KB. */
+	wl_display_set_default_max_buffer_size(s->display, 1 << 20);
 	snprintf(s->socket, sizeof s->socket, "%s", name);
 	dbg_init(s);
 

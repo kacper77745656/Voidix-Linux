@@ -1,0 +1,342 @@
+/* apps.c: the app rules of milestone 9 that need to know about windows (maintainer, 2026-11-08). Every app started from the
+   desktop runs in its own control group /sys/fs/cgroup/apps/ID (made by vapp); the compositor knows which group a window's
+   app is in from the app's process (/proc/PID/cgroup), which the app cannot fake.
+     - Freezing: an app none of whose windows can be seen (all minimised, or fully covered by other windows, or the screen
+       is away: lock screen, rescue terminal) is frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment
+       one of its windows can be seen again. Not frozen: an app that is playing sound, and apps listed in
+       /etc/voidix/background ("may run in background", set in the Settings app later; one app id per line).
+     - Ending: when an app's last window closes, it gets 5 seconds; then its whole group is ended (cgroup.kill), so every
+       process it started ends with it, helpers included.
+   While an app is frozen the compositor sends it nothing it would have to answer (no frame callbacks, no pings), so it is
+   neither marked "not responding" nor disconnected for a full message buffer.
+   For tests: VCOMP_APPS_CGROUP (default /sys/fs/cgroup/apps). */
+#define _GNU_SOURCE
+#include "srv_priv.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAX_APPS 64
+#define MAX_CLIENTS 256
+#define GRACE_MS 5000          /* last window closed -> ended (maintainer: 5 seconds) */
+#define HIDE_MS 400            /* hidden this long before freezing (no freeze/thaw flicker while windows move) */
+
+struct app {
+	char id[64];
+	int used;
+	int frozen;
+	int had_windows;
+	long long hidden_since;     /* 0 = not hidden */
+	long long nowin_since;      /* 0 = has windows */
+};
+
+struct cl { struct wl_client *c; int app; struct wl_listener gone; };
+
+static struct app apps[MAX_APPS];
+static struct cl *clients[MAX_CLIENTS];
+static char cg_root[256] = "/sys/fs/cgroup/apps";
+static int ready;
+static long long slow_at;                 /* next time for the slow checks (sound, the background list, empty groups) */
+static char background[2048];             /* the list file's contents */
+static char sounding[MAX_APPS];           /* per app: playing sound (from the last slow check) */
+
+static long long ms_now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void setup(void)
+{
+	if (ready) return;
+	ready = 1;
+	const char *e = getenv("VCOMP_APPS_CGROUP");
+	if (e && e[0]) snprintf(cg_root, sizeof cg_root, "%s", e);
+	/* Groups a crashed compositor left frozen are thawed: nobody would ever thaw them otherwise. */
+	DIR *d = opendir(cg_root);
+	if (!d) return;
+	struct dirent *de;
+	while ((de = readdir(d))) {
+		if (de->d_name[0] == '.') continue;
+		char p[512];
+		snprintf(p, sizeof p, "%s/%s/cgroup.freeze", cg_root, de->d_name);
+		int fd = open(p, O_WRONLY | O_CLOEXEC);
+		if (fd >= 0) { (void)!write(fd, "0", 1); close(fd); }
+	}
+	closedir(d);
+}
+
+static int write_cg(const char *id, const char *file, const char *text)
+{
+	char p[512];
+	snprintf(p, sizeof p, "%s/%s/%s", cg_root, id, file);
+	int fd = open(p, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t n = write(fd, text, strlen(text));
+	close(fd);
+	return n == (ssize_t)strlen(text) ? 0 : -1;
+}
+
+static int find_app(const char *id, int make)
+{
+	int free_slot = -1;
+	for (int i = 0; i < MAX_APPS; i++) {
+		if (apps[i].used && !strcmp(apps[i].id, id)) return i;
+		if (!apps[i].used && free_slot < 0) free_slot = i;
+	}
+	if (!make || free_slot < 0) return -1;
+	memset(&apps[free_slot], 0, sizeof apps[0]);
+	apps[free_slot].used = 1;
+	snprintf(apps[free_slot].id, sizeof apps[0].id, "%s", id);
+	return free_slot;
+}
+
+/* Which app group a process is in: "0::/apps/ID" (or deeper below the same "apps" folder); "" if none. */
+static void app_of_pid(pid_t pid, char *id, size_t n)
+{
+	id[0] = 0;
+	char p[64], line[512];
+	snprintf(p, sizeof p, "/proc/%d/cgroup", (int)pid);
+	FILE *f = fopen(p, "re");
+	if (!f) return;
+	const char *base = strrchr(cg_root, '/');        /* the group folder's own name, normally "apps" */
+	base = base ? base + 1 : cg_root;
+	char key[80];
+	snprintf(key, sizeof key, "/%s/", base);
+	while (fgets(line, sizeof line, f)) {
+		if (strncmp(line, "0::", 3)) continue;
+		char *k = strstr(line, key);
+		if (!k) break;
+		k += strlen(key);
+		size_t l = strcspn(k, "/\n");
+		if (l > 0 && l < n) { memcpy(id, k, l); id[l] = 0; }
+		break;
+	}
+	fclose(f);
+}
+
+static void client_gone(struct wl_listener *l, void *data)
+{
+	(void)data;
+	struct cl *c = wl_container_of(l, c, gone);
+	for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] == c) clients[i] = NULL;
+	wl_list_remove(&l->link);
+	free(c);
+}
+
+/* The app (index in apps[]) of a Wayland client, -1 if it is not an app (the shell, test programs started by hand). */
+static int app_of_client(struct wl_client *wc)
+{
+	if (!wc) return -1;
+	setup();
+	int free_slot = -1;
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		if (clients[i] && clients[i]->c == wc) return clients[i]->app;
+		if (!clients[i] && free_slot < 0) free_slot = i;
+	}
+	pid_t pid = 0; uid_t u; gid_t g;
+	wl_client_get_credentials(wc, &pid, &u, &g);
+	char id[64];
+	app_of_pid(pid, id, sizeof id);
+	int a = id[0] ? find_app(id, 1) : -1;
+	if (free_slot >= 0) {
+		struct cl *c = calloc(1, sizeof *c);
+		if (c) {
+			c->c = wc;
+			c->app = a;
+			c->gone.notify = client_gone;
+			wl_client_add_destroy_listener(wc, &c->gone);
+			clients[free_slot] = c;
+		}
+	}
+	return a;
+}
+
+int apps_client_frozen(struct wl_client *wc)
+{
+	int a = app_of_client(wc);
+	return a >= 0 && apps[a].frozen;
+}
+
+static void freeze(int a, int on, const char *why)
+{
+	if (apps[a].frozen == on) return;
+	if (write_cg(apps[a].id, "cgroup.freeze", on ? "1" : "0")) {
+		if (on) return;                          /* cannot freeze (no such group): leave it running */
+	}
+	apps[a].frozen = on;
+	dbg("app %s %s (%s)", apps[a].id, on ? "frozen" : "thawed", why);
+}
+
+/* ---- the slow checks: sound, the background list, empty groups ------------------------------------------------------ */
+
+static int listed_background(const char *id)
+{
+	for (const char *p = background; *p; ) {
+		while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+		if (*p == '#') { p = strchr(p, '\n'); if (!p) break; continue; }
+		size_t l = strcspn(p, " \t\r\n#");
+		if (l && l == strlen(id) && !strncmp(p, id, l)) return 1;
+		p += l;
+		if (!*p) break;
+		if (*p == '#') { p = strchr(p, '\n'); if (!p) break; }
+	}
+	return 0;
+}
+
+/* Which apps are playing sound now: ALSA lists every open playback stream with its state and owner process. */
+static void scan_sound(void)
+{
+	memset(sounding, 0, sizeof sounding);
+	DIR *d = opendir("/proc/asound");
+	if (!d) return;
+	struct dirent *c;
+	while ((c = readdir(d))) {
+		if (strncmp(c->d_name, "card", 4)) continue;
+		char cp[300];
+		snprintf(cp, sizeof cp, "/proc/asound/%s", c->d_name);
+		DIR *pd = opendir(cp);
+		if (!pd) continue;
+		struct dirent *pc;
+		while ((pc = readdir(pd))) {
+			size_t l = strlen(pc->d_name);
+			if (strncmp(pc->d_name, "pcm", 3) || l < 4 || pc->d_name[l - 1] != 'p') continue;
+			for (int sub = 0; sub < 16; sub++) {
+				char sp[400], line[160];
+				snprintf(sp, sizeof sp, "%s/%s/sub%d/status", cp, pc->d_name, sub);
+				FILE *f = fopen(sp, "re");
+				if (!f) break;
+				int running = 0, owner = 0;
+				while (fgets(line, sizeof line, f)) {
+					if (strstr(line, "state:") && strstr(line, "RUNNING")) running = 1;
+					sscanf(line, "owner_pid : %d", &owner);
+				}
+				fclose(f);
+				if (running && owner > 0) {
+					char id[64];
+					app_of_pid(owner, id, sizeof id);
+					int a = id[0] ? find_app(id, 0) : -1;
+					if (a >= 0) sounding[a] = 1;
+				}
+			}
+		}
+		closedir(pd);
+	}
+	closedir(d);
+}
+
+static void slow_checks(void)
+{
+	background[0] = 0;
+	FILE *f = fopen("/etc/voidix/background", "re");
+	if (f) {
+		size_t n = fread(background, 1, sizeof background - 1, f);
+		background[n] = 0;
+		fclose(f);
+	}
+	scan_sound();
+	/* Forget apps whose group is gone or empty (they ended), and remove empty groups. */
+	for (int a = 0; a < MAX_APPS; a++) {
+		if (!apps[a].used) continue;
+		char p[512], line[64];
+		snprintf(p, sizeof p, "%s/%s/cgroup.events", cg_root, apps[a].id);
+		FILE *e = fopen(p, "re");
+		int populated = 0;
+		if (e) {
+			while (fgets(line, sizeof line, e)) if (!strncmp(line, "populated 1", 11)) populated = 1;
+			fclose(e);
+		}
+		int still_client = 0;
+		for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] && clients[i]->app == a) still_client = 1;
+		if (!populated && !still_client) {
+			snprintf(p, sizeof p, "%s/%s", cg_root, apps[a].id);
+			if (e && rmdir(p) == 0) dbg("app %s ended (its group is removed)", apps[a].id);
+			apps[a].used = 0;
+		}
+	}
+}
+
+/* ---- visibility ------------------------------------------------------------------------------------------------------ */
+
+#define MAX_RECTS 256
+
+/* What is left of rectangle r after taking away every rectangle in `cover` (true: something is left). */
+static int something_left(struct rect r, const struct rect *cover, int ncover)
+{
+	struct rect left[MAX_RECTS];
+	int n = 1;
+	left[0] = r;
+	for (int c = 0; c < ncover && n > 0; c++) {
+		struct rect k = cover[c];
+		struct rect next[MAX_RECTS];
+		int m = 0;
+		for (int i = 0; i < n; i++) {
+			struct rect a = left[i];
+			int ax2 = a.x + a.w, ay2 = a.y + a.h, kx2 = k.x + k.w, ky2 = k.y + k.h;
+			if (k.x >= ax2 || kx2 <= a.x || k.y >= ay2 || ky2 <= a.y) { if (m < MAX_RECTS) next[m++] = a; continue; }
+			if (k.y > a.y && m < MAX_RECTS) next[m++] = (struct rect){ a.x, a.y, a.w, k.y - a.y };                   /* above */
+			if (ky2 < ay2 && m < MAX_RECTS) next[m++] = (struct rect){ a.x, ky2, a.w, ay2 - ky2 };                   /* below */
+			int y0 = k.y > a.y ? k.y : a.y, y1 = ky2 < ay2 ? ky2 : ay2;
+			if (k.x > a.x && m < MAX_RECTS) next[m++] = (struct rect){ a.x, y0, k.x - a.x, y1 - y0 };                /* left */
+			if (kx2 < ax2 && m < MAX_RECTS) next[m++] = (struct rect){ kx2, y0, ax2 - kx2, y1 - y0 };                /* right */
+		}
+		if (m >= MAX_RECTS) return 1;           /* too complicated to tell: count it as visible */
+		memcpy(left, next, sizeof next[0] * (size_t)m);
+		n = m;
+	}
+	return n > 0;
+}
+
+void apps_tick(struct srv *s)
+{
+	setup();
+	long long now = ms_now();
+	if (now >= slow_at) { slow_checks(); slow_at = now + 1000; }
+
+	int windows[MAX_APPS] = { 0 }, visible[MAX_APPS] = { 0 };
+	struct rect above[MAX_RECTS];
+	int nabove = 0;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {                       /* top first */
+		if (!w->mapped || !w->res) continue;
+		int a = app_of_client(wl_resource_get_client(w->res));
+		if (w->minimized) { if (a >= 0) windows[a]++; continue; }
+		struct rect f = window_frame_rect(w);
+		if (a >= 0) {
+			windows[a]++;
+			if (!s->screen_away && something_left(f, above, nabove)) visible[a] = 1;
+		}
+		if (nabove < MAX_RECTS) above[nabove++] = f;
+	}
+	for (int a = 0; a < MAX_APPS; a++) {
+		struct app *p = &apps[a];
+		if (!p->used) continue;
+		if (windows[a]) { p->had_windows = 1; p->nowin_since = 0; }
+		else if (p->had_windows) {                                      /* its last window closed */
+			if (!p->nowin_since) { p->nowin_since = now; dbg("app %s has no windows left: ended in 5 s", p->id); }
+			else if (now - p->nowin_since >= GRACE_MS) {
+				if (write_cg(p->id, "cgroup.kill", "1") == 0) dbg("app %s ended (5 s after its last window)", p->id);
+				p->had_windows = 0;
+				p->nowin_since = 0;
+				p->frozen = 0;
+			}
+			freeze(a, 0, "no windows");                                /* thawed for its 5 seconds, so it can save */
+			continue;
+		}
+		if (!windows[a]) continue;                                     /* starting up: nothing to judge yet */
+		int keep = visible[a] || sounding[a] || listed_background(p->id);
+		if (keep) {
+			p->hidden_since = 0;
+			freeze(a, 0, visible[a] ? "visible" : sounding[a] ? "playing sound" : "may run in background");
+		} else {
+			if (!p->hidden_since) p->hidden_since = now;
+			if (now - p->hidden_since >= HIDE_MS) freeze(a, 1, s->screen_away ? "screen away" : "not visible");
+		}
+	}
+}

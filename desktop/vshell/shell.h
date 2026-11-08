@@ -146,7 +146,8 @@ struct quick {
 	int dragging;                      /* 3 or 4 while a slider is dragged */
 };
 
-struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; int closing; long long destroy_at; int hover_close, down_close; };
+struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; int closing; long long destroy_at; int hover_close, down_close;
+              int ask; char ask_app[64]; int hover_btn, down_btn; };   /* ask: an "Allow internet for APP?" card (buttons 1 Allow, 2 Don't allow) */
 
 struct cards {
 	struct card c[MAX_CARDS];          /* newest first (index 0) */
@@ -252,7 +253,9 @@ void battery_update(struct shell *sh);
 void power_connect(struct shell *sh);
 void power_read(struct shell *sh);
 void power_send(struct shell *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-int launch_app(struct shell *sh, struct app *a);
+int launch_app(struct shell *sh, struct app *a);              /* asks about the internet first if it was never asked */
+int launch_app_now(struct shell *sh, struct app *a);
+int net_decide(const char *id, int allow);                      /* remembered in /etc/voidix/network */
 long long data_next_deadline(struct shell *sh);
 void data_tick(struct shell *sh, long long now);
 
@@ -282,6 +285,7 @@ void quick_state_changed(struct shell *sh);
 /* cards.c */
 void cards_init(struct shell *sh);
 void cards_notify(struct shell *sh, const char *icon, const char *title, const char *detail);
+void cards_ask_network(struct shell *sh, struct app *a);       /* milestone 9: asked once, at an app's first start */
 void cards_level(struct shell *sh, const char *text, int value, int max);
 void cards_tick(struct shell *sh, long long now);
 long long cards_next_deadline(struct shell *sh);

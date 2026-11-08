@@ -443,8 +443,77 @@ void power_read(struct shell *sh)
 
 /* ---- starting an app ----------------------------------------------------------------------------------------------------- */
 
-/* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". Returns 0 or -1. */
+/* ---- the internet question (milestone 9, maintainer 2026-11-08) ------------------------------------------------------------
+   An app that is not on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus
+   /etc/voidix/trusted) is asked about once, at its first start: "Allow internet for APP?". The answer goes to
+   /etc/voidix/network ("ID allow" or "ID deny", the last line counts); vapp reads it when it makes the app's sandbox. */
+
+static int in_list(const char *path, const char *id)
+{
+	FILE *f = fopen(path, "re");
+	if (!f) return 0;
+	char line[256];
+	int yes = 0;
+	while (!yes && fgets(line, sizeof line, f)) {
+		char *h = strchr(line, '#');
+		if (h) *h = 0;
+		for (char *t = strtok(line, " \t\r\n"); t; t = strtok(NULL, " \t\r\n"))
+			if (!strcmp(t, id)) { yes = 1; break; }
+	}
+	fclose(f);
+	return yes;
+}
+
+static int app_trusted(const char *id)
+{
+	DIR *d = opendir("/usr/share/voidix/trusted.d");
+	if (d) {
+		struct dirent *e;
+		while ((e = readdir(d))) {
+			if (e->d_name[0] == '.') continue;
+			char p[512];
+			snprintf(p, sizeof p, "/usr/share/voidix/trusted.d/%s", e->d_name);
+			if (in_list(p, id)) { closedir(d); return 1; }
+		}
+		closedir(d);
+	}
+	return in_list("/etc/voidix/trusted", id);
+}
+
+static int net_decided(const char *id)
+{
+	FILE *f = fopen("/etc/voidix/network", "re");
+	if (!f) return -1;
+	char line[256], a[64], b[16];
+	int d = -1;
+	while (fgets(line, sizeof line, f))
+		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) d = !strcmp(b, "allow");
+	fclose(f);
+	return d;
+}
+
+int net_decide(const char *id, int allow)
+{
+	mkdir("/etc/voidix", 0755);
+	FILE *f = fopen("/etc/voidix/network", "ae");
+	if (!f) { shell_log("cannot save the internet choice for %s: %s", id, strerror(errno)); return -1; }
+	fprintf(f, "%s %s\n", id, allow ? "allow" : "deny");
+	fclose(f);
+	shell_log("internet for %s: %s", id, allow ? "allowed" : "not allowed");
+	return 0;
+}
+
 int launch_app(struct shell *sh, struct app *a)
+{
+	if (!app_trusted(a->id) && net_decided(a->id) < 0) {
+		cards_ask_network(sh, a);                 /* it starts when the question is answered */
+		return 0;
+	}
+	return launch_app_now(sh, a);
+}
+
+/* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". Returns 0 or -1. */
+int launch_app_now(struct shell *sh, struct app *a)
 {
 	int fd = unix_connect(sh->launch_path, 0);
 	if (fd < 0) { shell_log("cannot start %s: no connection to vinit (%s)", a->id, strerror(errno)); return -1; }

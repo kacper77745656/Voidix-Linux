@@ -17,6 +17,8 @@
 #define MORE_H 40
 #define TEXT_W 202            /* the space for the title and the detail lines */
 #define LEVEL_MS 1500
+#define ASK_H 30              /* the buttons of a question card */
+#define ASK_GAP 10
 
 struct cref { struct shell *sh; unsigned id; };
 struct dying { struct panel *p; long long at; };
@@ -84,6 +86,19 @@ static void wrap(struct shell *sh, struct card *c)
 		}
 	}
 	c->h = 2 + 28 + 19 + (c->line_n ? 2 + 16 * c->line_n : 0);
+	if (c->ask) c->h += ASK_GAP + ASK_H + 12;                   /* the row of buttons */
+}
+
+/* The two buttons of an "Allow internet?" card: 1 Allow, 2 Don't allow (logical, relative to the card). */
+static const struct { int x, w; } ask_btn[3] = { { 0, 0 }, { 49, 92 }, { 149, 116 } };
+
+static int btn_hit(const struct card *c, int x, int y)
+{
+	if (!c->ask) return 0;
+	int top = c->h - 12 - ASK_H;
+	if (y < top || y >= top + ASK_H) return 0;
+	for (int b = 1; b <= 2; b++) if (x >= ask_btn[b].x && x < ask_btn[b].x + ask_btn[b].w) return b;
+	return 0;
 }
 
 static void card_draw(struct panel *p, struct vk_canvas *cv)
@@ -102,6 +117,18 @@ static void card_draw(struct panel *p, struct vk_canvas *cv)
 	draw_text(sh, cv, VK_REGULAR, 14, 49, 15, 19, c->title, C_TEXT, TEXT_W);
 	for (int l = 0; l < c->line_n; l++)
 		draw_text(sh, cv, VK_REGULAR, 12, 49, (float)(15 + 19 + 2 + 16 * l), 16, c->lines[l], C_TEXT2, TEXT_W);
+	if (c->ask) {
+		int top = c->h - 12 - ASK_H;
+		for (int b = 1; b <= 2; b++) {
+			uint32_t fill = b == 1 ? (c->down_btn == 1 ? C_LIGHT : C_ACCENT) : (c->down_btn == 2 ? C_PRESSED : c->hover_btn == 2 ? C_ACTIVE : C_TILE);
+			if (b == 1 && c->hover_btn == 1 && c->down_btn != 1) fill = C_LIGHT;
+			vk_rrect(cv, (float)(ask_btn[b].x * sc), (float)(top * sc), (float)(ask_btn[b].w * sc), (float)(ASK_H * sc), (float)(10 * sc), fill);
+			const char *label = b == 1 ? "Allow" : "Don\xe2\x80\x99t allow";
+			int tw = text_w(sh, VK_REGULAR, 13, label);
+			draw_text(sh, cv, VK_REGULAR, 13, (float)(ask_btn[b].x + (ask_btn[b].w - tw) / 2), (float)top, ASK_H, label,
+			          b == 1 ? VK_RGB(0x0d0e12) : C_TEXT, (float)ask_btn[b].w);
+		}
+	}
 	float bx = (float)(CARD_W - 1 - 12 - 24), by = 15;
 	if (c->hover_close) vk_rrect(cv, bx * (float)sc, by * (float)sc, (float)(24 * sc), (float)(24 * sc), (float)(8 * sc), c->down_close ? C_PRESSED : C_ACTIVE);
 	vk_icon(cv, VK_ICON_CLOSE, (int)((bx + 5) * (float)sc), (int)((by + 5) * (float)sc), 14 * sc, C_TEXT2);
@@ -117,16 +144,21 @@ static void card_motion(struct panel *p, int x, int y)
 	struct cref *r = p->data;
 	int i = card_index(K(r->sh), r->id);
 	if (i < 0) return;
-	int h = close_hit(x, y);
-	if (h != K(r->sh)->c[i].hover_close) { K(r->sh)->c[i].hover_close = h; panel_damage(p); }
+	int h = close_hit(x, y), b = btn_hit(&K(r->sh)->c[i], x, y);
+	if (h != K(r->sh)->c[i].hover_close || b != K(r->sh)->c[i].hover_btn) {
+		K(r->sh)->c[i].hover_close = h;
+		K(r->sh)->c[i].hover_btn = b;
+		panel_damage(p);
+	}
 }
 
 static void card_leave(struct panel *p)
 {
 	struct cref *r = p->data;
 	int i = card_index(K(r->sh), r->id);
-	if (i >= 0 && (K(r->sh)->c[i].hover_close || K(r->sh)->c[i].down_close)) {
+	if (i >= 0 && (K(r->sh)->c[i].hover_close || K(r->sh)->c[i].down_close || K(r->sh)->c[i].hover_btn || K(r->sh)->c[i].down_btn)) {
 		K(r->sh)->c[i].hover_close = K(r->sh)->c[i].down_close = 0;
+		K(r->sh)->c[i].hover_btn = K(r->sh)->c[i].down_btn = 0;
 		panel_damage(p);
 	}
 }
@@ -141,12 +173,35 @@ static void card_button(struct panel *p, int x, int y, unsigned button, int down
 	int i = card_index(k, r->id);
 	if (i < 0 || button != BTN_LEFT) return;
 	struct card *c = &k->c[i];
-	int in = close_hit(x, y);
-	if (down) { c->down_close = in; panel_damage(p); return; }
-	int was = c->down_close;
+	int in = close_hit(x, y), b = btn_hit(c, x, y);
+	if (down) { c->down_close = in; c->down_btn = b; panel_damage(p); return; }
+	int was = c->down_close, wasb = c->down_btn;
 	c->down_close = 0;
+	c->down_btn = 0;
 	panel_damage(p);
-	if (in && was) {                                      /* only the ×; clicking elsewhere on the card does nothing */
+	if (b && b == wasb) {                                 /* an answer to "Allow internet for APP?" */
+		char app_id[64];
+		snprintf(app_id, sizeof app_id, "%s", c->ask_app);
+		struct panel *gone = c->p;
+		c->p = NULL;
+		memmove(&k->c[i], &k->c[i + 1], sizeof k->c[0] * (size_t)(k->n - i - 1));
+		k->c[--k->n].used = 0;
+		retire(sh, gone);
+		if (k->n <= SHOWN_MAX) k->expanded = 0;
+		cards_layout(sh);
+		net_decide(app_id, b == 1);
+		for (int a = 0; a < sh->napps; a++)
+			if (!strcmp(sh->apps[a].id, app_id)) {
+				if (launch_app_now(sh, &sh->apps[a]) != 0) {
+					char t[160];
+					snprintf(t, sizeof t, "Could not start %s", sh->apps[a].name);
+					cards_notify(sh, "close", t, "The system would not start it. The reason is in the log.");
+				}
+				break;
+			}
+		return;
+	}
+	if (in && was) {                                      /* the ×; clicking elsewhere on the card does nothing */
 		struct panel *gone = c->p;
 		c->p = NULL;
 		memmove(&k->c[i], &k->c[i + 1], sizeof k->c[0] * (size_t)(k->n - i - 1));
@@ -300,6 +355,31 @@ void cards_notify(struct shell *sh, const char *icon, const char *title, const c
 	snprintf(c->icon, sizeof c->icon, "%s", icon && icon[0] ? icon : "app");
 	snprintf(c->title, sizeof c->title, "%s", title ? title : "");
 	snprintf(c->detail, sizeof c->detail, "%s", detail ? detail : "");
+	wrap(sh, c);
+	k->n++;
+	cards_layout(sh);
+}
+
+void cards_ask_network(struct shell *sh, struct app *a)
+{
+	struct cards *k = K(sh);
+	for (int i = 0; i < k->n; i++) if (k->c[i].ask && !strcmp(k->c[i].ask_app, a->id)) return;   /* already asking */
+	if (k->n == MAX_CARDS) {
+		struct panel *gone = k->c[k->n - 1].p;
+		retire(sh, gone);
+		k->n--;
+	}
+	memmove(&k->c[1], &k->c[0], sizeof k->c[0] * (size_t)k->n);
+	struct card *c = &k->c[0];
+	memset(c, 0, sizeof *c);
+	c->used = 1;
+	c->id = ++k->next_id;
+	c->ask = 1;
+	snprintf(c->ask_app, sizeof c->ask_app, "%s", a->id);
+	snprintf(c->icon, sizeof c->icon, "wifi");
+	snprintf(c->title, sizeof c->title, "Allow internet?");
+	snprintf(c->detail, sizeof c->detail, "%.60s wants to use the internet. Asked once; you can change it later in Settings.",
+	         a->name[0] ? a->name : a->id);
 	wrap(sh, c);
 	k->n++;
 	cards_layout(sh);

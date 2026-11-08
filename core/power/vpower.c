@@ -275,11 +275,30 @@ static int wifi_cmd(const char *cmd)
 	return n >= 0 && strncmp(buf, "ok", 2) == 0 ? 0 : -1;
 }
 
+/* The network programs run only while Wi-Fi is on (maintainer, 2026-11-08: as few background programs as possible): when
+   Wi-Fi is switched off or flight mode goes on, vwifi is paused (it disconnects) and then vwifi, vdhcp, vdns and vtime are
+   stopped through vinit; they are started again when Wi-Fi comes back on. At start-up Wi-Fi is always on. */
+static int wifi_user_off;               /* the shell's Wi-Fi switch is off */
+static int net_running = 1;             /* the network programs are running */
+
+static void net_services(void)
+{
+	int want = !airplane && !wifi_user_off;
+	if (want == net_running) return;
+	net_running = want;
+	FILE *f = fopen(p_request, "w");
+	if (f) { fprintf(f, "%s vwifi vdhcp vdns vtime\n", want ? "start" : "stop"); fclose(f); }
+	else say("cannot write %s: %s", p_request, strerror(errno));
+	if (!testing && kill(1, SIGHUP)) say("cannot ask init to %s the network programs: %s", want ? "start" : "stop", strerror(errno));
+	say("network programs %s", want ? "started (Wi-Fi on)" : "stopped (Wi-Fi off)");
+}
+
 /* What the shell is told about the Wi-Fi: "STATE SSID", the name only while connected ("-" otherwise); "unknown -" if vwifi
-   cannot be reached. The name arrives hex-encoded and is made printable here. */
+   cannot be reached, "paused -" while the network programs are stopped. The name arrives hex-encoded and is made printable here. */
 static void wifi_line(char *out, size_t size)
 {
 	char buf[1024], state[24] = "unknown", ssid[40] = "";
+	if (!net_running) { snprintf(out, size, "paused -"); return; }
 	if (wifi_ask("status\n", buf, sizeof buf, 300) < 0) { snprintf(out, size, "unknown -"); return; }
 	for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
 		if (!strncmp(l, "state ", 6)) snprintf(state, sizeof state, "%.23s", l + 6);
@@ -311,6 +330,7 @@ static void wifi_publish(int force)
 
 static void wifi_pause(const char *why, int on)
 {
+	if (!net_running) return;                        /* vwifi is stopped (Wi-Fi off): nothing to pause or resume */
 	char c[48];
 	snprintf(c, sizeof c, "%s %s\n", on ? "pause" : "resume", why);
 	if (wifi_cmd(c)) say("Wi-Fi (%s %s): not reachable", on ? "pause" : "resume", why);
@@ -466,10 +486,13 @@ static void mic_key(void)
 	say("microphone %s", mic_on ? "on" : "off");
 }
 
+static void net_services(void);
+
 static void set_airplane(int on, int show)
 {
 	airplane = on;
-	wifi_pause("airplane", airplane);
+	if (net_running) wifi_pause("airplane", airplane);
+	net_services();
 	shell_airplane();
 	wifi_poll_at = 0;                                    /* tell the shell what the Wi-Fi did */
 	if (show) osd(airplane ? "Airplane mode on: Wi-Fi off" : "Airplane mode off: Wi-Fi on", airplane ? 1 : 0, -1);
@@ -626,7 +649,9 @@ static void handle_shell_line(char *line)
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "airplane")) {
 		if ((v != 0) != airplane) set_airplane(v != 0, 0);
 	} else if (!strcmp(line, "wifi on") || !strcmp(line, "wifi off")) {
-		wifi_pause("user", line[6] == 'f');
+		wifi_user_off = line[6] == 'f';
+		if (net_running) wifi_pause("user", wifi_user_off);
+		net_services();
 		wifi_poll_at = 0;
 	} else if (!strcmp(line, "poweroff")) request_shutdown(0, "desktop shell");
 	else if (!strcmp(line, "reboot")) request_shutdown(1, "desktop shell");

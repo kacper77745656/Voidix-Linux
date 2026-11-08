@@ -171,6 +171,7 @@ void srv_tick(struct srv *s)
 	s->anim_now = now;
 	xdg_ping_tick(s, now);
 	dbg_tick();
+	apps_tick(s);
 	shell_sync(s);                                    /* the shell hears what the windows did since the last round */
 	panel_animate(s, now);
 	struct window *w;

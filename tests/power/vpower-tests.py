@@ -28,6 +28,15 @@ def w(path, text):
         f.write(text)
 
 
+def vreq():
+    """What vpower last asked vinit (the request file), '' if nothing."""
+    p = f"{ROOT}/run/vinit/request"
+    return open(p).read().strip() if os.path.exists(p) else ""
+
+
+os.makedirs(f"{ROOT}/run/vinit", exist_ok=True)
+
+
 def r(path):
     with open(path) as f:
         return f.read().strip()
@@ -191,10 +200,12 @@ o = lines(v)
 pump_wifi()
 ok("airplane key: Wi-Fi told to pause (airplane)", wifi_cmds[-1:] == ["pause airplane"], wifi_cmds)
 ok("airplane key: bar says Wi-Fi off", any("Airplane mode on" in l for l in o), o)
+ok("airplane key: the network programs are stopped through vinit", vreq() == "stop vwifi vdhcp vdns vtime", vreq())
 ev(fifo, "key rfkill")
 o = lines(v)
 pump_wifi()
-ok("airplane key again: Wi-Fi told to resume", wifi_cmds[-1:] == ["resume airplane"], wifi_cmds)
+ok("airplane key again: the network programs are started (no resume: vwifi starts fresh)",
+   vreq() == "start vwifi vdhcp vdns vtime" and wifi_cmds[-1:] == ["pause airplane"], (vreq(), wifi_cmds))
 
 # --- saved settings ---------------------------------------------------------
 time.sleep(2.4)
@@ -322,13 +333,19 @@ lines(sh, 0.4)
 ok("shell: the same again does nothing", wifi_cmds == ["pause airplane"], wifi_cmds)
 sh.sendall(b"airplane 0\n")
 o = lines(sh, 0.8)
-ok("shell: airplane off resumes Wi-Fi", wifi_cmds == ["pause airplane", "resume airplane"] and has(o, "airplane 0"), (wifi_cmds, o))
+ok("shell: airplane off starts the network programs again", wifi_cmds == ["pause airplane"] and vreq() == "start vwifi vdhcp vdns vtime"
+   and has(o, "airplane 0"), (wifi_cmds, vreq(), o))
 wifi_cmds.clear()
 sh.sendall(b"wifi off\n")
-lines(sh, 0.5)
+o = lines(sh, 0.5)
+ok("shell: Wi-Fi off pauses with the reason 'user' and stops the network programs",
+   wifi_cmds == ["pause user"] and vreq() == "stop vwifi vdhcp vdns vtime", (wifi_cmds, vreq()))
+ok("shell: ... and the shell is told the Wi-Fi is off", has(o, "wifi paused -"), o)
 sh.sendall(b"wifi on\n")
 lines(sh, 0.5)
-ok("shell: the Wi-Fi switch pauses and resumes with the reason 'user'", wifi_cmds == ["pause user", "resume user"], wifi_cmds)
+ok("shell: Wi-Fi on starts the network programs again", wifi_cmds == ["pause user"] and vreq() == "start vwifi vdhcp vdns vtime", (wifi_cmds, vreq()))
+if os.path.exists(f"{ROOT}/run/vinit/request"):
+    os.unlink(f"{ROOT}/run/vinit/request")      # the hand-over checks below look for requests of their own
 ev(fifo, "key rfkill")
 o = lines(sh, 0.8)
 ok("the airplane key tells the shell too", has(o, "airplane 1"), o)
@@ -543,6 +560,8 @@ def until(cond, timeout=3.0):
 
 REQ = f"{ROOT}/run/vinit/request"
 os.makedirs(f"{ROOT}/run/vinit", exist_ok=True)
+if os.path.exists(REQ):
+    os.unlink(REQ)      # earlier sections leave requests of their own (the network programs on flight mode)
 
 
 def request_written():
@@ -640,7 +659,7 @@ time.sleep(0.2)
 d.exit()
 ok("desktop 'bye': vterm is told to show, no countdown", until(lambda: t.count("show") == 1) and not t.has("crash"), t.rx)
 time.sleep(0.4)
-ok("desktop 'bye': nothing is restarted", not os.path.exists(REQ))
+ok("desktop 'bye': nothing is restarted", not os.path.exists(REQ), r(REQ) if os.path.exists(REQ) else '')
 d.close()
 proc_log = stop()
 ok("the log says the desktop ended", "the desktop ended" in proc_log, proc_log[-400:])

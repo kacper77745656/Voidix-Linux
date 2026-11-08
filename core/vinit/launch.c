@@ -1,8 +1,10 @@
 /* launch.c: starting apps for the desktop shell. The socket /run/vinit/apps takes one line, "launch ID", and answers one line:
    "ok" or "error REASON". ID names a description file /usr/share/apps/ID.app (written by the packages, see apps in
-   BLUEPRINT); its `command` line is what is started. The app runs as the user who asked (the uid and gid the kernel
-   reports for the connection), never with more rights than that: a description file cannot make anyone more powerful, it
-   can only name a program the asker could have started anyway. Until the app sandbox exists (milestone 9) that is all there is.
+   BLUEPRINT); its `command` line is what is started.
+   Asked by root (the desktop shell): the app is started through /usr/lib/voidix/vapp (milestone 9), which gives it its own
+   user, control group (CPU budget, freezing, ending) and sandbox. Asked by anyone else: the app runs as the user who asked
+   (the uid and gid the kernel reports for the connection), never with more rights than that: a description file cannot
+   make anyone more powerful, it can only name a program the asker could have started anyway.
 
    Process 1 does very little here: it checks the name, forks and answers. Reading and understanding the description file
    happens in the child, after it has dropped to the asker's rights. */
@@ -27,6 +29,7 @@
 #include <unistd.h>
 
 #define MAX_PER_SECOND 20
+#define VAPP "/usr/lib/voidix/vapp"
 
 static const char *apps_dir = "/usr/share/apps";
 
@@ -74,6 +77,15 @@ static void child(const struct ucred *cr, const char *id, int err)
 	setsid();
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+	if (cr->uid == 0 && access(VAPP, X_OK) == 0) {        /* the shell: through the app sandbox; errors come back on fd 3 */
+		if (err == 3) fcntl(3, F_SETFD, 0);                /* keep it across exec (dup2 onto itself would not) */
+		else if (dup2(err, 3) < 0) { dprintf(err, "no resources"); _exit(126); }
+		char *argv[] = { VAPP, (char *)id, NULL };
+		char *env[] = { "PATH=/usr/bin", NULL };
+		execve(VAPP, argv, env);
+		dprintf(3, "cannot run %s: %s", VAPP, strerror(errno));
+		_exit(127);
+	}
 	struct passwd *pw = getpwuid(cr->uid);
 	if (setgroups(0, NULL) || setgid(cr->gid) || setuid(cr->uid)) { dprintf(err, "cannot switch to your rights"); _exit(126); }
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);

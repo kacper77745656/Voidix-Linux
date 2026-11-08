@@ -57,7 +57,7 @@ vcomp/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
 	$(SCANNER) private-code $< $@
 vcomp/voidix-shell-v1-protocol.o: vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/main.o: vcomp/viewporter-server-protocol.h vcomp/linux-dmabuf-v1-server-protocol.h vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h vcomp/voidix-shell-v1-server-protocol.h
+vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/main.o: vcomp/viewporter-server-protocol.h vcomp/linux-dmabuf-v1-server-protocol.h vcomp/xdg-shell-server-protocol.h vcomp/xdg-decoration-server-protocol.h vcomp/voidix-shell-v1-server-protocol.h
 
 # The same protocol seen from the client side: vshell.
 vshell/voidix-shell-v1-client-protocol.h: protocol/voidix-shell-v1.xml
@@ -74,7 +74,7 @@ vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
-		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
+		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lEGL -lGLESv2 -lgbm -lm
 
 vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/spleen.o
@@ -125,11 +125,12 @@ install: all
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration
 	install -Dm644 protocol/LICENSE.linux-dmabuf $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.linux-dmabuf
 	install -Dm644 protocol/LICENSE.viewporter $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.viewporter
+	install -Dm644 apps/trusted $(DESTDIR)/usr/share/voidix/trusted.d/voidix-desktop
 
 clean:
 	rm -f $(PROGS) */*.o vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.17
+VERSION = 0.18
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin \
