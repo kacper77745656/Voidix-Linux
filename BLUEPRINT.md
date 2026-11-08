@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: 9b design round, remaining answers
+BLUEPRINT: Settings build log, vdiskpw, idle timers
