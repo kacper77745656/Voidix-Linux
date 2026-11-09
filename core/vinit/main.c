@@ -142,28 +142,22 @@ static void cgroups(void)
 }
 
 /* Devices apps may use (milestone 9): apps run as their own users, all in the group "apps" (20000). Without udev the kernel
-   makes every device file root's only (0600), so the GPU's render nodes and the sound card's control and playback devices
-   are given to that group (0660). The microphone (capture devices, pcmC*D*c) and the screen (dri/card*) stay root's. */
+   makes every device file root's only (0600), so the GPU's render nodes are given to that group (0660). The screen
+   (dri/card*) stays root's. The sound card is not given to apps: vaudio (the mixer) opens it, and apps reach it through
+   vaudio's socket. */
 #define APPS_GID 20000
 static void app_devices(void)
 {
-	const char *dirs[] = { "/dev/dri", "/dev/snd" };
-	for (int d = 0; d < 2; d++) {
-		DIR *dir = opendir(dirs[d]);
-		if (!dir) continue;
-		struct dirent *e;
-		while ((e = readdir(dir))) {
-			const char *n = e->d_name;
-			size_t l = strlen(n);
-			int ok = d == 0 ? !strncmp(n, "renderD", 7)
-			                : !strncmp(n, "controlC", 8) || !strcmp(n, "timer") || (!strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p');
-			if (!ok) continue;
-			char p[300];
-			snprintf(p, sizeof p, "%s/%s", dirs[d], n);
-			if (chown(p, 0, APPS_GID) || chmod(p, 0660)) logmsg("%s: %s\n", p, strerror(errno));
-		}
-		closedir(dir);
+	DIR *dir = opendir("/dev/dri");
+	if (!dir) return;
+	struct dirent *e;
+	while ((e = readdir(dir))) {
+		if (strncmp(e->d_name, "renderD", 7)) continue;
+		char p[300];
+		snprintf(p, sizeof p, "/dev/dri/%s", e->d_name);
+		if (chown(p, 0, APPS_GID) || chmod(p, 0660)) logmsg("%s: %s\n", p, strerror(errno));
 	}
+	closedir(dir);
 }
 
 static void mounts(void)
@@ -238,7 +232,7 @@ static void loopback_up(void)
 
 static const char *state_name(int s)
 {
-	static const char *n[] = { "waiting", "running", "restarting", "stopped", "disabled" };
+	static const char *n[] = { "waiting", "running", "restarting", "stopped", "disabled", "on demand" };
 	return n[s];
 }
 
@@ -293,12 +287,17 @@ static void child(struct service *s, int out)
 		if (chown(s->devices[i], pw->pw_uid, pw->pw_gid) || chmod(s->devices[i], 0600))
 			fprintf(stderr, "device %s: %s\n", s->devices[i], strerror(errno));
 	if (chdir(pw->pw_dir)) chdir("/");
+	if (s->sock_fd >= 0) {                      /* the socket vinit listens on goes to the service as descriptor 3 (LISTEN_FDS=1) */
+		if (s->sock_fd == 3) fcntl(3, F_SETFD, 0);
+		else if (dup2(s->sock_fd, 3) < 0) { perror("socket"); _exit(126); }
+	}
 	char home[300], user[64], shell[300], gen[64];
 	snprintf(home, sizeof home, "HOME=%s", pw->pw_dir);
 	snprintf(user, sizeof user, "USER=%s", pw->pw_name);
 	snprintf(shell, sizeof shell, "SHELL=%s", pw->pw_shell);
 	snprintf(gen, sizeof gen, "VOIDIX_GENERATION=%s", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
-	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, shell, gen, NULL };
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, shell, gen, "LISTEN_FDS=1", NULL };
+	if (s->sock_fd < 0) env[7] = NULL;
 	if (pw->pw_uid != 0) {
 		if (s->caps) prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0);
 		if (setgroups(0, NULL) || setgid(pw->pw_gid) || setuid(pw->pw_uid)) { perror("switch user"); _exit(126); }
@@ -354,6 +353,31 @@ static void ensure_user(const char *name)
 	logmsg("created user %s (%u)\n", name, id);
 }
 
+/* A service with `socket =`: listen on its socket now; the service itself starts on the first connection. */
+static int socket_listen(struct service *s)
+{
+	char dir[sizeof s->socket];
+	snprintf(dir, sizeof dir, "%s", s->socket);
+	char *slash = strrchr(dir, '/');
+	if (slash) *slash = 0;
+	for (char *q = dir + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(dir, 0755); *q = '/'; }
+	mkdir(dir, 0755);
+	unlink(s->socket);
+	int fd = socket(AF_UNIX, s->sock_type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	snprintf(a.sun_path, sizeof a.sun_path, "%s", s->socket);
+	mode_t old = umask(0);
+	int r = fd >= 0 ? bind(fd, (struct sockaddr *)&a, sizeof a) : -1;
+	umask(old);
+	if (r || chmod(s->socket, s->sock_mode) || listen(fd, 16)) {
+		logmsg("%s: cannot listen on %s: %s\n", s->name, s->socket, strerror(errno));
+		if (fd >= 0) close(fd);
+		return -1;
+	}
+	s->sock_fd = fd;
+	return 0;
+}
+
 static void start(struct service *s)
 {
 	int p[2];
@@ -396,6 +420,15 @@ static void start_ready(void)
 			if (s->only_if[0] && access(s->only_if, F_OK)) {
 				logmsg("%s: not started (no %s); `vinit restart %s` starts it\n", s->name, s->only_if, s->name);
 				s->state = S_STOPPED;
+				write_status();
+				any = 1;
+				continue;
+			}
+			if (s->socket[0]) {                 /* started later, by the first connection */
+				if (socket_listen(s) == 0) {
+					s->state = S_SOCKET;
+					logmsg("%s: starts on the first connection to %s\n", s->name, s->socket);
+				} else s->state = S_STOPPED;
 				write_status();
 				any = 1;
 				continue;
@@ -464,6 +497,16 @@ static void exited(struct service *s, int status)
 		start(s);
 		return;
 	}
+	if (s->socket[0] && s->sock_fd >= 0) {              /* a socket service: wait for the next connection (not at once after a quick failure) */
+		if (s->held) { s->state = S_STOPPED; write_status(); return; }
+		long long delay = 0;
+		if (ran > 10000) s->fails = 0;
+		else { delay = 1000LL << (s->fails < 5 ? s->fails : 5); if (delay > 30000) delay = 30000; s->fails++; }
+		s->sock_after_ms = now_ms() + delay;
+		s->state = S_SOCKET;
+		write_status();
+		return;
+	}
 	if (!s->restart || s->held) { s->state = S_STOPPED; write_status(); return; }
 	/* Restart: quickly if it ran a while, otherwise back off 1, 2, 4 ... 30 s. */
 	if (ran > 10000) s->fails = 0;
@@ -495,7 +538,7 @@ static void handle_request(void)
 			} else if (!strcmp(cmd, "stop")) {
 				s->held = 1;
 				if (s->state == S_RUNNING) { logmsg("stopping %s (on request)\n", s->name); kill(-s->pid, SIGTERM); }
-				else if (s->state == S_BACKOFF) { s->state = S_STOPPED; write_status(); }
+				else if (s->state == S_BACKOFF || s->state == S_SOCKET) { s->state = S_STOPPED; write_status(); }
 			} else if (!strcmp(cmd, "start")) {
 				s->held = 0;
 				if (s->state != S_RUNNING && s->state != S_DISABLED) { s->fails = 0; start(s); }
@@ -572,8 +615,9 @@ int main(int argc, char **argv)
 	start_ready();
 
 	for (;;) {
-		struct pollfd p[MAX_SERVICES + 2 + 8];
-		struct service *who[MAX_SERVICES + 2 + 8];
+		struct pollfd p[2 * MAX_SERVICES + 2 + 8];
+		struct service *who[2 * MAX_SERVICES + 2 + 8];
+		char is_sock[2 * MAX_SERVICES + 2 + 8] = { 0 };
 		int n = 0;
 		p[n++] = (struct pollfd){ .fd = sfd, .events = POLLIN };
 		int lslot = -1;
@@ -583,6 +627,10 @@ int main(int argc, char **argv)
 			struct service *s = &sv[i];
 			if (s->out >= 0) { who[n] = s; p[n++] = (struct pollfd){ .fd = s->out, .events = POLLIN }; }
 			long long due = -1;
+			if (s->state == S_SOCKET) {                  /* waiting for the first connection (after a quick failure: not before sock_after_ms) */
+				if (now >= s->sock_after_ms) { who[n] = s; is_sock[n] = 1; p[n++] = (struct pollfd){ .fd = s->sock_fd, .events = POLLIN }; }
+				else due = s->sock_after_ms;
+			}
 			if (s->state == S_BACKOFF) due = s->retry_at_ms;
 			if (s->state == S_RUNNING && s->boot_ok_after && !boot_confirmed)
 				due = s->started_ms + s->boot_ok_after * 1000LL;
@@ -600,6 +648,10 @@ int main(int argc, char **argv)
 
 		for (int i = 1; i < n; i++) {
 			if (i == lslot) { if (p[i].revents & POLLIN) launch_serve(lfd); continue; }
+			if (is_sock[i]) {
+				if ((p[i].revents & POLLIN) && who[i]->state == S_SOCKET) { start(who[i]); }
+				continue;
+			}
 			if (p[i].revents & POLLIN) forward_output(who[i], 0);
 			else if (p[i].revents & (POLLHUP | POLLERR)) {   /* it closed its output but runs on: stop watching it */
 				forward_output(who[i], 1);

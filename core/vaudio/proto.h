@@ -1,0 +1,54 @@
+/* vaudio: how apps and the sound mixer talk (shared by vaudio and the ALSA plug-in the apps load).
+
+   Every app that plays sound has one connection to vaudio (a SOCK_SEQPACKET socket, /run/vaudio/sock) and one ring of
+   sample frames in shared memory that vaudio made for it (handed over with the HELLO answer). The app writes frames into
+   the ring and counts them in `written`; vaudio mixes them into the speakers and counts what it took in `played`. Both
+   counters only grow (they are positions in the ring modulo its size). The ring has one fixed format: 16-bit signed,
+   2 channels, 48000 frames per second (the plug-in in the app converts anything else before it gets here).
+
+   vaudio treats everything in the ring as untrusted (the app can write all of it); the memory is sealed against
+   shrinking, so reading it can never fault. */
+#ifndef VAUDIO_PROTO_H
+#define VAUDIO_PROTO_H
+#include <stdatomic.h>
+#include <stdint.h>
+
+#define VA_SOCKET      "/run/vaudio/sock"
+#define VA_PLAYING     "/run/vaudio/playing"   /* the apps that are playing now, one app name per line (read by the compositor) */
+#define VA_VERSION     1
+#define VA_RATE        48000
+#define VA_CHANNELS    2
+#define VA_FRAME       4                       /* bytes in one frame: 2 channels x 16 bits */
+#define VA_MAGIC       0x56414131u
+#define VA_RING_FRAMES 32768                   /* what an app asks for: about 0.7 s */
+#define VA_RING_MIN    2048
+#define VA_RING_MAX    48000                   /* what vaudio gives at most: 1 s */
+#define VA_HDR         4096                    /* the first page of the ring holds the header; the frames follow */
+
+struct va_ring {
+	uint32_t magic;
+	uint32_t frames;                           /* size of the ring in frames */
+	_Atomic uint64_t written;                  /* app: frames put into the ring */
+	_Atomic uint64_t played;                   /* vaudio: frames taken out of the ring */
+	_Atomic uint32_t run;                      /* app: 1 = play what is in the ring; vaudio sets 0 when the ring runs dry */
+	_Atomic uint32_t xrun;                     /* vaudio: 1 = the ring ran dry while playing */
+	_Atomic uint32_t latency;                  /* vaudio: frames that are already in the speakers' buffer */
+	_Atomic uint32_t tick_pending;             /* vaudio sets 1 when it sends a tick; the app sets 0 when it has read it */
+};
+
+/* One message is exactly one struct va_msg. */
+enum {
+	VA_HELLO = 1,    /* app -> vaudio: a = VA_VERSION, b = frames wanted in the ring */
+	VA_OK    = 2,    /* vaudio -> app: a = frames in the ring, b = frames per period; carries the ring's memory (memfd) */
+	VA_ERR   = 3,    /* vaudio -> app: a = errno */
+	VA_KICK  = 4,    /* app -> vaudio: look at my ring (it has started) */
+	VA_STOP  = 5,    /* app -> vaudio: stop taking from my ring; answered with VA_ACK once it has really stopped */
+	VA_ACK   = 6,
+	VA_TICK  = 7,    /* vaudio -> app: something changed in your ring (a period was taken, or it ran dry) */
+};
+
+struct va_msg {
+	uint32_t type, a, b;
+};
+
+#endif

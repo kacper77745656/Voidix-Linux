@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <linux/capability.h>
 
 #define PKG_DIR "/usr/lib/voidix/services"
@@ -56,6 +57,9 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 	snprintf(s->user, sizeof s->user, "root");
 	s->restart = 1;
 	s->out = -1;
+	s->sock_fd = -1;
+	s->sock_type = SOCK_STREAM;
+	s->sock_mode = 0660;
 	char line[1024];
 	int ln = 0, disabled = 0;
 	while (fgets(line, sizeof line, f)) {
@@ -87,6 +91,20 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 			if (s->nstate_dirs == MAX_STATE_DIRS) { snprintf(err, errlen, "%s line %d: too many state-dir lines", path, ln); fclose(f); return -1; }
 			snprintf(s->state_dir[s->nstate_dirs++], sizeof s->state_dir[0], "%s", v);
 		}
+		else if (!strcmp(k, "socket")) {
+			if (strncmp(v, "/run/", 5) || strstr(v, "..") || strlen(v) >= sizeof s->socket) {
+				snprintf(err, errlen, "%s line %d: socket must be a path under /run", path, ln);
+				fclose(f);
+				return -1;
+			}
+			snprintf(s->socket, sizeof s->socket, "%s", v);
+		}
+		else if (!strcmp(k, "socket-type")) {
+			if (!strcmp(v, "stream")) s->sock_type = SOCK_STREAM;
+			else if (!strcmp(v, "seqpacket")) s->sock_type = SOCK_SEQPACKET;
+			else { snprintf(err, errlen, "%s line %d: socket-type is stream or seqpacket", path, ln); fclose(f); return -1; }
+		}
+		else if (!strcmp(k, "socket-mode")) s->sock_mode = (unsigned)strtoul(v, NULL, 8) & 0777;
 		else if (!strcmp(k, "restart")) s->restart = strcmp(v, "no") != 0;
 		else if (!strcmp(k, "disabled")) disabled = !strcmp(v, "yes");
 		else if (!strcmp(k, "boot-ok-after")) s->boot_ok_after = atoi(v);

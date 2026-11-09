@@ -46,6 +46,7 @@ static struct cl *clients[MAX_CLIENTS];
 static char cg_root[256] = "/sys/fs/cgroup/apps";
 static int ready;
 static long long slow_at;                 /* next look at apps that may have ended */
+#define VAUDIO_PLAYING "/run/vaudio/playing"
 static long long sound_at;                /* next look at sound and the background list (while an app is hidden) */
 static char background[2048];             /* the list file's contents */
 static char sounding[MAX_APPS];           /* per app: playing sound (from the last slow check) */
@@ -245,10 +246,23 @@ static int listed_background(const char *id)
 	return 0;
 }
 
-/* Which apps are playing sound now: ALSA lists every open playback stream with its state and owner process. */
+/* Which apps are playing sound now. Apps reach the speakers through vaudio (the mixer), which lists the apps that play, one
+   name per line, in /run/vaudio/playing (the file is gone when vaudio is not running). An app that opens the sound card
+   itself (a trusted one) is found the old way: ALSA lists every open playback stream with its state and owner process. */
 static void scan_sound(void)
 {
 	memset(sounding, 0, sizeof sounding);
+	const char *pp = getenv("VCOMP_PLAYING");                      /* tests */
+	FILE *pf = fopen(pp ? pp : VAUDIO_PLAYING, "re");
+	if (pf) {
+		char line[80];
+		while (fgets(line, sizeof line, pf)) {
+			line[strcspn(line, "\n")] = 0;
+			int a = line[0] ? find_app(line, 0) : -1;
+			if (a >= 0) sounding[a] = 1;
+		}
+		fclose(pf);
+	}
 	DIR *d = opendir("/proc/asound");
 	if (!d) return;
 	struct dirent *c;

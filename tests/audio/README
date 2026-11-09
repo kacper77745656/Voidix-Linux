@@ -1,0 +1,19 @@
+Workspace checks of the sound path (vaudio, 2026-11-09). Sound for apps: an app plays to the default ALSA device, which is the
+Voidix plug-in (core/vaudio/pcm_voidix.c); the plug-in talks to the mixer program vaudio (core/vaudio/vaudio.c) over
+/run/vaudio/sock and fills a ring in shared memory; vaudio mixes all rings into the sound card (or, in tests, into a file).
+
+run.sh        (20 checks) builds vaudio and the plug-in in the dev root (tests/audio/inner.sh runs inside it) and plays with a
+              test app (client.c): one app exact to the sample, two apps mixed (sum), clipping at the limits, other rates and
+              mono converted by alsa-lib, running dry (xrun) and then recovering, a pause inside a stream, an app killed
+              while playing (the mixer carries on), a hostile client (evil.c: bad ring positions, wrong version, huge ring,
+              a connection that never says hello), 32 clients at once and the 33rd refused, the app name from the control group.
+../vinit/socket-test.sh   (14 checks) vinit as process 1 starting vaudio on demand (`socket =` in the service file): waits
+              "on demand", first connection starts it, second connection reaches the same process, it ends when idle and
+              starts again, a crashing service is backed off, `vinit stop` / `start`, and the whole path with the real plug-in.
+../sandbox/run-test7.sh   (7 checks) a sandboxed app (vapp) has no /dev/snd and only the mixer's socket, plays exactly through
+              the plug-in, the list of playing apps names it by its control group while it plays, and the compositor does not
+              freeze a minimised app that list names (and freezes it when it no longer does).
+
+Not covered (needs the laptop): the real sound card through alsa-lib `hw:C,0` (SOF/ALC298 with the MAX98390 amplifiers),
+LibreWolf's cubeb-alsa using the default device through the plug-in, sleep and wake of the speakers, glitches under load
+(vaudio sets no realtime priority), audio/video sync (latency numbers), the microphone (apps are not offered one).

@@ -8,7 +8,7 @@
 #define TIMEZONE "Europe/London"
 #define MAX_NEEDS 8
 
-enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED };
+enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED, S_SOCKET };
 
 #define MAX_STATE_DIRS 4
 
@@ -27,6 +27,11 @@ struct service {
 	int nstate_dirs;
 	char devices[MAX_STATE_DIRS][64];       /* device nodes handed to the user */
 	int ndevices;
+	char socket[128];           /* "" or a socket path under /run: vinit listens there and starts the service on the first connection */
+	int sock_type;              /* SOCK_STREAM or SOCK_SEQPACKET */
+	unsigned sock_mode;         /* permissions of the socket file */
+	int sock_fd;                /* the listening socket (-1 = none) */
+	long long sock_after_ms;    /* not before this time (after a quick failure): do not start again at once */
 
 	int state;
 	pid_t pid;

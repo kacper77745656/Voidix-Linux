@@ -8,8 +8,8 @@
      - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
    but without the sandbox. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
-   root holding only /usr (read-only), a few /etc files written for it, the devices it needs (the GPU's render node, the
-   sound card's playback devices: never the microphone), /sys read-only, its own /tmp, /run and /var, its folder as
+   root holding only /usr (read-only), a few /etc files written for it, the devices it needs (the GPU's render node; no
+   sound card at all: its sound goes through the one socket of the mixer vaudio, and there is no microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
    Voidix's own apps that must change the system's or the user's files (Settings, the files app) say `user = root` in their
@@ -267,31 +267,25 @@ static int split_args(char *cmd, char **argv, int max)
 	return n;
 }
 
-/* The GPU's render nodes and the speakers belong to the apps' group (vinit does it at boot; again here, because the sound
-   card can appear after vinit looked). The microphone (capture) and the screen (card*) stay root's. */
+/* The GPU's render nodes belong to the apps' group (vinit does it at boot; again here, because the GPU can appear after vinit
+   looked). The screen itself (card*) stays root's. The sound card is not given to apps at all: their sound goes through
+   vaudio (the mixer), which is the only program that opens it. */
 static void app_devices(void)
 {
-	const char *dirs[] = { "/dev/dri", "/dev/snd" };
-	for (int d = 0; d < 2; d++) {
-		DIR *dir = opendir(dirs[d]);
-		if (!dir) continue;
-		struct dirent *e;
-		while ((e = readdir(dir))) {
-			const char *n = e->d_name;
-			size_t l = strlen(n);
-			int ok = d == 0 ? !strncmp(n, "renderD", 7)
-			                : !strncmp(n, "controlC", 8) || !strcmp(n, "timer") || (!strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p');
-			if (!ok) continue;
-			char p[300];
-			snprintf(p, sizeof p, "%s/%s", dirs[d], n);
-			struct stat st;
-			if (!stat(p, &st) && (st.st_gid != APPS_GID || (st.st_mode & 0777) != 0660)) {
-				(void)!chown(p, 0, APPS_GID);
-				chmod(p, 0660);
-			}
+	DIR *dir = opendir("/dev/dri");
+	if (!dir) return;
+	struct dirent *e;
+	while ((e = readdir(dir))) {
+		if (strncmp(e->d_name, "renderD", 7)) continue;
+		char p[300];
+		snprintf(p, sizeof p, "/dev/dri/%s", e->d_name);
+		struct stat st;
+		if (!stat(p, &st) && (st.st_gid != APPS_GID || (st.st_mode & 0777) != 0660)) {
+			(void)!chown(p, 0, APPS_GID);
+			chmod(p, 0660);
 		}
-		closedir(dir);
 	}
+	closedir(dir);
 }
 
 /* ---- folders ------------------------------------------------------------------------------------------------------------ */
@@ -420,15 +414,6 @@ static void mkd(const char *p, mode_t m, uid_t u)
 	if (u) (void)!chown(p, u, u);
 }
 
-/* The sound card's devices an app may use: control and playback. Capture devices (pcmC*D*c: the microphone) and anything
-   else are left out (maintainer, 2026-11-08: no microphone for sandboxed apps). */
-static int sound_ok(const char *n)
-{
-	if (!strncmp(n, "controlC", 8) || !strcmp(n, "timer")) return 1;
-	size_t l = strlen(n);
-	return !strncmp(n, "pcmC", 4) && l > 4 && n[l - 1] == 'p';
-}
-
 static void make_dev(const char *R)
 {
 	char d[600], s[400];
@@ -449,18 +434,6 @@ static void make_dev(const char *R)
 			if (!strncmp(e->d_name, "renderD", 7)) {         /* drawing only, never the screen itself (card*) */
 				snprintf(s, sizeof s, "/dev/dri/%s", e->d_name);
 				snprintf(d, sizeof d, "%s/dev/dri/%s", R, e->d_name);
-				bind_node(s, d);
-			}
-		closedir(dir);
-	}
-	snprintf(d, sizeof d, "%s/dev/snd", R);
-	mkd(d, 0755, 0);
-	dir = opendir("/dev/snd");
-	if (dir) {
-		while ((e = readdir(dir)))
-			if (sound_ok(e->d_name)) {
-				snprintf(s, sizeof s, "/dev/snd/%s", e->d_name);
-				snprintf(d, sizeof d, "%s/dev/snd/%s", R, e->d_name);
 				bind_node(s, d);
 			}
 		closedir(dir);
@@ -563,6 +536,10 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	mkd(d, 0700, uid);
 	snprintf(d, sizeof d, "%s/run/vcomp/wayland-0", R);
 	bind_node("/run/vcomp/wayland-0", d);              /* the compositor: the only way out besides the internet */
+	snprintf(d, sizeof d, "%s/run/vaudio", R);
+	mkd(d, 0755, 0);
+	snprintf(d, sizeof d, "%s/run/vaudio/sock", R);
+	bind_node("/run/vaudio/sock", d);                  /* the sound mixer (only its socket: not the list of who plays) */
 	snprintf(d, sizeof d, "%s/home/app", R);
 	mkd(d, 0700, uid);
 	must_mount(w->priv, d, NULL, MS_BIND, NULL);

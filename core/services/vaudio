@@ -1,0 +1,10 @@
+# The sound mixer. Not running while nothing plays: vinit keeps the socket open and starts it when the first app
+# connects; it ends by itself five seconds after the last app has left (then vinit waits for the next connection).
+about = sound mixer for apps (starts on demand)
+run = /usr/bin/vaudio
+user = root
+needs = vlog
+restart = no
+socket = /run/vaudio/sock
+socket-type = seqpacket
+socket-mode = 0666

@@ -12,6 +12,8 @@ run-test5.sh   (review fixes) LibreWolf stuck (stopped) when closed, then starte
                and the new one stays.
 run-test6.sh   (9b) `user = root` for the packages' own apps only (a user's own app that asks for it stays its own user), and
                `vapp ID FILE`: the file reaches the app as its argument; a second start with a file is refused while the app runs.
+run-test7.sh   (sound, 2026-11-09) a sandboxed app has no /dev/snd, plays through the mixer's socket (vaudio), the list of playing
+               apps names it, and the compositor keeps a minimised app on that list awake. Needs tests/audio/run.sh run once.
 run-test3.sh   a trusted app that leaves a helper process behind: its whole group is ended 5 s after its last window.
 run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
 run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,
