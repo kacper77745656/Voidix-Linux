@@ -318,12 +318,23 @@ static void folders(const char *id, uid_t uid, struct where *w)
 
 /* ---- the control group -------------------------------------------------------------------------------------------- */
 
+/* The compositor removes the group of an app that has no connection and no process left. A start that comes just as the old
+   copy ended can therefore find its group gone between making it and entering it: make it again and retry (once this process
+   is inside, the group is not empty and cannot be removed). */
 static void cg_join(const char *cg)
 {
 	char p[600], pid[24];
 	snprintf(p, sizeof p, "%s/cgroup.procs", cg);
 	snprintf(pid, sizeof pid, "%d", (int)getpid());
-	if (write_file(p, pid)) fail("cannot enter the app's control group %s: %s", cg, strerror(errno));
+	for (int tries = 0; tries < 50; tries++) {
+		if (!write_file(p, pid)) return;
+		if (errno != ENOENT && errno != ENODEV) break;       /* gone, or being removed right now */
+		if (mkdir(cg, 0755) && errno != EEXIST) break;
+		char c[600];
+		snprintf(c, sizeof c, "%s/cpu.max", cg);
+		(void)write_file(c, CPU_MAX);
+	}
+	fail("cannot enter the app's control group %s: %s", cg, strerror(errno));
 }
 
 /* The process that holds the app's sandbox (written when it was made), if it is still in the group. */

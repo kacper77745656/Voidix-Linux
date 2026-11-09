@@ -1,3 +1,3 @@
 # Development notes
 
-Sound for apps: vaudio mixer, ALSA plug-in, vinit start-on-demand
+vapp: a second start no longer fails when the compositor removes the group
