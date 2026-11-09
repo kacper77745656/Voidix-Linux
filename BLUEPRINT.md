@@ -1,3 +1,3 @@
 # Development notes
 
-Power Saver mode: vpower, vapp, quick panel tile, Settings switch (core 0.17, desktop 0.26)
+Microphone for trusted apps: key, quick panel tile, Settings switch, "is recording" card (core 0.18, desktop 0.27)

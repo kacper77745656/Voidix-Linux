@@ -27,6 +27,10 @@
  *   same socket), kept across restarts: processor energy preference "power", turbo off, every app's processor budget
  *   halved, PCIe and disk links saving as much as they can. Switching it off puts back what was there before.
  *
+ * - Microphone (maintainer, 2026-11-09): the microphone key, a "mic N" line from the shell or Settings, and the shell's quick panel
+ *   tile switch the microphones on or off (off at every start, nothing remembered). The choice is also written to
+ *   /run/vpower/mic ("1" or "0"): vaudio, the sound mixer, lets a trusted app record only while it says 1.
+ *
  * Runs as root, but after start-up it gives up every capability: the
  * files it uses (input devices, sleep switch, backlight, sound controls)
  * are root's own. The only things it talks to are the kernel and three
@@ -257,6 +261,7 @@ static void shell_brightness(void) { if (bright_step) shell_send("brightness %d 
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
 static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_s); }
 static void shell_saver(void) { shell_send("powersaver %d", saver); }
+static void shell_mic(void) { shell_send("mic %d", mic_on); }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
 
@@ -579,12 +584,32 @@ static void volume_key(int key)
 	save_soon();
 }
 
+/* /run/vpower/mic: "1" while the microphones are on, "0" otherwise (vaudio reads it; replaced as a whole, never half written). */
+static void mic_flag(void)
+{
+	char path[320], tmp[330];
+	snprintf(path, sizeof path, "%s/mic", p_sock_dir);
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	FILE *f = fopen(tmp, "w");
+	if (!f) return;
+	fputs(mic_on ? "1\n" : "0\n", f);
+	if (fclose(f) == 0) rename(tmp, path);
+}
+
+static void mic_set(int on)
+{
+	if ((on != 0) == mic_on) return;
+	mic_on = on != 0;
+	snd_apply_mic();
+	mic_flag();
+	shell_mic();
+	say("microphone %s", mic_on ? "on" : "off");
+}
+
 static void mic_key(void)
 {
-	mic_on = !mic_on;
-	snd_apply_mic();
+	mic_set(!mic_on);
 	osd(mic_on ? "Microphone on" : "Microphone off", mic_on ? 1 : 0, -1);
-	say("microphone %s", mic_on ? "on" : "off");
 }
 
 static void net_services(void);
@@ -940,6 +965,8 @@ static void handle_shell_line(char *line)
 		save_soon();
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "airplane")) {
 		if ((v != 0) != airplane) set_airplane(v != 0, 0);
+	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "mic")) {
+		mic_set(v != 0);
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "powersaver")) {
 		if ((v != 0) != saver) {
 			saver = v != 0;
@@ -1005,6 +1032,7 @@ static void accept_shell(void)
 	shell_airplane();
 	shell_idle();
 	shell_saver();
+	shell_mic();
 	wifi_publish(1);
 	wifi_poll_at = 0;
 	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }
@@ -1684,6 +1712,7 @@ int main(int argc, char **argv)
 	bl_apply();
 	snd_apply_volume();                 /* the saved volume, or 40% (what vsound used to set at every start) */
 	snd_apply_mic();
+	mic_flag();                         /* "0": vaudio lets nothing record */
 	say("volume %d%%, brightness %d/%d, microphone off", volume, bright_step ? bright_step : 0, BRIGHT_STEPS);
 	if (!testing) drop_everything();
 	look_until = now_ms() + 120000;

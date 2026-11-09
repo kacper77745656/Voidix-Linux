@@ -14,6 +14,9 @@ run-test6.sh   (9b) `user = root` for the packages' own apps only (a user's own 
                `vapp ID FILE`: the file reaches the app as its argument; a second start with a file is refused while the app runs.
 run-test7.sh   (sound, 2026-11-09) a sandboxed app has no /dev/snd, plays through the mixer's socket (vaudio), the list of playing
                apps names it, and the compositor keeps a minimised app on that list awake. Needs tests/audio/run.sh run once.
+run-test10.sh  (microphone, 2026-11-09) a sandboxed app cannot record (Permission denied; no /dev/snd), a trusted app (in /etc/voidix/trusted)
+               records sample-exact through the plug-in and is named in the mixer's list of recording apps, and with the microphone
+               switched off its recording fails (No such device). Needs tests/audio/run-rec.sh run just before.
 run-test8.sh   (2026-11-09) a second start of an app while "the compositor" (rmloop) removes the app's empty control group again and
                again: no start fails (the old vapp failed more than half of them).
 run-test9.sh   (2026-11-09) a trusted app (not a packages' root app) sees the home folder as its own (idmapped mount made by vapp);

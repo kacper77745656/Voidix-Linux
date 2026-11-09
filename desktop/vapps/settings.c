@@ -4,7 +4,7 @@
  *                        vapp, vcomp and vshell read: network, background, trusted)
  *   Wi-Fi                the switch, flight mode, saved networks (forget), nearby networks (join with a password), over
  *                        vwifi's control socket and vpower
- *   Display and sound    brightness, volume, mute (vpower)
+ *   Display and sound    brightness, volume, mute, microphone (vpower)
  *   Power and security   battery, Power Saver, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
  *                        password (vdiskpw)
  *
@@ -265,7 +265,7 @@ static void load_apps(void)
 static int power_fd = -1;
 static char power_in[512];
 static size_t power_inlen;
-static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, saver, idle_lock = 0, idle_sleep = 0;
+static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, saver, mic, idle_lock = 0, idle_sleep = 0;
 static char wifi_state[32] = "", wifi_ssid[96] = "";
 static long long power_retry;
 
@@ -301,6 +301,7 @@ static void power_line(char *line)
 	else if (sscanf(line, "brightness %d %d", &a, &b) == 2 && b > 0) { bright_steps = b; bright = a < 1 ? 1 : a > b ? b : a; }
 	else if (sscanf(line, "airplane %d", &a) == 1) airplane = a != 0;
 	else if (sscanf(line, "powersaver %d", &a) == 1) saver = a != 0;
+	else if (sscanf(line, "mic %d", &a) == 1) mic = a != 0;
 	else if (sscanf(line, "idle %d %d", &a, &b) == 2) { idle_lock = a; idle_sleep = b; }
 	else if (!strncmp(line, "wifi ", 5)) {
 		char st[32];
@@ -807,7 +808,7 @@ static void draw_display(int x, int y, int w)
 {
 	y = heading(x, y, w, "Display and sound", NULL);
 	int rowh = S(&ui, 72);
-	card(x, y, w, 3 * rowh);
+	card(x, y, w, 4 * rowh);
 	/* brightness */
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Brightness", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
 	if (bright_steps > 0) {
@@ -831,9 +832,15 @@ static void draw_display(int x, int y, int w)
 	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
 	int my = y + 2 * rowh;
 	vui_text(&ui, x + S(&ui, 16), my + S(&ui, 14), S(&ui, 24), "Mute", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	vui_text(&ui, x + S(&ui, 16), my + S(&ui, 38), S(&ui, 20), "The microphone is always off", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
+	vui_text(&ui, x + S(&ui, 16), my + S(&ui, 38), S(&ui, 20), "Silences the speakers", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
 	if (vui_toggle(&ui, x + w - S(&ui, 60), my + (rowh - S(&ui, 24)) / 2, muted, 1)) { muted = !muted; power_send("mute %d", muted); }
-	page_h[PG_DISPLAY] = y + 3 * rowh + S(&ui, 24);
+	vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, w - S(&ui, 32));
+	/* microphone (maintainer, 2026-11-09: switched on only by him, off at every start; only trusted apps can record, and a card says so) */
+	int my2 = y + 3 * rowh;
+	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 14), S(&ui, 24), "Microphone", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
+	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 38), S(&ui, 20), "Only apps you trust can record, and only while this is on. Off at every start.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
+	if (vui_toggle(&ui, x + w - S(&ui, 60), my2 + (rowh - S(&ui, 24)) / 2, mic, power_fd >= 0)) power_send("mic %d", !mic);
+	page_h[PG_DISPLAY] = y + 4 * rowh + S(&ui, 24);
 }
 
 static int read_int(const char *p, int def)

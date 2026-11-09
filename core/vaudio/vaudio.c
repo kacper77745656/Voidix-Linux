@@ -14,9 +14,20 @@
    - It runs as root but gives up every capability at the start; a client can write all of its ring and all of that is
      checked before use.
 
+   Recording (maintainer, 2026-11-09): the same socket takes VA_HELLO_CAPTURE. Only a trusted app (the files in
+   /usr/share/voidix/trusted.d and /etc/voidix/trusted, the same list vapp uses) and a program that is not an app at all
+   (the terminal) may record, and only while vpower says the microphone is on (/run/vpower/mic holds 1); otherwise the
+   connection is answered with an error (EACCES, ENODEV) and the app's recording fails. The microphone is opened only while
+   an app is recording and released at once when the last one stops. Switching the microphone off ends every recording
+   (the rings are marked `gone`: the apps' reads fail). /run/vaudio/recording lists the apps that are recording (the desktop
+   shell shows a card when a name appears there). The sound card's microphone is the first capture device whose name has
+   DMIC in it, else the first capture device; /etc/voidix/capture-device (one line, for example plughw:0,6) overrides.
+
    Test options: --listen PATH (make the socket itself), --sink FILE (write the mixed sound to a file at real-time speed
    instead of the sound card), --playing PATH, --device NAME, --app NAME (every client counts as this app), --idle-ms N,
-   --linger-ms N. */
+   --linger-ms N; for recording --capture-source FILE (raw 16-bit stereo 48000: played as the microphone, again from the
+   start each time the microphone is opened), --capture-device NAME, --mic PATH, --recording PATH, --trusted-dir DIR,
+   --trusted-file FILE. */
 #define _GNU_SOURCE
 #include "proto.h"
 #include <alsa/asoundlib.h>
@@ -51,6 +62,7 @@ struct client {
 	struct va_ring *ring;            /* NULL until hello */
 	size_t maplen;
 	uint32_t frames;
+	int capture;                     /* 1 = this one records (VA_HELLO_CAPTURE) */
 	char app[64];                    /* its name (from its control group /apps/NAME), "" if it has none */
 	int fed, starved;                /* has it written anything since it started; periods waited for it */
 	long long since_ms;              /* connected at */
@@ -59,6 +71,9 @@ struct client {
 static struct client cl[MAX_CLIENTS];
 static const char *sink_path, *dev_override, *listen_path, *test_app, *playing_path = VA_PLAYING;
 static long long idle_ms = 5000, linger_ms = 1000;
+static const char *cap_source_path, *cap_dev_override, *mic_flag_path = VA_MIC_FLAG, *recording_path = VA_RECORDING;
+static const char *trusted_dir = "/usr/share/voidix/trusted.d", *trusted_file = "/etc/voidix/trusted";
+static const char *capture_dev_file = "/etc/voidix/capture-device";
 static volatile sig_atomic_t quitting;
 
 /* the speakers (or the test file) */
@@ -68,7 +83,16 @@ static long long sink_next_ns;
 static unsigned hw_period = PERIOD;
 static long long reopen_at, last_open_fail_log;
 static int idle_periods;
-static char playing_now[512];
+static char playing_now[512], recording_now[512];
+
+/* the microphone (or, in tests, the file that stands in for it) */
+static snd_pcm_t *cpcm;
+static int csrc_fd = -1;
+static long long csrc_next_ns;
+static uint64_t csrc_off;
+static unsigned cap_period = PERIOD;
+static long long mic_checked_ms;
+static int mic_cached;
 
 static long long now_ms(void)
 {
@@ -270,9 +294,24 @@ static void tick(struct client *c)
 	if (atomic_exchange(&c->ring->tick_pending, 1) == 0) send_msg(c->fd, VA_TICK, 0, 0, -1);
 }
 
-static void hello(struct client *c, const struct va_msg *m)
+static int mic_is_on(void);
+static int may_record(const char *app);
+
+static void hello(struct client *c, const struct va_msg *m, int capture)
 {
 	if (m->a != VA_VERSION) { send_msg(c->fd, VA_ERR, EPROTO, 0, -1); return; }
+	if (capture) {
+		if (!may_record(c->app)) {
+			say("vaudio: %s asked to record: refused (not a trusted app)\n", c->app);
+			send_msg(c->fd, VA_ERR, EACCES, 0, -1);
+			return;
+		}
+		if (!mic_is_on()) {
+			say("vaudio: %s asked to record: refused (the microphone is off)\n", c->app[0] ? c->app : "-");
+			send_msg(c->fd, VA_ERR, ENODEV, 0, -1);
+			return;
+		}
+	}
 	uint32_t frames = m->b < VA_RING_MIN ? VA_RING_MIN : m->b > VA_RING_MAX ? VA_RING_MAX : m->b;
 	size_t len = VA_HDR + (size_t)frames * VA_FRAME;
 	int mfd = memfd_create("vaudio-ring", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -289,9 +328,10 @@ static void hello(struct client *c, const struct va_msg *m)
 	c->ring = map;
 	c->maplen = len;
 	c->frames = frames;
+	c->capture = capture;
 	c->ring->magic = VA_MAGIC;
 	c->ring->frames = frames;
-	send_msg(c->fd, VA_OK, frames, hw_period, mfd);
+	send_msg(c->fd, VA_OK, frames, capture ? PERIOD : hw_period, mfd);
 	close(mfd);
 }
 
@@ -309,7 +349,10 @@ static void client_messages(struct client *c)
 		if (r != sizeof m) continue;
 		switch (m.type) {
 		case VA_HELLO:
-			if (!c->ring) hello(c, &m);
+			if (!c->ring) hello(c, &m, 0);
+			break;
+		case VA_HELLO_CAPTURE:
+			if (!c->ring) hello(c, &m, 1);
 			break;
 		case VA_STOP:
 			if (c->ring) {
@@ -352,7 +395,7 @@ static int mix(int16_t *out)
 	memset(acc, 0, (size_t)hw_period * 2 * sizeof acc[0]);
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
-		if (c->fd < 0 || !c->ring) continue;
+		if (c->fd < 0 || !c->ring || c->capture) continue;
 		struct va_ring *r = c->ring;
 		if (!atomic_load(&r->run)) { c->fed = c->starved = 0; continue; }
 		uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
@@ -383,34 +426,312 @@ static int mix(int16_t *out)
 
 static int any_running(void)
 {
-	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && atomic_load(&cl[i].ring->run)) return 1;
+	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && atomic_load(&cl[i].ring->run)) return 1;
 	return 0;
 }
 
-/* /run/vaudio/playing: the apps that are playing, so that the compositor does not freeze them. */
-static void publish_playing(int force)
+static int cap_is_open(void) { return cap_source_path ? csrc_fd >= 0 : cpcm != NULL; }
+
+/* /run/vaudio/playing: the apps that are playing, so that the compositor does not freeze them; and /run/vaudio/recording: the
+   apps that are recording ("-" for a program that is not an app), so that the shell can say so. One name per line, each once. */
+static void publish_apps(int capture, int force)
 {
 	char text[sizeof playing_now] = "";
+	char *state = capture ? recording_now : playing_now;
+	const char *path = capture ? recording_path : playing_path;
 	size_t len = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
-		if (c->fd < 0 || !c->ring || !c->app[0] || !atomic_load(&c->ring->run)) continue;
+		if (c->fd < 0 || !c->ring || !!c->capture != !!capture || !atomic_load(&c->ring->run)) continue;
+		const char *name = c->app;
+		if (capture) {
+			if (atomic_load(&c->ring->gone) || atomic_load(&c->ring->xrun) || !cap_is_open()) continue;
+			if (!name[0]) name = "-";
+		} else if (!name[0]) continue;
 		char key[80];                                                 /* a name only once */
-		snprintf(key, sizeof key, "%s\n", c->app);
+		snprintf(key, sizeof key, "%s\n", name);
 		int dup = 0;
 		for (const char *f = text; (f = strstr(f, key)); f++) if (f == text || f[-1] == '\n') { dup = 1; break; }
 		if (dup) continue;
-		len +=(size_t)snprintf(text + len, sizeof text - len, "%s\n", c->app);
+		len += (size_t)snprintf(text + len, sizeof text - len, "%s\n", name);
 		if (len >= sizeof text) { len = sizeof text - 1; break; }
 	}
-	if (!force && !strcmp(text, playing_now)) return;
-	snprintf(playing_now, sizeof playing_now, "%s", text);
+	if (!force && !strcmp(text, state)) return;
+	snprintf(state, sizeof playing_now, "%s", text);
 	char tmp[300];
-	snprintf(tmp, sizeof tmp, "%s.new", playing_path);
+	snprintf(tmp, sizeof tmp, "%s.new", path);
 	FILE *f = fopen(tmp, "w");
 	if (!f) return;
 	fputs(text, f);
-	if (fclose(f) == 0) rename(tmp, playing_path);
+	if (fclose(f) == 0) rename(tmp, path);
+}
+
+/* ---- the microphone ------------------------------------------------------------------------------------------------ */
+
+/* Does vpower say the microphone is on? (the file holds 1) */
+static int mic_is_on(void)
+{
+	FILE *f = fopen(mic_flag_path, "re");
+	int on = 0;
+	if (f) {
+		on = fgetc(f) == '1';
+		fclose(f);
+	}
+	return on;
+}
+
+/* Does a list file name this app? One app id per line; '#' starts a comment (the same files vapp reads). */
+static int listed_in(const char *path, const char *id)
+{
+	FILE *f = fopen(path, "re");
+	if (!f) return 0;
+	char line[256];
+	int yes = 0;
+	while (!yes && fgets(line, sizeof line, f)) {
+		char *h = strchr(line, '#');
+		if (h) *h = 0;
+		for (char *t = strtok(line, " \t\r\n"); t; t = strtok(NULL, " \t\r\n"))
+			if (!strcmp(t, id)) { yes = 1; break; }
+	}
+	fclose(f);
+	return yes;
+}
+
+/* May this app record? A trusted app may (the packages' own apps and the user's list). A program that is not an app at all (it
+   has no control group /apps/NAME: the terminal, system programs) may too: it is not sandboxed and could open the sound card
+   itself anyway. Every sandboxed app is in a control group and is refused. */
+static int may_record(const char *app)
+{
+	if (!app[0]) return 1;
+	DIR *d = opendir(trusted_dir);
+	if (d) {
+		struct dirent *e;
+		while ((e = readdir(d))) {
+			if (e->d_name[0] == '.') continue;
+			char p[600];
+			snprintf(p, sizeof p, "%s/%s", trusted_dir, e->d_name);
+			if (listed_in(p, app)) { closedir(d); return 1; }
+		}
+		closedir(d);
+	}
+	return listed_in(trusted_file, app);
+}
+
+/* The microphone: /etc/voidix/capture-device if it names one, else the first capture device whose name has DMIC in it, else the
+   first capture device (as "plughw:C,D": alsa-lib converts what the hardware gives to 16-bit stereo 48000). */
+static int cap_find_device(char *out, size_t n)
+{
+	if (cap_dev_override) { snprintf(out, n, "%s", cap_dev_override); return 0; }
+	FILE *f = fopen(capture_dev_file, "re");
+	if (f) {
+		char line[80];
+		int found = 0;
+		while (!found && fgets(line, sizeof line, f)) {
+			line[strcspn(line, "\r\n")] = 0;
+			if (line[0] && line[0] != '#') { snprintf(out, n, "%s", line); found = 1; }
+		}
+		fclose(f);
+		if (found) return 0;
+	}
+	DIR *d = opendir("/dev/snd");
+	int bc = -1, bd = -1, bscore = 0;
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		int c, dv;
+		char t;
+		if (sscanf(e->d_name, "pcmC%dD%d%c", &c, &dv, &t) != 3 || t != 'c') continue;
+		char p[96], info[256] = "";
+		snprintf(p, sizeof p, "/proc/asound/card%d/pcm%dc/info", c, dv);
+		FILE *i = fopen(p, "re");
+		if (i) {
+			size_t r = fread(info, 1, sizeof info - 1, i);
+			info[r] = 0;
+			fclose(i);
+		}
+		int score = strcasestr(info, "dmic") ? 2 : 1;
+		if (bc < 0 || score > bscore || (score == bscore && (c < bc || (c == bc && dv < bd)))) { bc = c; bd = dv; bscore = score; }
+	}
+	if (d) closedir(d);
+	if (bc < 0) return -ENODEV;
+	snprintf(out, n, "plughw:%d,%d", bc, bd);
+	return 0;
+}
+
+static int cap_hw_open(void)
+{
+	char name[96];
+	int e = cap_find_device(name, sizeof name);
+	if (e < 0) return e;
+	snd_pcm_t *p;
+	if ((e = snd_pcm_open(&p, name, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK)) < 0) return e;
+	snd_pcm_hw_params_t *hw;
+	snd_pcm_hw_params_alloca(&hw);
+	snd_pcm_uframes_t ps = PERIOD, bs = HW_BUFFER;
+	if ((e = snd_pcm_hw_params_any(p, hw)) < 0 ||
+	    (e = snd_pcm_hw_params_set_access(p, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0 ||
+	    (e = snd_pcm_hw_params_set_format(p, hw, SND_PCM_FORMAT_S16_LE)) < 0 ||
+	    (e = snd_pcm_hw_params_set_channels(p, hw, VA_CHANNELS)) < 0 ||
+	    (e = snd_pcm_hw_params_set_rate(p, hw, VA_RATE, 0)) < 0 ||
+	    (e = snd_pcm_hw_params_set_period_size_near(p, hw, &ps, NULL)) < 0 ||
+	    (e = snd_pcm_hw_params_set_buffer_size_near(p, hw, &bs)) < 0 ||
+	    (e = snd_pcm_hw_params(p, hw)) < 0) { snd_pcm_close(p); return e; }
+	if (ps == 0 || ps > MAX_PERIOD) { snd_pcm_close(p); return -EINVAL; }
+	snd_pcm_sw_params_t *sw;
+	snd_pcm_sw_params_alloca(&sw);
+	if ((e = snd_pcm_sw_params_current(p, sw)) < 0 ||
+	    (e = snd_pcm_sw_params_set_avail_min(p, sw, ps)) < 0 ||
+	    (e = snd_pcm_sw_params(p, sw)) < 0 ||
+	    (e = snd_pcm_prepare(p)) < 0 ||
+	    (e = snd_pcm_start(p)) < 0) { snd_pcm_close(p); return e; }
+	cpcm = p;
+	cap_period = (unsigned)ps;
+	say("vaudio: microphone opened (%s, period %lu frames, buffer %lu)\n", name, (unsigned long)ps, (unsigned long)bs);
+	return 0;
+}
+
+static int cap_open(void)
+{
+	if (cap_source_path) {
+		csrc_fd = open(cap_source_path, O_RDONLY | O_CLOEXEC);
+		if (csrc_fd < 0) return -errno;
+		cap_period = PERIOD;
+		csrc_off = 0;
+		csrc_next_ns = now_ns() + (long long)PERIOD * 1000000000LL / VA_RATE;
+		say("vaudio: microphone opened (test source %s)\n", cap_source_path);
+		return 0;
+	}
+	return cap_hw_open();
+}
+
+static void cap_close(void)
+{
+	if (cap_source_path) {
+		if (csrc_fd < 0) return;
+		close(csrc_fd);
+		csrc_fd = -1;
+	} else if (cpcm) {
+		snd_pcm_drop(cpcm);
+		snd_pcm_close(cpcm);
+		cpcm = NULL;
+	} else return;
+	say("vaudio: microphone released\n");
+}
+
+/* Frames read into buf (0 = none yet), or -1 if the microphone is gone. */
+static int cap_read(int16_t *buf)
+{
+	if (cap_source_path) {
+		if (now_ns() < csrc_next_ns) return 0;
+		csrc_next_ns += (long long)cap_period * 1000000000LL / VA_RATE;
+		off_t size = lseek(csrc_fd, 0, SEEK_END);
+		size_t need = (size_t)cap_period * VA_FRAME, got = 0;
+		if (size < (off_t)VA_FRAME) { memset(buf, 0, need); return (int)cap_period; }
+		size -= size % VA_FRAME;
+		while (got < need) {
+			ssize_t r = pread(csrc_fd, (char *)buf + got, need - got < (size_t)(size - (off_t)csrc_off) ? need - got : (size_t)(size - (off_t)csrc_off), (off_t)csrc_off);
+			if (r <= 0) return -1;
+			got += (size_t)r;
+			csrc_off = (csrc_off + (uint64_t)r) % (uint64_t)size;
+		}
+		return (int)cap_period;
+	}
+	snd_pcm_sframes_t a = snd_pcm_avail_update(cpcm);
+	if (a == -EPIPE) {                                      /* we were late: start over */
+		snd_pcm_prepare(cpcm);
+		snd_pcm_start(cpcm);
+		return 0;
+	} else if (a == -ESTRPIPE) {
+		int r;
+		while ((r = snd_pcm_resume(cpcm)) == -EAGAIN) usleep(1000);
+		if (r < 0) { snd_pcm_prepare(cpcm); snd_pcm_start(cpcm); }
+		return 0;
+	}
+	if (a < 0) return -1;
+	if (a < (snd_pcm_sframes_t)cap_period) return 0;
+	snd_pcm_sframes_t n = snd_pcm_readi(cpcm, buf, cap_period);
+	if (n == -EPIPE) { snd_pcm_prepare(cpcm); snd_pcm_start(cpcm); return 0; }
+	if (n == -EAGAIN) return 0;
+	return n < 0 ? -1 : (int)n;
+}
+
+/* Put n frames of the microphone into the ring of every app that is recording. */
+static void cap_deliver(const int16_t *buf, uint32_t n)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &cl[i];
+		if (c->fd < 0 || !c->ring || !c->capture) continue;
+		struct va_ring *r = c->ring;
+		if (!atomic_load(&r->run) || atomic_load(&r->gone)) continue;
+		uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
+		if (w < p || w - p > c->frames) { drop_client(c); continue; }                  /* the app wrote nonsense */
+		uint32_t win = atomic_load(&r->window);
+		uint32_t lim = win >= 1 && win < c->frames ? win : c->frames;
+		if (w - p + n > lim) {                                                          /* the app did not read: overflow */
+			atomic_store(&r->xrun, 1);
+			atomic_store(&r->run, 0);
+			tick(c);
+			continue;
+		}
+		char *dst = (char *)r + VA_HDR;
+		uint32_t pos = (uint32_t)(w % c->frames);
+		size_t first = c->frames - pos < n ? c->frames - pos : n;
+		memcpy(dst + (size_t)pos * VA_FRAME, buf, first * VA_FRAME);
+		if (n > first) memcpy(dst, (const char *)buf + first * VA_FRAME, (n - first) * VA_FRAME);
+		atomic_store(&r->written, w + n);
+		tick(c);
+	}
+}
+
+/* Every recording ends: the microphone is off or cannot be read. The apps' reads fail from now on. */
+static void cap_end_all(const char *why, int only_running)
+{
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &cl[i];
+		if (c->fd < 0 || !c->ring || !c->capture || atomic_load(&c->ring->gone)) continue;
+		if (only_running && !atomic_load(&c->ring->run)) continue;
+		atomic_store(&c->ring->gone, 1);
+		atomic_store(&c->ring->run, 0);
+		tick(c);
+		say("vaudio: %s: recording ended (%s)\n", c->app[0] ? c->app : "-", why);
+	}
+}
+
+static void cap_cycle(long long now)
+{
+	int have = 0, running = 0;
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &cl[i];
+		if (c->fd < 0 || !c->ring || !c->capture || atomic_load(&c->ring->gone)) continue;
+		have++;
+		if (atomic_load(&c->ring->run)) running++;
+	}
+	if (have && now - mic_checked_ms >= 100) { mic_checked_ms = now; mic_cached = mic_is_on(); }
+	if (have && !mic_cached) {                              /* switched off: every recording ends, the microphone is let go */
+		cap_end_all("the microphone was switched off", 0);
+		cap_close();
+		return;
+	}
+	if (!running) { cap_close(); return; }                  /* nobody records: the microphone is let go at once */
+	if (!cap_is_open()) {
+		int e = cap_open();
+		if (e < 0) {
+			say("vaudio: cannot open the microphone: %s\n", snd_strerror(e));
+			cap_end_all("the microphone cannot be opened", 1);
+			return;
+		}
+	}
+	static int16_t buf[MAX_PERIOD * 2];
+	for (int guard = 0; guard < 8; guard++) {
+		int n = cap_read(buf);
+		if (n < 0) {
+			say("vaudio: the microphone stopped answering\n");
+			cap_close();
+			cap_end_all("the microphone stopped answering", 1);
+			return;
+		}
+		if (n == 0) break;
+		cap_deliver(buf, (uint32_t)n);
+	}
 }
 
 static void cycle(long long now)
@@ -436,7 +757,7 @@ static void cycle(long long now)
 		if ((long long)idle_periods * hw_period * 1000 / VA_RATE >= linger_ms) { be_close(); return; }
 	}
 	unsigned lat = be_latency();
-	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring) atomic_store(&cl[i].ring->latency, lat);
+	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture) atomic_store(&cl[i].ring->latency, lat);
 }
 
 /* ---- start-up ------------------------------------------------------------------------------------------------------ */
@@ -472,7 +793,17 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--app") && i + 1 < argc) test_app = argv[++i];
 		else if (!strcmp(argv[i], "--idle-ms") && i + 1 < argc) idle_ms = atoll(argv[++i]);
 		else if (!strcmp(argv[i], "--linger-ms") && i + 1 < argc) linger_ms = atoll(argv[++i]);
-		else { fprintf(stderr, "usage: vaudio [--listen PATH] [--sink FILE] [--device NAME] [--playing PATH] [--app NAME] [--idle-ms N] [--linger-ms N]\n"); return 2; }
+		else if (!strcmp(argv[i], "--capture-source") && i + 1 < argc) cap_source_path = argv[++i];
+		else if (!strcmp(argv[i], "--capture-device") && i + 1 < argc) cap_dev_override = argv[++i];
+		else if (!strcmp(argv[i], "--mic") && i + 1 < argc) mic_flag_path = argv[++i];
+		else if (!strcmp(argv[i], "--recording") && i + 1 < argc) recording_path = argv[++i];
+		else if (!strcmp(argv[i], "--trusted-dir") && i + 1 < argc) trusted_dir = argv[++i];
+		else if (!strcmp(argv[i], "--trusted-file") && i + 1 < argc) trusted_file = argv[++i];
+		else {
+			fprintf(stderr, "usage: vaudio [--listen PATH] [--sink FILE] [--device NAME] [--playing PATH] [--app NAME] [--idle-ms N] [--linger-ms N]\n"
+			                "              [--capture-source FILE] [--capture-device NAME] [--mic PATH] [--recording PATH] [--trusted-dir DIR] [--trusted-file FILE]\n");
+			return 2;
+		}
 	}
 	for (int i = 0; i < MAX_CLIENTS; i++) cl[i].fd = -1;
 	struct sigaction sa = { .sa_handler = on_signal };
@@ -489,12 +820,13 @@ int main(int argc, char **argv)
 	}
 	if (lfd < 0) return 1;
 	drop_privileges();
-	publish_playing(1);
+	publish_apps(0, 1);
+	publish_apps(1, 1);
 	long long idle_since = now_ms();               /* since when nothing is connected and the speakers are released; -1 = busy */
 
 	while (!quitting) {
-		struct pollfd p[1 + MAX_CLIENTS + 4];
-		int who[1 + MAX_CLIENTS + 4];
+		struct pollfd p[1 + MAX_CLIENTS + 8];
+		int who[1 + MAX_CLIENTS + 8];
 		int n = 0;
 		p[n] = (struct pollfd){ .fd = lfd, .events = POLLIN };
 		who[n++] = -1;
@@ -507,13 +839,20 @@ int main(int argc, char **argv)
 			for (int k = 0; k < nhw; k++) who[n + k] = -2;
 			n += nhw;
 		}
+		if (cpcm) {
+			int nc = snd_pcm_poll_descriptors(cpcm, p + n, 4);
+			if (nc < 0) nc = 0;
+			for (int k = 0; k < nc; k++) who[n + k] = -3;
+			n += nc;
+		}
 		long long now = now_ms(), to = -1;
 #define WAKE(t) do { long long _t = (t); if (_t < 0) _t = 0; if (to < 0 || _t < to) to = _t; } while (0)
 		if (be_is_open()) {
 			if (sink_path) WAKE((sink_next_ns - now_ns()) / 1000000 + 1);
 			else WAKE(200);
 		} else if (any_running()) WAKE(reopen_at - now);
-		else if (!nclients() && idle_since >= 0) WAKE(idle_since + idle_ms - now);
+		else if (!nclients() && !cap_is_open() && idle_since >= 0) WAKE(idle_since + idle_ms - now);
+		if (cap_is_open()) WAKE(cap_source_path ? (csrc_next_ns - now_ns()) / 1000000 + 1 : 100);      /* also: looks at the microphone switch */
 		for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && !cl[i].ring) WAKE(cl[i].since_ms + HELLO_MS - now);
 		if (poll(p, (nfds_t)n, (int)to) < 0 && errno != EINTR) break;
 		now = now_ms();
@@ -524,13 +863,17 @@ int main(int argc, char **argv)
 		for (int i = 0; i < MAX_CLIENTS; i++)
 			if (cl[i].fd >= 0 && !cl[i].ring && now - cl[i].since_ms >= HELLO_MS) drop_client(&cl[i]);
 		cycle(now);
-		publish_playing(0);
-		if (be_is_open() || nclients()) idle_since = -1;
+		cap_cycle(now);
+		publish_apps(0, 0);
+		publish_apps(1, 0);
+		if (be_is_open() || cap_is_open() || nclients()) idle_since = -1;
 		else if (idle_since < 0) idle_since = now;
 		else if (now - idle_since >= idle_ms) break;
 	}
 	be_close();
+	cap_close();
 	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0) drop_client(&cl[i]);
 	unlink(playing_path);
+	unlink(recording_path);
 	return 0;
 }

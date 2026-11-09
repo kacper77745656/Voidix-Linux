@@ -25,7 +25,7 @@ def serve(path, handler):
     threading.Thread(target=loop, daemon=True).start()
 
 
-state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "saver": 0}
+state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "saver": 0, "mic": 0}
 clients = []
 
 
@@ -42,6 +42,7 @@ def power(c):
     send(f"airplane {state['airplane']}")
     send(f"idle {state['idle_lock']} {state['idle_sleep']}")
     send(f"powersaver {state['saver']}")
+    send(f"mic {state['mic']}")
     send("wifi connected Home-5G")
     buf = b""
     while True:
@@ -64,7 +65,10 @@ def power(c):
                 state["airplane"] = int(w[1])
             elif w[0] == "powersaver":
                 state["saver"] = int(w[1])
+            elif w[0] == "mic":
+                state["mic"] = int(w[1])
             send(f"powersaver {state['saver']}")
+            send(f"mic {state['mic']}")
             send(f"volume {state['volume']} {state['muted']}")
             send(f"idle {state['idle_lock']} {state['idle_sleep']}")
             send(f"airplane {state['airplane']}")

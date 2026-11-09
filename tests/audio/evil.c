@@ -1,4 +1,7 @@
-/* A badly behaved app: says hello, then writes nonsense into its ring. vaudio must drop it and carry on. */
+/* A badly behaved app: says hello, then writes nonsense into its ring. vaudio must drop it and carry on.
+   Modes: 1, 2 = playing ring positions that make no sense; 3 = wrong version; 4 = a huge ring; 5 = never says hello;
+   6, 7, 8 = the same kind of thing for a recording (VA_HELLO_CAPTURE): 6 = `played` far ahead, 7 = `written` far ahead,
+   8 = `window` of 1 frame (every period overflows: the recording must stop with xrun, vaudio must not drop it or crash). */
 #include "../../core/vaudio/proto.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -25,7 +28,7 @@ int main(int argc, char **argv)
 		printf("silent connection: recv=%zd after %ld s\n", n, (long)(time(NULL) - t0));
 		return 0;
 	}
-	struct va_msg m = { VA_HELLO, mode == 3 ? 99 : VA_VERSION, mode == 4 ? 0xffffffffu : 4096 };
+	struct va_msg m = { mode >= 6 ? VA_HELLO_CAPTURE : VA_HELLO, mode == 3 ? 99 : VA_VERSION, mode == 4 ? 0xffffffffu : 4096 };
 	send(s, &m, sizeof m, 0);
 	char ctl[CMSG_SPACE(sizeof(int))];
 	struct iovec iov = { &m, sizeof m };
@@ -41,12 +44,16 @@ int main(int argc, char **argv)
 	printf("shrink: %s\n", ftruncate(fd, 4096) ? "refused (sealed)" : "ALLOWED");
 	if (mode == 1) atomic_store(&ring->written, 1ull << 40);             /* claims far more than the ring holds */
 	if (mode == 2) { atomic_store(&ring->played, 100); atomic_store(&ring->written, 5); }     /* written behind played */
+	if (mode == 6) atomic_store(&ring->played, 1ull << 40);
+	if (mode == 7) atomic_store(&ring->written, 1ull << 40);
+	if (mode == 8) atomic_store(&ring->window, 1);
 	atomic_store(&ring->run, 1);
 	struct va_msg k = { VA_KICK, 0, 0 };
 	send(s, &k, sizeof k, 0);
 	usleep(500000);
 	char c;
-	r = recv(s, &c, 0, MSG_DONTWAIT | MSG_PEEK);
+	do r = recv(s, &c, 1, MSG_DONTWAIT); while (r > 0);               /* read what vaudio sent (ticks) up to the end or the gap */
 	printf("after 0.5 s: connection %s\n", r == 0 ? "closed by vaudio" : "still open");
+	if (mode == 8) printf("ring: xrun=%u run=%u\n", (unsigned)atomic_load(&ring->xrun), (unsigned)atomic_load(&ring->run));
 	return 0;
 }

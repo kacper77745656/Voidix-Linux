@@ -220,7 +220,7 @@ struct shell {
 	long long power_retry_at;
 	char power_in[512];
 	size_t power_inlen;
-	int volume, muted, bright, bright_steps, airplane, saver;
+	int volume, muted, bright, bright_steps, airplane, saver, mic;
 	char wifi_state[24], wifi_ssid[80];
 	int have_battery, battery_pct, battery_charging;
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
@@ -228,6 +228,10 @@ struct shell {
 	char clock_time[16], clock_date[16];
 	long long clock_at;
 	int ctl_fd;
+	int rec_fd;                                          /* inotify on the list of apps that are recording (vaudio), -1 = not watching */
+	const char *rec_path;
+	char rec_names[6][64];                               /* the apps that were recording when the list was last read */
+	int rec_n;
 
 	struct bar bar;
 	struct home home;
@@ -298,6 +302,8 @@ void quick_state_changed(struct shell *sh);
 /* cards.c */
 void cards_init(struct shell *sh);
 void cards_notify(struct shell *sh, const char *icon, const char *title, const char *detail);
+void rec_init(struct shell *sh);                          /* watches /run/vaudio/recording: a card when an app starts recording */
+void rec_event(struct shell *sh);
 void cards_ask_network(struct shell *sh, struct app *a);       /* milestone 9: asked once, at an app's first start */
 void cards_level(struct shell *sh, const char *text, int value, int max);
 void cards_tick(struct shell *sh, long long now);

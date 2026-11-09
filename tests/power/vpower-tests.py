@@ -213,6 +213,12 @@ ev(fifo, "key volumeup")
 lines(v)
 
 # --- microphone and airplane keys -------------------------------------------
+def mic_flag():
+    try:
+        return open(f"{ROOT}/run/vpower/mic").read()
+    except OSError:
+        return None
+ok("at start /run/vpower/mic says 0 (microphones off)", mic_flag() == "0\n", mic_flag())
 ev(fifo, "key micmute")
 o = lines(v)
 ok("mic key: on", any(l.startswith("osd Microphone on|1") for l in o), o)
@@ -302,7 +308,7 @@ def has(o, prefix):
 
 sh = shell_connect()
 o = lines(sh, 0.8)
-ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Power Saver, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "powersaver 0", "wifi connected Home-5G"], o)
+ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Power Saver, microphone, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "powersaver 0", "mic 0", "wifi connected Home-5G"], o)
 ok("the shell socket is for the shell only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/shell").st_mode & 0o777) == "0o600")
 
 sh.sendall(b"volume 70\n")
@@ -344,9 +350,20 @@ ev(fifo, "key mute")
 lines(sh)
 ev(fifo, "key micmute")
 o = lines(sh)
-ok("messages without a bar (the microphone) are not sent to the shell", o == [], o)
+ok("the microphone key tells the shell the new state ('mic 1'), with no level bar", o == ["mic 1"], o)
+ok("and writes it for vaudio (/run/vpower/mic says 1)", mic_flag() == "1\n", mic_flag())
 ev(fifo, "key micmute")
-lines(sh)
+o = lines(sh)
+ok("the key again: 'mic 0' and the flag says 0", o == ["mic 0"] and mic_flag() == "0\n", (o, mic_flag()))
+sh.sendall(b"mic 1\n")
+o = lines(sh)
+ok("the shell switches the microphone on: 'mic 1' comes back, the flag says 1", o == ["mic 1"] and mic_flag() == "1\n", (o, mic_flag()))
+sh.sendall(b"mic 1\n")
+o = lines(sh)
+ok("saying the same again changes and sends nothing", o == [] and mic_flag() == "1\n", (o, mic_flag()))
+sh.sendall(b"mic 0\n")
+o = lines(sh)
+ok("the shell switches it off: 'mic 0', flag 0", o == ["mic 0"] and mic_flag() == "0\n", (o, mic_flag()))
 
 wifi_cmds.clear()
 sh.sendall(b"airplane 1\n")
@@ -409,7 +426,7 @@ try:
     eof = sh.recv(10, socket.MSG_DONTWAIT) == b""
 except OSError:
     eof = False
-ok("a second client (Settings) gets the state and the first stays open", len(o2) == 6 and o2[0].startswith("volume") and not eof, (o2, eof))
+ok("a second client (Settings) gets the state and the first stays open", len(o2) == 7 and o2[0].startswith("volume") and not eof, (o2, eof))
 sh.sendall(b"volume 33\n")
 oa, ob = lines(sh, 0.6), lines(sh2, 0.6)
 ok("what one client changes both are told", has(oa, "volume 33 0") and has(ob, "volume 33 0"), (oa, ob))

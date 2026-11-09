@@ -49,6 +49,8 @@ static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_BACK]        = { "back", 1.8f, "PM19 12H5M11 6l-6 6 6 6" },
 	[VK_ICON_UP]          = { "up", 1.8f, "PM12 19V5M6 11l6-6 6 6" },
 	[VK_ICON_PLUS]        = { "plus", 1.8f, "PM12 5v14M5 12h14" },
+	/* Claude's own, for the microphone tile and the "is recording" card: a capsule on a stand. */
+	[VK_ICON_MIC]         = { "mic", 1.7f, "R9 3.5 6 11 3|PM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3M8.5 20.5h7" },
 	[VK_ICON_HOUSE]       = { "house", 1.7f, "PM3.5 11.5L12 4.5l8.5 7M6 10v9.5h12V10M10 19.5v-5h4v5" },
 };
 

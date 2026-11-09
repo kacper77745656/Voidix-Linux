@@ -1,5 +1,5 @@
-/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row (maintainer, 2026-11-09), the Power Saver tile above
-   the brightness and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
+/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row (maintainer, 2026-11-09), the Power Saver and Mic
+   tiles above the brightness and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>
@@ -86,6 +86,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
 	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
 	tile(sh, c, 3, VK_ICON_BATTERY, "Saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
+	tile(sh, c, 4, VK_ICON_MIC, "Mic", sh->mic ? "On" : "Off", sh->mic, 0);             /* off at every start: only the user switches it on */
 	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh));
 	slider(sh, c, 1, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, sh->muted ? 0 : sh->volume);
 }
@@ -99,7 +100,7 @@ static int tile_at(int x, int y)
 		if (y < y0 || y >= y0 + TILE_H) continue;
 		for (int col = 0; col < 3; col++) {
 			int id = row * 3 + col;
-			if (id == 2 || id > 3) continue;                    /* the Bluetooth tile is not a button; the rest of row two is empty */
+			if (id == 2 || id > 4) continue;                    /* the Bluetooth tile is not a button; the rest of row two is empty */
 			float bx = (float)INNER_X + (float)col * (TILE_W + 8);
 			if ((float)x >= bx && (float)x < bx + TILE_W) return id;
 		}
@@ -178,6 +179,7 @@ static void quick_button(struct panel *p, int x, int y, unsigned button, int dow
 		if (t == 0) power_send(sh, "wifi %s", wifi_on(sh) ? "off" : "on");
 		else if (t == 1) power_send(sh, "airplane %d", !sh->airplane);
 			else if (t == 3) power_send(sh, "powersaver %d", !sh->saver);   /* Power Saver (vpower answers with the state) */
+			else if (t == 4) power_send(sh, "mic %d", !sh->mic);            /* the microphone (the same: vpower answers) */
 	}
 }
 

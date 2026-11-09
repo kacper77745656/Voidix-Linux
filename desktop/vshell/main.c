@@ -1,6 +1,6 @@
 /* vshell: the Voidix desktop shell. Start-up, the Wayland connection, mouse and keyboard, the event loop and the
    small socket other Voidix programs use to show a notification. See shell.h for the parts.
-     vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--test]
+     vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]
      vshell [--run DIR] --notify "ICON|TITLE|DETAIL"        show a card in the running shell
      vshell [--run DIR] --ctl COMMAND                       send a line to the socket and print the answer (test commands need --test)
    --test adds commands to the socket that the bench uses (see handle_test). */
@@ -371,6 +371,7 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 		reply(fd, "power %d volume %d muted %d bright %d/%d airplane %d wifi %s\n", sh->have_power, sh->volume, sh->muted, sh->bright,
 		      sh->bright_steps, sh->airplane, sh->wifi_state);
 		reply(fd, "saver %d\n", sh->saver);
+		reply(fd, "mic %d\n", sh->mic);
 		reply(fd, "clock %s %s battery %d %d%%\n", sh->clock_time, sh->clock_date, sh->have_battery, sh->battery_pct);
 	} else reply(fd, "error unknown test command\n");
 }
@@ -472,10 +473,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--sys") && more) sh->sys_dir = argv[++i];
 		else if (!strcmp(a, "--power") && more) sh->power_path = argv[++i];
 		else if (!strcmp(a, "--launch") && more) sh->launch_path = argv[++i];
+		else if (!strcmp(a, "--recording") && more) sh->rec_path = argv[++i];
 		else if (!strcmp(a, "--notify") && more) notify = argv[++i];
 		else if (!strcmp(a, "--ctl") && more) ctl = argv[++i];
 		else if (!strcmp(a, "--test")) sh->test = 1;
-		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--test]\n"
+		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]\n"
 		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"       (with --ctl COMMAND: the bench's commands, shell started with --test)\n"); return 2; }
 	}
 	if (notify) {
@@ -530,12 +532,13 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[3 + MAX_CLI + MAX_LAUNCHES];
+		struct pollfd pf[4 + MAX_CLI + MAX_LAUNCHES];
 		int ln_i[MAX_LAUNCHES];
-		int np = 0, wl_i, pw_i = -1, ls_i = -1, cl_i[MAX_CLI];
+		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
 		if (lfd >= 0) pf[ls_i = np++] = (struct pollfd){ .fd = lfd, .events = POLLIN };
+		if (sh->rec_fd >= 0) pf[rc_i = np++] = (struct pollfd){ .fd = sh->rec_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
 			if (clis[i].fd > 0) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i].fd, .events = POLLIN };
@@ -560,6 +563,7 @@ int main(int argc, char **argv)
 		if (r > 0) {
 			if (pw_i >= 0 && (pf[pw_i].revents & (POLLIN | POLLHUP | POLLERR))) power_read(sh);
 			if (ls_i >= 0 && (pf[ls_i].revents & POLLIN)) clis_accept(sh, lfd);
+			if (rc_i >= 0 && (pf[rc_i].revents & POLLIN)) rec_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
 				if (cl_i[i] >= 0 && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, &clis[i]);

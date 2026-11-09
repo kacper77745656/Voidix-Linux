@@ -6,6 +6,11 @@
    counters only grow (they are positions in the ring modulo its size). The ring has one fixed format: 16-bit signed,
    2 channels, 48000 frames per second (the plug-in in the app converts anything else before it gets here).
 
+   Recording (maintainer, 2026-11-09) uses the same kind of connection and ring, the other way round: the app starts with
+   VA_HELLO_CAPTURE, vaudio writes the microphone's frames into the ring (`written` counts them) and the app reads them
+   (`played` counts what it has taken). vaudio answers with an error unless the app is trusted and the microphone is
+   switched on (vpower says so in VA_MIC_FLAG), and ends the recording (`gone`) when the microphone is switched off.
+
    vaudio treats everything in the ring as untrusted (the app can write all of it); the memory is sealed against
    shrinking, so reading it can never fault. */
 #ifndef VAUDIO_PROTO_H
@@ -15,6 +20,8 @@
 
 #define VA_SOCKET      "/run/vaudio/sock"
 #define VA_PLAYING     "/run/vaudio/playing"   /* the apps that are playing now, one app name per line (read by the compositor) */
+#define VA_RECORDING   "/run/vaudio/recording" /* the apps that are recording now, one app name per line ("-" = not an app); read by the shell */
+#define VA_MIC_FLAG    "/run/vpower/mic"       /* "1" while the microphone is switched on (written by vpower) */
 #define VA_VERSION     1
 #define VA_RATE        48000
 #define VA_CHANNELS    2
@@ -34,6 +41,8 @@ struct va_ring {
 	_Atomic uint32_t xrun;                     /* vaudio: 1 = the ring ran dry while playing */
 	_Atomic uint32_t latency;                  /* vaudio: frames that are already in the speakers' buffer */
 	_Atomic uint32_t tick_pending;             /* vaudio sets 1 when it sends a tick; the app sets 0 when it has read it */
+	_Atomic uint32_t gone;                     /* vaudio, recording only: 1 = the microphone was switched off (or cannot be read); the recording is over */
+	_Atomic uint32_t window;                   /* app, recording only: its sound buffer's size; vaudio never gets further ahead of the app's reads than this (0 = the whole ring) */
 };
 
 /* One message is exactly one struct va_msg. */
@@ -44,7 +53,10 @@ enum {
 	VA_KICK  = 4,    /* app -> vaudio: look at my ring (it has started) */
 	VA_STOP  = 5,    /* app -> vaudio: stop taking from my ring; answered with VA_ACK once it has really stopped */
 	VA_ACK   = 6,
-	VA_TICK  = 7,    /* vaudio -> app: something changed in your ring (a period was taken, or it ran dry) */
+	VA_TICK  = 7,    /* vaudio -> app: something changed in your ring (a period was taken, or it ran dry; when recording: new frames) */
+	VA_HELLO_CAPTURE = 8,  /* app -> vaudio: like VA_HELLO, to record. Answered with VA_OK (frames in the ring, frames per period) or
+	                          VA_ERR with EACCES (the app may not record) or ENODEV (the microphone is off). While recording `run`
+	                          is the app's start switch, `xrun` means the app did not read in time (the ring overflowed). */
 };
 
 struct va_msg {

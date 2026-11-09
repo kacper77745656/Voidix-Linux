@@ -2,6 +2,7 @@
    the link to vpower (volume, brightness, Wi-Fi, power) and starting apps through vinit. See shell.h. */
 #define _GNU_SOURCE
 #include "shell.h"
+#include <sys/inotify.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -402,6 +403,8 @@ static void power_line(struct shell *sh, char *line)
 		sh->airplane = a != 0;
 	} else if (sscanf(line, "powersaver %d", &a) == 1) {
 		sh->saver = a != 0;
+	} else if (sscanf(line, "mic %d", &a) == 1) {
+		sh->mic = a != 0;
 	} else if (!strncmp(line, "wifi ", 5)) {
 		char ssid[80] = "";
 		if (sscanf(line + 5, "%31s", word) == 1) {
@@ -602,13 +605,76 @@ void launches_tick(struct shell *sh, long long now)
 
 /* ---- timers --------------------------------------------------------------------------------------------------------------- */
 
+/* ---- who is recording (maintainer, 2026-11-09) --------------------------------------------------------------------------------- */
+
+/* vaudio (the sound mixer) lists the apps that are recording, one name per line ("-" = a program that is not an app), in
+   /run/vaudio/recording. The shell watches that file (inotify: it costs nothing while nothing changes) and shows a card when
+   a name appears that was not there before. The card is only for the user's information; nothing here can allow or stop a
+   recording. */
+
+static void rec_read(struct shell *sh, char names[][64], int *n)
+{
+	*n = 0;
+	FILE *f = fopen(sh->rec_path, "re");
+	if (!f) return;
+	char line[64];
+	while (*n < 6 && fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (!line[0]) continue;
+		snprintf(names[*n], 64, "%.63s", line);
+		(*n)++;
+	}
+	fclose(f);
+}
+
+void rec_event(struct shell *sh)
+{
+	if (sh->rec_fd >= 0) {
+		char b[1024];
+		while (read(sh->rec_fd, b, sizeof b) > 0) {}                   /* only "something changed" matters: the file is read again */
+	}
+	char now[6][64];
+	int n;
+	rec_read(sh, now, &n);
+	for (int i = 0; i < n; i++) {
+		int known = 0;
+		for (int k = 0; k < sh->rec_n; k++) if (!strcmp(now[i], sh->rec_names[k])) known = 1;
+		if (known) continue;
+		char detail[160];
+		struct app *a = strcmp(now[i], "-") ? app_by_id(sh, now[i]) : NULL;
+		if (!strcmp(now[i], "-")) snprintf(detail, sizeof detail, "A program that is not an app is recording.");
+		else snprintf(detail, sizeof detail, "%.100s is recording.", a ? a->name : now[i]);
+		cards_notify(sh, "mic", "Microphone in use", detail);
+	}
+	for (int i = 0; i < n; i++) memcpy(sh->rec_names[i], now[i], 64);
+	sh->rec_n = n;
+}
+
+void rec_init(struct shell *sh)
+{
+	sh->rec_fd = -1;
+	if (!sh->rec_path) sh->rec_path = "/run/vaudio/recording";
+	char dir[300];
+	snprintf(dir, sizeof dir, "%s", sh->rec_path);
+	char *sl = strrchr(dir, '/');
+	if (!sl) return;
+	*sl = 0;
+	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd < 0) return;
+	if (inotify_add_watch(fd, dir[0] ? dir : "/", IN_MOVED_TO | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE) < 0) { close(fd); return; }   /* retried at the battery check */
+	sh->rec_fd = fd;
+	rec_read(sh, sh->rec_names, &sh->rec_n);                           /* who records now: no card for that (the shell was restarted) */
+}
+
 void data_init(struct shell *sh)
 {
 	sh->power_fd = -1;
+	sh->rec_fd = -1;
 	snprintf(sh->wifi_state, sizeof sh->wifi_state, "unknown");
 	sh->bright_steps = 16;
 	data_load_apps(sh);
 	pins_load(sh);
+	rec_init(sh);
 	long long now = now_ms();
 	clock_update(sh, now);
 	battery_update(sh);
@@ -625,6 +691,6 @@ long long data_next_deadline(struct shell *sh)
 void data_tick(struct shell *sh, long long now)
 {
 	if (now >= sh->clock_at) clock_update(sh, now);
-	if (now >= sh->battery_at) battery_update(sh);
+	if (now >= sh->battery_at) { battery_update(sh); if (sh->rec_fd < 0) rec_init(sh); }
 	if (sh->power_fd < 0 && now >= sh->power_retry_at) power_connect(sh);
 }

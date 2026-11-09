@@ -3,8 +3,12 @@
    or channel count the app likes is converted to the one thing vaudio takes (16-bit, 2 channels, 48000 per second).
 
    The plug-in connects to vaudio (/run/vaudio/sock; vinit starts vaudio when the first connection arrives), receives a
-   ring of shared memory (proto.h), copies the app's frames into it and reports the position vaudio has reached. Only
-   playback; the microphone is not offered to apps at all. Set VAUDIO_SOCKET to use another socket (tests). */
+   ring of shared memory (proto.h), copies the app's frames into it and reports the position vaudio has reached.
+   Recording (maintainer, 2026-11-09) works the same way the other way round: the ring is filled by vaudio with the microphone's
+   frames and the plug-in hands them to the app. vaudio refuses the connection unless the app is trusted and the microphone
+   is on (snd_pcm_open fails with EACCES or ENODEV), and ends the recording when the microphone is switched off (the next
+   read fails with EPIPE and snd_pcm_prepare with ENODEV: the app has to open the device again). Recording is offered with
+   read/write access only (no mmap). Set VAUDIO_SOCKET to use another socket (tests). */
 #define _GNU_SOURCE
 #include "proto.h"
 #include <alsa/asoundlib.h>
@@ -22,6 +26,7 @@
 
 struct vp {
 	snd_pcm_ioplug_t io;
+	int capture;                      /* 1 = recording */
 	int sock;                         /* connection to vaudio */
 	int ev;                           /* eventfd: readable while the stream is not running, so that polling never sleeps then */
 	struct va_ring *ring;
@@ -65,6 +70,7 @@ static void stop_taking(struct vp *vp)
 
 static void signal_ev(struct vp *vp)
 {
+	if (vp->ev < 0) return;
 	uint64_t one = 1;
 	(void)!write(vp->ev, &one, sizeof one);
 }
@@ -73,7 +79,7 @@ static int vp_start(snd_pcm_ioplug_t *io)
 {
 	struct vp *vp = io->private_data;
 	uint64_t junk;
-	(void)!read(vp->ev, &junk, sizeof junk);
+	if (vp->ev >= 0) (void)!read(vp->ev, &junk, sizeof junk);
 	atomic_store(&vp->ring->run, 1);
 	send_simple(vp, VA_KICK);
 	return 0;
@@ -131,12 +137,87 @@ static int vp_delay(snd_pcm_ioplug_t *io, snd_pcm_sframes_t *delayp)
 	return 0;
 }
 
+/* ---- recording: vaudio writes the ring, the app reads it (`written` is vaudio's position, `played` the app's) ---- */
+
+static int vpc_prepare(snd_pcm_ioplug_t *io)
+{
+	struct vp *vp = io->private_data;
+	stop_taking(vp);
+	if (atomic_load(&vp->ring->gone)) return -ENODEV;               /* the microphone was switched off: open the device again */
+	uint64_t w = atomic_load(&vp->ring->written);
+	atomic_store(&vp->ring->played, w);                              /* whatever was recorded before is dropped */
+	atomic_store(&vp->ring->xrun, 0);
+	vp->base = w;
+	return 0;
+}
+
+static snd_pcm_sframes_t vpc_pointer(snd_pcm_ioplug_t *io)
+{
+	struct vp *vp = io->private_data;
+	if (atomic_load(&vp->ring->gone)) return -ENODEV;
+	if (atomic_load(&vp->ring->xrun)) return -EPIPE;
+	return (snd_pcm_sframes_t)((atomic_load(&vp->ring->written) - vp->base) % io->buffer_size);
+}
+
+static snd_pcm_sframes_t vpc_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel_area_t *areas, snd_pcm_uframes_t offset,
+				      snd_pcm_uframes_t size)
+{
+	struct vp *vp = io->private_data;
+	struct va_ring *r = vp->ring;
+	uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
+	if (atomic_load(&r->gone)) return -ENODEV;
+	if (w < p || w - p < size) return -EAGAIN;
+	char *dst = (char *)areas->addr + ((uint64_t)areas->first + (uint64_t)areas->step * offset) / 8;
+	const char *src = (const char *)r + VA_HDR;
+	uint32_t pos = (uint32_t)(p % vp->frames);
+	size_t first = vp->frames - pos < size ? vp->frames - pos : size;
+	memcpy(dst, src + (size_t)pos * VA_FRAME, first * VA_FRAME);
+	if (size > first) memcpy(dst + first * VA_FRAME, src, (size - first) * VA_FRAME);
+	atomic_store(&r->played, p + size);
+	return (snd_pcm_sframes_t)size;
+}
+
+static int vpc_delay(snd_pcm_ioplug_t *io, snd_pcm_sframes_t *delayp)
+{
+	struct vp *vp = io->private_data;
+	uint64_t w = atomic_load(&vp->ring->written), p = atomic_load(&vp->ring->played);
+	*delayp = w >= p ? (snd_pcm_sframes_t)(w - p) : 0;
+	return 0;
+}
+
+static int vpc_pcount(snd_pcm_ioplug_t *io)
+{
+	(void)io;
+	return 1;
+}
+
+static int vpc_pdesc(snd_pcm_ioplug_t *io, struct pollfd *pfd, unsigned int space)
+{
+	struct vp *vp = io->private_data;
+	if (space < 1) return -EINVAL;
+	pfd[0] = (struct pollfd){ .fd = vp->sock, .events = POLLIN };
+	return 1;
+}
+
+static int vpc_prevents(snd_pcm_ioplug_t *io, struct pollfd *pfd, unsigned int nfds, unsigned short *revents)
+{
+	struct vp *vp = io->private_data;
+	(void)pfd;
+	(void)nfds;
+	read_messages(vp);
+	atomic_store(&vp->ring->tick_pending, 0);
+	uint64_t w = atomic_load(&vp->ring->written), p = atomic_load(&vp->ring->played);
+	*revents = (atomic_load(&vp->ring->xrun) || atomic_load(&vp->ring->gone) || (w >= p && w - p >= vp->avail_min)) ? POLLIN : 0;
+	return 0;
+}
+
 static int vp_hw_params(snd_pcm_ioplug_t *io, snd_pcm_hw_params_t *params)
 {
 	struct vp *vp = io->private_data;
 	(void)params;
 	if (io->buffer_size > vp->frames) return -EINVAL;
 	vp->avail_min = io->period_size;
+	if (vp->capture) atomic_store(&vp->ring->window, (uint32_t)io->buffer_size);   /* vaudio gets no further ahead than this */
 	return 0;
 }
 
@@ -179,7 +260,7 @@ static int vp_close(snd_pcm_ioplug_t *io)
 {
 	struct vp *vp = io->private_data;
 	close(vp->sock);
-	close(vp->ev);
+	if (vp->ev >= 0) close(vp->ev);
 	if (vp->ring) munmap(vp->ring, vp->maplen);
 	free(vp);
 	return 0;
@@ -191,8 +272,14 @@ static const snd_pcm_ioplug_callback_t ops = {
 	.poll_descriptors_count = vp_pcount, .poll_descriptors = vp_pdesc, .poll_revents = vp_prevents,
 };
 
+static const snd_pcm_ioplug_callback_t ops_capture = {
+	.start = vp_start, .stop = vp_stop, .pointer = vpc_pointer, .transfer = vpc_transfer, .close = vp_close,
+	.hw_params = vp_hw_params, .sw_params = vp_sw_params, .prepare = vpc_prepare, .delay = vpc_delay,
+	.poll_descriptors_count = vpc_pcount, .poll_descriptors = vpc_pdesc, .poll_revents = vpc_prevents,
+};
+
 /* Connect to vaudio and get the ring (vinit may need a moment to start vaudio: wait up to 5 s). */
-static int connect_server(struct vp *vp)
+static int connect_server(struct vp *vp, int capture)
 {
 	const char *path = getenv("VAUDIO_SOCKET");
 	if (!path || !*path) path = VA_SOCKET;
@@ -200,7 +287,7 @@ static int connect_server(struct vp *vp)
 	if (s < 0) return -errno;
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-	struct va_msg m = { VA_HELLO, VA_VERSION, VA_RING_FRAMES };
+	struct va_msg m = { capture ? VA_HELLO_CAPTURE : VA_HELLO, VA_VERSION, VA_RING_FRAMES };
 	if (connect(s, (struct sockaddr *)&a, sizeof a) || send(s, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) {
 		int e = errno;
 		close(s);
@@ -249,12 +336,13 @@ SND_PCM_PLUGIN_DEFINE_FUNC(voidix)
 		SNDERR("Unknown field %s", id);
 		return -EINVAL;
 	}
-	if (stream != SND_PCM_STREAM_PLAYBACK) return -EINVAL;           /* no recording */
+	int capture = stream == SND_PCM_STREAM_CAPTURE;
 	struct vp *vp = calloc(1, sizeof *vp);
 	if (!vp) return -ENOMEM;
+	vp->capture = capture;
 	vp->sock = -1;
-	vp->ev = eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK);                 /* starts readable: not running */
-	int err = vp->ev < 0 ? -errno : connect_server(vp);
+	vp->ev = capture ? -1 : eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK);  /* playing: starts readable (not running) */
+	int err = !capture && vp->ev < 0 ? -errno : connect_server(vp, capture);
 	if (err < 0) {
 		if (vp->ev >= 0) close(vp->ev);
 		free(vp);
@@ -265,19 +353,20 @@ SND_PCM_PLUGIN_DEFINE_FUNC(voidix)
 	vp->io.poll_fd = vp->sock;
 	vp->io.poll_events = POLLIN;
 	vp->io.mmap_rw = 0;
-	vp->io.callback = &ops;
+	vp->io.callback = capture ? &ops_capture : &ops;
 	vp->io.private_data = vp;
 	err = snd_pcm_ioplug_create(&vp->io, name, stream, mode);
 	if (err < 0) {
 		close(vp->sock);
-		close(vp->ev);
+		if (vp->ev >= 0) close(vp->ev);
 		munmap(vp->ring, vp->maplen);
 		free(vp);
 		return err;
 	}
 	static const unsigned access_list[] = { SND_PCM_ACCESS_MMAP_INTERLEAVED, SND_PCM_ACCESS_RW_INTERLEAVED };
+	static const unsigned access_rec[] = { SND_PCM_ACCESS_RW_INTERLEAVED };
 	static const unsigned format_list[] = { SND_PCM_FORMAT_S16_LE };
-	if ((err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_ACCESS, 2, access_list)) < 0 ||
+	if ((err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_ACCESS, capture ? 1 : 2, capture ? access_rec : access_list)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_FORMAT, 1, format_list)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_CHANNELS, VA_CHANNELS, VA_CHANNELS)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_RATE, VA_RATE, VA_RATE)) < 0 ||
