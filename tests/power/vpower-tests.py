@@ -51,6 +51,16 @@ w(f"{ROOT}/sys/class/backlight/acpi_video0/max_brightness", "10\n")
 w(f"{ROOT}/sys/class/backlight/acpi_video0/type", "firmware\n")
 w(f"{ROOT}/sys/class/power_supply/BAT1/charge_control_end_threshold", "80\n")
 w(f"{ROOT}/sys/class/power_supply/AC/online", "1\n")
+# Power Saver: a fake processor, turbo switch, PCIe policy, PCI devices and two apps' cgroups
+for c in range(2):
+    w(f"{ROOT}/sys/devices/system/cpu/cpu{c}/cpufreq/energy_performance_preference", "performance\n")
+w(f"{ROOT}/sys/devices/system/cpu/intel_pstate/no_turbo", "0\n")
+w(f"{ROOT}/sys/module/pcie_aspm/parameters/policy", "[default] performance powersave powersupersave\n")
+w(f"{ROOT}/sys/bus/pci/devices/0000:00:02.0/power/control", "on\n")
+w(f"{ROOT}/sys/bus/pci/devices/0000:00:1f.0/power/control", "on\n")
+w(f"{ROOT}/sys/bus/pci/devices/0000:00:14.0/power/control", "auto\n")
+w(f"{ROOT}/sys/fs/cgroup/apps/alpha/cpu.max", "400000 100000\n")
+w(f"{ROOT}/sys/fs/cgroup/apps/beta/cpu.max", "400000 100000\n")
 w(f"{ROOT}/sys/power/state", "")
 os.makedirs(f"{ROOT}/run/vwifi", exist_ok=True)
 os.makedirs(f"{ROOT}/var/power", exist_ok=True)
@@ -224,7 +234,7 @@ ok("airplane key again: the network programs are started (no resume: vwifi start
 # --- saved settings ---------------------------------------------------------
 time.sleep(2.4)
 st = r(f"{ROOT}/var/power/state")
-ok("settings saved after a quiet moment", st == "volume 15\nbrightness 1\nidle-lock 0\nidle-sleep 0", st)
+ok("settings saved after a quiet moment", st == "volume 15\nbrightness 1\nidle-lock 0\nidle-sleep 0\npowersaver 0", st)
 
 # --- lid: lock, pause Wi-Fi, sleep, wake ------------------------------------
 wifi_cmds.clear()
@@ -292,7 +302,7 @@ def has(o, prefix):
 
 sh = shell_connect()
 o = lines(sh, 0.8)
-ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "wifi connected Home-5G"], o)
+ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Power Saver, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "powersaver 0", "wifi connected Home-5G"], o)
 ok("the shell socket is for the shell only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/shell").st_mode & 0o777) == "0o600")
 
 sh.sendall(b"volume 70\n")
@@ -399,7 +409,7 @@ try:
     eof = sh.recv(10, socket.MSG_DONTWAIT) == b""
 except OSError:
     eof = False
-ok("a second client (Settings) gets the state and the first stays open", len(o2) == 5 and o2[0].startswith("volume") and not eof, (o2, eof))
+ok("a second client (Settings) gets the state and the first stays open", len(o2) == 6 and o2[0].startswith("volume") and not eof, (o2, eof))
 sh.sendall(b"volume 33\n")
 oa, ob = lines(sh, 0.6), lines(sh2, 0.6)
 ok("what one client changes both are told", has(oa, "volume 33 0") and has(ob, "volume 33 0"), (oa, ob))
@@ -431,6 +441,71 @@ ev(fifo, "key volumeup")
 o = lines(v)
 ok("without a shell the keys still work", has(o, "osd Volume"), o)
 time.sleep(2.2)
+
+# --- Power Saver ------------------------------------------------------------------------
+def ps_files():
+    g = lambda rel: r(f"{ROOT}/sys/{rel}")
+    return dict(epp0=g("devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
+                epp1=g("devices/system/cpu/cpu1/cpufreq/energy_performance_preference"),
+                turbo=g("devices/system/cpu/intel_pstate/no_turbo"), aspm=g("module/pcie_aspm/parameters/policy"),
+                gpu=g("bus/pci/devices/0000:00:02.0/power/control"), isa=g("bus/pci/devices/0000:00:1f.0/power/control"),
+                usb=g("bus/pci/devices/0000:00:14.0/power/control"),
+                alpha=g("fs/cgroup/apps/alpha/cpu.max"), beta=g("fs/cgroup/apps/beta/cpu.max"))
+
+
+flag = f"{ROOT}/run/vpower/saver"
+note = f"{ROOT}/run/vpower/saver-before"
+f0 = ps_files()
+ok("normal mode: the processor is balanced (not touched otherwise), no flag, no note",
+   f0["epp0"] == "balance_performance" and f0["epp1"] == "balance_performance" and f0["turbo"] == "0" and f0["alpha"] == "400000 100000"
+   and not os.path.exists(flag) and not os.path.exists(note), f0)
+sh = shell_connect()
+lines(sh, 0.6)
+sh.sendall(b"powersaver 1\n")
+o = lines(sh, 0.8)
+f1 = ps_files()
+ok("Power Saver on: confirmed to the shell", o == ["powersaver 1"], o)
+ok("Power Saver on: processor preference 'power' on every core and turbo off", f1["epp0"] == "power" and f1["epp1"] == "power" and f1["turbo"] == "1", f1)
+ok("Power Saver on: every app's processor budget halved", f1["alpha"] == "200000 100000" and f1["beta"] == "200000 100000", f1)
+ok("Power Saver on: ASPM policy powersupersave; PCI devices that were 'on' are 'auto' (the one that was auto stays)",
+   f1["aspm"] == "powersupersave" and f1["gpu"] == "auto" and f1["isa"] == "auto" and f1["usb"] == "auto", f1)
+nt = open(note).read().split("\n") if os.path.exists(note) else []
+ok("what was there before is written down (policy, turbo, the two devices that were 'on')",
+   "aspm default" in nt and "turbo 0" in nt and "pci 0000:00:02.0" in nt and "pci 0000:00:1f.0" in nt and "pci 0000:00:14.0" not in nt, nt)
+ok("the flag file for vapp exists", os.path.exists(flag))
+w(f"{ROOT}/sys/fs/cgroup/apps/alpha/cpu.max", "marker\n")
+sh.sendall(b"powersaver 1\n")
+o = lines(sh, 0.5)
+ok("the same again does nothing", r(f"{ROOT}/sys/fs/cgroup/apps/alpha/cpu.max") == "marker" and o == [], o)
+w(f"{ROOT}/sys/fs/cgroup/apps/alpha/cpu.max", "200000 100000\n")
+time.sleep(2.4)
+ok("Power Saver is saved with the other settings", "powersaver 1" in open(f"{ROOT}/var/power/state").read().split("\n"))
+# restart while it is on: it is on again, and the note of the first time is kept (so leaving restores the real originals)
+sh.close()
+proc.terminate()
+proc.wait()
+proc, fifo = start()
+v = vterm_connect()
+time.sleep(0.6)
+f2 = ps_files()
+ok("after a restart Power Saver is still on (processor preference, turbo, flag)", f2["epp0"] == "power" and f2["turbo"] == "1" and os.path.exists(flag), f2)
+nt2 = open(note).read().split("\n")
+ok("... and the note of the first time was kept (not overwritten by the settings it made)", "aspm default" in nt2 and "turbo 0" in nt2 and "pci 0000:00:02.0" in nt2, nt2)
+sh = shell_connect()
+o = lines(sh, 0.8)
+ok("the shell is told it is on when it connects", "powersaver 1" in o, o)
+sh.sendall(b"powersaver 0\n")
+o = lines(sh, 0.8)
+f3 = ps_files()
+ok("Power Saver off: confirmed to the shell", o == ["powersaver 0"], o)
+ok("Power Saver off: the processor is balanced again, turbo on, budgets normal", f3["epp0"] == "balance_performance" and f3["epp1"] == "balance_performance"
+   and f3["turbo"] == "0" and f3["alpha"] == "400000 100000" and f3["beta"] == "400000 100000", f3)
+ok("Power Saver off: the ASPM policy and the devices are exactly as before (the 'auto' one untouched)",
+   f3["aspm"] == "default" and f3["gpu"] == "on" and f3["isa"] == "on" and f3["usb"] == "auto", f3)
+ok("Power Saver off: flag and note are gone", not os.path.exists(flag) and not os.path.exists(note))
+time.sleep(2.4)
+ok("... and the saved state says off", "powersaver 0" in open(f"{ROOT}/var/power/state").read().split("\n"))
+sh.close()
 
 # --- power button -------------------------------------------------------------
 time.sleep(2.2)

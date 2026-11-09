@@ -5,7 +5,7 @@
  *   Wi-Fi                the switch, flight mode, saved networks (forget), nearby networks (join with a password), over
  *                        vwifi's control socket and vpower
  *   Display and sound    brightness, volume, mute (vpower)
- *   Power and security   battery, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
+ *   Power and security   battery, Power Saver, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
  *                        password (vdiskpw)
  *
  * For tests, VSETTINGS_ROOT puts the files, the app list and the sockets under another folder (see path()).
@@ -265,7 +265,7 @@ static void load_apps(void)
 static int power_fd = -1;
 static char power_in[512];
 static size_t power_inlen;
-static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, idle_lock = 0, idle_sleep = 0;
+static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, saver, idle_lock = 0, idle_sleep = 0;
 static char wifi_state[32] = "", wifi_ssid[96] = "";
 static long long power_retry;
 
@@ -300,6 +300,7 @@ static void power_line(char *line)
 	if (sscanf(line, "volume %d %d", &a, &b) == 2) { volume = a < 0 ? 0 : a > 100 ? 100 : a; muted = b != 0; }
 	else if (sscanf(line, "brightness %d %d", &a, &b) == 2 && b > 0) { bright_steps = b; bright = a < 1 ? 1 : a > b ? b : a; }
 	else if (sscanf(line, "airplane %d", &a) == 1) airplane = a != 0;
+	else if (sscanf(line, "powersaver %d", &a) == 1) saver = a != 0;
 	else if (sscanf(line, "idle %d %d", &a, &b) == 2) { idle_lock = a; idle_sleep = b; }
 	else if (!strncmp(line, "wifi ", 5)) {
 		char st[32];
@@ -884,6 +885,13 @@ static void draw_power(int x, int y, int w)
 		vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), st ? st : "", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
 	} else vui_text(&ui, x + S(&ui, 16), y, rowh, "No battery found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w);
 	free(st);
+	y += rowh + S(&ui, 24);
+	/* Power Saver (maintainer, 2026-11-09: switched on only here or in the quick panel; vpower remembers it) */
+	y = section(x, y, w, "POWER SAVER");
+	card(x, y, w, rowh);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), "Power Saver", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "Slower processor with no turbo boost, apps get half the processor, disk saves power.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
+	if (vui_toggle(&ui, x + w - S(&ui, 60), y + (rowh - S(&ui, 24)) / 2, saver, power_fd >= 0)) power_send("powersaver %d", !saver);
 	y += rowh + S(&ui, 24);
 	/* buttons */
 	y = section(x, y, w, "THIS COMPUTER");

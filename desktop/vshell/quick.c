@@ -1,5 +1,5 @@
-/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles above the brightness and volume sliders, 360 wide, above the right
-   pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
+/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row (maintainer, 2026-11-09), the Power Saver tile above
+   the brightness and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>
@@ -8,14 +8,17 @@
 #include <string.h>
 
 #define QW 360
-#define QH 214                /* 1 + 16 + 84 + 16 + 40 + 40 + 16 + 1 */
+#define QH 306                /* 1 + 16 + 84 + 8 + 84 + 16 + 40 + 40 + 16 + 1 */
 #define INNER_X 17
 #define INNER_W 326
 #define TILE_H 84
 #define TILE_W ((INNER_W - 16) / 3.0f)
 #define TRACK_X 47            /* 17 + icon 18 + gap 12 */
 #define TRACK_W 256           /* up to 12 before the value box (28 wide) */
-#define SLIDER_Y0 117         /* 17 + 84 + 16 */
+#define SLIDER_Y0 209         /* 17 + 84 + 8 + 84 + 16 */
+#define TILE_ROW_STEP (TILE_H + 8)
+#define SL_BRIGHT 6           /* hover/press ids: the tiles are 0..5 (row * 3 + column), the sliders 6 and 7 */
+#define SL_VOLUME 7
 #define ROW_H 40
 
 static struct quick *Q(struct shell *sh) { return &sh->quick; }
@@ -44,7 +47,7 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 {
 	struct quick *q = Q(sh);
 	int sc = sh->scale;
-	float x = (float)INNER_X + (float)i * (TILE_W + 8), y = 17;
+	float x = (float)INNER_X + (float)(i % 3) * (TILE_W + 8), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
 	uint32_t fill = disabled ? C_TILE_OFF : on ? C_ACTIVE : C_TILE;
 	if (!disabled && q->hover == i) fill = q->down == i ? C_PRESSED : on ? C_PRESSED : C_ACTIVE;
 	vk_rrect(c, x * (float)sc, y * (float)sc, TILE_W * (float)sc, (float)(TILE_H * sc), (float)(12 * sc), fill);
@@ -82,6 +85,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
 	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
+	tile(sh, c, 3, VK_ICON_BATTERY, "Saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
 	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh));
 	slider(sh, c, 1, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, sh->muted ? 0 : sh->volume);
 }
@@ -90,10 +94,15 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 
 static int tile_at(int x, int y)
 {
-	if (y < 17 || y >= 17 + TILE_H) return -1;
-	for (int i = 0; i < 2; i++) {                          /* the Bluetooth tile is not a button */
-		float bx = (float)INNER_X + (float)i * (TILE_W + 8);
-		if ((float)x >= bx && (float)x < bx + TILE_W) return i;
+	for (int row = 0; row < 2; row++) {
+		int y0 = 17 + row * TILE_ROW_STEP;
+		if (y < y0 || y >= y0 + TILE_H) continue;
+		for (int col = 0; col < 3; col++) {
+			int id = row * 3 + col;
+			if (id == 2 || id > 3) continue;                    /* the Bluetooth tile is not a button; the rest of row two is empty */
+			float bx = (float)INNER_X + (float)col * (TILE_W + 8);
+			if ((float)x >= bx && (float)x < bx + TILE_W) return id;
+		}
 	}
 	return -1;
 }
@@ -102,7 +111,7 @@ static int slider_at(int x, int y)
 {
 	if (x < INNER_X || x >= INNER_X + INNER_W) return -1;
 	for (int r = 0; r < 2; r++)
-		if (y >= SLIDER_Y0 + r * ROW_H && y < SLIDER_Y0 + (r + 1) * ROW_H) return 3 + r;
+		if (y >= SLIDER_Y0 + r * ROW_H && y < SLIDER_Y0 + (r + 1) * ROW_H) return SL_BRIGHT + r;
 	return -1;
 }
 
@@ -111,7 +120,7 @@ static void set_slider(struct shell *sh, int which, int x)
 	int pct = (x - TRACK_X) * 100 / TRACK_W;
 	if (pct < 0) pct = 0;
 	if (pct > 100) pct = 100;
-	if (which == 3) {
+	if (which == SL_BRIGHT) {
 		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16;
 		int step = (pct * steps + 50) / 100;
 		if (step < 1) step = 1;
@@ -152,7 +161,7 @@ static void quick_button(struct panel *p, int x, int y, unsigned button, int dow
 			q->dragging = s;
 			q->down = s;
 			set_slider(sh, s, x);
-		} else if (s == 4 && x < INNER_X + 18 + 4) {            /* the speaker: mute or not */
+		} else if (s == SL_VOLUME && x < INNER_X + 18 + 4) {            /* the speaker: mute or not */
 			sh->muted = !sh->muted;
 			power_send(sh, "mute %d", sh->muted);
 			panel_damage(p);
@@ -168,6 +177,7 @@ static void quick_button(struct panel *p, int x, int y, unsigned button, int dow
 	if (t >= 0 && t == was) {
 		if (t == 0) power_send(sh, "wifi %s", wifi_on(sh) ? "off" : "on");
 		else if (t == 1) power_send(sh, "airplane %d", !sh->airplane);
+			else if (t == 3) power_send(sh, "powersaver %d", !sh->saver);   /* Power Saver (vpower answers with the state) */
 	}
 }
 
@@ -178,7 +188,7 @@ static void quick_axis(struct panel *p, int x, int y, double v)
 	int s = slider_at(INNER_X, y);
 	if (s < 0 || v == 0) return;
 	int dir = v > 0 ? -1 : 1;                               /* scrolling down lowers */
-	if (s == 3) {
+	if (s == SL_BRIGHT) {
 		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16, step = sh->bright + dir;
 		if (step < 1) step = 1;
 		if (step > steps) step = steps;

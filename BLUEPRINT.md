@@ -1,3 +1,3 @@
 # Development notes
 
-Trusted apps see the user's home folder (idmapped mount)
+Power Saver mode: vpower, vapp, quick panel tile, Settings switch (core 0.17, desktop 0.26)

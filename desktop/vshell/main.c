@@ -370,6 +370,7 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 		}
 		reply(fd, "power %d volume %d muted %d bright %d/%d airplane %d wifi %s\n", sh->have_power, sh->volume, sh->muted, sh->bright,
 		      sh->bright_steps, sh->airplane, sh->wifi_state);
+		reply(fd, "saver %d\n", sh->saver);
 		reply(fd, "clock %s %s battery %d %d%%\n", sh->clock_time, sh->clock_date, sh->have_battery, sh->battery_pct);
 	} else reply(fd, "error unknown test command\n");
 }

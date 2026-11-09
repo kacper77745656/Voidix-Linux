@@ -23,6 +23,10 @@
  *   requests, and may set volume, mute, brightness, flight mode and the Wi-Fi
  *   switch, and ask for power off, restart, lock and sleep.
  *
+ * - Power Saver (maintainer, 2026-11-09): a mode he switches on himself (the desktop shell's quick panel tile or Settings, over the
+ *   same socket), kept across restarts: processor energy preference "power", turbo off, every app's processor budget
+ *   halved, PCIe and disk links saving as much as they can. Switching it off puts back what was there before.
+ *
  * Runs as root, but after start-up it gives up every capability: the
  * files it uses (input devices, sleep switch, backlight, sound controls)
  * are root's own. The only things it talks to are the kernel and three
@@ -126,6 +130,7 @@ static int volume = VOLUME_DEFAULT;     /* 0-100, in steps of VOLUME_STEP */
 static int muted;
 static int mic_on;                      /* off at every start */
 static int airplane;                    /* off at every start */
+static int saver;                       /* Power Saver: kept across restarts */
 static int bright_step;                 /* 1..BRIGHT_STEPS, 0 = not known yet */
 static int have_saved_volume, have_saved_bright;
 static long long save_at;               /* when to write the state file (0 = nothing to write) */
@@ -144,6 +149,7 @@ static void load_state(void)
 		int v;
 		if (sscanf(line, "volume %d", &v) == 1 && v >= 0 && v <= 100) { volume = v; have_saved_volume = 1; }
 		else if (sscanf(line, "brightness %d", &v) == 1 && v >= 1 && v <= BRIGHT_STEPS) { bright_step = v; have_saved_bright = 1; }
+		else if (sscanf(line, "powersaver %d", &v) == 1) saver = v != 0;
 		else if (sscanf(line, "idle-lock %d", &v) == 1 && v >= 0 && v <= 86400) idle_lock_s = v;
 		else if (sscanf(line, "idle-sleep %d", &v) == 1 && v >= 0 && v <= 86400) idle_sleep_s = v;
 	}
@@ -156,7 +162,7 @@ static void save_state(void)
 	snprintf(tmp, sizeof tmp, "%s.new", p_state);
 	FILE *f = fopen(tmp, "w");
 	if (!f) { say("cannot save settings: %s", strerror(errno)); return; }
-	fprintf(f, "volume %d\nbrightness %d\nidle-lock %d\nidle-sleep %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s);
+	fprintf(f, "volume %d\nbrightness %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver);
 	if (fclose(f) || rename(tmp, p_state)) say("cannot save settings: %s", strerror(errno));
 	save_at = 0;
 }
@@ -250,6 +256,7 @@ static void shell_volume(void) { shell_send("volume %d %d", volume, muted); }
 static void shell_brightness(void) { if (bright_step) shell_send("brightness %d %d", bright_step, BRIGHT_STEPS); }
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
 static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_s); }
+static void shell_saver(void) { shell_send("powersaver %d", saver); }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
 
@@ -691,6 +698,181 @@ static void cpu_energy(void)
 	if (done || failed) say("processor energy preference: balanced on %d cores%s", done, failed ? " (some refused)" : "");
 }
 
+/* ---- Power Saver ----------------------------------------------------------------------------------------------- */
+
+/* maintainer, 2026-11-09: a mode that he switches on himself (the quick panel tile or Settings) and that stays as he left it.
+   What it changes (his choices):
+     - the processor's energy preference "power" instead of "balance_performance" (what power-profiles-daemon uses too);
+     - turbo boost off (intel_pstate no_turbo);
+     - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4); vapp gives the lower budget to apps
+       that start while the flag file exists;
+     - the PCIe links and the disk saving as much as they can: the ASPM policy "powersupersave", and runtime power
+       management "auto" for the PCI devices that had it "on".
+   (Wi-Fi power saving is on all the time in this kernel, so it is not part of it.) Before it changes anything vpower writes
+   down what was there in a file under /run (it survives a restart of vpower, not a reboot); switching Power Saver off puts
+   exactly that back. Every part is tried on its own, and a part the machine refuses is only noted in the log. */
+
+#define SAVER_BUDGET  "200000 100000"
+#define NORMAL_BUDGET "400000 100000"       /* the same as CPU_MAX in vapp */
+
+static void saver_path(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", p_sock_dir, name); }
+
+static int sys_put(const char *rel, const char *value)
+{
+	char p[500];
+	snprintf(p, sizeof p, "%s/%s", p_sys, rel);
+	return write_file(p, value);
+}
+
+/* The processor's energy preference on every core (as many as took it, and as many as refused). */
+static void cpu_epp(const char *value, int *done, int *failed)
+{
+	*done = *failed = 0;
+	for (int c = 0; c < 256; c++) {
+		char p[400];
+		snprintf(p, sizeof p, "%s/devices/system/cpu/cpu%d/cpufreq/energy_performance_preference", p_sys, c);
+		if (access(p, F_OK)) { if (c > 64) break; continue; }
+		if (write_file(p, value)) (*failed)++; else (*done)++;
+	}
+}
+
+/* The word in [brackets] of the ASPM policy file ("default performance [powersave] powersupersave"). */
+static int aspm_current(char *out, size_t n)
+{
+	char p[400], b[200];
+	snprintf(p, sizeof p, "%s/module/pcie_aspm/parameters/policy", p_sys);
+	FILE *f = fopen(p, "r");
+	if (!f) return -1;
+	int ok = 0;
+	if (fgets(b, sizeof b, f)) {
+		char *s = strchr(b, '['), *e = s ? strchr(s, ']') : NULL;
+		if (s && e && (size_t)(e - s - 1) < n) { memcpy(out, s + 1, (size_t)(e - s - 1)); out[e - s - 1] = 0; ok = 1; }
+	}
+	fclose(f);
+	return ok ? 0 : -1;
+}
+
+/* Write down what is there now, unless that was done before (Power Saver is already on, or vpower was restarted). */
+static void saver_note_before(void)
+{
+	char np[300];
+	saver_path(np, sizeof np, "saver-before");
+	if (!access(np, F_OK)) return;
+	FILE *f = fopen(np, "w");
+	if (!f) { say("power saver: cannot write down the settings it changes: %s", strerror(errno)); return; }
+	char w[64], p[800];
+	if (!aspm_current(w, sizeof w)) fprintf(f, "aspm %s\n", w);
+	snprintf(p, sizeof p, "%s/devices/system/cpu/intel_pstate/no_turbo", p_sys);
+	long t = read_long(p, -1);
+	if (t == 0 || t == 1) fprintf(f, "turbo %ld\n", t);
+	char dir[400];
+	snprintf(dir, sizeof dir, "%s/bus/pci/devices", p_sys);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.' || strlen(e->d_name) > 32) continue;
+		snprintf(p, sizeof p, "%s/%s/power/control", dir, e->d_name);
+		FILE *c = fopen(p, "r");
+		if (!c) continue;
+		char b[16] = "";
+		if (fgets(b, sizeof b, c) && !strncmp(b, "on", 2)) fprintf(f, "pci %s\n", e->d_name);
+		fclose(c);
+	}
+	if (d) closedir(d);
+	fclose(f);
+}
+
+/* The apps' processor budget (cpu.max of every app's group). */
+static int saver_budgets(const char *value)
+{
+	char dir[400];
+	snprintf(dir, sizeof dir, "%s/fs/cgroup/apps", p_sys);
+	DIR *d = opendir(dir);
+	if (!d) return 0;
+	struct dirent *e;
+	int n = 0;
+	while ((e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		char p[800];
+		snprintf(p, sizeof p, "%s/%s/cpu.max", dir, e->d_name);
+		if (!write_file(p, value)) n++;
+	}
+	closedir(d);
+	return n;
+}
+
+/* The settings written down by saver_note_before: call back for each line. */
+static void saver_each_note(void (*fn)(const char *key, const char *val, void *arg), void *arg)
+{
+	char np[300];
+	saver_path(np, sizeof np, "saver-before");
+	FILE *f = fopen(np, "r");
+	if (!f) return;
+	char line[128];
+	while (fgets(line, sizeof line, f)) {
+		char key[16], val[96];
+		if (sscanf(line, "%15s %95s", key, val) == 2) fn(key, val, arg);
+	}
+	fclose(f);
+}
+
+static void saver_apply_note(const char *key, const char *val, void *arg)
+{
+	int *n = arg;
+	if (!strcmp(key, "pci")) {                       /* the devices that had it "on" */
+		char rel[200];
+		snprintf(rel, sizeof rel, "bus/pci/devices/%s/power/control", val);
+		if (!sys_put(rel, "auto")) (*n)++;
+	}
+}
+
+static void saver_restore_note(const char *key, const char *val, void *arg)
+{
+	int *n = arg;
+	if (!strcmp(key, "pci")) {
+		char rel[200];
+		snprintf(rel, sizeof rel, "bus/pci/devices/%s/power/control", val);
+		if (!sys_put(rel, "on")) (*n)++;
+	} else if (!strcmp(key, "aspm")) sys_put("module/pcie_aspm/parameters/policy", val);
+	else if (!strcmp(key, "turbo")) sys_put("devices/system/cpu/intel_pstate/no_turbo", val);
+}
+
+static void saver_enter(void)
+{
+	saver_note_before();
+	char flag[300];
+	saver_path(flag, sizeof flag, "saver");
+	int fd = open(flag, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);   /* first: apps that start from now on get the lower budget */
+	if (fd >= 0) close(fd);
+	int done, failed;
+	cpu_epp("power", &done, &failed);
+	int turbo = !sys_put("devices/system/cpu/intel_pstate/no_turbo", "1");
+	int apps = saver_budgets(SAVER_BUDGET);
+	int aspm = !sys_put("module/pcie_aspm/parameters/policy", "powersupersave");
+	int pci = 0;
+	saver_each_note(saver_apply_note, &pci);
+	say("power saver on: processor preference \"power\" on %d cores%s, turbo %s, %d apps limited, PCIe link saving %s, %d PCI devices on auto",
+	    done, failed ? " (some refused)" : "", turbo ? "off" : "(refused)", apps, aspm ? "on" : "(refused)", pci);
+}
+
+static void saver_leave(void)
+{
+	char flag[300], np[300];
+	saver_path(flag, sizeof flag, "saver");
+	saver_path(np, sizeof np, "saver-before");
+	unlink(flag);                                     /* first: apps that start from now on get the normal budget */
+	int done, failed;
+	cpu_epp("balance_performance", &done, &failed);
+	int had_note = !access(np, F_OK);
+	int pci = 0;
+	saver_each_note(saver_restore_note, &pci);
+	if (!had_note) sys_put("devices/system/cpu/intel_pstate/no_turbo", "0");
+	int apps = saver_budgets(NORMAL_BUDGET);
+	unlink(np);
+	say("power saver off: processor balanced on %d cores%s, %d apps back to the normal budget, %d PCI devices back on", done,
+	    failed ? " (some refused)" : "", apps, pci);
+}
+
 /* ---- battery -------------------------------------------------------------- */
 
 static void battery_limit(void)
@@ -758,6 +940,13 @@ static void handle_shell_line(char *line)
 		save_soon();
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "airplane")) {
 		if ((v != 0) != airplane) set_airplane(v != 0, 0);
+	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "powersaver")) {
+		if ((v != 0) != saver) {
+			saver = v != 0;
+			if (saver) saver_enter(); else saver_leave();
+			shell_saver();
+			save_soon();
+		}
 	} else if (sscanf(line, "idle lock %d", &v) == 1 || sscanf(line, "idle sleep %d", &v) == 1) {
 		v = v < 0 ? 0 : v > 86400 ? 86400 : v;
 		if (!strncmp(line, "idle lock", 9)) idle_lock_s = v; else idle_sleep_s = v;
@@ -815,6 +1004,7 @@ static void accept_shell(void)
 	shell_brightness();
 	shell_airplane();
 	shell_idle();
+	shell_saver();
 	wifi_publish(1);
 	wifi_poll_at = 0;
 	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }
@@ -1117,6 +1307,7 @@ static void sleep_now(int for_lid)
 		process_pending_input();
 		vterm_send("wake");
 		bl_apply();
+		if (saver) saver_enter();                        /* the kernel may have put some settings back while asleep */
 		if (!for_lid || !lid_closed() || power_pressed_awake) break;
 		if (now_ms() - start < 1000) { struct timespec s = { 1, 0 }; nanosleep(&s, NULL); }
 		say("woken with the lid still closed: sleeping again");
@@ -1488,6 +1679,7 @@ int main(int argc, char **argv)
 
 	battery_limit();
 	cpu_energy();
+	if (saver) saver_enter();
 	/* Brightness, volume: saved values, or what the machine has now. */
 	bl_apply();
 	snd_apply_volume();                 /* the saved volume, or 40% (what vsound used to set at every start) */

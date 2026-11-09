@@ -400,6 +400,8 @@ static void power_line(struct shell *sh, char *line)
 		sh->bright = a < 0 ? 0 : a > b ? b : a;
 	} else if (sscanf(line, "airplane %d", &a) == 1) {
 		sh->airplane = a != 0;
+	} else if (sscanf(line, "powersaver %d", &a) == 1) {
+		sh->saver = a != 0;
 	} else if (!strncmp(line, "wifi ", 5)) {
 		char ssid[80] = "";
 		if (sscanf(line + 5, "%31s", word) == 1) {

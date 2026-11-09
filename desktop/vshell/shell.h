@@ -220,7 +220,7 @@ struct shell {
 	long long power_retry_at;
 	char power_in[512];
 	size_t power_inlen;
-	int volume, muted, bright, bright_steps, airplane;
+	int volume, muted, bright, bright_steps, airplane, saver;
 	char wifi_state[24], wifi_ssid[80];
 	int have_battery, battery_pct, battery_charging;
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */

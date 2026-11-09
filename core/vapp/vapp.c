@@ -27,7 +27,9 @@
    possible to end up with two copies, nor with a start that disappears with the closing copy).
    Two starts of the same app at the same moment are taken one after the other (a lock per app in /run/vapp).
 
-   For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
+   While Power Saver is on (the flag file /run/vpower/saver, made by vpower) an app's processor budget is 2 cores' worth, not 4.
+
+   For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_SAVER (the flag file), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
    root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps). */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -59,9 +61,11 @@
 #define UID_FIRST 20001
 #define UID_LAST 29999
 #define CPU_MAX "400000 100000"         /* 4 cores' worth of time per 100 ms: half of the 8 */
+#define CPU_MAX_SAVER "200000 100000"   /* while Power Saver is on (vpower keeps the flag file): 2 cores' worth */
 #define TIMEZONE "Europe/London"
 
 static const char *cg_root = "/sys/fs/cgroup/apps";
+static const char *saver_flag = "/run/vpower/saver";   /* exists while Power Saver is on (vpower) */
 static const char *state_dir = "/var/lib/voidix/apps";
 static const char *apps_dir = "/usr/share/apps";
 static int errfd = 3;
@@ -319,6 +323,9 @@ static void folders(const char *id, uid_t uid, struct where *w)
 
 /* ---- the control group -------------------------------------------------------------------------------------------- */
 
+/* The processor budget of an app's group: lower while Power Saver is on. */
+static const char *cpu_budget(void) { return access(saver_flag, F_OK) == 0 ? CPU_MAX_SAVER : CPU_MAX; }
+
 /* The compositor removes the group of an app that has no connection and no process left. A start that comes just as the old
    copy ended can therefore find its group gone between making it and entering it: make it again and retry (once this process
    is inside, the group is not empty and cannot be removed). */
@@ -333,7 +340,7 @@ static void cg_join(const char *cg)
 		if (mkdir(cg, 0755) && errno != EEXIST) break;
 		char c[600];
 		snprintf(c, sizeof c, "%s/cpu.max", cg);
-		(void)write_file(c, CPU_MAX);
+		(void)write_file(c, cpu_budget());
 	}
 	fail("cannot enter the app's control group %s: %s", cg, strerror(errno));
 }
@@ -772,6 +779,7 @@ int main(int argc, char **argv)
 		open_file = argv[2];
 	}
 	if (getenv("VAPP_CGROUP")) cg_root = getenv("VAPP_CGROUP");
+	if (getenv("VAPP_SAVER")) saver_flag = getenv("VAPP_SAVER");
 	if (getenv("VAPP_STATE")) state_dir = getenv("VAPP_STATE");
 	if (getenv("VAPP_APPS")) apps_dir = getenv("VAPP_APPS");
 	const char *id = argv[1];
@@ -799,7 +807,7 @@ int main(int argc, char **argv)
 	if (mkdir(cg, 0755) && errno != EEXIST) fail("cannot make the control group %s: %s", cg, strerror(errno));
 	char p[450];
 	snprintf(p, sizeof p, "%s/cpu.max", cg);
-	if (write_file(p, CPU_MAX)) fprintf(stderr, "vapp: %s: no CPU budget (%s)\n", id, strerror(errno));
+	if (write_file(p, cpu_budget())) fprintf(stderr, "vapp: %s: no CPU budget (%s)\n", id, strerror(errno));
 
 	if (trust) {                                       /* our own apps: own user and group, no sandbox */
 		fprintf(stderr, "vapp: %s: started (trusted: no sandbox)\n", id);
