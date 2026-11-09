@@ -1,0 +1,3 @@
+1500 type zz
+1800 chord 29 31
+2500 quit

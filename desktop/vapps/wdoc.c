@@ -1,0 +1,730 @@
+/* wdoc: see wdoc.h. */
+#define _GNU_SOURCE
+#include "wdoc.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0 };
+#define FFFD "\xef\xbf\xbd"
+
+struct wsnap {
+	char *buf;
+	struct wd_style *sty;
+	size_t len;
+	struct wd_para *para;
+	int npara;
+	size_t caret, anchor, bytes;
+};
+
+static int same_style(struct wd_style a, struct wd_style b) { return a.flags == b.flags && a.size == b.size && a.col == b.col; }
+
+/* ---- characters ------------------------------------------------------------------------------------------------------- */
+
+int wd_u8len(const unsigned char *s, size_t n)
+{
+	if (!n) return 0;
+	unsigned c = s[0];
+	if (c < 0x80) return 1;
+	if (c >= 0xc2 && c <= 0xdf) return n >= 2 && (s[1] & 0xc0) == 0x80 ? 2 : 0;
+	if (c >= 0xe0 && c <= 0xef) {
+		if (n < 3 || (s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80) return 0;
+		if (c == 0xe0 && s[1] < 0xa0) return 0;                  /* too long a form */
+		if (c == 0xed && s[1] >= 0xa0) return 0;                 /* a surrogate */
+		return 3;
+	}
+	if (c >= 0xf0 && c <= 0xf4) {
+		if (n < 4 || (s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80 || (s[3] & 0xc0) != 0x80) return 0;
+		if (c == 0xf0 && s[1] < 0x90) return 0;
+		if (c == 0xf4 && s[1] >= 0x90) return 0;
+		return 4;
+	}
+	return 0;
+}
+
+static uint32_t decode(const unsigned char *s, int l)
+{
+	switch (l) {
+	case 1: return s[0];
+	case 2: return ((uint32_t)(s[0] & 0x1f) << 6) | (s[1] & 0x3f);
+	case 3: return ((uint32_t)(s[0] & 0x0f) << 12) | ((uint32_t)(s[1] & 0x3f) << 6) | (s[2] & 0x3f);
+	default: return ((uint32_t)(s[0] & 0x07) << 18) | ((uint32_t)(s[1] & 0x3f) << 12) | ((uint32_t)(s[2] & 0x3f) << 6) | (s[3] & 0x3f);
+	}
+}
+
+uint32_t wd_cp(const struct wdoc *d, size_t pos)
+{
+	if (pos >= d->len) return 0;
+	int l = wd_u8len((const unsigned char *)d->buf + pos, d->len - pos);
+	return l ? decode((const unsigned char *)d->buf + pos, l) : 0xfffd;
+}
+
+/* Clean `n` bytes into out / os (room for 3 * n + 4). nl_ok: newlines (and what turns into one) are kept, else dropped. */
+static size_t clean(const char *src, size_t n, const struct wd_style *ss, int per_byte, struct wd_style one, char *out,
+                    struct wd_style *os, int nl_ok)
+{
+	size_t o = 0;
+#define EMIT(b) do { out[o] = (char)(b); os[o] = st; o++; } while (0)
+	for (size_t i = 0; i < n;) {
+		const unsigned char *s = (const unsigned char *)src + i;
+		struct wd_style st = per_byte ? ss[i] : one;
+		int l = wd_u8len(s, n - i);
+		if (!l) { EMIT(0xef); EMIT(0xbf); EMIT(0xbd); i++; continue; }
+		if (l == 1) {
+			unsigned c = s[0];
+			i++;
+			if (c == '\r') { if (i < n && s[1] == '\n') continue; c = '\n'; }
+			if (c == '\n') { if (nl_ok) EMIT('\n'); }
+			else if (c == '\t' || (c >= 32 && c != 127)) EMIT(c);
+			continue;
+		}
+		uint32_t cp = decode(s, l);
+		if ((cp >= 0x80 && cp <= 0x9f) || cp == 0xfeff) { i += (size_t)l; continue; }
+		if (cp == 0x2028 || cp == 0x2029) { if (nl_ok) EMIT('\n'); i += (size_t)l; continue; }
+		for (int k = 0; k < l; k++) EMIT(s[k]);
+		i += (size_t)l;
+	}
+#undef EMIT
+	return o;
+}
+
+/* ---- the buffers ------------------------------------------------------------------------------------------------------ */
+
+static int grow(struct wdoc *d, size_t need)
+{
+	if (need <= d->cap) return 0;
+	size_t nc = d->cap ? d->cap : 256;
+	while (nc < need) nc *= 2;
+	char *b = realloc(d->buf, nc);
+	if (!b) return -1;
+	d->buf = b;
+	struct wd_style *s = realloc(d->sty, nc * sizeof *s);
+	if (!s) return -1;
+	d->sty = s;
+	d->cap = nc;
+	return 0;
+}
+
+static int grow_para(struct wdoc *d, int need)
+{
+	if ((size_t)need <= (size_t)d->cap_para) return 0;
+	int nc = d->cap_para ? d->cap_para : 16;
+	while (nc < need) nc *= 2;
+	struct wd_para *p = realloc(d->para, (size_t)nc * sizeof *p);
+	if (!p) return -1;
+	d->para = p;
+	d->cap_para = nc;
+	return 0;
+}
+
+static int init_empty(struct wdoc *d)
+{
+	memset(d, 0, sizeof *d);
+	if (grow(d, 1) || grow_para(d, 1)) return -1;
+	d->buf[0] = '\n';
+	d->sty[0] = WD_DEFAULT_STYLE;
+	d->len = 1;
+	d->para[0] = (struct wd_para){ 0, WA_LEFT, WD_DEF_SPACING, WL_NONE, 0 };
+	d->npara = 1;
+	return 0;
+}
+
+static void snap_free(struct wsnap *s)
+{
+	if (!s) return;
+	free(s->buf); free(s->sty); free(s->para);
+	free(s);
+}
+
+static void drop_stacks(struct wdoc *d)
+{
+	for (int i = 0; i < d->nundo; i++) snap_free(d->undo[i]);
+	for (int i = 0; i < d->nredo; i++) snap_free(d->redo[i]);
+	d->nundo = d->nredo = 0;
+	d->undo_bytes = 0;
+	d->undo_key = 0;
+}
+
+struct wdoc *wd_new(void)
+{
+	struct wdoc *d = malloc(sizeof *d);
+	if (!d) return NULL;
+	if (init_empty(d)) { free(d->buf); free(d->sty); free(d->para); free(d); return NULL; }
+	return d;
+}
+
+void wd_free(struct wdoc *d)
+{
+	if (!d) return;
+	drop_stacks(d);
+	free(d->buf); free(d->sty); free(d->para);
+	free(d);
+}
+
+/* ---- looking ---------------------------------------------------------------------------------------------------------- */
+
+int wd_para_of(const struct wdoc *d, size_t pos)
+{
+	int lo = 0, hi = d->npara - 1;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+		if ((size_t)d->para[mid].start <= pos) lo = mid; else hi = mid - 1;
+	}
+	return lo;
+}
+
+size_t wd_para_end(const struct wdoc *d, int p) { return p + 1 < d->npara ? (size_t)d->para[p + 1].start - 1 : d->len - 1; }
+
+size_t wd_prev(const struct wdoc *d, size_t pos)
+{
+	if (pos > d->len) pos = d->len;
+	if (!pos) return 0;
+	pos--;
+	while (pos > 0 && ((unsigned char)d->buf[pos] & 0xc0) == 0x80) pos--;
+	return pos;
+}
+
+size_t wd_next(const struct wdoc *d, size_t pos)
+{
+	if (pos + 1 >= d->len) return d->len - 1;
+	int l = wd_u8len((const unsigned char *)d->buf + pos, d->len - pos);
+	size_t q = pos + (size_t)(l ? l : 1);
+	return q > d->len - 1 ? d->len - 1 : q;
+}
+
+/* 0 space or tab, 1 letter / digit / underscore (and anything outside ASCII), 2 a sign, 3 newline */
+static int cls_at(const struct wdoc *d, size_t p)
+{
+	uint32_t c = wd_cp(d, p);
+	if (c == '\n') return 3;
+	if (c == ' ' || c == '\t') return 0;
+	if (c >= 0x80 || c == '_' || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z')) return 1;
+	return 2;
+}
+
+size_t wd_word_prev(const struct wdoc *d, size_t pos)
+{
+	if (pos > d->len - 1) pos = d->len - 1;
+	if (!pos) return 0;
+	size_t p = pos, q = wd_prev(d, p);
+	if (cls_at(d, q) == 3) return q;                        /* back into the paragraph before */
+	while (p > 0) { q = wd_prev(d, p); if (cls_at(d, q) != 0) break; p = q; }
+	if (!p) return 0;
+	q = wd_prev(d, p);
+	int c = cls_at(d, q);
+	if (c == 3) return p;
+	while (p > 0) { q = wd_prev(d, p); if (cls_at(d, q) != c) break; p = q; }
+	return p;
+}
+
+size_t wd_word_next(const struct wdoc *d, size_t pos)
+{
+	size_t last = d->len - 1;
+	if (pos >= last) return last;
+	if (cls_at(d, pos) == 3) return pos + 1;
+	size_t p = pos;
+	int c = cls_at(d, p);
+	if (c != 0) while (p < last && cls_at(d, p) == c) p = wd_next(d, p);
+	while (p < last && cls_at(d, p) == 0) p = wd_next(d, p);
+	return p;
+}
+
+void wd_word_at(const struct wdoc *d, size_t pos, size_t *from, size_t *to)
+{
+	int pi = wd_para_of(d, pos);
+	size_t ps = (size_t)d->para[pi].start, pe = wd_para_end(d, pi), p = pos;
+	if (p >= pe) {                                           /* at the end of the paragraph: the last word in it */
+		if (pe == ps) { *from = *to = pos; return; }
+		p = wd_prev(d, pe);
+	}
+	int c = cls_at(d, p);
+	size_t a = p, b = p;
+	while (a > ps && cls_at(d, wd_prev(d, a)) == c) a = wd_prev(d, a);
+	while (b < pe && cls_at(d, b) == c) b = wd_next(d, b);
+	*from = a; *to = b;
+}
+
+struct wd_style wd_style_at(const struct wdoc *d, size_t pos)
+{
+	if (pos >= d->len) pos = d->len - 1;
+	if (pos > 0 && d->buf[pos - 1] != '\n') return d->sty[wd_prev(d, pos)];
+	return d->sty[pos];
+}
+
+char *wd_text(const struct wdoc *d, size_t from, size_t to, size_t *n)
+{
+	if (to > d->len) to = d->len;
+	if (from > to) from = to;
+	char *o = malloc(to - from + 1);
+	if (!o) return NULL;
+	memcpy(o, d->buf + from, to - from);
+	o[to - from] = 0;
+	if (n) *n = to - from;
+	return o;
+}
+
+size_t wd_words(const struct wdoc *d)
+{
+	size_t n = 0;
+	int in = 0;
+	for (size_t i = 0; i < d->len; i++) {
+		char c = d->buf[i];
+		int sp = c == ' ' || c == '\t' || c == '\n';
+		if (!sp && !in) n++;
+		in = !sp;
+	}
+	return n;
+}
+
+int wd_has_format(const struct wdoc *d)
+{
+	for (size_t i = 0; i < d->len; i++) if (!same_style(d->sty[i], WD_DEFAULT_STYLE)) return 1;
+	for (int i = 0; i < d->npara; i++) {
+		const struct wd_para *p = &d->para[i];
+		if (p->align != WA_LEFT || p->spacing != WD_DEF_SPACING || p->list != WL_NONE || p->head != 0) return 1;
+	}
+	return 0;
+}
+
+/* ---- changing --------------------------------------------------------------------------------------------------------- */
+
+int wd_insert(struct wdoc *d, size_t pos, const char *text, size_t n, const struct wd_style *sty, int per_byte)
+{
+	if (pos > d->len - 1) pos = d->len - 1;
+	if (!n) return 0;
+	if (n > WD_MAX_TEXT) return -1;
+	char *cb = malloc(n * 3 + 4);
+	struct wd_style *cs = malloc((n * 3 + 4) * sizeof *cs);
+	if (!cb || !cs) { free(cb); free(cs); return -1; }
+	size_t m = clean(text, n, sty, per_byte, per_byte ? WD_DEFAULT_STYLE : *sty, cb, cs, 1);
+	if (!m) { free(cb); free(cs); return 0; }
+	int k = 0;
+	for (size_t i = 0; i < m; i++) if (cb[i] == '\n') k++;
+	if (d->len + m > WD_MAX_TEXT || d->npara + k > WD_MAX_PARAS || grow(d, d->len + m + 1) || grow_para(d, d->npara + k)) {
+		free(cb); free(cs);
+		return -1;
+	}
+	int p = wd_para_of(d, pos);
+	int at_heading_end = d->para[p].head && pos == wd_para_end(d, p);
+	memmove(d->buf + pos + m, d->buf + pos, d->len - pos);
+	memmove(d->sty + pos + m, d->sty + pos, (d->len - pos) * sizeof *d->sty);
+	memcpy(d->buf + pos, cb, m);
+	memcpy(d->sty + pos, cs, m * sizeof *cs);
+	d->len += m;
+	if (k) {
+		memmove(d->para + p + 1 + k, d->para + p + 1, (size_t)(d->npara - p - 1) * sizeof *d->para);
+		for (int i = p + 1 + k; i < d->npara + k; i++) d->para[i].start += (int)m;
+		struct wd_para base = d->para[p];
+		if (at_heading_end) base.head = 0;
+		int idx = p;
+		for (size_t i = 0; i < m; i++) {
+			if (cb[i] != '\n') continue;
+			idx++;
+			d->para[idx] = base;
+			d->para[idx].start = (int)(pos + i + 1);
+		}
+		d->npara += k;
+	} else {
+		for (int i = p + 1; i < d->npara; i++) d->para[i].start += (int)m;
+	}
+	free(cb); free(cs);
+	d->version++;
+	d->modified = 1;
+	return (int)m;
+}
+
+size_t wd_delete(struct wdoc *d, size_t from, size_t to)
+{
+	if (to > d->len - 1) to = d->len - 1;
+	if (from >= to) return 0;
+	int pf = wd_para_of(d, from), pt = wd_para_of(d, to), m = pt - pf;
+	size_t cut = to - from;
+	if (m > 0) {
+		if (from == (size_t)d->para[pf].start) {                 /* nothing of the first paragraph is left: the later look wins */
+			int st = d->para[pf].start;
+			d->para[pf] = d->para[pt];
+			d->para[pf].start = st;
+		}
+		memmove(d->para + pf + 1, d->para + pt + 1, (size_t)(d->npara - pt - 1) * sizeof *d->para);
+		d->npara -= m;
+	}
+	for (int i = pf + 1; i < d->npara; i++) d->para[i].start -= (int)cut;
+	memmove(d->buf + from, d->buf + to, d->len - to);
+	memmove(d->sty + from, d->sty + to, (d->len - to) * sizeof *d->sty);
+	d->len -= cut;
+	d->version++;
+	d->modified = 1;
+	return cut;
+}
+
+void wd_apply(struct wdoc *d, size_t from, size_t to, int what, int val)
+{
+	if (to > d->len) to = d->len;
+	if (from >= to) return;
+	for (size_t i = from; i < to; i++) {
+		struct wd_style *s = &d->sty[i];
+		switch (what) {
+		case WD_FLAG_ON: s->flags |= (uint8_t)(val & 7); break;
+		case WD_FLAG_OFF: s->flags &= (uint8_t)~val; break;
+		case WD_SIZE: s->size = (uint8_t)(val < WD_MIN_SIZE ? WD_MIN_SIZE : val > WD_MAX_SIZE ? WD_MAX_SIZE : val); break;
+		case WD_COLOUR: s->col = (uint8_t)(val < 0 || val >= WD_NCOLOURS ? 0 : val); break;
+		}
+	}
+	d->version++;
+	d->modified = 1;
+}
+
+void wd_para_range(const struct wdoc *d, size_t from, size_t to, int *p0, int *p1)
+{
+	if (to < from) { size_t t = from; from = to; to = t; }
+	*p0 = wd_para_of(d, from);
+	*p1 = wd_para_of(d, to);
+	if (to > from && *p1 > *p0 && (size_t)d->para[*p1].start == to) (*p1)--;
+}
+
+void wd_para_set(struct wdoc *d, int p0, int p1, int what, int val)
+{
+	if (p0 < 0) p0 = 0;
+	if (p1 >= d->npara) p1 = d->npara - 1;
+	for (int i = p0; i <= p1; i++) {
+		struct wd_para *p = &d->para[i];
+		switch (what) {
+		case WP_ALIGN: p->align = (uint8_t)(val < 0 || val > WA_JUSTIFY ? WA_LEFT : val); break;
+		case WP_SPACING: p->spacing = (uint8_t)(val == 100 || val == 115 || val == 150 || val == 200 ? val : WD_DEF_SPACING); break;
+		case WP_LIST: p->list = (uint8_t)(val < 0 || val > WL_NUMBER ? WL_NONE : val); break;
+		case WP_HEAD: p->head = (uint8_t)(val < 0 || val > 3 ? 0 : val); break;
+		}
+	}
+	d->version++;
+	d->modified = 1;
+}
+
+/* ---- undo ------------------------------------------------------------------------------------------------------------- */
+
+static struct wsnap *snap_take(const struct wdoc *d, size_t caret, size_t anchor)
+{
+	struct wsnap *s = calloc(1, sizeof *s);
+	if (!s) return NULL;
+	s->buf = malloc(d->len);
+	s->sty = malloc(d->len * sizeof *s->sty);
+	s->para = malloc((size_t)d->npara * sizeof *s->para);
+	if (!s->buf || !s->sty || !s->para) { snap_free(s); return NULL; }
+	memcpy(s->buf, d->buf, d->len);
+	memcpy(s->sty, d->sty, d->len * sizeof *s->sty);
+	memcpy(s->para, d->para, (size_t)d->npara * sizeof *s->para);
+	s->len = d->len;
+	s->npara = d->npara;
+	s->caret = caret;
+	s->anchor = anchor;
+	s->bytes = d->len * (1 + sizeof *s->sty) + (size_t)d->npara * sizeof *s->para + sizeof *s;
+	return s;
+}
+
+static void snap_restore(struct wdoc *d, struct wsnap *s)
+{
+	free(d->buf); free(d->sty); free(d->para);
+	d->buf = s->buf; d->sty = s->sty; d->len = d->cap = s->len;
+	d->para = s->para; d->npara = d->cap_para = s->npara;
+	free(s);
+}
+
+static void trim_undo(struct wdoc *d)
+{
+	while (d->nundo > 0 && (d->nundo >= WD_UNDO_MAX || d->undo_bytes > WD_UNDO_BYTES)) {
+		d->undo_bytes -= d->undo[0]->bytes;
+		snap_free(d->undo[0]);
+		memmove(d->undo, d->undo + 1, (size_t)(d->nundo - 1) * sizeof d->undo[0]);
+		d->nundo--;
+	}
+}
+
+static void clear_redo(struct wdoc *d)
+{
+	for (int i = 0; i < d->nredo; i++) { d->undo_bytes -= d->redo[i]->bytes; snap_free(d->redo[i]); }
+	d->nredo = 0;
+}
+
+void wd_checkpoint(struct wdoc *d, size_t caret, size_t anchor, int key)
+{
+	if (key && key == d->undo_key && d->nundo) return;
+	struct wsnap *s = snap_take(d, caret, anchor);
+	if (!s) return;
+	clear_redo(d);
+	d->undo_bytes += s->bytes;
+	trim_undo(d);
+	d->undo[d->nundo++] = s;
+	d->undo_key = key;
+}
+
+void wd_undo_break(struct wdoc *d) { d->undo_key = 0; }
+
+int wd_undo(struct wdoc *d, size_t *caret, size_t *anchor)
+{
+	if (!d->nundo) return 0;
+	struct wsnap *cur = snap_take(d, *caret, *anchor);
+	if (!cur) return 0;
+	struct wsnap *s = d->undo[--d->nundo];
+	d->undo_bytes -= s->bytes;
+	if (d->nredo >= WD_UNDO_MAX) { d->undo_bytes -= d->redo[0]->bytes; snap_free(d->redo[0]); memmove(d->redo, d->redo + 1, (size_t)(d->nredo - 1) * sizeof d->redo[0]); d->nredo--; }
+	d->undo_bytes += cur->bytes;
+	d->redo[d->nredo++] = cur;
+	*caret = s->caret; *anchor = s->anchor;
+	snap_restore(d, s);
+	if (*caret > d->len - 1) *caret = d->len - 1;
+	if (*anchor > d->len - 1) *anchor = d->len - 1;
+	d->version++;
+	d->modified = 1;
+	d->undo_key = 0;
+	return 1;
+}
+
+int wd_redo(struct wdoc *d, size_t *caret, size_t *anchor)
+{
+	if (!d->nredo) return 0;
+	struct wsnap *cur = snap_take(d, *caret, *anchor);
+	if (!cur) return 0;
+	struct wsnap *s = d->redo[--d->nredo];
+	d->undo_bytes -= s->bytes;
+	d->undo_bytes += cur->bytes;
+	d->undo[d->nundo++] = cur;
+	trim_undo(d);
+	*caret = s->caret; *anchor = s->anchor;
+	snap_restore(d, s);
+	if (*caret > d->len - 1) *caret = d->len - 1;
+	if (*anchor > d->len - 1) *anchor = d->len - 1;
+	d->version++;
+	d->modified = 1;
+	d->undo_key = 0;
+	return 1;
+}
+
+/* ---- files ------------------------------------------------------------------------------------------------------------ */
+
+struct mb { char *p; size_t n, cap; int bad; };
+
+static void mb_put(struct mb *m, const char *s, size_t n)
+{
+	if (m->bad) return;
+	if (m->n + n + 1 > m->cap) {
+		size_t nc = m->cap ? m->cap : 4096;
+		while (nc < m->n + n + 1) nc *= 2;
+		char *p = realloc(m->p, nc);
+		if (!p) { m->bad = 1; return; }
+		m->p = p; m->cap = nc;
+	}
+	memcpy(m->p + m->n, s, n);
+	m->n += n;
+	m->p[m->n] = 0;
+}
+
+static void mb_printf(struct mb *m, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void mb_printf(struct mb *m, const char *fmt, ...)
+{
+	char t[160];
+	va_list ap;
+	va_start(ap, fmt);
+	int l = vsnprintf(t, sizeof t, fmt, ap);
+	va_end(ap);
+	if (l > 0) mb_put(m, t, (size_t)l < sizeof t ? (size_t)l : sizeof t - 1);
+}
+
+static char *save_vxd(const struct wdoc *d, size_t *n)
+{
+	struct mb m = { 0 };
+	mb_put(&m, "VXD1\n", 5);
+	for (int p = 0; p < d->npara; p++) {
+		size_t s = (size_t)d->para[p].start, e = wd_para_end(d, p);
+		struct wd_style mk = d->sty[e];
+		mb_printf(&m, "p %d %d %d %d %d %d %d\n", d->para[p].align, d->para[p].spacing, d->para[p].list, d->para[p].head, mk.flags, mk.size, mk.col);
+		for (size_t i = s; i < e;) {
+			size_t j = i + 1;
+			while (j < e && (same_style(d->sty[j], d->sty[i]) || ((unsigned char)d->buf[j] & 0xc0) == 0x80)) j++;
+			mb_printf(&m, "r %d %d %d ", d->sty[i].flags, d->sty[i].size, d->sty[i].col);
+			size_t from = i;
+			for (size_t k = i; k < j; k++) {
+				if (d->buf[k] == '\\' || d->buf[k] == '\t') {
+					mb_put(&m, d->buf + from, k - from);
+					mb_put(&m, d->buf[k] == '\\' ? "\\\\" : "\\t", 2);
+					from = k + 1;
+				}
+			}
+			mb_put(&m, d->buf + from, j - from);
+			mb_put(&m, "\n", 1);
+			i = j;
+		}
+	}
+	if (m.bad) { free(m.p); return NULL; }
+	*n = m.n;
+	return m.p;
+}
+
+static char *save_txt(const struct wdoc *d, size_t *n)
+{
+	struct mb m = { 0 };
+	if (d->len == 1) { m.p = calloc(1, 1); *n = 0; return m.p; }          /* one empty paragraph: an empty file */
+	int num = 0;
+	for (int p = 0; p < d->npara; p++) {
+		size_t s = (size_t)d->para[p].start, e = wd_para_end(d, p);
+		if (d->para[p].list == WL_BULLET) { mb_put(&m, "\xe2\x80\xa2 ", 4); num = 0; }
+		else if (d->para[p].list == WL_NUMBER) { mb_printf(&m, "%d. ", ++num); }
+		else num = 0;
+		mb_put(&m, d->buf + s, e - s);
+		mb_put(&m, "\n", 1);
+	}
+	if (m.bad) { free(m.p); return NULL; }
+	*n = m.n;
+	return m.p;
+}
+
+char *wd_save(const struct wdoc *d, int kind, size_t *n) { return kind == WF_VXD ? save_vxd(d, n) : save_txt(d, n); }
+
+/* Appending to a document that is being built. */
+static int add_text(struct wdoc *t, const char *src, size_t n, struct wd_style st, int nl_ok)
+{
+	if (n > WD_MAX_TEXT) return -1;
+	if (grow(t, t->len + n * 3 + 8)) return -1;
+	size_t m = clean(src, n, NULL, 0, st, t->buf + t->len, t->sty + t->len, nl_ok);
+	t->len += m;
+	return t->len > WD_MAX_TEXT ? -1 : 0;
+}
+
+static int add_para(struct wdoc *t, struct wd_para p)
+{
+	if (t->npara >= WD_MAX_PARAS || grow_para(t, t->npara + 1)) return -1;
+	p.start = (int)t->len;
+	t->para[t->npara++] = p;
+	return 0;
+}
+
+static int add_newline(struct wdoc *t, struct wd_style st)
+{
+	if (t->len + 1 > WD_MAX_TEXT || grow(t, t->len + 2)) return -1;
+	t->buf[t->len] = '\n';
+	t->sty[t->len++] = st;
+	return 0;
+}
+
+static void finish_load(struct wdoc *d, struct wdoc *t)
+{
+	drop_stacks(d);
+	free(d->buf); free(d->sty); free(d->para);
+	t->version = d->version + 1;
+	t->modified = 0;
+	*d = *t;
+}
+
+static void discard(struct wdoc *t) { free(t->buf); free(t->sty); free(t->para); }
+
+static int load_txt(struct wdoc *d, const char *data, size_t n, char *err, size_t el)
+{
+	struct wdoc t = { 0 };
+	if (add_text(&t, data, n, WD_DEFAULT_STYLE, 1)) { snprintf(err, el, "The file is too big for Writer."); discard(&t); return -1; }
+	if (!t.len || t.buf[t.len - 1] != '\n') {
+		if (add_newline(&t, WD_DEFAULT_STYLE)) { snprintf(err, el, "The file is too big for Writer."); discard(&t); return -1; }
+	}
+	struct wd_para base = { 0, WA_LEFT, WD_DEF_SPACING, WL_NONE, 0 };
+	if (grow_para(&t, 1)) goto nomem;
+	t.para[t.npara++] = base;                                   /* start 0 */
+	for (size_t i = 0; i < t.len; i++) {
+		if (t.buf[i] == '\n' && i + 1 < t.len) {
+			if (t.npara >= WD_MAX_PARAS) { snprintf(err, el, "The file has too many lines for Writer (the most is %d).", WD_MAX_PARAS); discard(&t); return -1; }
+			base.start = (int)i + 1;
+			if (grow_para(&t, t.npara + 1)) goto nomem;
+			t.para[t.npara++] = base;
+		}
+	}
+	finish_load(d, &t);
+	return 0;
+nomem:
+	snprintf(err, el, "Out of memory.");
+	discard(&t);
+	return -1;
+}
+
+/* A whole number from s (digits, then a space or the end of the line, which is not used up). */
+static int pint(const char **s, const char *end, int *v)
+{
+	const char *p = *s;
+	int x = 0, nd = 0;
+	while (p < end && *p >= '0' && *p <= '9' && nd < 5) { x = x * 10 + (*p - '0'); p++; nd++; }
+	if (!nd) return -1;
+	if (p < end) { if (*p != ' ') return -1; p++; }
+	*s = p;
+	*v = x;
+	return 0;
+}
+
+static int style_ok(int f, int s, int c) { return f >= 0 && f <= 7 && s >= WD_MIN_SIZE && s <= WD_MAX_SIZE && c >= 0 && c < WD_NCOLOURS; }
+
+static int load_vxd(struct wdoc *d, const char *data, size_t n, char *err, size_t el)
+{
+	struct wdoc t = { 0 };
+	const char *p = data, *end = data + n;
+	int lineno = 0, open = 0;
+	struct wd_para cur = { 0 };
+	struct wd_style mark = WD_DEFAULT_STYLE;
+	char *tmp = NULL;
+	size_t tmpcap = 0;
+#define FAIL(...) do { snprintf(err, el, __VA_ARGS__); free(tmp); discard(&t); return -1; } while (0)
+	if (n >= 3 && !memcmp(data, "\xef\xbb\xbf", 3)) p += 3;               /* a byte order mark some editors add */
+	while (p < end) {
+		const char *nl = memchr(p, '\n', (size_t)(end - p)), *le = nl ? nl : end, *next = nl ? nl + 1 : end;
+		if (le > p && le[-1] == '\r') le--;
+		lineno++;
+		if (lineno == 1) {
+			if (le - p == 4 && !memcmp(p, "VXD1", 4)) { p = next; continue; }
+			if (le - p >= 3 && !memcmp(p, "VXD", 3)) FAIL("This document was made by a newer version of Writer.");
+			FAIL("This is not a Writer document (it does not start with VXD1).");
+		}
+		if (le == p || *p == '#') { p = next; continue; }
+		if (*p == 'p' && p + 1 < le && p[1] == ' ') {
+			const char *s = p + 2;
+			int a, sp, li, he, f, sz, c;
+			if (pint(&s, le, &a) || pint(&s, le, &sp) || pint(&s, le, &li) || pint(&s, le, &he) || pint(&s, le, &f) || pint(&s, le, &sz) ||
+			    pint(&s, le, &c) || s != le)
+				FAIL("Line %d: the paragraph line is damaged.", lineno);
+			if (a > WA_JUSTIFY || !(sp == 100 || sp == 115 || sp == 150 || sp == 200) || li > WL_NUMBER || he > 3 || !style_ok(f, sz, c))
+				FAIL("Line %d: a paragraph setting is out of range.", lineno);
+			if (open && add_newline(&t, mark)) FAIL("The document is too big for Writer.");
+			cur = (struct wd_para){ 0, (uint8_t)a, (uint8_t)sp, (uint8_t)li, (uint8_t)he };
+			mark = (struct wd_style){ (uint8_t)f, (uint8_t)sz, (uint8_t)c };
+			if (t.npara >= WD_MAX_PARAS) FAIL("The document has too many paragraphs for Writer.");
+			if (add_para(&t, cur)) FAIL("Out of memory.");
+			open = 1;
+		} else if (*p == 'r' && p + 1 < le && p[1] == ' ') {
+			const char *s = p + 2;
+			int f, sz, c;
+			if (!open) FAIL("Line %d: text before the first paragraph.", lineno);
+			if (pint(&s, le, &f) || pint(&s, le, &sz) || pint(&s, le, &c)) FAIL("Line %d: the text line is damaged.", lineno);
+			if (!style_ok(f, sz, c)) FAIL("Line %d: a letter setting is out of range.", lineno);
+			size_t room = (size_t)(le - s);
+			if (room + 1 > tmpcap) { char *q = realloc(tmp, room + 1); if (!q) FAIL("Out of memory."); tmp = q; tmpcap = room + 1; }
+			size_t o = 0;
+			for (const char *q = s; q < le; q++) {
+				if (*q == '\\') {
+					if (q + 1 >= le) FAIL("Line %d: a backslash at the end of the line.", lineno);
+					q++;
+					if (*q == '\\') tmp[o++] = '\\';
+					else if (*q == 't') tmp[o++] = '\t';
+					else FAIL("Line %d: a backslash must be followed by \\ or t.", lineno);
+				} else tmp[o++] = *q;
+			}
+			if (add_text(&t, tmp, o, (struct wd_style){ (uint8_t)f, (uint8_t)sz, (uint8_t)c }, 0)) FAIL("The document is too big for Writer.");
+		} else FAIL("Line %d: not understood.", lineno);
+		p = next;
+	}
+	if (!lineno) FAIL("The file is empty.");
+	if (!open) FAIL("The document has no paragraphs.");
+	if (add_newline(&t, mark)) FAIL("The document is too big for Writer.");
+#undef FAIL
+	free(tmp);
+	finish_load(d, &t);
+	return 0;
+}
+
+int wd_load(struct wdoc *d, const char *data, size_t n, int kind, char *err, size_t errlen)
+{
+	if (errlen) err[0] = 0;
+	return kind == WF_VXD ? load_vxd(d, data, n, err, errlen) : load_txt(d, data, n, err, errlen);
+}

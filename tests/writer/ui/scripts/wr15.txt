@@ -1,0 +1,4 @@
+1500 type narrow window with two toolbar rows
+1700 click 700 140
+2000 shot /work/wr15-a.ppm
+2200 quit

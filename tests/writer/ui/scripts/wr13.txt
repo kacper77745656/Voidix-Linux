@@ -1,0 +1,5 @@
+1500 type in downloads
+1700 chord 29 31
+2100 click 830 494
+2300 key 28
+3000 quit

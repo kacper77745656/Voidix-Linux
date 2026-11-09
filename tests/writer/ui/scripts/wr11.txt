@@ -1,0 +1,9 @@
+2500 shot /work/wr11-a.ppm
+2600 chord 29 107
+3000 type abc
+3300 key 28
+3500 type def
+4000 chord 29 102
+4300 type g
+4800 shot /work/wr11-b.ppm
+5500 quit

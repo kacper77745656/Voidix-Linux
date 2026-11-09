@@ -13,4 +13,4 @@ subsurface with an empty input region: clicks fall through to the window), typed
 
 Build (inside the root, source tree in /work): sh tests/vcomp-headless/build.sh
 Run: ./hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]; script lines are "MS command args":
-  shot FILE | move X Y | click X Y | rclick X Y | key CODE | type TEXT | chord KEY1 KEY2 | wheel V | info | quit
+  shot FILE | move X Y | click X Y | rclick X Y | key CODE | type TEXT | chord KEY1 KEY2 [KEY3] | wheel V | info | quit

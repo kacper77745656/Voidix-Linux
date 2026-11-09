@@ -1,0 +1,18 @@
+1500 type hello brave world
+1700 key 102
+1800 chord 29 106
+1900 chord 42 106
+2000 chord 42 106
+2100 shot /work/wr3-a.ppm
+2200 chord 29 48
+2300 chord 29 23
+2400 key 107
+2500 key 28
+2600 type next
+2700 chord 29 18
+2800 chord 29 31
+3300 shot /work/wr3-b.ppm
+3400 type t1
+3600 key 28
+4200 shot /work/wr3-c.ppm
+4400 quit

@@ -1,0 +1,18 @@
+1500 type word
+1700 chord 29 30
+1900 click 642 96
+2100 click 715 138
+2300 click 382 96
+2500 click 420 96
+2700 click 593 96
+2900 click 729 96
+3100 click 863 96
+3300 click 879 211
+3500 click 918 96
+3700 click 1040 96
+3900 click 1070 175
+4100 shot /work/wr10-a.ppm
+4200 chord 29 31
+4600 type t10
+4800 key 28
+5600 quit

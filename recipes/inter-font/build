@@ -1,5 +1,5 @@
 # The zip is copied into the build folder as it is; Python's zipfile unpacks
-# just the three files we ship (the font files are data, nothing is compiled).
+# just the files we ship (the font files are data, nothing is compiled).
 python3 - <<'PY'
 import os, zipfile
 z = zipfile.ZipFile("Inter-4.1.zip")
@@ -8,7 +8,7 @@ fonts = os.path.join(dest, "usr/share/fonts/inter")
 lic = os.path.join(dest, "usr/share/licenses/inter-font")
 os.makedirs(fonts, exist_ok=True)
 os.makedirs(lic, exist_ok=True)
-for name in ("Inter-Regular.ttf", "Inter-SemiBold.ttf"):
+for name in ("Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf"):
     open(os.path.join(fonts, name), "wb").write(z.read("extras/ttf/" + name))
 open(os.path.join(lic, "OFL.txt"), "wb").write(z.read("LICENSE.txt"))
 PY

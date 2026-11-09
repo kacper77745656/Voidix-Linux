@@ -1,0 +1,2 @@
+1500 shot /work/wr2-a.ppm
+2500 quit

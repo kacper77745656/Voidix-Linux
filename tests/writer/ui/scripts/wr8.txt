@@ -1,0 +1,11 @@
+1500 type abc def
+1700 chord 29 44
+1900 chord 29 21
+2100 key 28
+2200 type x
+2400 chord 29 44
+2600 chord 29 44
+2800 chord 29 31
+3200 type undo
+3400 key 28
+4200 quit

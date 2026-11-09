@@ -19,7 +19,7 @@
               --seconds (default 300)
    --no-box   with --test: do not draw the status box (the QEMU tests of windows)
    --socket-dir DIR  where the Wayland socket goes (default $XDG_RUNTIME_DIR, else /run/vcomp)
-   --font-dir DIR    where Inter-Regular.ttf and Inter-SemiBold.ttf are (default /usr/share/fonts/inter)
+   --font-dir DIR    where Inter-Regular.ttf, Inter-SemiBold.ttf and the two italic files are (default /usr/share/fonts/inter)
    --scale N  whole-number scale (default 2: the panel is 2880 x 1800 and
               the desktop works as 1440 x 900; decided 2026-10-17); only the
               QEMU tests use another value

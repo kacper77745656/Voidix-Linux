@@ -24,14 +24,26 @@ void vk_font_close(struct vk_font *f)
 
 int vk_text_width(struct vk_font *f, int weight, int px, const char *utf8)
 {
-	return text_width(f->t, weight == VK_SEMIBOLD ? TEXT_SEMIBOLD : TEXT_REGULAR, px, utf8);
+	return text_width(f->t, weight & (VK_SEMIBOLD | VK_ITALIC), px, utf8);
 }
 
 int vk_text(struct vk_canvas *c, struct vk_font *f, int weight, int px, int x, int top, int box_h, const char *utf8,
             uint32_t col, int maxw)
 {
-	int wt = weight == VK_SEMIBOLD ? TEXT_SEMIBOLD : TEXT_REGULAR;
+	int wt = weight & (VK_SEMIBOLD | VK_ITALIC);
 	int base = top + text_baseline(f->t, wt, px, box_h);
 	struct rect clip = { 0, 0, c->w, c->h };
 	return text_draw_argb(f->t, c->pix, c->w, c->h, wt, px, x, base, utf8, col, clip, maxw);
+}
+
+int vk_text_at(struct vk_canvas *c, struct vk_font *f, int weight, int px, int x, int baseline, const char *utf8,
+               uint32_t col, int clip_x, int clip_y, int clip_w, int clip_h)
+{
+	struct rect clip = { clip_x, clip_y, clip_w, clip_h };
+	return text_draw_argb(f->t, c->pix, c->w, c->h, weight & (VK_SEMIBOLD | VK_ITALIC), px, x, baseline, utf8, col, clip, 1 << 20);
+}
+
+void vk_text_metrics(struct vk_font *f, int weight, int px, int *ascent, int *descent)
+{
+	text_metrics(f->t, weight & (VK_SEMIBOLD | VK_ITALIC), px, ascent, descent);
 }

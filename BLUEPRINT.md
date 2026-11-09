@@ -1,3 +1,3 @@
 # Development notes
 
-Milestone 9b: Files app, root apps, launching with a file
+Milestone 9b: Writer word processor (voidix-desktop 0.22)

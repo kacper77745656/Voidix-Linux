@@ -1,0 +1,6 @@
+1500 shot /work/wr1-a.ppm
+1800 type hello world
+2200 key 28
+2300 type second line
+3000 shot /work/wr1-b.ppm
+3500 quit

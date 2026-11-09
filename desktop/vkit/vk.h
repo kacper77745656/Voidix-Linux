@@ -74,7 +74,8 @@ void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y)
 
 /* ---- text (vk_text.c) ------------------------------------------------------------------------------------------------- */
 
-enum { VK_REGULAR, VK_SEMIBOLD };
+/* A style: VK_REGULAR or VK_SEMIBOLD, and VK_ITALIC can be added to either (upright is used if the font has no italic). */
+enum { VK_REGULAR = 0, VK_SEMIBOLD = 1, VK_ITALIC = 2 };
 struct vk_font;
 struct vk_font *vk_font_open(const char *dir);        /* the Inter files in `dir` */
 void vk_font_close(struct vk_font *f);
@@ -83,6 +84,11 @@ int vk_text_width(struct vk_font *f, int weight, int px, const char *utf8);
    that do not fit into `maxw` end in "...". Returns the width drawn. */
 int vk_text(struct vk_canvas *c, struct vk_font *f, int weight, int px, int x, int top, int box_h, const char *utf8,
             uint32_t col, int maxw);
+/* Draw one line with its baseline at `baseline` and only inside `clip` (x, y, w, h); no "..." cutting. Returns the width. */
+int vk_text_at(struct vk_canvas *c, struct vk_font *f, int weight, int px, int x, int baseline, const char *utf8,
+               uint32_t col, int clip_x, int clip_y, int clip_w, int clip_h);
+/* How far a line of this size reaches above and below its baseline. */
+void vk_text_metrics(struct vk_font *f, int weight, int px, int *ascent, int *descent);
 
 /* ---- keys (vk_key.c) -------------------------------------------------------------------------------------------------- */
 

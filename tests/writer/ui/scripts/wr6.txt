@@ -1,0 +1,7 @@
+1500 shot /work/wr6-a.ppm
+1600 key 28
+1800 type ok
+2000 chord 29 31
+2400 type e
+2600 key 28
+3200 quit

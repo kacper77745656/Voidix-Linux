@@ -1,22 +1,25 @@
 /* Text for the compositor's own drawing (title bars and the Alt+Tab list):
    HarfBuzz places the letters, FreeType draws them, the font is Inter
-   (Regular and SemiBold) from /usr/share/fonts/inter. Only these two font
+   (Regular, SemiBold and their italics) from /usr/share/fonts/inter. Only these font
    files are ever loaded, so no app-supplied font data reaches this code;
    an app only supplies the words, which are shaped with our font. */
 #ifndef VCOMP_TEXT_H
 #define VCOMP_TEXT_H
 #include "draw.h"
 
-enum { TEXT_REGULAR, TEXT_SEMIBOLD };
+/* A style is TEXT_REGULAR or TEXT_SEMIBOLD, and TEXT_ITALIC can be added to either (the italic files are optional). */
+enum { TEXT_REGULAR = 0, TEXT_SEMIBOLD = 1, TEXT_ITALIC = 2 };
 
 struct text;
 
-/* Load the two font files from `font_dir`. NULL if they cannot be loaded. */
+/* Load the font files from `font_dir`. NULL if Regular or SemiBold cannot be loaded (a missing italic only means upright is used). */
 struct text *text_open(const char *font_dir);
 void text_close(struct text *t);
 
 /* Width of the line in pixels at the given pixel size (physical pixels, not logical). */
 int text_width(struct text *t, int weight, int px, const char *utf8);
+/* The height above and below the baseline that a line at this size needs (what the font reserves, in pixels). */
+void text_metrics(struct text *t, int weight, int px, int *ascent, int *descent);
 /* Where the baseline goes to centre one line of text in a box `box_h` pixels high (offset from the box top). */
 int text_baseline(struct text *t, int weight, int px, int box_h);
 /* Draw one line with its baseline at `baseline` and its left end at `x`, in colour `rgb`, only inside `clip`.

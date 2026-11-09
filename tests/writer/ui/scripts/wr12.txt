@@ -1,0 +1,9 @@
+1500 type alpha beta
+1700 chord 29 30
+1800 chord 29 46
+1900 key 107
+2000 chord 29 47
+2300 chord 29 31
+2700 type t12
+2900 key 28
+3600 quit

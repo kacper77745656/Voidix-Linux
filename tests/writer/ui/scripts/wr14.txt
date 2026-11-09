@@ -1,0 +1,15 @@
+1500 type one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix
+2000 chord 29 102
+2200 key 108
+2400 key 102
+2600 type q
+2800 chord 29 107
+3000 key 105
+3200 key 103
+3400 key 107
+3600 type r
+3800 shot /work/wr14-a.ppm
+3900 chord 29 31
+4300 type t14
+4500 key 28
+5200 quit

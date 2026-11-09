@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_SIZES 12                 /* different (weight, size) pairs in use at once */
+#define MAX_SIZES 64                 /* different (style, size) pairs kept at once; the oldest is dropped when full */
 #define GLYPHS 1024                  /* glyph pictures kept per size (direct mapped) */
 #define MAX_BYTES 512                /* the most of a line that is ever looked at */
 #define ELLIPSIS "\xe2\x80\xa6"
@@ -27,7 +27,7 @@ struct sized {
 
 struct text {
 	FT_Library ft;
-	char *path[2];
+	char *path[4];                   /* Regular, SemiBold, Italic, SemiBold Italic (the italic ones may be missing) */
 	struct sized *sz[MAX_SIZES];
 	int nsz;
 	hb_buffer_t *buf;
@@ -35,22 +35,27 @@ struct text {
 
 struct text *text_open(const char *font_dir)
 {
-	static const char *const files[2] = { "Inter-Regular.ttf", "Inter-SemiBold.ttf" };
+	static const char *const files[4] = { "Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf" };
 	struct text *t = calloc(1, sizeof *t);
 	if (!t) return NULL;
 	if (FT_Init_FreeType(&t->ft)) { free(t); return NULL; }
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 4; i++) {
 		size_t n = strlen(font_dir) + strlen(files[i]) + 2;
-		t->path[i] = malloc(n);
-		if (!t->path[i]) { text_close(t); return NULL; }
-		snprintf(t->path[i], n, "%s/%s", font_dir, files[i]);
+		char *path = malloc(n);
+		if (!path) { text_close(t); return NULL; }
+		snprintf(path, n, "%s/%s", font_dir, files[i]);
 		FT_Face probe;                                   /* a check now, so a missing file is found at start-up */
-		if (FT_New_Face(t->ft, t->path[i], 0, &probe)) {
-			fprintf(stderr, "vcomp: cannot load the font %s\n", t->path[i]);
-			text_close(t);
-			return NULL;
+		if (FT_New_Face(t->ft, path, 0, &probe)) {
+			free(path);
+			if (i < 2) {                                 /* the upright faces are needed, the italic ones are not */
+				fprintf(stderr, "vcomp: cannot load the font %s/%s\n", font_dir, files[i]);
+				text_close(t);
+				return NULL;
+			}
+			continue;
 		}
 		FT_Done_Face(probe);
+		t->path[i] = path;
 	}
 	t->buf = hb_buffer_create();
 	if (!t->buf) { text_close(t); return NULL; }
@@ -68,19 +73,31 @@ void text_close(struct text *t)
 		free(s);
 	}
 	if (t->buf) hb_buffer_destroy(t->buf);
-	free(t->path[0]); free(t->path[1]);
+	for (int i = 0; i < 4; i++) free(t->path[i]);
 	if (t->ft) FT_Done_FreeType(t->ft);
 	free(t);
 }
 
-static struct sized *get_sized(struct text *t, int weight, int px)
+/* `style` is TEXT_REGULAR or TEXT_SEMIBOLD, plus TEXT_ITALIC if wanted (upright if there is no italic file). */
+static struct sized *get_sized(struct text *t, int style, int px)
 {
+	style &= TEXT_SEMIBOLD | TEXT_ITALIC;
+	if (!t->path[style]) style &= TEXT_SEMIBOLD;
 	for (int i = 0; i < t->nsz; i++)
-		if (t->sz[i]->weight == weight && t->sz[i]->px == px) return t->sz[i];
-	if (t->nsz == MAX_SIZES) return NULL;
+		if (t->sz[i]->weight == style && t->sz[i]->px == px) return t->sz[i];
+	if (px < 1 || px > 400) return NULL;
+	if (t->nsz == MAX_SIZES) {                           /* full: drop the oldest */
+		struct sized *o = t->sz[0];
+		for (int g = 0; g < GLYPHS; g++) free(o->cache[g].cov);
+		hb_font_destroy(o->hb);
+		FT_Done_Face(o->face);
+		free(o);
+		memmove(t->sz, t->sz + 1, (MAX_SIZES - 1) * sizeof t->sz[0]);
+		t->nsz--;
+	}
 	struct sized *s = calloc(1, sizeof *s);
 	if (!s) return NULL;
-	if (FT_New_Face(t->ft, t->path[weight == TEXT_SEMIBOLD], 0, &s->face) || FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)px)) {
+	if (FT_New_Face(t->ft, t->path[style], 0, &s->face) || FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)px)) {
 		if (s->face) FT_Done_Face(s->face);
 		free(s);
 		return NULL;
@@ -88,7 +105,7 @@ static struct sized *get_sized(struct text *t, int weight, int px)
 	s->hb = hb_ft_font_create_referenced(s->face);
 	if (!s->hb) { FT_Done_Face(s->face); free(s); return NULL; }
 	hb_ft_font_set_load_flags(s->hb, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP);
-	s->weight = weight; s->px = px;
+	s->weight = style; s->px = px;
 	t->sz[t->nsz++] = s;
 	return s;
 }
@@ -116,6 +133,14 @@ int text_width(struct text *t, int weight, int px, const char *utf8)
 	long w = 0;
 	for (unsigned i = 0; i < n; i++) w += pos[i].x_advance;
 	return (int)((w + 32) >> 6);
+}
+
+void text_metrics(struct text *t, int weight, int px, int *ascent, int *descent)
+{
+	struct sized *s = get_sized(t, weight, px);
+	if (!s) { *ascent = px; *descent = px / 4; return; }
+	*ascent = (int)(s->face->size->metrics.ascender >> 6);
+	*descent = (int)(-s->face->size->metrics.descender >> 6);
 }
 
 int text_baseline(struct text *t, int weight, int px, int box_h)

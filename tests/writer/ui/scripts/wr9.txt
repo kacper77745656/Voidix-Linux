@@ -1,0 +1,15 @@
+1500 type hello brave world
+1700 key 28
+1800 type second line here
+2000 click 435 172
+2100 click 435 172
+2300 type x
+2600 click 420 202
+2700 click 420 202
+2800 click 420 202
+3000 type y
+3300 shot /work/wr9-a.ppm
+3400 chord 29 31
+3800 type m
+4000 key 28
+4800 quit

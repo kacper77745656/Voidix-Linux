@@ -1,0 +1,4 @@
+# Writer tests
+
+- `run-tests.sh`: the document model (`desktop/vapps/wdoc.c`) built with the address and undefined-behaviour checkers: editing, styles, UTF-8 cleaning, words, undo, both file formats, damaged files, and a fuzz run (30000 random edits, 20000 damaged files). Needs only gcc.
+- `ui/check.sh`: Writer in the headless compositor (`tests/vcomp-headless`) on a fake home (`ui/setup.sh`) with a fake launch socket (`ui/launcher-fake.py`): scripted keys and clicks (`ui/scripts/wr*.txt`), then the files they leave are checked. Needs the dev root `/home/claude/build/vroot` with `hh` in `/work` (see `tests/sandbox`); `run.sh` copies `vwriter` there. Usage: `sh check.sh [N ...]` (the numbers of the scripts). `DBGENV=1` makes Writer print what it does (`VWRITER_DEBUG`). `crop.py` cuts a part out of a screenshot as PNG; click positions in the scripts are screen coordinates (the window's origin is the title bar's bottom left: 170,72 for the default size).

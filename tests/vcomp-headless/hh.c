@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <linux/input-event-codes.h>
@@ -175,8 +175,10 @@ static void run_step(struct step *st)
 			for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
 				if (keys[i].c == *c) press(keys[i].code, keys[i].shift, t);
 	} else if (!strcmp(st->cmd, "chord")) {         /* hold the first key, tap the second */
-		int a, b;
-		if (sscanf(st->arg, "%d %d", &a, &b) == 2) { srv_key(srv, a, 1, t); press(b, 0, t); srv_key(srv, a, 0, t); }
+		int a, b, c;
+		int n = sscanf(st->arg, "%d %d %d", &a, &b, &c);
+		if (n == 2) { srv_key(srv, a, 1, t); press(b, 0, t); srv_key(srv, a, 0, t); }
+		else if (n == 3) { srv_key(srv, a, 1, t); srv_key(srv, b, 1, t); press(c, 0, t); srv_key(srv, b, 0, t); srv_key(srv, a, 0, t); }
 	} else if (!strcmp(st->cmd, "finger")) {                 /* two-finger scrolling: a few steps of V pixels, then the fingers lift */
 		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, 1, (uint32_t)t + 50); }
 	} else if (!strcmp(st->cmd, "wheel")) {

@@ -1,0 +1,6 @@
+1500 chord 29 30
+1700 chord 29 48
+1900 chord 29 31
+2300 shot /work/wr5-a.ppm
+2400 key 28
+3000 quit

@@ -1,0 +1,9 @@
+1500 type abc
+1700 chord 29 17
+2200 shot /work/wr7-a.ppm
+2300 key 1
+2600 chord 29 17
+2900 key 28
+3300 type close
+3500 key 28
+4500 quit
