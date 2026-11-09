@@ -43,6 +43,13 @@ static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_DOWNLOAD]    = { "download", 1.7f, "PM12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" },
 	/* Claude's own: a rounded square, for an app that has no icon of its own. */
 	[VK_ICON_APP]         = { "app", 1.7f, "R4 4 16 16 4.5|PM9 12h6" },
+	/* Claude's own, for the files app: a picture, a bin, an arrow back, an arrow up, a plus and a house. */
+	[VK_ICON_IMAGE]       = { "image", 1.7f, "R3.5 4.5 17 15 2.5|C9 9.5 1.5|PM4 17.5l5-4.5 3.5 3 3-2.5 5 4.5" },
+	[VK_ICON_TRASH]       = { "trash", 1.7f, "PM4.5 7h15M9.5 7V4.5h5V7|PM6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5" },
+	[VK_ICON_BACK]        = { "back", 1.8f, "PM19 12H5M11 6l-6 6 6 6" },
+	[VK_ICON_UP]          = { "up", 1.8f, "PM12 19V5M6 11l6-6 6 6" },
+	[VK_ICON_PLUS]        = { "plus", 1.8f, "PM12 5v14M5 12h14" },
+	[VK_ICON_HOUSE]       = { "house", 1.7f, "PM3.5 11.5L12 4.5l8.5 7M6 10v9.5h12V10M10 19.5v-5h4v5" },
 };
 
 int vk_icon_by_name(const char *name)

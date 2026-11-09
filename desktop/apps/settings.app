@@ -4,3 +4,4 @@ name    = Settings
 command = /usr/bin/vsettings
 icon    = vk:settings
 windows = one
+user    = root

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Settings build log, vdiskpw, idle timers
+Milestone 9b: Files app, root apps, launching with a file

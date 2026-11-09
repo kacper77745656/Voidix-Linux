@@ -1,0 +1,25 @@
+1500 click 320 212
+2300 click 520 369
+2400 click 520 369
+3200 click 520 403
+3300 click 520 403
+4500 shot /work/fi6-a.ppm
+5000 click 520 301
+5100 click 520 301
+5900 shot /work/fi6-b.ppm
+6300 click 720 481
+7500 click 520 301
+7600 click 520 301
+8400 click 720 401
+9500 shot /work/fi6-c.ppm
+9800 key 28
+10300 click 320 164
+11000 click 520 335
+11100 click 520 335
+12000 shot /work/fi6-d.ppm
+12400 rclick 520 437
+13200 shot /work/fi6-e.ppm
+13600 key 1
+14000 rclick 800 600
+14800 shot /work/fi6-f.ppm
+15500 quit

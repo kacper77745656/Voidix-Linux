@@ -109,6 +109,16 @@ ok("it gets a small environment (HOME, USER, PATH, LANG, TZ, the shell's runtime
 fds = [l for l in t.splitlines() if l.startswith("fds ")]
 ok("it has only the three standard files open (no leaked descriptors)", fds and set(fds[0].split()[1:]) <= {"0", "1", "2", "3"}, fds)
 
+# ---- a file to open: "launch ID /full/path" -----------------------------------------------------------------------------------
+ans, _ = ask("launch probe /home/app/Downloads/my file.txt\n", "nobody")
+t = got("probe-nobody") if ans == "ok" else ""
+time.sleep(0.3)
+t = open(f"{OUT}/probe-nobody.txt").read() if os.path.exists(f"{OUT}/probe-nobody.txt") else ""
+ok("a file path is passed to the app as one more argument (spaces kept)", ans == "ok" and "args 4:%s/probe-nobody two words three /home/app/Downloads/my file.txt" % OUT in t, (ans, t))
+for bad in ("launch probe relative/path\n", "launch probe \n", "launch probe /a\\x01b\n", "launch probe /" + "x" * 450 + "\n"):
+    ans, _ = ask(bad, "nobody")
+    ok("a bad file argument %r is refused" % bad[:30], ans == "error bad request", ans)
+
 # ---- the same as root -------------------------------------------------------------------------------------------------------
 app("rootprobe", f"command = {script} {OUT}/probe-root\n")
 ans, _ = ask("launch rootprobe\n")

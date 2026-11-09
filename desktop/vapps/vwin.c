@@ -120,13 +120,15 @@ static void do_draw(struct priv *p)
 	}
 	if (!b) return;                      /* both are still with the compositor: try again after a release */
 	struct vk_canvas cv = { w->w, w->h, b->map };
+	/* Cleared before the app draws, so that a click handled while drawing (the app changes what it shows after the widgets
+	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
+	p->dirty = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
 	wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
 	wl_surface_commit(p->surf);
 	b->busy = 1;
-	p->dirty = 0;
 }
 
 void vwin_redraw(struct vwin *w) { ((struct priv *)w->priv)->dirty = 1; }

@@ -12,6 +12,13 @@
    sound card's playback devices: never the microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
+   Voidix's own apps that must change the system's or the user's files (Settings, the files app) say `user = root` in their
+   .app file and then run as root (maintainer, 2026-11-08: "Settings runs as root"; the files app sees the whole home folder, which
+   is root's); only the apps named in /usr/share/voidix/trusted.d (the packages') may do that, never the user's own
+   /etc/voidix/trusted list. They still have their own control group (CPU budget, freezing, ending) and no sandbox.
+   `vapp ID FILE` starts the app with one more argument, the path of a file for it to open (the files app's "open with"):
+   for an app that is already running (and cannot take a second start: no `join = yes`) it refuses instead of ending it.
+
    Starting an app that is already running: an app whose description says `join = yes` gets the second command inside the
    running sandbox. For every other app (LibreWolf: a second copy cannot reach the first without D-Bus and only fights it over
    the profile) the old copy is ended and a fresh one started. The shell only asks to start an app that has no window, so the
@@ -144,7 +151,8 @@ static int listed_in(const char *path, const char *id)
 	return yes;
 }
 
-static int trusted(const char *id)
+/* Is the app named by one of the packages (the files in /usr/share/voidix/trusted.d)? */
+static int package_trusted(const char *id)
 {
 	DIR *d = opendir("/usr/share/voidix/trusted.d");
 	if (d) {
@@ -157,7 +165,12 @@ static int trusted(const char *id)
 		}
 		closedir(d);
 	}
-	return listed_in("/etc/voidix/trusted", id);
+	return 0;
+}
+
+static int trusted(const char *id)
+{
+	return package_trusted(id) || listed_in("/etc/voidix/trusted", id);
 }
 
 /* The internet decision for an app: /etc/voidix/network has lines "ID allow" or "ID deny" (the last one counts). */
@@ -215,7 +228,7 @@ static uid_t app_uid(const char *id)
 
 /* ---- the app's description file ------------------------------------------------------------------------------------- */
 
-struct desc { char command[512]; char name[96]; int join; };
+struct desc { char command[512]; char name[96]; int join; int root; };
 
 static void read_desc(const char *id, struct desc *d)
 {
@@ -227,6 +240,7 @@ static void read_desc(const char *id, struct desc *d)
 	int lines = 0;
 	d->command[0] = d->name[0] = 0;
 	d->join = 0;
+	d->root = 0;
 	while (fgets(line, sizeof line, f) && lines++ < 64) {
 		char *hash = strchr(line, '#');
 		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
@@ -239,6 +253,7 @@ static void read_desc(const char *id, struct desc *d)
 		if (!strcmp(key, "command")) snprintf(d->command, sizeof d->command, "%s", val);
 		else if (!strcmp(key, "name")) snprintf(d->name, sizeof d->name, "%s", val);
 		else if (!strcmp(key, "join")) d->join = !strcmp(val, "yes");
+		else if (!strcmp(key, "user")) d->root = !strcmp(val, "root");
 	}
 	fclose(f);
 	if (d->command[0] != '/') fail("the command of %s is missing or not a full path", id);
@@ -583,21 +598,26 @@ static void loopback_up(void)
 
 /* ---- becoming the app ------------------------------------------------------------------------------------------------ */
 
+static const char *open_file;                          /* `vapp ID FILE`: one more argument for the command */
+
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d) __attribute__((noreturn));
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d)
 {
-	gid_t groups[1] = { APPS_GID };
-	if (setgroups(1, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));
-	if (setuid(0) == 0) fail("the app could become root again");
+	if (uid) {
+		gid_t groups[1] = { APPS_GID };
+		if (setgroups(1, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));
+		if (setuid(0) == 0) fail("the app could become root again");
+	}
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-	umask(007);                                        /* shared with the apps group: files in Downloads stay usable by other apps */
+	umask(uid ? 007 : 022);                            /* shared with the apps group: files in Downloads stay usable by other apps */
 	char env_home[300], env_user[80], cmd[512], *argv[32];
 	snprintf(env_home, sizeof env_home, "HOME=%s", home);
-	snprintf(env_user, sizeof env_user, "USER=%s", id);
+	snprintf(env_user, sizeof env_user, "USER=%s", uid ? id : "root");
 	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, env_home, env_user, "XDG_RUNTIME_DIR=/run/vcomp",
 	                "WAYLAND_DISPLAY=wayland-0", NULL };
 	snprintf(cmd, sizeof cmd, "%s", d->command);
-	split_args(cmd, argv, 32);
+	int n = split_args(cmd, argv, 30);
+	if (open_file) { argv[n++] = (char *)open_file; argv[n] = NULL; }
 	if (chdir(home)) { if (chdir("/")) {} }
 	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
 	if (null >= 0) dup2(null, 0);
@@ -666,7 +686,14 @@ int main(int argc, char **argv)
 {
 	if (fcntl(errfd, F_GETFD) < 0) errfd = -1;
 	else fcntl(errfd, F_SETFD, FD_CLOEXEC);
-	if (argc != 2 || !valid_id(argv[1])) fail("usage: vapp ID");
+	if ((argc != 2 && argc != 3) || !valid_id(argv[1])) fail("usage: vapp ID [FILE]");
+	if (argc == 3) {
+		size_t fl = strlen(argv[2]);
+		int bad = argv[2][0] != '/' || fl > 400;
+		for (size_t i = 0; i < fl && !bad; i++) if ((unsigned char)argv[2][i] < 32) bad = 1;
+		if (bad) fail("the file to open must be a full path");
+		open_file = argv[2];
+	}
 	if (getenv("VAPP_CGROUP")) cg_root = getenv("VAPP_CGROUP");
 	if (getenv("VAPP_STATE")) state_dir = getenv("VAPP_STATE");
 	if (getenv("VAPP_APPS")) apps_dir = getenv("VAPP_APPS");
@@ -675,7 +702,9 @@ int main(int argc, char **argv)
 	read_desc(id, &d);
 	int trust = trusted(id);
 	int net = trust || net_allowed(id);
-	uid_t uid = app_uid(id);
+	int rootapp = d.root && package_trusted(id);
+	if (d.root && !rootapp) fprintf(stderr, "vapp: %s: asks for root but is not one of the packages' own apps: runs as its own user\n", id);
+	uid_t uid = rootapp ? 0 : app_uid(id);
 	struct where w;
 	folders(id, uid, &w);
 	app_devices();
@@ -698,13 +727,15 @@ int main(int argc, char **argv)
 	if (trust) {                                       /* our own apps: own user and group, no sandbox */
 		fprintf(stderr, "vapp: %s: started (one of Voidix's own apps: no sandbox)\n", id);
 		cg_join(cg);
-		become_app(uid, w.priv, id, &d);
+		become_app(uid, rootapp ? w.home : w.priv, id, &d);
 	}
 	char lp2[300];
 	snprintf(lp2, sizeof lp2, "/run/vapp/%s.lock", id);
 	lockfd = open(lp2, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (lockfd >= 0) flock(lockfd, LOCK_EX);          /* a second start of this app waits here until this one is made */
 	pid_t holder = running_holder(id, cg);
+	if (open_file && !d.join && !group_empty(cg))
+		fail("%s is already open (or still closing): open the file from inside it, or try again in a few seconds", d.name[0] ? d.name : id);
 	if (holder && d.join) {
 		fprintf(stderr, "vapp: %s: started inside its running sandbox (process %d)\n", id, (int)holder);
 		join(holder, uid, id, cg, &d);

@@ -1,0 +1,18 @@
+1500 key 108
+2000 key 108
+2500 key 111
+3200 shot /work/fi9-a.ppm
+3700 key 60
+4300 shot /work/fi9-b.ppm
+4400 chord 29 35
+5200 shot /work/fi9-c.ppm
+5600 chord 29 33
+6200 type main
+7200 shot /work/fi9-d.ppm
+8000 click 520 267
+8100 click 520 267
+9000 shot /work/fi9-e.ppm
+9400 key 1
+10000 key 1
+10800 shot /work/fi9-f.ppm
+11200 quit

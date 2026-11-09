@@ -1,0 +1,15 @@
+1500 click 320 212
+2200 click 520 301
+2700 chord 42 108
+3200 key 111
+3900 click 320 356
+4600 click 520 267
+5100 chord 42 108
+5600 key 111
+6300 shot /work/fi7-a.ppm
+6600 key 1
+7000 click 740 193
+7700 shot /work/fi7-b.ppm
+8000 key 28
+8800 shot /work/fi7-c.ppm
+9200 quit

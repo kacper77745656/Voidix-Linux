@@ -160,6 +160,10 @@ static void run_step(struct step *st)
 		srv_pointer_motion(srv, x, y, (uint32_t)t);
 		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);
 		srv_pointer_button(srv, BTN_LEFT, 0, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "rclick") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {   /* the right button */
+		srv_pointer_motion(srv, x, y, (uint32_t)t);
+		srv_pointer_button(srv, BTN_RIGHT, 1, (uint32_t)t);
+		srv_pointer_button(srv, BTN_RIGHT, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "down") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {   /* press and hold (drag: down, move..., up) */
 		srv_pointer_motion(srv, x, y, (uint32_t)t);
 		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);

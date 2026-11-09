@@ -15,7 +15,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vtestwin/vtestwin vglwin/vglwin vapps/vsettings
+PROGS = vcomp/vcomp vshell/vshell vtestwin/vtestwin vglwin/vglwin vapps/vsettings vapps/vfiles
 
 all: $(PROGS)
 
@@ -131,6 +131,8 @@ VAPPS_LIB = vapps/vwin.o vapps/vui.o vapps/xdg-shell-protocol.o vapps/xdg-decora
 $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
@@ -139,6 +141,8 @@ install: all
 	install -Dm755 vglwin/vglwin $(DESTDIR)/usr/bin/vglwin
 	install -Dm755 vapps/vsettings $(DESTDIR)/usr/bin/vsettings
 	install -Dm644 apps/settings.app $(DESTDIR)/usr/share/apps/settings.app
+	install -Dm755 vapps/vfiles $(DESTDIR)/usr/bin/vfiles
+	install -Dm644 apps/files.app $(DESTDIR)/usr/share/apps/files.app
 	install -Dm644 apps/glwin.app $(DESTDIR)/usr/share/apps/glwin.app
 	install -Dm644 apps/testwin.app $(DESTDIR)/usr/share/apps/testwin.app
 	install -Dm644 apps/testwin-frozen.app $(DESTDIR)/usr/share/apps/testwin-frozen.app
@@ -154,10 +158,10 @@ install: all
 clean:
 	rm -f $(PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 
-VERSION = 0.20
+VERSION = 0.21
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin --exclude='vapps/xdg-*' --exclude=vapps/vsettings \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles \
 		--transform 's,^core/lib,lib,' --transform 's,^tests/wl/wltest.c,vtestwin/vtestwin.c,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile vcomp vkit vshell vglwin vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen tests/wl/wltest.c \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz

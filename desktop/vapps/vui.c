@@ -268,11 +268,12 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 {
 	int id = reg(ui, r), hover, held, clicked, result = 0;
 	state(ui, id, r, &hover, &held, &clicked);
-	if (ui->focus == -2) { ui->focus = id; ui->cursor = ui->anchor = (int)strlen(buf); ui->blink0 = vwin_now_ms(); }
+	int took = 0;                                  /* got the focus from vui_focus_next in this very call */
+	if (ui->focus == -2) { ui->focus = id; took = 1; ui->cursor = ui->anchor = (int)strlen(buf); ui->blink0 = vwin_now_ms(); }
 	if (ui->press && vui_over(ui, r)) {
 		if (ui->focus != id) { ui->focus = id; ui->cursor = ui->anchor = (int)strlen(buf); }
 		ui->blink0 = vwin_now_ms();
-	} else if (ui->press && ui->focus == id) ui->focus = -1;
+	} else if (ui->press && ui->focus == id && !took) ui->focus = -1;   /* (the click that opened the form is not a click outside) */
 	int focused = ui->focus == id;
 	size_t n = strlen(buf);
 	if (focused && (size_t)ui->cursor > n) ui->cursor = ui->anchor = (int)n;   /* only the focused field owns the caret */

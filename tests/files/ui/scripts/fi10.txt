@@ -1,0 +1,9 @@
+1500 click 520 403
+1600 click 520 403
+3500 shot /work/fi10-a.ppm
+3800 key 107
+4800 shot /work/fi10-b.ppm
+5000 chord 29 33
+5500 type file-19999
+7500 shot /work/fi10-c.ppm
+8000 quit

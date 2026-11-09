@@ -1,0 +1,8 @@
+1500 click 320 212
+2200 click 520 335
+2700 chord 29 46
+3200 chord 29 47
+4000 shot /work/fi8-a.ppm
+4400 click 856 499
+5500 shot /work/fi8-b.ppm
+6000 quit

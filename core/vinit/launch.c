@@ -74,7 +74,7 @@ static void trim(char *s)
 }
 
 /* In the child: become the asker, read the file, run the command. Never returns; if it cannot, it writes why to `err`. */
-static void child(const struct ucred *cr, const char *id, int err)
+static void child(const struct ucred *cr, const char *id, const char *file, int err)
 {
 	sigset_t all;
 	sigfillset(&all);
@@ -85,7 +85,7 @@ static void child(const struct ucred *cr, const char *id, int err)
 	if (cr->uid == 0 && access(VAPP, X_OK) == 0) {        /* the shell: through the app sandbox; errors come back on fd 3 */
 		if (err == 3) fcntl(3, F_SETFD, 0);                /* keep it across exec (dup2 onto itself would not) */
 		else if (dup2(err, 3) < 0) { dprintf(err, "no resources"); _exit(126); }
-		char *argv[] = { VAPP, (char *)id, NULL };
+		char *argv[] = { VAPP, (char *)id, (char *)file, NULL };      /* file NULL: no argument */
 		char *env[] = { "PATH=/usr/bin", NULL };
 		execve(VAPP, argv, env);
 		dprintf(3, "cannot run %s: %s", VAPP, strerror(errno));
@@ -119,7 +119,8 @@ static void child(const struct ucred *cr, const char *id, int err)
 	snprintf(home, sizeof home, "HOME=%s", pw ? pw->pw_dir : "/");
 	snprintf(user, sizeof user, "USER=%s", pw ? pw->pw_name : "?");
 	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0", NULL };
-	split_args(command, argv, 32);
+	int na = split_args(command, argv, 30);
+	if (file) { argv[na++] = (char *)file; argv[na] = NULL; }
 	if (chdir(pw ? pw->pw_dir : "/")) { if (chdir("/")) {} }
 	execve(argv[0], argv, env);
 	dprintf(err, "cannot run %s: %s", argv[0], strerror(errno));
@@ -148,14 +149,26 @@ void launch_serve(int lfd)
 	socklen_t l = sizeof cr;
 	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &l)) { close(c); return; }
 	struct pollfd pf = { .fd = c, .events = POLLIN };
-	char buf[120] = "";
+	char buf[480] = "";
 	ssize_t n = 0;
 	if (poll(&pf, 1, 300) > 0) n = recv(c, buf, sizeof buf - 1, MSG_DONTWAIT);
 	if (n <= 0) { close(c); return; }
 	buf[n] = 0;
 	char *nl = strchr(buf, '\n');
 	if (nl) *nl = 0;
-	if (strncmp(buf, "launch ", 7) || !valid_id(buf + 7)) { answer(c, "error bad request"); close(c); return; }
+	/* "launch ID" or "launch ID /full/path/of/a/file/to/open" */
+	char *file = NULL;
+	if (strncmp(buf, "launch ", 7)) { answer(c, "error bad request"); close(c); return; }
+	char *sp = strchr(buf + 7, ' ');
+	if (sp) {
+		*sp = 0;
+		file = sp + 1;
+		size_t fl = strlen(file);
+		int bad = file[0] != '/' || fl > 400;
+		for (size_t i = 0; i < fl && !bad; i++) if ((unsigned char)file[i] < 32) bad = 1;
+		if (bad) { answer(c, "error bad request"); close(c); return; }
+	}
+	if (!valid_id(buf + 7)) { answer(c, "error bad request"); close(c); return; }
 
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
@@ -172,7 +185,7 @@ void launch_serve(int lfd)
 	if (pid < 0) { close(ep[0]); close(ep[1]); answer(c, "error no resources"); close(c); return; }
 	if (pid == 0) {
 		close(c);
-		child(&cr, buf + 7, ep[1]);
+		child(&cr, buf + 7, file, ep[1]);
 	}
 	close(ep[1]);
 	/* The pipe closes when the program starts (close-on-exec): silence is success; text is the reason it failed. Process 1
