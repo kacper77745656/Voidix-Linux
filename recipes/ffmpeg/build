@@ -1,0 +1,15 @@
+[ -n "$VX_HOST" ] && { echo "ffmpeg is built in normal mode only"; exit 1; }
+# Voidix's choices (maintainer, 2026-11-09): upstream FFmpeg for now, only the H.264 and AAC decoders (patent-licensed formats,
+# the open ones are inside LibreWolf), to be replaced by our own decoder after 1.0. Only libavcodec and libavutil: LibreWolf
+# finds libavcodec.so.62 by itself and does its own container reading. LGPL build (no GPL parts, no nonfree).
+CONFIG_SITE= ./configure --prefix=/usr --libdir=/usr/lib \
+	--disable-everything --disable-programs --disable-doc --disable-debug --disable-static --enable-shared --enable-pic \
+	--disable-avdevice --disable-avformat --disable-avfilter --disable-swscale --disable-swresample \
+	--disable-network --disable-autodetect \
+	--enable-avcodec --enable-avutil \
+	--enable-decoder=h264,aac,aac_latm --enable-parser=h264,aac,aac_latm \
+	--enable-vaapi --enable-hwaccel=h264_vaapi \
+	--extra-cflags="$CFLAGS" --extra-ldflags="$LDFLAGS"
+make -j"$JOBS"
+make DESTDIR="$DEST" install-libs
+rm -rf "$DEST/usr/lib/pkgconfig"

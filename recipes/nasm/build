@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "nasm is built in normal mode only"; exit 1; }
+# Only the assembler and the disassembler; no manual pages (they come ready-made in the tarball and are not needed).
+CONFIG_SITE= ./configure --prefix=/usr
+make -j"$JOBS" nasm ndisasm
+install -Dm755 nasm "$DEST/usr/bin/nasm"
+install -Dm755 ndisasm "$DEST/usr/bin/ndisasm"

@@ -1,0 +1,10 @@
+name        = libva-utils
+version     = 2.23.0
+release     = 1
+description = libva-utils: vainfo, which lists what the GPU's video driver can decode (for checking hardware video decode)
+license     = MIT
+url         = https://github.com/intel/libva-utils
+source      = https://deb.debian.org/debian/pool/main/libv/libva-utils/libva-utils_2.23.0.orig.tar.xz
+sha256      = 68a837d1ed446b4302943bcc2e8c5cca58058aefabe668b467536da48dce9fc2
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libdrm libpciaccess libva
+needs       = libva

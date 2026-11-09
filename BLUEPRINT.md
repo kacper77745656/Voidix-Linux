@@ -1,3 +1,3 @@
 # Development notes
 
-Milestone 9b: Snipping tool and the compositor's capture feature (voidix-desktop 0.23)
+Hardware video decode: minimal FFmpeg (H.264 + AAC), Intel media driver for Lunar Lake, libva

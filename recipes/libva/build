@@ -1,0 +1,8 @@
+[ -n "$VX_HOST" ] && { echo "libva is built in normal mode only"; exit 1; }
+# The DRM backend only (it talks to the GPU's render node); the X11, GLX, Wayland and Windows backends are off. The video
+# drivers are looked for in /usr/lib/dri (where intel-media-driver installs its driver).
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Ddisable_drm=false -Dwith_x11=no -Dwith_glx=no -Dwith_wayland=no -Dwith_win32=no -Denable_docs=false \
+	-Ddriverdir=/usr/lib/dri
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

@@ -1,0 +1,9 @@
+name        = nasm
+version     = 3.01
+release     = 1
+description = nasm: x86 assembler (build tool: FFmpeg's fast decoding routines are written in assembly)
+license     = BSD-2-Clause
+url         = https://www.nasm.us/
+# Source from the Debian pool (the upstream tarball; the pool can be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/n/nasm/nasm_3.01.orig.tar.xz
+sha256      = b7324cbe86e767b65f26f467ed8b12ad80e124e3ccb89076855c98e43a9eddd4

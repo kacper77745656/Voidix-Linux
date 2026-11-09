@@ -1,0 +1,13 @@
+name        = intel-media-driver
+version     = 26.3.5
+release     = 1
+description = Intel media driver (iHD): lets programs use the GPU's video decoder on Lunar Lake through VA-API (LibreWolf plays VP9, AV1 and H.264 on the GPU); built for Lunar Lake only, without Intel's closed-source shader binaries
+license     = MIT AND BSD-3-Clause
+url         = https://github.com/intel/media-driver
+# Source from the Debian pool (GitHub archives can't be reached from the build workspace). "+dfsg1" is Debian's copy without
+# the closed-source pre-built shader binaries, which is what we want (maintainer, 2026-11-09: as much as possible our own and free).
+source      = https://deb.debian.org/debian/pool/main/i/intel-media-driver/intel-media-driver_26.3.5+dfsg1.orig.tar.xz
+sha256      = 206c1234d16b37053fd24eef334d6d271cf5c5584600fbfd2f81a7d8871d3046
+build-needs = pkgconf libva libdrm libpciaccess gmmlib
+build-tools = cmake ninja
+needs       = libva gmmlib libdrm

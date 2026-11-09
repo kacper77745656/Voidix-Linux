@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "libva-utils is built in normal mode only"; exit 1; }
+# Only vainfo is kept; the example encoders and decoders of the package are not installed.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Ddrm=true -Dx11=false -Dwayland=false -Dwin32=false -Dtests=false
+meson compile -C build -j "$JOBS" vainfo/vainfo
+install -Dm755 build/vainfo/vainfo "$DEST/usr/bin/vainfo"

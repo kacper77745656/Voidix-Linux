@@ -1,0 +1,11 @@
+name        = libva
+version     = 2.24.1
+release     = 1
+description = libva: VA-API, the interface programs use to ask the GPU to decode video (LibreWolf loads it); DRM only, no X11 or Wayland parts
+license     = MIT
+url         = https://github.com/intel/libva
+# Source from the Debian pool (GitHub archives can't be reached from the build workspace).
+source      = https://deb.debian.org/debian/pool/main/libv/libva/libva_2.24.1.orig.tar.gz
+sha256      = ed24e260a46bb669660b7b5ee993fe17dd436f7874f17de5620305dd69ced8b1
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf libdrm libpciaccess
+needs       = libdrm

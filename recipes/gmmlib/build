@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "gmmlib is built in normal mode only"; exit 1; }
+# Shared library libigdgmm; no tests.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DRUN_TEST_SUITE=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build

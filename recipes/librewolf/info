@@ -1,11 +1,11 @@
 name        = librewolf
 version     = 159.0
-release     = 5
-description = LibreWolf 159.0-1: the Firefox-based web browser with privacy settings on by default. Taken from the project's official AppImage (the program files only; its GTK, Mesa and other libraries are Voidix packages). Runs on the Wayland desktop through GTK 3. Started by the home menu entry "LibreWolf" (/usr/bin/librewolf is a small script that sets the environment for Voidix).
+release     = 6
+description = LibreWolf 159.0-1: the Firefox-based web browser with privacy settings on by default. Taken from the project's official AppImage (the program files only; its GTK, Mesa and other libraries are Voidix packages). Runs on the Wayland desktop through GTK 3. Since release 6 it also plays mp4 (H.264 and AAC through the ffmpeg package) and decodes VP9, AV1 and H.264 on the GPU (libva and intel-media-driver). Started by the home menu entry "LibreWolf" (/usr/bin/librewolf is a small script that sets the environment for Voidix).
 license     = MPL-2.0
 url         = https://librewolf.net/
 # The official release file, not a Voidix build. The checksum below is of the file downloaded on 2026-11-08 from the project's download server.
 source      = https://dl.librewolf.net/librewolf/159.0-1/librewolf-159.0-1-linux-x86_64-appimage.AppImage
 sha256      = e5dc5cc56517c2abbc95acc25d89ff79ab7325f2a922697be2d3ff15f50ae2b7
-needs       = gtk3 alsa-lib mesa inter-font tzdata ca-certificates
+needs       = gtk3 alsa-lib mesa inter-font tzdata ca-certificates libva intel-media-driver ffmpeg
 strip       = no

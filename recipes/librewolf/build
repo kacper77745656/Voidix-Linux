@@ -50,6 +50,9 @@ export MOZ_LEGACY_PROFILES=1            # one profile folder, ~/.librewolf, no p
 export GTK_A11Y=none                    # no accessibility bus runs
 export GSETTINGS_BACKEND=memory         # no dconf service runs
 export NO_AT_BRIDGE=1
+# Video on the GPU (VA-API): libva finds the Intel driver in /usr/lib/dri; the name is set so that no guessing happens.
+export LIBVA_DRIVERS_PATH=/usr/lib/dri
+export LIBVA_DRIVER_NAME=iHD
 # Window buttons: LibreWolf draws them itself, on the right of its tab row, and vcomp draws no title strip for it (maintainer,
 # 2026-11-08: buttons in the app's own top row, like Apple, on the right; the .app file below says "titlebar = app").
 # GTK reads gtk-decoration-layout from this folder: minimise, maximise, close on the right, nothing on the left.

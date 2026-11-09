@@ -1,0 +1,11 @@
+name        = gmmlib
+version     = 22.10.2
+release     = 1
+description = gmmlib: Intel's graphics memory management library (the Intel video driver needs it)
+license     = MIT
+url         = https://github.com/intel/gmmlib
+# Source from the Debian pool (GitHub archives can't be reached from the build workspace; "+ds1" is Debian's cleaned copy).
+source      = https://deb.debian.org/debian/pool/main/i/intel-gmmlib/intel-gmmlib_22.10.2+ds1.orig.tar.xz
+sha256      = c2beb2a38798203298222f4c919ccd63393833fdad3fa7bbd4413be6e21fc582
+build-needs = pkgconf
+build-tools = cmake ninja
