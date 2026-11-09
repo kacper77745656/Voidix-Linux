@@ -49,6 +49,13 @@ struct luks2 {
 int luks2_read(int fd, struct luks2 *h, char *err, size_t errlen);
 /* Quick check for the LUKS2 magic and a UUID match (uuid may be NULL). */
 int luks2_probe(int fd, const char *uuid);
+/* The value of a boot option ("name=value" on the kernel command line), "" if it is not there. */
+void luks2_boot_option(const char *name, char *out, size_t n);
+
+/* Find the block device that holds the LUKS2 volume with this UUID (looks at every disk and partition). Writes its
+   path (/dev/...) and returns 0, or returns -1. */
+int luks2_find(const char *uuid, char *path, size_t n);
+
 /* Try the password on every keyslot. On success writes the volume key and
    returns its length; returns 0 for a wrong password, -1 on errors. */
 int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,

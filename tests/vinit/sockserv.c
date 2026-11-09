@@ -2,9 +2,11 @@
    sockserv echo   : takes the listening socket vinit passes as descriptor 3, answers every connection with
                      "hello from PID", and ends 1.5 s after the last one.
    sockserv crash  : ends at once without looking at the socket.
+   sockserv stuck  : ignores SIGTERM and never ends (a service that has to be ended the hard way).
    sockserv client PATH [seqpacket] : connects, prints the answer ("none" after 6 s). */
 #define _GNU_SOURCE
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,10 @@
 int main(int argc, char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "crash")) return 1;
+	if (argc >= 2 && !strcmp(argv[1], "stuck")) {
+		signal(SIGTERM, SIG_IGN);
+		for (;;) pause();
+	}
 	if (argc >= 2 && !strcmp(argv[1], "echo")) {
 		const char *n = getenv("LISTEN_FDS");
 		if (!n || atoi(n) != 1) { puts("no LISTEN_FDS"); return 2; }

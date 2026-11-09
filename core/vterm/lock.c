@@ -4,7 +4,6 @@
 #include "crypto.h"
 #include "font.h"
 #include "luks2.h"
-#include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdio.h>
@@ -88,41 +87,6 @@ void lock_draw(struct lockscreen *l, struct screen *s, const struct kbd *kb, int
 
 /* ---- checking the password --------------------------------------------- */
 
-static void get_cmdline_arg(const char *name, char *out, size_t n)
-{
-	out[0] = 0;
-	FILE *f = fopen("/proc/cmdline", "r");
-	if (!f) return;
-	char buf[4096];
-	size_t len = fread(buf, 1, sizeof buf - 1, f);
-	fclose(f);
-	buf[len] = 0;
-	size_t nl = strlen(name);
-	for (char *tok = strtok(buf, " \n"); tok; tok = strtok(NULL, " \n"))
-		if (!strncmp(tok, name, nl) && tok[nl] == '=') { snprintf(out, n, "%s", tok + nl + 1); return; }
-}
-
-static int find_disk(const char *uuid, char *path, size_t n)
-{
-	DIR *d = opendir("/sys/class/block");
-	if (!d) return -1;
-	struct dirent *e;
-	int found = -1;
-	while (found && (e = readdir(d))) {
-		const char *nm = e->d_name;
-		if (nm[0] == '.' || !strncmp(nm, "dm-", 3) || !strncmp(nm, "loop", 4) ||
-		    !strncmp(nm, "ram", 3) || !strncmp(nm, "zram", 4)) continue;
-		char p[300];
-		snprintf(p, sizeof p, "/dev/%s", nm);
-		int fd = open(p, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) continue;
-		if (luks2_probe(fd, uuid) == 1) { snprintf(path, n, "%s", p); found = 0; }
-		close(fd);
-	}
-	closedir(d);
-	return found;
-}
-
 int lock_check(struct lockscreen *l)
 {
 	if (!l->crypto_ready) {
@@ -131,8 +95,8 @@ int lock_check(struct lockscreen *l)
 	}
 	if (!l->disk[0]) {
 		char uuid[64];
-		get_cmdline_arg("voidix.disk", uuid, sizeof uuid);
-		if (!uuid[0] || find_disk(uuid, l->disk, sizeof l->disk)) {
+		luks2_boot_option("voidix.disk", uuid, sizeof uuid);
+		if (!uuid[0] || luks2_find(uuid, l->disk, sizeof l->disk)) {
 			l->msg = "Cannot find the Voidix disk";
 			return 0;
 		}

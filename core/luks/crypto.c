@@ -54,7 +54,7 @@ int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt
 		.out = out, .outlen = outlen,
 		.pwd = (uint8_t *)pw, .pwdlen = pwlen,
 		.salt = (uint8_t *)salt, .saltlen = saltlen,
-		.t_cost = t, .m_cost = m, .lanes = p, .threads = p,
+		.t_cost = t, .m_cost = m, .lanes = p, .threads = p > 8 ? 8 : p,   /* (lanes decide the result; threads only the speed) */
 		.version = ARGON2_VERSION_13,
 		.flags = ARGON2_DEFAULT_FLAGS,
 	};

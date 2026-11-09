@@ -7,7 +7,7 @@
      vinit status               show the services
      vinit restart NAME         restart one service
      vinit stop NAME...         stop services until `vinit start` (vpower does this for the network while Wi-Fi is off)
-     vinit start NAME...        start stopped services
+     vinit start NAME...        start stopped services (one with a socket goes back to waiting for a connection)
      vinit launch APP           start an app from /usr/share/apps/APP.app, as the desktop shell does */
 #define _GNU_SOURCE
 #include "vinit.h"
@@ -178,6 +178,24 @@ static void mounts(void)
 	mkdir("/run/vinit", 0755);
 	cgroups();
 	app_devices();
+}
+
+/* Kernel settings that the kernel leaves open by default. Voidix has no sysctl files; these few are set here, once.
+   - dmesg_restrict: the kernel log holds every service's messages (names of Wi-Fi networks, addresses, what was started).
+     Only root and vlog (which has the capability for it) may read it, not apps.
+   - protected_*: the usual protections against a program being tricked through a link, a FIFO or a file that another user
+     placed in a shared folder (/tmp, Downloads); every large distribution switches them on. */
+static void kernel_settings(void)
+{
+	static const char *const set[][2] = {
+		{ "/proc/sys/kernel/dmesg_restrict", "1" },
+		{ "/proc/sys/fs/protected_symlinks", "1" },
+		{ "/proc/sys/fs/protected_hardlinks", "1" },
+		{ "/proc/sys/fs/protected_fifos", "1" },
+		{ "/proc/sys/fs/protected_regular", "1" },
+	};
+	for (size_t i = 0; i < sizeof set / sizeof set[0]; i++)
+		if (write_text(set[i][0], set[i][1])) logmsg("%s: %s\n", set[i][0], strerror(errno));
 }
 
 /* The hardware clock holds UK local time (decided 2026-10-15, as Windows
@@ -392,6 +410,7 @@ static void start(struct service *s)
 	s->pid = pid;
 	s->state = S_RUNNING;
 	s->started_ms = now_ms();
+	s->kill_at_ms = 0;
 	s->buflen = 0;
 	logmsg("started %s (process %d)\n", s->name, pid);
 	write_status();
@@ -449,7 +468,8 @@ static void forward_output(struct service *s, int final)
 		while ((nl = memchr(s->buf, '\n', s->buflen)) || s->buflen == sizeof s->buf - 1 || (final && s->buflen && r <= 0)) {
 			size_t len = nl ? (size_t)(nl - s->buf) : s->buflen;
 			char line[sizeof s->buf + 96];
-			int n = snprintf(line, sizeof line, "<6>%s[%d]: %.*s\n", s->name, s->pid, (int)len, s->buf);
+			/* the kernel log refuses a record over about 1000 bytes: a longer line is cut, not lost */
+			int n = snprintf(line, sizeof line, "<6>%s[%d]: %.*s\n", s->name, s->pid, len > 900 ? 900 : (int)len, s->buf);
 			if (kmsg >= 0) write(kmsg, line, n);
 			size_t used = nl ? len + 1 : len;
 			memmove(s->buf, s->buf + used, s->buflen - used);
@@ -519,6 +539,15 @@ static void exited(struct service *s, int status)
 	write_status();
 }
 
+/* Ask a running service to end (SIGTERM to its whole session); if it is still there 5 s later the main loop ends it
+   (SIGKILL), so a stuck service cannot ignore `vinit stop` or `vinit restart`. */
+#define END_GRACE_MS 5000
+static void ask_to_end(struct service *s)
+{
+	kill(-s->pid, SIGTERM);
+	s->kill_at_ms = now_ms() + END_GRACE_MS;
+}
+
 static void handle_request(void)
 {
 	FILE *f = fopen(REQUEST, "r");
@@ -533,15 +562,21 @@ static void handle_request(void)
 			struct service *s = &sv[i];
 			if (!strcmp(cmd, "restart")) {
 				s->held = 0;
-				if (s->state == S_RUNNING) { s->fails = 0; s->restart_once = 1; kill(-s->pid, SIGTERM); }
+				if (s->state == S_RUNNING) { s->fails = 0; s->restart_once = 1; ask_to_end(s); }
 				else if (s->state != S_DISABLED) { s->fails = 0; start(s); }
 			} else if (!strcmp(cmd, "stop")) {
 				s->held = 1;
-				if (s->state == S_RUNNING) { logmsg("stopping %s (on request)\n", s->name); kill(-s->pid, SIGTERM); }
+				if (s->state == S_RUNNING) { logmsg("stopping %s (on request)\n", s->name); ask_to_end(s); }
 				else if (s->state == S_BACKOFF || s->state == S_SOCKET) { s->state = S_STOPPED; write_status(); }
 			} else if (!strcmp(cmd, "start")) {
 				s->held = 0;
-				if (s->state != S_RUNNING && s->state != S_DISABLED) { s->fails = 0; start(s); }
+				if (s->state == S_RUNNING || s->state == S_DISABLED || s->state == S_SOCKET) continue;
+				s->fails = 0;
+				if (s->socket[0] && s->sock_fd >= 0) {      /* a socket service goes back to waiting for a connection */
+					s->sock_after_ms = 0;
+					s->state = S_SOCKET;
+					write_status();
+				} else start(s);
 			} else logmsg("unknown request %s\n", cmd);
 		}
 	}
@@ -558,6 +593,32 @@ static void reap(void)
 			if (sv[i].pid == pid && sv[i].state == S_RUNNING) exited(&sv[i], st);
 }
 
+/* Apps the compositor froze (not visible) cannot act on SIGTERM until they are thawed: without this every shutdown with
+   a frozen app would wait the whole 5 s. */
+static void thaw_apps(void)
+{
+	DIR *dir = opendir("/sys/fs/cgroup/apps");
+	if (!dir) return;
+	struct dirent *e;
+	while ((e = readdir(dir))) {
+		if (e->d_name[0] == '.' || e->d_type != DT_DIR) continue;
+		char p[400];
+		snprintf(p, sizeof p, "/sys/fs/cgroup/apps/%s/cgroup.freeze", e->d_name);
+		write_text(p, "0");
+	}
+	closedir(dir);
+}
+
+/* Wait until no other process is left, at most `tenths` tenths of a second. */
+static void wait_all_gone(int tenths)
+{
+	for (int t = 0; t < tenths; t++) {
+		while (waitpid(-1, NULL, WNOHANG) > 0) {}
+		if (kill(-1, 0) && errno == ESRCH) return;
+		usleep(100000);
+	}
+}
+
 static void shutdown_all(int how)
 {
 	logmsg("%s\n", how == RB_POWER_OFF ? "powering off" : "restarting");
@@ -565,14 +626,11 @@ static void shutdown_all(int how)
 		sv[i].restart = 0;
 		if (sv[i].state == S_RUNNING) kill(-sv[i].pid, SIGTERM);
 	}
+	thaw_apps();
 	kill(-1, SIGTERM);                     /* everything else too */
-	for (int t = 0; t < 50; t++) {        /* up to 5 s */
-		while (waitpid(-1, NULL, WNOHANG) > 0) {}
-		if (kill(-1, 0) && errno == ESRCH) break;
-		usleep(100000);
-	}
+	wait_all_gone(50);                     /* up to 5 s */
 	kill(-1, SIGKILL);
-	while (waitpid(-1, NULL, WNOHANG) > 0) {}
+	wait_all_gone(10);                     /* ended processes must be gone before the disk goes read-only */
 	sync();
 	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL)) logmsg("read-only remount: %s\n", strerror(errno));
 	sync();
@@ -594,6 +652,7 @@ int main(int argc, char **argv)
 	tzset();
 	long long t0 = now_ms();
 	mounts();
+	kernel_settings();
 	long long t1 = now_ms();
 	set_clock();
 	logmsg("timing: mounts %lld ms, clock %lld ms\n", t1 - t0, now_ms() - t1);
@@ -621,7 +680,7 @@ int main(int argc, char **argv)
 		int n = 0;
 		p[n++] = (struct pollfd){ .fd = sfd, .events = POLLIN };
 		int lslot = -1;
-		if (lfd >= 0) { lslot = n; p[n++] = (struct pollfd){ .fd = lfd, .events = POLLIN }; }
+		if (lfd >= 0 && !launch_full()) { lslot = n; p[n++] = (struct pollfd){ .fd = lfd, .events = POLLIN }; }
 		long long next = -1, now = now_ms();
 		for (int i = 0; i < nsv; i++) {
 			struct service *s = &sv[i];
@@ -634,6 +693,7 @@ int main(int argc, char **argv)
 			if (s->state == S_BACKOFF) due = s->retry_at_ms;
 			if (s->state == S_RUNNING && s->boot_ok_after && !boot_confirmed)
 				due = s->started_ms + s->boot_ok_after * 1000LL;
+			if (s->state == S_RUNNING && s->kill_at_ms && (due < 0 || s->kill_at_ms < due)) due = s->kill_at_ms;
 			if (due >= 0 && (next < 0 || due < next)) next = due;
 		}
 		int nfirst_launch = n;
@@ -672,6 +732,11 @@ int main(int argc, char **argv)
 		for (int i = 0; i < nsv; i++) {
 			struct service *s = &sv[i];
 			if (s->state == S_BACKOFF && now >= s->retry_at_ms) start(s);
+			if (s->state == S_RUNNING && s->kill_at_ms && now >= s->kill_at_ms) {
+				logmsg("%s did not end when asked: ending it\n", s->name);
+				kill(-s->pid, SIGKILL);
+				s->kill_at_ms = 0;
+			}
 			if (s->state == S_RUNNING && s->boot_ok_after && !boot_confirmed &&
 			    now >= s->started_ms + s->boot_ok_after * 1000LL) confirm_boot();
 		}

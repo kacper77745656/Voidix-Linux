@@ -34,7 +34,7 @@ int main(int argc, char **argv)
 	printf("ready\n");
 	fflush(stdout);
 	for (;;) {                                         /* like vinit's main loop: the listening socket and the waiting starts */
-		struct pollfd p[9] = { { .fd = fd, .events = POLLIN } };
+		struct pollfd p[9] = { { .fd = launch_full() ? -1 : fd, .events = POLLIN } };
 		int np = 1 + launch_pollfds(p + 1, 8);
 		long long d = launch_deadline();
 		struct timespec t;

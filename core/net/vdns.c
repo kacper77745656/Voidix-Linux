@@ -672,7 +672,9 @@ int main(int argc, char **argv)
 		else if (up_state >= UP_HANDSHAKE) ue = POLLIN | (up_state == UP_HANDSHAKE ? POLLOUT : 0);
 		p[n++] = (struct pollfd){ .fd = up_state == UP_DOWN ? -1 : up_fd, .events = ue };
 		for (int i = 0; i < MAX_TCP; i++) p[n++] = (struct pollfd){ .fd = tcps[i].fd, .events = POLLIN };
-		long long t = now_ms(), next = t + 60000;
+		/* Sleep until something is due; with nothing asked and no connection open that is for ever (no idle wake-ups). */
+		const long long never = 0x7fffffffffffffffLL;
+		long long t = now_ms(), next = never;
 		for (int i = 0; i < MAX_PENDING; i++) if (pend[i].used && pend[i].deadline < next) next = pend[i].deadline;
 		if (up_state == UP_CONNECTING || up_state == UP_HANDSHAKE) { if (up_deadline < next) next = up_deadline; }
 		if (up_state == UP_READY && up_idle_at < next) next = up_idle_at;
@@ -680,7 +682,8 @@ int main(int argc, char **argv)
 			for (int i = 0; i < MAX_PENDING; i++)
 				if (pend[i].used && pend[i].sent && pend[i].sent_at + STALL_MS < next) next = pend[i].sent_at + STALL_MS;
 		if (up_retry_at > t && up_retry_at < next) next = up_retry_at;
-		int wait = next > t ? (int)(next - t) : 0;
+		for (int i = 0; i < MAX_TCP; i++) if (tcps[i].fd >= 0 && tcps[i].idle_at < next) next = tcps[i].idle_at;
+		int wait = next == never ? -1 : next > t ? (next - t > 3600000 ? 3600000 : (int)(next - t)) : 0;
 		if (up_state == UP_READY && mbedtls_ssl_get_bytes_avail(&ssl)) wait = 0;
 		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		static uint8_t buf[65536];

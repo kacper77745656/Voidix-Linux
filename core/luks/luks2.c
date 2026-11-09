@@ -5,7 +5,9 @@
 #include "luks2.h"
 #include "crypto.h"
 #include "json.h"
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +69,42 @@ int luks2_probe(int fd, const char *uuid)
 	memcpy(u, b + 168, 40);
 	u[40] = 0;
 	return strcasecmp(u, uuid) == 0;
+}
+
+void luks2_boot_option(const char *name, char *out, size_t n)
+{
+	out[0] = 0;
+	FILE *f = fopen("/proc/cmdline", "r");
+	if (!f) return;
+	char buf[4096];
+	size_t len = fread(buf, 1, sizeof buf - 1, f);
+	fclose(f);
+	buf[len] = 0;
+	size_t nl = strlen(name);
+	char *save = NULL;
+	for (char *tok = strtok_r(buf, " \n", &save); tok; tok = strtok_r(NULL, " \n", &save))
+		if (!strncmp(tok, name, nl) && tok[nl] == '=') { snprintf(out, n, "%s", tok + nl + 1); return; }
+}
+
+int luks2_find(const char *uuid, char *path, size_t n)
+{
+	DIR *d = opendir("/sys/class/block");
+	if (!d) return -1;
+	struct dirent *e;
+	int found = -1;
+	while (found && (e = readdir(d))) {
+		const char *nm = e->d_name;
+		if (nm[0] == '.' || !strncmp(nm, "dm-", 3) || !strncmp(nm, "loop", 4) ||
+		    !strncmp(nm, "ram", 3) || !strncmp(nm, "zram", 4)) continue;
+		char p[300];
+		snprintf(p, sizeof p, "/dev/%s", nm);
+		int fd = open(p, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) continue;
+		if (luks2_probe(fd, uuid) == 1) { snprintf(path, n, "%s", p); found = 0; }
+		close(fd);
+	}
+	closedir(d);
+	return found;
 }
 
 static int set_err(char *err, size_t n, const char *msg)

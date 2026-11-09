@@ -182,6 +182,44 @@ time.sleep(1.2)
 ans, _ = ask("launch probe\n", "nobody")
 ok("a second later asking works again", ans == "ok", ans)
 
+# a client that connects and says nothing must not hold anyone up (process 1 never waits for a client)
+time.sleep(1.2)
+silent = []
+for _ in range(4):
+    c = socket.socket(socket.AF_UNIX)
+    c.connect(SOCK)
+    silent.append(c)
+t0 = time.time()
+ans, _ = ask("launch probe\n", "nobody")
+took = time.time() - t0
+ok("four connections that send nothing do not delay a real request (%.0f ms)" % (took * 1000), ans == "ok" and took < 0.25, (ans, took))
+time.sleep(0.5)
+closed = 0
+for c in silent:
+    c.settimeout(1)
+    try:
+        closed += c.recv(10) == b""
+    except OSError:
+        pass
+    c.close()
+ok("and they are closed without an answer after 0.3 s", closed == 4, closed)
+full = []
+for _ in range(8):
+    c = socket.socket(socket.AF_UNIX)
+    c.connect(SOCK)
+    full.append(c)
+t0 = time.time()
+c9 = socket.socket(socket.AF_UNIX)
+c9.settimeout(3)
+c9.connect(SOCK)
+c9.sendall(b"launch nosuch\n")
+ans = c9.recv(100).decode().strip()
+took = time.time() - t0
+ok("with eight silent connections (the table is full) the ninth waits its turn and is answered within 0.5 s (%.0f ms)" % (took * 1000), ans == "error no app nosuch" and 0.1 < took < 0.5, (ans, took))
+c9.close()
+for c in full:
+    c.close()
+
 ok("the server is still running", srv.poll() is None)
 srv.terminate()
 srv.wait()

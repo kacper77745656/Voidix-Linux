@@ -444,8 +444,13 @@ int main(int argc, char **argv)
 	nl_join(&ev, RTNLGRP_LINK);
 	rawfd = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_RAW);
 	if (rawfd < 0) { say("raw socket: %s", strerror(errno)); return 1; }
-	/* Wait for the interface to exist. */
-	while (!(ifindex = if_nametoindex(ifname))) sleep(1);
+	/* Wait for the interface to exist: the kernel says when a link appears (no looking every second). */
+	while (!(ifindex = if_nametoindex(ifname))) {
+		static uint8_t skip[NL_BUFSZ];
+		struct pollfd w = { .fd = ev.fd, .events = POLLIN };
+		if (poll(&w, 1, -1) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
+		while (nl_next_event(&ev, skip, sizeof skip) > 0) {}
+	}
 	int r = open_packet();
 	if (r) { say("packet socket: %s", strerror(-r)); return 1; }
 	struct nlmsg m;
@@ -456,7 +461,7 @@ int main(int argc, char **argv)
 	for (;;) {
 		struct pollfd p[2] = { { .fd = ev.fd, .events = POLLIN }, { .fd = pfd, .events = POLLIN } };
 		int wait = -1;
-		if (deadline) { long long d = deadline - now_ms(); wait = d < 0 ? 0 : d > 600000 ? 600000 : (int)d; }
+		if (deadline) { long long d = deadline - now_ms(); wait = d < 0 ? 0 : d > 86400000 ? 86400000 : (int)d; }   /* (sleeps until the lease needs renewing) */
 		if (poll(p, 2, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		static uint8_t buf[NL_BUFSZ];
 		int n;

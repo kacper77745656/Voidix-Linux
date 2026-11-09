@@ -9,7 +9,6 @@
 #define _GNU_SOURCE
 #include "../luks/crypto.h"
 #include "../luks/luks2.h"
-#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,41 +20,6 @@ static int fail(const char *msg)
 {
 	printf("%s\n", msg);
 	return 1;
-}
-
-static void get_cmdline_arg(const char *name, char *out, size_t n)
-{
-	out[0] = 0;
-	FILE *f = fopen("/proc/cmdline", "r");
-	if (!f) return;
-	char buf[4096];
-	size_t len = fread(buf, 1, sizeof buf - 1, f);
-	fclose(f);
-	buf[len] = 0;
-	size_t nl = strlen(name);
-	for (char *tok = strtok(buf, " \n"); tok; tok = strtok(NULL, " \n"))
-		if (!strncmp(tok, name, nl) && tok[nl] == '=') { snprintf(out, n, "%s", tok + nl + 1); return; }
-}
-
-static int find_disk(const char *uuid, char *path, size_t n)
-{
-	DIR *d = opendir("/sys/class/block");
-	if (!d) return -1;
-	struct dirent *e;
-	int found = -1;
-	while (found && (e = readdir(d))) {
-		const char *nm = e->d_name;
-		if (nm[0] == '.' || !strncmp(nm, "dm-", 3) || !strncmp(nm, "loop", 4) ||
-		    !strncmp(nm, "ram", 3) || !strncmp(nm, "zram", 4)) continue;
-		char p[300];
-		snprintf(p, sizeof p, "/dev/%s", nm);
-		int fd = open(p, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) continue;
-		if (luks2_probe(fd, uuid) == 1) { snprintf(path, n, "%s", p); found = 0; }
-		close(fd);
-	}
-	closedir(d);
-	return found;
 }
 
 /* One line without its newline; returns the length or -1. */
@@ -84,8 +48,8 @@ int main(int argc, char **argv)
 	if (argc > 1) snprintf(dev, sizeof dev, "%s", argv[1]);
 	else {
 		char uuid[64];
-		get_cmdline_arg("voidix.disk", uuid, sizeof uuid);
-		if (!uuid[0] || find_disk(uuid, dev, sizeof dev)) return fail("The encrypted disk was not found.");
+		luks2_boot_option("voidix.disk", uuid, sizeof uuid);
+		if (!uuid[0] || luks2_find(uuid, dev, sizeof dev)) return fail("The encrypted disk was not found.");
 	}
 	if (crypto_init()) return fail("The encryption library could not start.");
 	int fd = open(dev, O_RDWR | O_CLOEXEC);

@@ -14,7 +14,7 @@ cp "$REPO/tests/vinit/sockserv.c" "$W/"
 chroot "$V" /usr/bin/env -i PATH=/usr/bin /bin/sh -c 'cd /work/vi && cc -O1 -g -o vinit /work/core/vinit/main.c /work/core/vinit/service.c /work/core/vinit/launch.c 2>&1 | grep -v "warning\|note:\|~\|^ *[0-9]* |\|^In \|inlined\|\.\.\.\.\.\." ; cc -O1 -g -o sockserv sockserv.c' || exit 1
 # the test services (in /etc/voidix/services, which replaces the package's files of the same name)
 S=$V/etc/voidix/services
-rm -f $S/tecoh $S/tecrash $S/vaudio
+rm -f $S/tecoh $S/tecrash $S/testuck $S/vaudio
 cat > $S/tecoh <<'X'
 about = test: answers on its socket
 run = /work/vi/sockserv echo
@@ -25,6 +25,11 @@ cat > $S/tecrash <<'X'
 about = test: fails at once
 run = /work/vi/sockserv crash
 socket = /run/tecrash/sock
+restart = no
+X
+cat > $S/testuck <<'X'
+about = test: ignores SIGTERM
+run = /work/vi/sockserv stuck
 restart = no
 X
 cat > $S/vaudio <<'X'
@@ -54,7 +59,7 @@ ok()  { echo "ok   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fail=$((fail+1)); }
 
 IN /work/vi/vinit status | grep -E "tecoh|vaudio|tecrash" | tr -s ' ' | grep -c "on demand" | grep -q '^3$' && ok "the three socket services wait 'on demand' after boot" || { bad "status: $(IN /work/vi/vinit status)"; }
-[ "$(count sockserv)" = 0 ] && [ "$(count vaudio)" = 0 ] && ok "none of them runs yet" || bad "processes running at boot"
+[ "$(count sockserv)" = 1 ] && [ "$(count vaudio)" = 0 ] && ok "none of them runs yet (only the plain test service does)" || bad "processes running at boot"
 a=$(IN /work/vi/sockserv client /run/tecoh/sock)
 echo "$a" | grep -q "^hello from" && ok "the first connection starts the service and it answers ($a)" || bad "first connection: $a"
 IN /work/vi/vinit status | grep tecoh | grep -q running && ok "status shows it running" || bad "status after connect: $(IN /work/vi/vinit status | grep tecoh)"
@@ -87,9 +92,17 @@ r=$(python3 "$REPO/tests/audio/analyze.py" $V/tmp/vi/out.raw | tr '\n' ' ')
 IN /work/vi/vinit stop tecoh; sleep 0.5
 IN /work/vi/vinit status | grep tecoh | grep -q stopped && ok "vinit stop holds an idle socket service" || bad "stop: $(IN /work/vi/vinit status | grep tecoh)"
 IN /work/vi/vinit start tecoh; sleep 0.5
-IN /work/vi/sockserv client /run/tecoh/sock | grep -q "^hello from" && ok "vinit start brings it back" || bad "start"
+IN /work/vi/vinit status | grep tecoh | grep -q "on demand" && [ "$(count sockserv)" = 1 ] && ok "vinit start puts it back to 'on demand' without starting it" || bad "start: $(IN /work/vi/vinit status | grep tecoh) sockserv=$(count sockserv)"
+IN /work/vi/sockserv client /run/tecoh/sock | grep -q "^hello from" && ok "and the next connection starts it" || bad "start"
+
+# a service that ignores SIGTERM is ended the hard way 5 s after `vinit stop`
+IN /work/vi/vinit status | grep testuck | grep -q running && ok "the stuck test service runs" || bad "testuck: $(IN /work/vi/vinit status | grep testuck)"
+IN /work/vi/vinit stop testuck; sleep 2
+IN /work/vi/vinit status | grep testuck | grep -q running && ok "2 s after vinit stop it is still there (it ignores the request)" || bad "testuck after 2 s: $(IN /work/vi/vinit status | grep testuck)"
+sleep 4
+IN /work/vi/vinit status | grep testuck | grep -q stopped && IN cat /dev/kmsg | grep -q "testuck did not end when asked" && ok "after 5 s vinit ends it, and says so in the log" || bad "testuck after 6 s: $(IN /work/vi/vinit status | grep testuck)"
 
 kill -TERM "$PID1" 2>/dev/null; sleep 1
-rm -f $S/tecoh $S/tecrash $S/vaudio
+rm -f $S/tecoh $S/tecrash $S/testuck $S/vaudio
 echo "RESULT pass=$pass fail=$fail"
 [ "$fail" = 0 ]

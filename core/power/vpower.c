@@ -213,6 +213,7 @@ static long long crash_restart_at;      /* the countdown ends then and the deskt
 static int crash_restart_now;           /* vterm said the countdown ran out */
 static long long start_wait_until;      /* the desktop was asked to start: it must say hello before then */
 static int want_settle;                 /* look again at who should have the screen */
+static int relock;                      /* vterm said the screen is locked and we did not know: lock properly (see handle_vterm_line) */
 static int announce_restart;            /* tell the shell that the desktop came back after a problem */
 /* Answers that are waited for (see wait_ack). */
 static int ack_locked, ack_hidden, ack_shown, ack_taken, ack_released;
@@ -711,15 +712,12 @@ static void bright_key(int key)
 
 /* The same on battery and on the charger, like Apple (maintainer, 2026-11-08): "balance_performance" (Intel's balanced
    setting: boosts when something is done, settles when idle). Battery saving comes later with a Power Saver mode. */
+static void cpu_epp(const char *value, int *done, int *failed);
+
 static void cpu_energy(void)
 {
-	int done = 0, failed = 0;
-	for (int c = 0; c < 256; c++) {
-		char p[400];
-		snprintf(p, sizeof p, "%s/devices/system/cpu/cpu%d/cpufreq/energy_performance_preference", p_sys, c);
-		if (access(p, F_OK)) { if (c > 64) break; continue; }
-		if (write_file(p, "balance_performance")) failed++; else done++;
-	}
+	int done, failed;
+	cpu_epp("balance_performance", &done, &failed);
 	if (done || failed) say("processor energy preference: balanced on %d cores%s", done, failed ? " (some refused)" : "");
 }
 
@@ -1060,8 +1058,15 @@ static void handle_vterm_line(char *line)
 		wifi_pause("sleep", 0);
 		want_settle = 1;                                /* the desktop may come back now */
 		if (crash_hold && !crash_restart_at && desk_fd < 0) vterm_send("crash %d 0", crash_count);
-	} else if (!strcmp(line, "locked")) ack_locked = 1;
-	else if (!strcmp(line, "hidden")) ack_hidden = 1;
+	} else if (!strcmp(line, "locked")) {
+		ack_locked = 1;
+		if (!locked) {                                  /* vterm is showing the lock screen and we did not know (vpower was restarted) */
+			locked = 1;
+			ack_hidden = -1;                            /* an answer to "hide": no */
+			relock = 1;                                 /* the main loop makes sure of the rest (the desktop off the screen, Wi-Fi paused) */
+			say("vterm says the screen is locked");
+		}
+	} else if (!strcmp(line, "hidden")) ack_hidden = 1;
 	else if (!strcmp(line, "shown") || !strcmp(line, "failed")) ack_shown = 1;
 	else if (!strcmp(line, "restart")) crash_restart_now = 1;
 	else if (!strcmp(line, "stay")) {
@@ -1157,6 +1162,8 @@ static void desktop_gone(int clean, const char *why)
 	}
 }
 
+static void kill_desktop(const char *why);
+
 static void handle_desk_line(char *line)
 {
 	if (!strncmp(line, "hello ", 6)) {
@@ -1165,13 +1172,17 @@ static void handle_desk_line(char *line)
 		crash_restart_at = 0;
 		desk_bye = 0;
 		if (!strcmp(line + 6, "active")) {               /* vpower started after the desktop did */
-			if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }
+			if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }   /* (vterm refuses if its lock screen is up, and says so) */
 		} else owner = OWN_TERM;
 		say("desktop says hello (%s)", line + 6);
 		want_settle = 1;
 	} else if (!strcmp(line, "taken")) {
 		ack_taken = 1;
-		if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }
+		if (owner != OWN_DESK) {                          /* it took the screen without being asked */
+			if (locked) { kill_desktop("took the screen while it was locked and was stopped"); return; }
+			owner = OWN_DESK;
+			vterm_send("hide");
+		}
 	} else if (!strcmp(line, "failed")) ack_taken = -1;
 	else if (!strcmp(line, "released")) ack_released = 1;
 	else if (!strcmp(line, "bye")) desk_bye = 1;
@@ -1241,6 +1252,7 @@ static void give_to_desktop(void)
 		ack_hidden = 0;
 		vterm_send("hide");
 		if (!wait_ack(&ack_hidden, &vterm_fd, 1000)) say("vterm did not answer to hide: going on");
+		if (ack_hidden < 0 || locked) { say("the screen is locked: the desktop waits for the password"); return; }
 	}
 	ack_taken = 0;
 	owner = OWN_DESK;                                   /* from now on the screen is the desktop's (undone if it fails) */
@@ -1754,13 +1766,17 @@ int main(int argc, char **argv)
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
-		if (want_settle) wait = 0;
+		if (want_settle || relock) wait = 0;
 		/* No wake-ups when nothing is pending (the old 5 s heartbeat is gone; ppoll lets SIGUSR1 in only while waiting). */
 		struct timespec ts = { wait / 1000, (wait % 1000) * 1000000L };
 		if (ppoll(p, n, wait < 0 ? NULL : &ts, &waitmask) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		if (lock_now) {
 			lock_now = 0;
 			lock_screen("lock requested (signal): locking without sleeping");
+		}
+		if (relock) {
+			relock = 0;
+			lock_screen("the screen was locked before vpower started");
 		}
 		for (int i = 0; i < idx_listen; i++)
 			if ((p[i].revents & (POLLIN | POLLERR | POLLHUP)) && read_device(i)) break;

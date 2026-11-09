@@ -39,6 +39,7 @@ struct service {
 	char buf[1024];             /* partial output line */
 	size_t buflen;
 	long long started_ms, retry_at_ms;
+	long long kill_at_ms;       /* asked to end (stop / restart): SIGKILL at this time if it is still running (0 = not asked) */
 	int fails;                  /* quick failures in a row (back-off) */
 	int held;                   /* stopped on request (`vinit stop`): not restarted until `vinit start` */
 	int restart_once;           /* asked to restart (vinit restart): start again once even with restart = no */
@@ -56,6 +57,7 @@ int split_args(char *cmd, char **argv, int max);
 /* launch.c: the socket the desktop shell asks to start apps */
 int launch_listen(const char *path, const char *apps_dir);
 void launch_serve(int listen_fd);
+int launch_full(void);                           /* no room for another connection right now: do not watch the listening socket */
 struct pollfd;
 int launch_pollfds(struct pollfd *p, int max);   /* the starts being waited on (their error pipes) */
 void launch_events(void);

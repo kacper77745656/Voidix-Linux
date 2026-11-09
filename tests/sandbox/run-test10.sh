@@ -6,6 +6,9 @@
 #  B: a trusted app (named in /etc/voidix/trusted: its own user, no sandbox) records 1.5 s, sample-exact; the mixer's list names
 #     it while it records.
 #  C: the same trusted app with the microphone switched off: opening fails ("No such device").
+#  E: (review 2026-11-10) one app can hold at most 16 of the mixer's 32 connections.
+#  D: (review 2026-11-10) a sandboxed app asks over a connection that a child process made before it ended: still refused
+#     (the mixer names a client by its user, which the kernel reports, not by a process number that may be gone).
 # Needs the test root of the other sandbox tests (README) and tests/audio/run-rec.sh run once just before (builds vaudio, the plug-in and
 # the test recorder there; tests/audio/run.sh deletes the recorder again). Takes about 20 s.
 set -u
@@ -14,6 +17,17 @@ V=${VROOT:-/home/claude/build/vroot}
 mkdir -p "$V/work/core/vapp" && rsync -a "$REPO/core/vapp/" "$V/work/core/vapp/"
 cp "$REPO/core/vaudio/asound.conf" "$V/usr/etc/asound.conf"
 cp "$V/work/va/rec" "$V/usr/bin/vrec"
+cp "$V/work/va/evil" "$V/usr/bin/vevil"
+cat > "$V/usr/share/apps/recmany.app" <<'X'
+name = Rec many
+command = /usr/bin/vevil /run/vaudio/sock 10
+windows = many
+X
+cat > "$V/usr/share/apps/recghost.app" <<'X'
+name = Rec ghost
+command = /usr/bin/vevil /run/vaudio/sock 9
+windows = many
+X
 mkdir -p "$V/etc/voidix"
 echo rectrust > "$V/etc/voidix/trusted"
 cat > "$V/usr/share/apps/recstranger.app" <<'X'
@@ -58,6 +72,13 @@ chroot $V \$E /work/vapp recinfo || echo vapp-info-exit=\$?
 chroot $V \$E /work/vapp recstranger || echo vapp-a-exit=\$?
 sleep 1.5
 cp $V/run/vapp/recstranger.log $OUT/stranger.log; cp $V/run/vapp/recinfo.log $OUT/recinfo.log
+# D (while the microphone is on)
+chroot $V \$E /work/vapp recghost || echo vapp-d-exit=\$?
+sleep 1.5
+cp $V/run/vapp/recghost.log $OUT/ghost.log
+chroot $V \$E /work/vapp recmany || echo vapp-e-exit=\$?
+sleep 1
+cp $V/run/vapp/recmany.log $OUT/many.log
 # B
 chroot $V \$E /work/vapp rectrust &
 sleep 0.3
@@ -86,5 +107,7 @@ r=$(python3 "$REPO/tests/audio/recfile.py" $OUT/trust.raw 2>&1); set -- $r
 grep -q "recorded 72000 frames" $OUT/trust.log && [ "$2" = 0 ] && [ "$3" = 1 ] && ok "B: a trusted app (its own user, no sandbox) records 1.5 s through the plug-in: 72000 frames, sample-exact, from the microphone's start" || bad "B: $r $(cat $OUT/trust.log)"
 grep -qx rectrust $OUT/recording.during && ! grep -qv '^rectrust$' $OUT/recording.during && [ ! -s $OUT/recording.after ] && ok "B: the mixer's list names it (rectrust) while it records and is empty after" || bad "B list: during='$(cat $OUT/recording.during 2>&1)' after='$(cat $OUT/recording.after 2>&1)'"
 grep -q "open failed: ENODEV" $OUT/trust2.log && ok "C: the same kind of app with the microphone switched off: \"No such device\" when it opens it" || bad "C: $(cat $OUT/trust2.log)"
+grep -q "reply type 3 a=13 " $OUT/ghost.log && grep -q "recghost asked to record: refused (not a trusted app)" $OUT/vaudio.log && ok "D: a connection made by a child that had already ended is still the sandboxed app: refused (Permission denied)" || bad "D: $(cat $OUT/ghost.log) / $(grep ghost $OUT/vaudio.log)"
+grep -q "many: 16 of 20 connections taken" $OUT/many.log && ok "E: one app can hold 16 connections to the mixer, not all 32 (the other apps keep their sound)" || bad "E: $(grep many: $OUT/many.log)"
 echo "RESULT pass=$pass fail=$fail"
 [ "$fail" = 0 ]

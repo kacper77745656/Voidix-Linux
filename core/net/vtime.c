@@ -474,7 +474,9 @@ int main(int argc, char **argv)
 	for (;;) {
 		long long t = now_boot();
 		struct pollfd p = { ev.fd, POLLIN, 0 };
-		int wait = next > t ? (int)((next - t) * 1000 > 3600000 ? 3600000 : (next - t) * 1000) : 0;
+		/* Sleeps until the next sync is due (up to the whole 12 hours: no hourly wake-up). The time asleep with the lid closed
+		   does not count for poll, but a wake brings the Wi-Fi back with a new address, and that asks for a sync anyway. */
+		int wait = next > t ? (int)((next - t) > EVERY_S ? EVERY_S * 1000 : (next - t) * 1000) : 0;
 		poll(&p, 1, wait);
 		static uint8_t buf[NL_BUFSZ];
 		int n;

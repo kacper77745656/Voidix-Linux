@@ -1,7 +1,10 @@
 /* A badly behaved app: says hello, then writes nonsense into its ring. vaudio must drop it and carry on.
    Modes: 1, 2 = playing ring positions that make no sense; 3 = wrong version; 4 = a huge ring; 5 = never says hello;
    6, 7, 8 = the same kind of thing for a recording (VA_HELLO_CAPTURE): 6 = `played` far ahead, 7 = `written` far ahead,
-   8 = `window` of 1 frame (every period overflows: the recording must stop with xrun, vaudio must not drop it or crash). */
+   8 = `window` of 1 frame (every period overflows: the recording must stop with xrun, vaudio must not drop it or crash);
+   9 = asks to record over a connection that a child process made before it ended (review 2026-11-10: vaudio used to name a
+       client by its process number, and a process that was gone looked like "not an app", which may record);
+   10 = opens 20 connections to play and says how many were taken (one app may hold 16). */
 #include "../../core/vaudio/proto.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -10,6 +13,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -20,7 +24,29 @@ int main(int argc, char **argv)
 	int s = socket(AF_UNIX, SOCK_SEQPACKET, 0);
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-	if (connect(s, (struct sockaddr *)&a, sizeof a)) { perror("connect"); return 1; }
+	if (mode == 10) {
+		int taken = 0;
+		for (int i = 0; i < 20; i++) {
+			int c = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+			if (connect(c, (struct sockaddr *)&a, sizeof a)) continue;
+			struct va_msg h = { VA_HELLO, VA_VERSION, 4096 }, r = { 0, 0, 0 };
+			send(c, &h, sizeof h, MSG_NOSIGNAL);
+			char cb[CMSG_SPACE(sizeof(int))];
+			struct iovec v = { &r, sizeof r };
+			struct msghdr rh = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = cb, .msg_controllen = sizeof cb };
+			if (recvmsg(c, &rh, 0) == (ssize_t)sizeof r && r.type == VA_OK) taken++;      /* (kept open) */
+		}
+		printf("many: %d of 20 connections taken\n", taken);
+		return 0;
+	}
+	if (mode == 9) {                                                       /* the connection is made by a child that ends at once */
+		pid_t c = fork();
+		if (c == 0) _exit(connect(s, (struct sockaddr *)&a, sizeof a) ? 1 : 0);
+		int st = 0;
+		waitpid(c, &st, 0);
+		if (!WIFEXITED(st) || WEXITSTATUS(st)) { printf("ghost: the child could not connect\n"); return 1; }
+		usleep(200000);                                                    /* the child is long gone when vaudio looks */
+	} else if (connect(s, (struct sockaddr *)&a, sizeof a)) { perror("connect"); return 1; }
 	if (mode == 5) {                                                       /* never says hello: vaudio must drop it after 5 s */
 		time_t t0 = time(NULL);
 		char b;

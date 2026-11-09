@@ -14,6 +14,12 @@
      device        = /dev/...                      (given to the user, mode 600; up to 4)
      only-if       = /path                         (started at boot only if the file exists; a
                                                     `vinit restart NAME` starts it anyway)
+     socket        = /run/...                      (vinit listens there and starts the service on the
+                                                    first connection; the service gets the listening
+                                                    socket as descriptor 3, LISTEN_FDS=1, and may end
+                                                    when it has nothing to do)
+     socket-type   = stream | seqpacket            (default stream)
+     socket-mode   = 0660                          (permissions of the socket file, octal)
      about         = one line description
 */
 #define _GNU_SOURCE

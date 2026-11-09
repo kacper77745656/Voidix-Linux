@@ -640,9 +640,12 @@ class Desk:
 
 class Term:
     """vterm as vpower sees it: answers like the real one, unless told to be silent."""
-    def __init__(self, answers=("hide", "show", "lock", "banner")):
+    def __init__(self, answers=("hide", "show", "lock", "banner"), replies=None):
         self.rx = []
         self.answers = set(answers)
+        self.replies = {"hide": b"hidden\n", "show": b"shown\n", "lock": b"locked\n", "banner": b"shown\n"}
+        if replies:
+            self.replies.update(replies)
         self.s = vterm_connect()
         self.s.settimeout(0.2)
         self.alive = True
@@ -665,7 +668,7 @@ class Term:
                 self.rx.append(line)
                 word = line.split(" ")[0]
                 if word in self.answers:
-                    self.s.sendall({"hide": b"hidden\n", "show": b"shown\n", "lock": b"locked\n", "banner": b"shown\n"}[word])
+                    self.s.sendall(self.replies[word])
 
     def send(self, line):
         self.s.sendall((line + "\n").encode())
@@ -933,6 +936,38 @@ ok("a second desktop replaces the first (the first is closed)", until(lambda: "c
 d1.close()
 d2.close()
 stop()
+# 16. (review 2026-11-10) vpower restarted while the lock screen is up: vterm refuses "hide" and says "locked"; the desktop must
+#     wait for the password
+proc, fifo = start()
+t = Term(replies={"hide": b"locked\n"})
+time.sleep(0.4)
+wifi_cmds.clear()
+d = Desk("starting")
+ok("vterm answers 'locked' to hide: the desktop is not given the screen", until(lambda: t.count("hide") >= 1) and not until(lambda: d.got("take"), 1.5), (t.rx, d.rx))
+ok("... vpower then locks properly (vterm is told to lock, the Wi-Fi is paused)", until(lambda: t.count("lock") == 1 and "pause sleep" in wifi_cmds), (t.rx, wifi_cmds))
+t.replies["hide"] = b"hidden\n"
+t.send("unlocked")
+ok("after the password the desktop gets the screen", until(lambda: d.got("take")), (t.rx, d.rx))
+d.close()
+err = stop()
+ok("... and it is logged", "vterm says the screen is locked" in err and "the desktop waits for the password" in err, err[-400:])
+t.close()
+
+# 17. (review 2026-11-10) a desktop that says "taken" while the screen is locked is stopped; vterm keeps the lock screen
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+ev(fifo, "key lockkeys")
+until(lambda: t.count("lock") == 1)
+hides = t.count("hide")
+d.send("taken")
+ok("a desktop that takes the screen while it is locked is stopped", until(lambda: not d.alive()), d.rx)
+time.sleep(0.3)
+ok("... and vterm is not told to hide its lock screen", t.count("hide") == hides, t.rx)
+d.close()
+err = stop()
+ok("... and it is logged", "took the screen while it was locked" in err, err[-300:])
+t.close()
 print("--- end of hand-over scenarios")
 
 shutil.rmtree(ROOT, ignore_errors=True)

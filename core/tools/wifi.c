@@ -66,7 +66,7 @@ static void name_from_hex(char *out, size_t max, const char *hex)
 	size_t o = 0;
 	if (!strcmp(hex, "-")) { snprintf(out, max, "(hidden)"); return; }
 	for (size_t i = 0; hex[2 * i] && hex[2 * i + 1] && o + 5 < max; i++) {
-		unsigned v;
+		unsigned v = '?';
 		sscanf(hex + 2 * i, "%2x", &v);
 		if (v < 32 || v == 127) o += snprintf(out + o, max - o, "\\x%02x", v);
 		else out[o++] = v;
@@ -282,16 +282,16 @@ int main(int argc, char **argv)
 		if (read_password(pass, sizeof pass, name)) return 1;
 		size_t pl = strlen(pass);
 		if (pl < 8 || pl > 64) {
-			memset(pass, 0, sizeof pass);
+			explicit_bzero(pass, sizeof pass);
 			fprintf(stderr, "wifi: Wi-Fi passwords are 8 to 63 characters\n");
 			return 1;
 		}
 		tohex(hexpass, pass, pl);
 		snprintf(line, sizeof line, "add %s %s\n", hexname, hexpass);
-		memset(pass, 0, sizeof pass);
-		memset(hexpass, 0, sizeof hexpass);
+		explicit_bzero(pass, sizeof pass);
+		explicit_bzero(hexpass, sizeof hexpass);
 		char *r = ask(line);
-		memset(line, 0, sizeof line);
+		explicit_bzero(line, sizeof line);
 		if (has_error(r)) return 1;
 		printf("Saved \"%s\". Joining it when it's in range; check with: wifi status\n", name);
 		return 0;

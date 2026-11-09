@@ -147,27 +147,6 @@ static void on_key(void *ctx, const struct kbd_event *e)
 
 /* ---- finding and opening the disk ----------------------------------- */
 
-static int find_disk(const char *uuid, char *path, size_t n)
-{
-	DIR *d = opendir("/sys/class/block");
-	if (!d) return -1;
-	struct dirent *e;
-	int found = -1;
-	while (found && (e = readdir(d))) {
-		const char *nm = e->d_name;
-		if (nm[0] == '.' || !strncmp(nm, "dm-", 3) || !strncmp(nm, "loop", 4) ||
-		    !strncmp(nm, "ram", 3) || !strncmp(nm, "zram", 4)) continue;
-		char p[300];
-		snprintf(p, sizeof p, "/dev/%s", nm);
-		int fd = open(p, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) continue;
-		if (luks2_probe(fd, uuid) == 1) { snprintf(path, n, "%s", p); found = 0; }
-		close(fd);
-	}
-	closedir(d);
-	return found;
-}
-
 /* Returns 1 unlocked + active, 0 wrong password, -1 error (msg set). */
 static int unlock(struct ui *u, const char *disk, char *dmpath, size_t dmlen)
 {
@@ -296,9 +275,10 @@ static int pick_generation(int rollback, const char **how)
 
 /* ---- handing over ---------------------------------------------------- */
 
-/* Free the boot file's memory: delete everything except the firmware
-   (the GPU driver may still load firmware while we switch) and mounts. */
-static void free_initramfs(int dirfd, dev_t rootdev, const char *rel)
+/* Free the boot file's memory: delete everything except mounts and, the
+   first time (keep_firmware), the firmware: a driver may still load
+   firmware while we switch. */
+static void free_initramfs(int dirfd, dev_t rootdev, const char *rel, int keep_firmware)
 {
 	DIR *d = fdopendir(dirfd);
 	if (!d) { close(dirfd); return; }
@@ -307,13 +287,13 @@ static void free_initramfs(int dirfd, dev_t rootdev, const char *rel)
 		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
 		char path[600];
 		snprintf(path, sizeof path, "%s/%s", rel, e->d_name);
-		if (!strcmp(path, "/usr/lib/firmware") || !strcmp(path, "/lib")) continue;
+		if (keep_firmware && (!strcmp(path, "/usr/lib/firmware") || !strcmp(path, "/lib"))) continue;
 		struct stat st;
 		if (fstatat(dirfd, e->d_name, &st, AT_SYMLINK_NOFOLLOW)) continue;
 		if (S_ISDIR(st.st_mode)) {
 			if (st.st_dev != rootdev) continue;          /* a mount point */
 			int sub = openat(dirfd, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-			if (sub >= 0) free_initramfs(sub, rootdev, path);
+			if (sub >= 0) free_initramfs(sub, rootdev, path, keep_firmware);
 			unlinkat(dirfd, e->d_name, AT_REMOVEDIR);
 		} else {
 			unlinkat(dirfd, e->d_name, 0);
@@ -326,7 +306,8 @@ static int switch_root(void)
 {
 	struct stat st;
 	stat("/", &st);
-	free_initramfs(open("/", O_RDONLY | O_DIRECTORY), st.st_dev, "");
+	int old_root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);   /* for the second sweep below */
+	free_initramfs(open("/", O_RDONLY | O_DIRECTORY), st.st_dev, "", 1);
 	const char *m[] = { "/dev", "/proc", "/sys" };
 	for (int i = 0; i < 3; i++) {
 		char to[64];
@@ -337,21 +318,11 @@ static int switch_root(void)
 		logmsg("switch root: %s\n", strerror(errno));
 		return -1;
 	}
+	/* From here on the kernel reads firmware from the disk (process 1's root is where it looks, and that is now the
+	   system's /usr/lib/firmware). The copy in the boot file's memory can no longer be reached by a path, but it would
+	   stay in memory for good (about 6 MB): delete it through the folder opened before the switch. */
+	if (old_root >= 0) free_initramfs(old_root, st.st_dev, "", 0);
 	return 0;
-}
-
-static void get_cmdline_arg(const char *name, char *out, size_t n)
-{
-	out[0] = 0;
-	FILE *f = fopen("/proc/cmdline", "r");
-	if (!f) return;
-	char buf[4096];
-	size_t len = fread(buf, 1, sizeof buf - 1, f);
-	fclose(f);
-	buf[len] = 0;
-	size_t nl = strlen(name);
-	for (char *tok = strtok(buf, " \n"); tok; tok = strtok(NULL, " \n"))
-		if (!strncmp(tok, name, nl) && tok[nl] == '=') { snprintf(out, n, "%s", tok + nl + 1); return; }
 }
 
 static void fatal_screen(struct ui *u, const char *msg)
@@ -361,7 +332,14 @@ static void fatal_screen(struct ui *u, const char *msg)
 	u->busy = 0;
 	clear_pw(u);
 	draw(u, 0);
-	for (;;) pause();
+	u->busy = 1;                                 /* keys do nothing now, except Ctrl+Alt+Delete (restart), see on_key */
+	for (;;) {
+		struct pollfd p[KBD_MAX + 1];
+		int n = kbd_pollfds(&u->kbd, p, KBD_MAX + 1);
+		if (n <= 0) pause();
+		poll(p, n, -1);
+		kbd_read(&u->kbd, on_key, u);
+	}
 }
 
 int main(void)
@@ -378,7 +356,7 @@ int main(void)
 
 	static struct ui u;
 	char uuid[64], disk[300] = "", dmpath[64];
-	get_cmdline_arg("voidix.disk", uuid, sizeof uuid);
+	luks2_boot_option("voidix.disk", uuid, sizeof uuid);
 	crypto_init();
 	u.have_screen = screen_open(&u.scr, 3000) == 0;
 	if (u.have_screen) logmsg("display %s (%s) %ux%u\n", u.scr.path, u.scr.driver, u.scr.width, u.scr.height);
@@ -417,7 +395,7 @@ int main(void)
 		}
 		if (!disk[0]) {
 			long long t = now_ms();
-			int found = find_disk(uuid, disk, sizeof disk) == 0;
+			int found = luks2_find(uuid, disk, sizeof disk) == 0;
 			scans++;
 			scan_ms += now_ms() - t;
 			if (found) logmsg("disk %s (after %d scans, %lld ms scanning)\n", disk, scans, scan_ms);

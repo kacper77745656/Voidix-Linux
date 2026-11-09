@@ -14,8 +14,15 @@
    - It runs as root but gives up every capability at the start; a client can write all of its ring and all of that is
      checked before use.
 
+   Who a client is: the kernel says which user connected (SO_PEERCRED), and that cannot be faked. Every app runs as its
+   own user (vapp gives each app id a number from 20001 and writes them down in /var/lib/voidix/apps/uids), so the user
+   number names the app. Root is the system itself (the terminal, Voidix's own root apps). The process number is only
+   used for root's programs, to find a name for the lists: a process number can be gone or belong to something else by the
+   time vaudio looks (review 2026-11-10: with the old way, a connection made by a child that had already ended looked
+   like "not an app" and was allowed to record).
+
    Recording (maintainer, 2026-11-09): the same socket takes VA_HELLO_CAPTURE. Only a trusted app (the files in
-   /usr/share/voidix/trusted.d and /etc/voidix/trusted, the same list vapp uses) and a program that is not an app at all
+   /usr/share/voidix/trusted.d and /etc/voidix/trusted, the same list vapp uses) and root's own programs
    (the terminal) may record, and only while vpower says the microphone is on (/run/vpower/mic holds 1); otherwise the
    connection is answered with an error (EACCES, ENODEV) and the app's recording fails. The microphone is opened only while
    an app is recording and released at once when the last one stops. Switching the microphone off ends every recording
@@ -27,7 +34,7 @@
    instead of the sound card), --playing PATH, --device NAME, --app NAME (every client counts as this app), --idle-ms N,
    --linger-ms N; for recording --capture-source FILE (raw 16-bit stereo 48000: played as the microphone, again from the
    start each time the microphone is opened), --capture-device NAME, --mic PATH, --recording PATH, --trusted-dir DIR,
-   --trusted-file FILE. */
+   --trusted-file FILE, --uids FILE. */
 #define _GNU_SOURCE
 #include "proto.h"
 #include <alsa/asoundlib.h>
@@ -56,6 +63,11 @@
 #define HW_BUFFER      3840          /* frames: 80 ms in the speakers' buffer */
 #define GRACE_PERIODS  12            /* a started app that has not written anything yet gets this long (240 ms) */
 #define HELLO_MS       5000          /* an app that connects must say hello within this time */
+#define MAX_PER_USER   16            /* connections one user (one app) may hold: half of all, so no app can shut the others out */
+#define APP_UID_FIRST  20001         /* the users vapp gives to apps (UID_FIRST and UID_LAST there) */
+#define APP_UID_LAST   29999
+
+enum { WHO_ROOT, WHO_APP, WHO_OTHER };   /* the system itself; an app (named by its user number); any other user */
 
 struct client {
 	int fd;                          /* -1 = free */
@@ -63,7 +75,9 @@ struct client {
 	size_t maplen;
 	uint32_t frames;
 	int capture;                     /* 1 = this one records (VA_HELLO_CAPTURE) */
-	char app[64];                    /* its name (from its control group /apps/NAME), "" if it has none */
+	uid_t uid;                       /* the user that connected (from the kernel) */
+	int who;                         /* WHO_* */
+	char app[64];                    /* the app's name; "" for root's programs that are not apps, "?" for an app user nobody wrote down */
 	int fed, starved;                /* has it written anything since it started; periods waited for it */
 	long long since_ms;              /* connected at */
 };
@@ -74,6 +88,7 @@ static long long idle_ms = 5000, linger_ms = 1000;
 static const char *cap_source_path, *cap_dev_override, *mic_flag_path = VA_MIC_FLAG, *recording_path = VA_RECORDING;
 static const char *trusted_dir = "/usr/share/voidix/trusted.d", *trusted_file = "/etc/voidix/trusted";
 static const char *capture_dev_file = "/etc/voidix/capture-device";
+static const char *uids_file = "/var/lib/voidix/apps/uids";
 static volatile sig_atomic_t quitting;
 
 /* the speakers (or the test file) */
@@ -256,6 +271,29 @@ static void app_of_pid(pid_t pid, char *out, size_t n)
 	fclose(f);
 }
 
+/* Who connected (see the top of the file). */
+static void identify(struct client *c, const struct ucred *uc)
+{
+	c->uid = uc->uid;
+	c->app[0] = 0;
+	if (test_app) {                                 /* tests: every client counts as this app */
+		c->who = WHO_APP;
+		snprintf(c->app, sizeof c->app, "%s", test_app);
+	} else if (uc->uid == 0) {
+		c->who = WHO_ROOT;
+		app_of_pid(uc->pid, c->app, sizeof c->app); /* Voidix's own root apps run in an app group; the terminal does not */
+	} else if (uc->uid >= APP_UID_FIRST && uc->uid <= APP_UID_LAST) {
+		c->who = WHO_APP;
+		FILE *f = fopen(uids_file, "re");
+		char line[256], a[64];
+		unsigned u;
+		while (f && fgets(line, sizeof line, f))
+			if (sscanf(line, "%63s %u", a, &u) == 2 && u == uc->uid) { snprintf(c->app, sizeof c->app, "%s", a); break; }
+		if (f) fclose(f);
+		if (!c->app[0]) snprintf(c->app, sizeof c->app, "?");
+	} else c->who = WHO_OTHER;
+}
+
 static void drop_client(struct client *c)
 {
 	if (c->ring) munmap(c->ring, c->maplen);
@@ -295,14 +333,15 @@ static void tick(struct client *c)
 }
 
 static int mic_is_on(void);
-static int may_record(const char *app);
+static int may_record(const struct client *c);
 
 static void hello(struct client *c, const struct va_msg *m, int capture)
 {
 	if (m->a != VA_VERSION) { send_msg(c->fd, VA_ERR, EPROTO, 0, -1); return; }
 	if (capture) {
-		if (!may_record(c->app)) {
-			say("vaudio: %s asked to record: refused (not a trusted app)\n", c->app);
+		if (!may_record(c)) {
+			if (c->who == WHO_OTHER) say("vaudio: a program of user %u asked to record: refused (not an app, not the system)\n", (unsigned)c->uid);
+			else say("vaudio: %s asked to record: refused (not a trusted app)\n", c->app);
 			send_msg(c->fd, VA_ERR, EACCES, 0, -1);
 			return;
 		}
@@ -372,16 +411,20 @@ static void accept_clients(int lfd)
 	for (;;) {
 		int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 		if (fd < 0) return;
+		struct ucred uc;
+		socklen_t l = sizeof uc;
+		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &uc, &l)) { close(fd); continue; }   /* (nobody we could name) */
 		struct client *c = NULL;
-		for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd < 0) { c = &cl[i]; break; }
-		if (!c) { close(fd); continue; }
+		int same = 0;
+		for (int i = 0; i < MAX_CLIENTS; i++) {
+			if (cl[i].fd < 0) { if (!c) c = &cl[i]; }
+			else if (cl[i].uid == uc.uid) same++;
+		}
+		if (!c || (same >= MAX_PER_USER && uc.uid != 0)) { close(fd); continue; }   /* (root is the system itself: not counted) */
 		memset(c, 0, sizeof *c);
 		c->fd = fd;
 		c->since_ms = now_ms();
-		struct ucred uc;
-		socklen_t l = sizeof uc;
-		if (test_app) snprintf(c->app, sizeof c->app, "%s", test_app);
-		else if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &uc, &l) == 0) app_of_pid(uc.pid, c->app, sizeof c->app);
+		identify(c, &uc);
 	}
 }
 
@@ -497,12 +540,15 @@ static int listed_in(const char *path, const char *id)
 	return yes;
 }
 
-/* May this app record? A trusted app may (the packages' own apps and the user's list). A program that is not an app at all (it
-   has no control group /apps/NAME: the terminal, system programs) may too: it is not sandboxed and could open the sound card
-   itself anyway. Every sandboxed app is in a control group and is refused. */
-static int may_record(const char *app)
+/* May this client record? Root's own programs may (the terminal, Voidix's root apps: root could open the sound card itself
+   anyway). An app may if it is trusted (the packages' own apps and the user's list); every sandboxed app is refused, and so
+   is any other user. (In tests, an app with no name stands for "not an app".) */
+static int may_record(const struct client *c)
 {
-	if (!app[0]) return 1;
+	const char *app = c->app;
+	if (c->who == WHO_ROOT) return 1;
+	if (c->who != WHO_APP) return 0;
+	if (!app[0]) return test_app != NULL;
 	DIR *d = opendir(trusted_dir);
 	if (d) {
 		struct dirent *e;
@@ -799,9 +845,10 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--recording") && i + 1 < argc) recording_path = argv[++i];
 		else if (!strcmp(argv[i], "--trusted-dir") && i + 1 < argc) trusted_dir = argv[++i];
 		else if (!strcmp(argv[i], "--trusted-file") && i + 1 < argc) trusted_file = argv[++i];
+		else if (!strcmp(argv[i], "--uids") && i + 1 < argc) uids_file = argv[++i];
 		else {
 			fprintf(stderr, "usage: vaudio [--listen PATH] [--sink FILE] [--device NAME] [--playing PATH] [--app NAME] [--idle-ms N] [--linger-ms N]\n"
-			                "              [--capture-source FILE] [--capture-device NAME] [--mic PATH] [--recording PATH] [--trusted-dir DIR] [--trusted-file FILE]\n");
+			                "              [--capture-source FILE] [--capture-device NAME] [--mic PATH] [--recording PATH] [--trusted-dir DIR] [--trusted-file FILE] [--uids FILE]\n");
 			return 2;
 		}
 	}

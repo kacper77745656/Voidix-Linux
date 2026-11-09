@@ -210,6 +210,9 @@ static void go_hidden(void)
 static void pwr_line(char *line)
 {
 	if (!strcmp(line, "hide")) {
+		/* The lock screen is ended by the password and by nothing else: a "hide" while it is up is refused (vpower may have
+		   been restarted and no longer know the screen is locked; it learns it from this answer). */
+		if (lk.active) { pwr_send("locked\n"); return; }
 		go_hidden();
 		pwr_send("hidden\n");
 	} else if (!strcmp(line, "show")) {

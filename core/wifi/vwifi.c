@@ -257,10 +257,25 @@ static void new_mac(void)
 	rtnl_link_up(&rt, wl.ifindex, 0);
 	int r = rtnl_set_mac(&rt, wl.ifindex, mac);
 	if (r) say("cannot set a random address: %s", strerror(-r));
-	char p[96];
-	/* IPv6: random link-local and privacy addresses, nothing from hardware. */
-	snprintf(p, sizeof p, "net/ipv6/conf/%s/addr_gen_mode", wl.ifname);
-	sysctl_write(p, "3");
+	char p[96], v[48];
+	/* IPv6: nothing from the hardware, and nothing that outlives this connection. The kernel makes the link-local address
+	   and the fixed address of a network from a secret (mixed with the card's real hardware address, which never
+	   changes). With one secret per start-up, as before, a router saw the same IPv6 addresses again after every reconnect
+	   and could tell that the "new" device (new random MAC) was the old one. A new secret for every connection gives new
+	   addresses every time. Outgoing connections use temporary addresses on top. */
+	uint8_t sec[16];
+	wc_random(sec, sizeof sec);
+	snprintf(v, sizeof v, "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", sec[0], sec[1], sec[2],
+		 sec[3], sec[4], sec[5], sec[6], sec[7], sec[8], sec[9], sec[10], sec[11], sec[12], sec[13], sec[14], sec[15]);
+	snprintf(p, sizeof p, "net/ipv6/conf/%s/stable_secret", wl.ifname);
+	if (sysctl_write(p, v)) {                   /* (writing it also selects the address mode that uses it) */
+		static int said;
+		if (!said++) say("cannot give IPv6 a new secret for this connection; using one per start-up");
+		snprintf(p, sizeof p, "net/ipv6/conf/%s/addr_gen_mode", wl.ifname);
+		sysctl_write(p, "3");
+	}
+	wc_wipe(sec, sizeof sec);
+	wc_wipe(v, sizeof v);
 	snprintf(p, sizeof p, "net/ipv6/conf/%s/use_tempaddr", wl.ifname);
 	sysctl_write(p, "2");
 	r = rtnl_link_up(&rt, wl.ifindex, 1);
@@ -854,10 +869,12 @@ static void timeout(void)
 			if (!usable_networks()) new_mac();      /* link up for `wifi scan` even with nothing to join */
 			start_attempt();
 		} else {
+			static int looks;
 			if (r != last_err) say("no Wi-Fi device yet (%s)", strerror(-r));
 			last_err = r;
 			nl_close(&wl.nl);
-			deadline = now_ms() + 2000;
+			/* the card appears within seconds of start-up; if it has not after half a minute, look only now and then */
+			deadline = now_ms() + (++looks <= 15 ? 2000 : 30000);
 		}
 		break;
 	}
@@ -908,7 +925,7 @@ int main(int argc, char **argv)
 		p[n++] = (struct pollfd){ .fd = have_wl ? wl.nl.fd : -1, .events = POLLIN };
 		for (int i = 0; i < MAX_CLIENTS; i++) p[n++] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
 		int wait = -1;
-		if (deadline) { long long d = deadline - now_ms(); wait = d < 0 ? 0 : d > 60000 ? 60000 : (int)d; }
+		if (deadline) { long long d = deadline - now_ms(); wait = d < 0 ? 0 : d > 3600000 ? 3600000 : (int)d; }   /* (no wake-up before it is due) */
 		if (have_wl && wl.nl.qlen) wait = 0;    /* events queued during a request */
 		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		if (p[0].revents & POLLIN) client_accept();
