@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <linux/input-event-codes.h>
@@ -75,12 +75,14 @@ static void blit_tree(struct surface *sf)
 	}
 }
 
-static void shot(const char *file)
+/* The scene as the CPU draws it, without the windows of `skip` (a client, or NULL), into `canvas`. */
+static void draw_scene(struct wl_client *skip)
 {
 	for (long i = 0; i < (long)W * H; i++) canvas[i] = 0xff303030u;
 	struct window *w;
 	wl_list_for_each_reverse(w, &srv->windows, link) {
 		if (!w->mapped || !w->surf || w->minimized) continue;
+		if (skip && w->surf->client == skip) continue;
 		struct rect f = window_frame_rect(w);
 		for (int y = f.y; y < f.y + f.h && y < H; y++)
 			for (int x = f.x; x < f.x + f.w && x < W; x++)
@@ -92,7 +94,11 @@ static void shot(const char *file)
 		if (pn->shown && pn->surf) blit_tree(pn->surf);
 	struct popup *p;
 	wl_list_for_each_reverse(p, &srv->popups, link)
-		if (p->mapped && p->surf) blit_tree(p->surf);
+		if (p->mapped && p->surf && !(skip && p->surf->client == skip)) blit_tree(p->surf);
+}
+
+static void write_ppm(const char *file)
+{
 	FILE *fp = fopen(file, "wb");
 	if (!fp) { perror(file); return; }
 	fprintf(fp, "P6\n%d %d\n255\n", W, H);
@@ -103,6 +109,54 @@ static void shot(const char *file)
 	}
 	fclose(fp);
 	fprintf(stderr, "hh: wrote %s\n", file);
+}
+
+static void shot(const char *file)
+{
+	draw_scene(NULL);
+	write_ppm(file);
+}
+
+/* Screen pictures for the Snipping app (vcomp's capture.c asks main.c for them on the real compositor). With HH_GRAB_DUMP=PREFIX
+   every picture is also written as PREFIX-N.ppm. */
+static int grabs;
+static void write_ppm_buf(const char *file, const uint32_t *buf, int w, int h)
+{
+	FILE *fp = fopen(file, "wb");
+	if (!fp) { perror(file); return; }
+	fprintf(fp, "P6\n%d %d\n255\n", w, h);
+	for (long i = 0; i < (long)w * h; i++) {
+		unsigned char px[3] = { (buf[i] >> 16) & 255, (buf[i] >> 8) & 255, buf[i] & 255 };
+		fwrite(px, 1, 3, fp);
+	}
+	fclose(fp);
+}
+static int hh_grab(void *ctx, struct wl_client *skip, uint32_t *out, int w, int h)
+{
+	(void)ctx;
+	if (w != W || h != H) return -1;
+	draw_scene(skip);                                          /* the scene is drawn in logical pixels: the picture is the screen's size */
+	int sc = srv->out.scale > 0 ? srv->out.scale : 1;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) out[(size_t)y * w + x] = canvas[(size_t)(y / sc) * W + x / sc];
+	if (getenv("HH_GRAB_DUMP")) {
+		char f[400];
+		snprintf(f, sizeof f, "%s-%d.ppm", getenv("HH_GRAB_DUMP"), ++grabs);
+		write_ppm_buf(f, out, w, h);
+	}
+	return 0;
+}
+static int hh_allow(struct wl_client *c) { (void)c; return 1; }
+
+/* "clipsave FILE": what the compositor itself holds on the clipboard (a screenshot), written to a file. */
+static void clipsave(const char *file)
+{
+	struct data_source *src = srv->seat.selection;
+	FILE *fp = fopen(file, "wb");
+	if (!fp) { perror(file); return; }
+	if (src && src->blob) fwrite(src->blob->p, 1, src->blob->n, fp);
+	fclose(fp);
+	fprintf(stderr, "hh: clipboard %s (%zu bytes)\n", src && src->blob ? "held by the compositor" : "not held by the compositor", src && src->blob ? src->blob->n : (size_t)0);
 }
 
 static void dump_tree(struct surface *sf, int depth)
@@ -154,6 +208,7 @@ static void run_step(struct step *st)
 	long t = now_ms() - t0;
 	double x, y;
 	if (!strcmp(st->cmd, "shot")) shot(st->arg);
+	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
 	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {
@@ -221,7 +276,10 @@ int main(int argc, char **argv)
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
 	if (getenv("HH_FAKE_DMABUF")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf only */
-	srv_set_animation_ms(srv, 0);
+	srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);
+	if (!getenv("HH_CAPTURE_POLICY_DEFAULT")) srv_set_capture_policy(srv, hh_allow);     /* (normally only app "snipping" in its control group) */
+	if (!getenv("HH_NO_GRAB")) srv_set_grabber(srv, hh_grab, NULL);
+	srv_set_launch_socket(srv, getenv("HH_LAUNCH") ? getenv("HH_LAUNCH") : "");
 	canvas = calloc((size_t)W * H, 4);
 	t0 = now_ms();
 	tick_src = wl_event_loop_add_timer(srv->loop, on_tick, NULL);

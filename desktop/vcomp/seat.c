@@ -17,7 +17,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -453,6 +456,75 @@ static void offer_accept(struct wl_client *c, struct wl_resource *r, uint32_t se
 static void offer_finish(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
 static void offer_set_actions(struct wl_client *c, struct wl_resource *r, uint32_t a, uint32_t p) { (void)c; (void)r; (void)a; (void)p; }
 
+/* ---- a picture held by the compositor (the Snipping app's screenshot): written to the reader's pipe a piece at a time ---- */
+
+#define MAX_WJOBS 16
+struct wjob {
+	struct wl_list link;
+	struct srv *s;
+	int fd;
+	struct blob *blob;
+	size_t off;
+	struct wl_event_source *src;
+};
+
+static void blob_unref(struct blob *b)
+{
+	if (b && --b->ref <= 0) { free(b->p); free(b); }
+}
+
+static void wjob_done(struct wjob *j)
+{
+	if (j->src) wl_event_source_remove(j->src);
+	wl_list_remove(&j->link);
+	close(j->fd);
+	blob_unref(j->blob);
+	free(j);
+}
+
+static int wjob_writable(int fd, uint32_t mask, void *data)
+{
+	struct wjob *j = data;
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) { wjob_done(j); return 0; }
+	while (j->off < j->blob->n) {
+		ssize_t r = write(fd, j->blob->p + j->off, j->blob->n - j->off);
+		if (r < 0) {
+			if (errno == EINTR) continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;      /* the reader has not caught up: wait */
+			break;                                                       /* it closed its end, or something is wrong: stop */
+		}
+		j->off += (size_t)r;
+	}
+	wjob_done(j);
+	return 0;
+}
+
+static void write_blob(struct srv *s, struct blob *b, int fd)
+{
+	if (wl_list_length(&s->blob_jobs) >= MAX_WJOBS) return;
+	int out = dup(fd);
+	if (out < 0) return;
+	struct stat st;
+	if (fstat(out, &st) == 0 && S_ISREG(st.st_mode)) {                   /* a file (epoll cannot watch it): it never blocks */
+		size_t off = 0;
+		while (off < b->n) {
+			ssize_t r = write(out, b->p + off, b->n - off);
+			if (r <= 0 && errno != EINTR) break;
+			if (r > 0) off += (size_t)r;
+		}
+		close(out);
+		return;
+	}
+	int fl = fcntl(out, F_GETFL);
+	if (fl >= 0) fcntl(out, F_SETFL, fl | O_NONBLOCK);
+	struct wjob *j = calloc(1, sizeof *j);
+	if (!j) { close(out); return; }
+	j->s = s; j->fd = out; j->blob = b; b->ref++;
+	wl_list_insert(&s->blob_jobs, &j->link);
+	j->src = wl_event_loop_add_fd(s->loop, out, WL_EVENT_WRITABLE, wjob_writable, j);
+	if (!j->src) wjob_done(j);
+}
+
 static void offer_receive(struct wl_client *client, struct wl_resource *res, const char *mime, int32_t fd)
 {
 	struct data_offer *o = wl_resource_get_user_data(res);
@@ -461,7 +533,8 @@ static void offer_receive(struct wl_client *client, struct wl_resource *res, con
 	if (o->src && s && s->seat.kb_focus && s->seat.kb_focus->client == client && s->seat.selection == o->src) {
 		for (int i = 0; i < o->src->nmime; i++)
 			if (!strcmp(o->src->mime[i], mime)) {
-				wl_data_source_send_send(o->src->res, mime, fd);
+				if (o->src->blob) write_blob(s, o->src->blob, fd);
+				else wl_data_source_send_send(o->src->res, mime, fd);
 				break;
 			}
 	}
@@ -527,6 +600,38 @@ static void send_selection_to(struct srv *s, struct wl_client *client)
 	}
 }
 
+/* A source is no longer the clipboard: an app's source is told so; the compositor's own is freed. */
+static void retire_source(struct data_source *old)
+{
+	if (old->res) { wl_data_source_send_cancelled(old->res); return; }
+	struct data_offer *o, *tmp;
+	wl_list_for_each_safe(o, tmp, &old->offers, link) { wl_list_remove(&o->link); wl_list_init(&o->link); o->src = NULL; }
+	for (int i = 0; i < old->nmime; i++) free(old->mime[i]);
+	blob_unref(old->blob);
+	free(old);
+}
+
+/* Put a PNG picture on the clipboard as the compositor's own (the app that made it may quit). */
+int seat_set_png(struct srv *s, const unsigned char *png, size_t n)
+{
+	struct seat *st = &s->seat;
+	struct data_source *src = calloc(1, sizeof *src);
+	struct blob *b = calloc(1, sizeof *b);
+	char *mime = strdup("image/png");
+	unsigned char *copy = malloc(n);
+	if (!src || !b || !mime || !copy) { free(src); free(b); free(mime); free(copy); return -1; }
+	memcpy(copy, png, n);
+	b->p = copy; b->n = n; b->ref = 1;
+	src->srv = s; src->blob = b;
+	wl_list_init(&src->offers);
+	src->mime[0] = mime; src->nmime = 1;
+	struct data_source *old = st->selection;
+	st->selection = src;
+	if (old) retire_source(old);
+	if (st->kb_focus) { send_selection_to(s, st->kb_focus->client); srv_flush(s); }
+	return 0;
+}
+
 static void device_start_drag(struct wl_client *c, struct wl_resource *r, struct wl_resource *source, struct wl_resource *origin, struct wl_resource *icon, uint32_t serial)
 {
 	(void)c; (void)r; (void)origin; (void)icon; (void)serial;
@@ -547,7 +652,7 @@ static void device_set_selection(struct wl_client *client, struct wl_resource *r
 	if (st->selection == src) return;
 	struct data_source *old = st->selection;
 	st->selection = src;
-	if (old) wl_data_source_send_cancelled(old->res);
+	if (old) retire_source(old);
 	send_selection_to(s, client);
 	srv_flush(s);
 }
@@ -595,6 +700,7 @@ int seat_init(struct srv *s)
 	wl_list_init(&st->pointers);
 	wl_list_init(&st->keyboards);
 	wl_list_init(&st->data_devices);
+	wl_list_init(&s->blob_jobs);
 	st->px = s->out.width / s->out.scale / 2.0;
 	st->py = s->out.height / s->out.scale / 2.0;
 	st->keymap_fd = memfd_create("vcomp-keymap", MFD_CLOEXEC);
@@ -606,6 +712,9 @@ int seat_init(struct srv *s)
 
 void seat_finish(struct srv *s)
 {
+	struct wjob *j, *tmp;
+	wl_list_for_each_safe(j, tmp, &s->blob_jobs, link) wjob_done(j);
+	if (s->seat.selection && !s->seat.selection->res) { retire_source(s->seat.selection); s->seat.selection = NULL; }
 	if (s->seat.keymap_fd >= 0) close(s->seat.keymap_fd);
 }
 

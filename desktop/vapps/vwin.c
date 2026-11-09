@@ -46,7 +46,7 @@ struct priv {
 	struct wl_data_device *dd;
 	struct wl_data_source *src;
 	struct wl_data_offer *offer;
-	int offer_text;
+	int offer_text, offer_png;
 	char *clip;                    /* the text we offer */
 	uint32_t serial;               /* newest input serial */
 	int comp_version;
@@ -65,7 +65,12 @@ struct priv {
 	int keys_down[8];
 	const char *title, *app_id;
 	int have_output_scale;
+	int fullscreen, pre_lw, pre_lh;   /* fullscreen now; the window's size before */
 };
+
+static int (*prepare_cb)(struct wl_display *, void *);
+static void *prepare_ud;
+void vwin_set_prepare(int (*cb)(struct wl_display *dpy, void *ud), void *ud) { prepare_cb = cb; prepare_ud = ud; }
 
 long long vwin_now_ms(void)
 {
@@ -370,6 +375,7 @@ static void offer_offer(void *data, struct wl_data_offer *o, const char *mime)
 	struct priv *p = data;
 	(void)o;
 	if (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING")) p->offer_text = 1;
+	if (!strcmp(mime, "image/png")) p->offer_png = 1;
 }
 static void offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -380,6 +386,7 @@ static void dd_data_offer(void *data, struct wl_data_device *d, struct wl_data_o
 	struct priv *p = data;
 	(void)d;
 	p->offer_text = 0;
+	p->offer_png = 0;
 	wl_data_offer_add_listener(o, &offer_listener, p);
 }
 static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
@@ -393,7 +400,7 @@ static void dd_selection(void *data, struct wl_data_device *d, struct wl_data_of
 	(void)d;
 	if (p->offer) wl_data_offer_destroy(p->offer);
 	p->offer = o;
-	if (!o) p->offer_text = 0;
+	if (!o) p->offer_text = p->offer_png = 0;
 }
 static const struct wl_data_device_listener dd_listener = { dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
@@ -487,6 +494,9 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 		p->dd = wl_data_device_manager_get_data_device(p->ddm, p->seat);
 		wl_data_device_add_listener(p->dd, &dd_listener, p);
 	}
+	/* After the seat and data-device listeners: the prepare callback may round-trip, and events of a proxy without a listener
+	   (the seat's capabilities) would be thrown away. */
+	int start_fs = prepare_cb ? prepare_cb(p->dpy, prepare_ud) : 0;
 	p->surf = wl_compositor_create_surface(p->comp);
 	if (p->comp_version >= 6) wl_surface_add_listener(p->surf, &surf_listener, p);
 	p->xs = xdg_wm_base_get_xdg_surface(p->wm, p->surf);
@@ -496,6 +506,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	xdg_toplevel_set_title(p->top, title);
 	xdg_toplevel_set_app_id(p->top, app_id);
 	if (min_w > 0 && min_h > 0) xdg_toplevel_set_min_size(p->top, min_w, min_h);
+	if (start_fs) { xdg_toplevel_set_fullscreen(p->top, NULL); p->fullscreen = 1; p->pre_lw = lw; p->pre_lh = lh; }
 	if (p->dm) {
 		p->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(p->dm, p->top);
 		zxdg_toplevel_decoration_v1_set_mode(p->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -506,6 +517,60 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	if (!p->configured) wl_display_roundtrip(p->dpy);
 	set_size(p, p->lw, p->lh);
 	return w;
+}
+
+void vwin_set_fullscreen(struct vwin *w, int on)
+{
+	struct priv *p = w->priv;
+	if (on && !p->fullscreen) {
+		p->pre_lw = p->lw; p->pre_lh = p->lh;
+		p->fullscreen = 1;
+		xdg_toplevel_set_fullscreen(p->top, NULL);
+	} else if (!on && p->fullscreen) {
+		p->fullscreen = 0;
+		xdg_toplevel_unset_fullscreen(p->top);
+		if (p->pre_lw > 0 && p->pre_lh > 0) set_size(p, p->pre_lw, p->pre_lh);
+	}
+	wl_display_flush(p->dpy);
+}
+
+struct wl_display *vwin_display(struct vwin *w) { return ((struct priv *)w->priv)->dpy; }
+
+unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n_out)
+{
+	struct priv *p = w->priv;
+	*n_out = 0;
+	if (!p->offer || !p->offer_png) return NULL;
+	int fds[2];
+	if (pipe2(fds, O_CLOEXEC)) return NULL;
+	wl_data_offer_receive(p->offer, "image/png", fds[1]);
+	close(fds[1]);
+	wl_display_flush(p->dpy);
+	size_t cap = 1 << 16, n = 0;
+	unsigned char *buf = malloc(cap);
+	if (!buf) { close(fds[0]); return NULL; }
+	long long end = vwin_now_ms() + 5000;
+	int eof = 0;
+	for (;;) {
+		long long left = end - vwin_now_ms();
+		if (left <= 0) break;
+		struct pollfd pf = { fds[0], POLLIN, 0 };
+		if (poll(&pf, 1, (int)left) <= 0) break;
+		if (n + (1 << 16) > cap) {
+			if (cap > (64u << 20)) break;
+			unsigned char *nb = realloc(buf, cap *= 2);
+			if (!nb) break;
+			buf = nb;
+		}
+		ssize_t r = read(fds[0], buf + n, cap - n);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) { eof = r == 0; break; }
+		n += (size_t)r;
+	}
+	close(fds[0]);
+	if (!eof || !n) { free(buf); return NULL; }
+	*n_out = n;
+	return buf;
 }
 
 void vwin_set_title(struct vwin *w, const char *title) { struct priv *p = w->priv; xdg_toplevel_set_title(p->top, title); wl_display_flush(p->dpy); }

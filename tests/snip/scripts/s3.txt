@@ -1,0 +1,16 @@
+2000 click 826 456
+3500 clipsave /work/clip1.png
+4000 click 682 549
+4500 click 826 456
+5500 shot /work/s3-wait.ppm
+8500 clipsave /work/clip2.png
+9200 click 610 549
+9700 click 614 456
+11500 move 200 150
+11600 down 200 150
+11800 move 350 250
+12000 move 500 350
+12200 up
+13500 shot /work/s3-back.ppm
+14500 clipsave /work/clip3.png
+15000 quit

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- voidix-capture-v1: how the Snipping app gets pictures of the screen (milestone 9b, maintainer 2026-10-17: only the compositor
+     captures the screen; the snipping tool asks it). This file is ours (Voidix), not a copy of a published one.
+
+     Only the Snipping app may bind this global. The compositor checks who the client is (the kernel reports the user of the
+     connection and the control group of its process); any other client gets the error not_allowed. Pictures are of the whole
+     screen in physical pixels, without any window of the asking program and without the mouse pointer. -->
+<protocol name="voidix_capture_v1">
+
+  <interface name="voidix_capture" version="1">
+    <description summary="screen pictures for the Snipping app">
+      Right after the bind the compositor sends `start`, which says why the program was started: from the home menu (window) or
+      by the key combination Windows + Shift + S (area). The key combination sends `start` again while the program runs.
+    </description>
+
+    <enum name="error">
+      <entry name="not_allowed" value="0" summary="this client may not use screen pictures"/>
+      <entry name="in_use" value="1" summary="another client already uses this global"/>
+      <entry name="bad_picture" value="2" summary="the file given is not a PNG picture of an acceptable size"/>
+    </enum>
+
+    <enum name="mode">
+      <entry name="window" value="0" summary="show the program's own window"/>
+      <entry name="area" value="1" summary="go straight to choosing an area on the frozen screen"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="screen">
+      <description summary="a picture of the screen as it is now">
+        The answer is one `ready` or one `failed` event on the new object.
+      </description>
+      <arg name="id" type="new_id" interface="voidix_capture_frame"/>
+    </request>
+
+    <request name="frozen">
+      <description summary="the picture taken when the key combination was pressed">
+        The compositor takes a picture the moment Windows + Shift + S is pressed, before the program is even running, and keeps
+        it until it is handed over (once) or about ten seconds have passed. If there is none, the answer is `failed`.
+      </description>
+      <arg name="id" type="new_id" interface="voidix_capture_frame"/>
+    </request>
+
+    <request name="set_clipboard">
+      <description summary="put a PNG picture on the clipboard">
+        `fd` is a regular file or memory file that holds `size` bytes of a PNG picture (at most 64 MB, starting with the PNG
+        signature). The compositor copies it at once, so the program may close the file and quit; the picture stays on the
+        clipboard (offered as image/png) until some program puts something else there.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </request>
+
+    <request name="flash">
+      <description summary="show a brief flash on the captured area">
+        A short white flash on the rectangle (logical pixels, clipped to the screen). Nothing happens if animations are off.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <event name="start">
+      <arg name="mode" type="uint" enum="mode"/>
+    </event>
+  </interface>
+
+  <interface name="voidix_capture_frame" version="1">
+    <description summary="one picture of the screen">
+      The picture is delivered once. The object may be destroyed after the answer.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="ready">
+      <description summary="the picture is in the file">
+        `fd` is a memory file of `stride` * `height` bytes; every pixel is 4 bytes, B, G, R, X (the first byte is blue). The
+        sizes are physical pixels; `scale` is the screen's scale (logical = physical / scale).
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="stride" type="uint"/>
+      <arg name="scale" type="uint"/>
+    </event>
+
+    <event name="failed">
+      <arg name="reason" type="string"/>
+    </event>
+  </interface>
+</protocol>

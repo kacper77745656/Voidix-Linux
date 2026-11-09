@@ -40,3 +40,6 @@ desktop/vcomp/linux-dmabuf-*
 desktop/vglwin/xdg-*
 desktop/vapps/vfiles
 desktop/vapps/vwriter
+desktop/vapps/vsnip
+desktop/vapps/voidix-capture-v1-*
+desktop/vcomp/voidix-capture-v1-*

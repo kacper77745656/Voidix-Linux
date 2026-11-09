@@ -1,0 +1,2 @@
+2000 shot /work/s4-a.ppm
+3500 quit

@@ -193,6 +193,26 @@ void apps_closing(struct wl_client *wc)
 	freeze(a, 0, "a window is being closed");
 }
 
+/* The id of the app a client belongs to (the name of its control group below apps/); 0 and the id in `out`, or -1 and "" if the
+   client is not an app. */
+int apps_client_id(struct wl_client *wc, char *out, size_t n)
+{
+	if (n) out[0] = 0;
+	int a = app_of_client(wc);
+	if (a < 0 || !n) return -1;
+	snprintf(out, n, "%s", apps[a].id);
+	return 0;
+}
+
+/* Keep the app thawed for a few seconds (something is about to be sent to it). */
+void apps_keep_awake(struct wl_client *wc)
+{
+	int a = app_of_client(wc);
+	if (a < 0) return;
+	apps[a].closing_until = ms_now() + 6000;
+	freeze(a, 0, "something is being sent to it");
+}
+
 int apps_client_frozen(struct wl_client *wc)
 {
 	int a = app_of_client(wc);

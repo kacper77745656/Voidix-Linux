@@ -192,6 +192,24 @@ void srv_render(struct srv *s)
 		if (p->mapped && p->surf) sub_render(s, p->surf, surface_phys_rect(s, p->surf), 0, 1.0f);
 	panel_render(s);                                          /* the desktop shell: above windows and their menus */
 	wm_render_overlays(s);
+	flash_render(s);                                          /* a screenshot was just taken */
+}
+
+/* What a screen picture shows (capture.c): the windows as they stand, their popups and the shell's panels; no animation, ghost,
+   Alt+Tab list, snap outline or flash, and none of the windows and popups of `skip` (the Snipping app itself). */
+void srv_render_capture(struct srv *s, struct wl_client *skip)
+{
+	if (!s->gpu) return;
+	struct window *w;
+	wl_list_for_each_reverse(w, &s->windows, link) {
+		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
+		if (skip && w->surf->client == skip) continue;
+		srv_render_window_plain(s, w);
+	}
+	struct popup *p;
+	wl_list_for_each_reverse(p, &s->popups, link)
+		if (p->mapped && p->surf && !(skip && p->surf->client == skip)) sub_render(s, p->surf, surface_phys_rect(s, p->surf), 0, 1.0f);
+	panel_render(s);
 }
 
 /* ---- frame callbacks ------------------------------------------------------ */
@@ -816,7 +834,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s)) {
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s) || capture_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
 		free(s);
@@ -831,6 +849,7 @@ void srv_destroy(struct srv *s)
 {
 	if (!s) return;
 	wl_display_destroy_clients(s->display);
+	capture_finish(s);
 	panel_finish(s);
 	wm_finish(s);
 	anim_finish(s);

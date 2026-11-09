@@ -67,6 +67,7 @@ void srv_set_shell_uid(struct srv *s, int uid) { s->shell_uid = uid; }
 
 int srv_animating(const struct srv *s)
 {
+	if (s->flash.active) return 1;
 	const struct window *w;
 	wl_list_for_each(w, &s->windows, link) if (w->an.active) return 1;
 	for (int i = 0; i < ANIM_GHOSTS; i++) if (s->ghosts[i].active) return 1;
@@ -172,6 +173,8 @@ long srv_next_ms(struct srv *s)
 	if (d >= 0 && (best < 0 || d < best)) best = d;
 	d = dbg_next_ms();
 	if (d >= 0 && (best < 0 || d < best)) best = d;
+	d = capture_next_ms(s, seat_now());
+	if (d >= 0 && (best < 0 || d < best)) best = d;
 	return best;
 }
 
@@ -184,6 +187,8 @@ void srv_tick(struct srv *s)
 	apps_tick(s);
 	shell_sync(s);                                    /* the shell hears what the windows did since the last round */
 	panel_animate(s, now);
+	capture_tick(s, now);
+	flash_tick(s, now);
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {
 		if (!w->an.active) continue;
@@ -209,6 +214,40 @@ void srv_tick(struct srv *s)
 		g->shown = (struct rect){ g->r.x + dx * s->out.scale, g->r.y + dy * s->out.scale, g->r.w, g->r.h };
 		srv_damage_phys(s, g->shown);
 	}
+}
+
+/* ---- the flash that shows a screenshot was taken (maintainer, 2026-10-17: a brief flash on the captured area) ----------------- */
+
+/* A white flash on a rectangle (logical pixels), fading out in one animation length. Nothing if animations are off. */
+void flash_start(struct srv *s, struct rect lr)
+{
+	if (s->anim_ms <= 0) return;
+	if (lr.w < 1 || lr.h < 1 || lr.x < -100000 || lr.y < -100000 || lr.x > 100000 || lr.y > 100000 || lr.w > 100000 || lr.h > 100000) return;
+	int sc = s->out.scale;
+	struct rect r = isect((struct rect){ lr.x * sc, lr.y * sc, lr.w * sc, lr.h * sc }, (struct rect){ 0, 0, s->out.width, s->out.height });
+	if (rect_empty(r)) return;
+	srv_damage_phys(s, s->flash.r);
+	s->flash.r = r;
+	s->flash.an = (struct anim){ .active = 1, .t0 = seat_now(), .dur = s->anim_ms, .a0 = 150, .a1 = 0 };
+	s->flash.active = 1;
+	srv_damage_phys(s, r);
+}
+
+void flash_tick(struct srv *s, uint32_t now)
+{
+	if (!s->flash.active) return;
+	int a, dx, dy;
+	int done = anim_eval(&s->flash.an, now, &a, &dx, &dy);
+	srv_damage_phys(s, s->flash.r);
+	if (done) s->flash.active = 0;
+}
+
+void flash_render(struct srv *s)
+{
+	if (!s->flash.active) return;
+	int a, dx, dy;
+	anim_eval(&s->flash.an, s->anim_now, &a, &dx, &dy);
+	if (a > 0) gpu_fill(s->gpu, s->flash.r, 0xffffff, (float)a / 256.0f);
 }
 
 /* ---- drawing ------------------------------------------------------------------------------- */

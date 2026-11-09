@@ -7,6 +7,7 @@
 #include <wayland-server-protocol.h>
 #include "xdg-shell-server-protocol.h"
 #include "xdg-decoration-server-protocol.h"
+#include "voidix-capture-v1-server-protocol.h"
 #include "text.h"
 #include "gpu.h"
 
@@ -265,9 +266,17 @@ struct popup {
 	int linked;
 };
 
+/* A picture held by the compositor itself (the Snipping app's screenshot): copies for readers are written from it. */
+struct blob {
+	unsigned char *p;
+	size_t n;
+	int ref;
+};
+
 struct data_source {
 	struct srv *srv;
-	struct wl_resource *res;
+	struct wl_resource *res;                /* NULL for a source of the compositor's own (blob) */
+	struct blob *blob;                      /* the compositor's own source: what it offers (image/png) */
 	struct wl_client *client;
 	char *mime[SRV_MAX_MIMES];
 	int nmime;
@@ -346,6 +355,33 @@ struct wmbase {
 	int stuck;                              /* did not answer in time: the title bars say so */
 };
 
+/* The screen-picture protocol for the Snipping app (capture.c) and the flash that shows a picture was taken. */
+#define CAP_FROZEN_MS 10000                 /* how long the picture taken by the key combination waits for the app */
+#define CAP_MAX_LAUNCH 4
+struct capture {
+	struct wl_global *global;
+	struct wl_resource *res;                /* the Snipping app's voidix_capture object, NULL if none */
+	struct wl_client *client;
+	int (*allow)(struct wl_client *c);      /* who may bind it (NULL: the Snipping app, run by root) */
+	srv_grab_fn grab;                       /* takes the pictures (main.c); NULL: no pictures */
+	void *grab_ctx;
+	char launch_path[108];                  /* vinit's socket; empty: do not start the app */
+	uint32_t pending_until;                 /* the key started the app: until then its bind says "area" */
+	int pending;
+	uint32_t launched_at;
+	int launched;
+	int frozen_fd;                          /* the picture taken when the key was pressed, -1 if none */
+	unsigned fw, fh;
+	uint32_t frozen_until;
+	struct launch_job *jobs[CAP_MAX_LAUNCH];
+};
+struct flash {
+	int active;
+	struct rect r;                          /* physical */
+	struct anim an;
+	struct rect shown;
+};
+
 struct srv {
 	struct srv_output out;
 	struct srv_hooks hooks;
@@ -375,6 +411,9 @@ struct srv {
 	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
 	struct shell shell;
 	struct ghost ghosts[ANIM_GHOSTS];
+	struct capture cap;
+	struct flash flash;
+	struct wl_list blob_jobs;               /* clipboard writes going on (seat.c) */
 };
 
 /* srv.c */
@@ -400,6 +439,19 @@ struct rgn *region_of(struct wl_resource *res);                                 
 /* dmabuf.c: linux-dmabuf */
 int dmabuf_init(struct srv *s);
 int viewport_init(struct srv *s);
+/* capture.c, seat.c, anim.c: screen pictures for the Snipping app */
+int capture_init(struct srv *s);
+void capture_finish(struct srv *s);
+void capture_hotkey(struct srv *s);                                                     /* Windows + Shift + S */
+void capture_tick(struct srv *s, uint32_t now);
+long capture_next_ms(const struct srv *s, uint32_t now);                                /* -1: nothing to wait for */
+int seat_set_png(struct srv *s, const unsigned char *png, size_t n);                    /* the compositor's own clipboard content */
+void flash_start(struct srv *s, struct rect logical);
+void flash_tick(struct srv *s, uint32_t now);
+void flash_render(struct srv *s);
+int apps_client_id(struct wl_client *wc, char *out, size_t n);                          /* apps.c: the app a client belongs to ("" if none) */
+void apps_keep_awake(struct wl_client *wc);                                             /* thaw it for a few seconds */
+uint32_t seat_now(void);
 void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
 int apps_client_frozen(struct wl_client *c);
 long apps_next_ms(void);                                                                /* -1: no timer needed */

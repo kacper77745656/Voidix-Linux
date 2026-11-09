@@ -1,0 +1,12 @@
+2000 shot /work/s1-a.ppm
+2200 chord 125 42 31
+4500 shot /work/s1-b.ppm
+4800 move 300 200
+5000 down 300 200
+5200 move 500 350
+5400 move 700 450
+5600 shot /work/s1-c.ppm
+5800 up
+7000 clipsave /work/clip1.png
+7200 shot /work/s1-d.ppm
+9000 quit

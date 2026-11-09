@@ -1056,6 +1056,8 @@ int wm_key(struct srv *s, unsigned code, int pressed)
 	int ctrl = held(s, KEY_LEFTCTRL) || held(s, KEY_RIGHTCTRL);
 	if (meta && !alt && !ctrl && code == KEY_L) { consume_add(m, code); return 1; }
 	if (ctrl && alt && (code == KEY_F1 || code == KEY_F2)) { consume_add(m, code); return 1; }
+	/* Windows+Shift+S (maintainer, 2026-10-17): choose an area to take a picture of; the Snipping app does the choosing. */
+	if (meta && shift && !alt && !ctrl && code == KEY_S) { capture_hotkey(s); consume_add(m, code); return 1; }
 	if (alt && !meta && code == KEY_TAB) {
 		alt_open(s, shift ? -1 : 1);
 		if (m->alt_active) { consume_add(m, code); return 1; }

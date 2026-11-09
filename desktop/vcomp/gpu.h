@@ -66,6 +66,9 @@ void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
 /* Replace `rows` rows of the picture, from row `y0` on (`pix` points at the first of them; the rows are `w` pixels wide). */
 void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);
 void gpu_texture_free(unsigned tex);
+/* Read back the picture the GPU is drawing into now (after gpu_target_picture, not the screen): w * h pixels, each as the bytes
+   B, G, R, X (the word 0xXXRRGGBB, X = 0xff), top row first, into `out`. 0 on success. (The screenshots of the Snipping app.) */
+int gpu_read_picture(struct gpu *g, int w, int h, uint32_t *out);
 
 /* Pictures made by apps in GPU memory (linux-dmabuf). A format with the layout (modifier) the GPU takes for it. */
 struct gpu_dmabuf_fmt { uint32_t fourcc; uint64_t modifier; };

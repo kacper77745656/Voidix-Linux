@@ -348,6 +348,26 @@ static void gpu_make_box(struct vcomp *v)
 	free(bc.pix);
 }
 
+/* A picture of the whole screen for the Snipping app (capture.c): the background and the scene without the windows of `skip`,
+   drawn into a picture off-screen and read back, so what is on the screen is not touched (no pointer: it is a hardware one). */
+static int grab_screen(void *ctx, struct wl_client *skip, uint32_t *out, int w, int h)
+{
+	struct vcomp *v = ctx;
+	struct gpu *g = &v->gpu;
+	if (w != v->kms.width || h != v->kms.height) return -1;
+	unsigned tex = gpu_picture_new(g, w, h);
+	if (!tex) return -1;
+	int r = -1;
+	if (gpu_target_picture(g, tex, (struct rect){ 0, 0, w, h }) == 0) {
+		gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, w, h }, GPU_OPAQUE, 1.0f);
+		srv_render_capture(v->srv, skip);
+		r = gpu_read_picture(g, w, h, out);
+	}
+	gpu_target_screen(g);
+	gpu_texture_free(tex);
+	return r;
+}
+
 /* The whole picture again, every frame (the GPU does not care about small damage, and a frame's buffer is not the last one). */
 static void scene(struct vcomp *v)
 {
@@ -518,6 +538,7 @@ int main(int argc, char **argv)
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
 	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
 	srv_set_gpu(v->srv, &v->gpu);
+	srv_set_grabber(v->srv, grab_screen, v);
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	srv_set_ping(v->srv, ping_every, ping_stuck);
 	srv_set_shell_uid(v->srv, shell_uid);

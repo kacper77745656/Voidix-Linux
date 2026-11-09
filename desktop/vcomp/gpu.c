@@ -428,6 +428,21 @@ int gpu_target_picture(struct gpu *g, unsigned tex, struct rect area)
 	return 0;
 }
 
+int gpu_read_picture(struct gpu *g, int w, int h, uint32_t *out)
+{
+	if (g->on_screen || w < 1 || h < 1 || !out) return -1;
+	while (glGetError() != GL_NO_ERROR) {}                 /* an old error is not this call's */
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out);   /* the picture is drawn upside down for the GPU, so row 0 is the top */
+	if (glGetError() != GL_NO_ERROR) return -1;
+	size_t n = (size_t)w * (size_t)h;
+	for (size_t i = 0; i < n; i++) {                       /* the bytes R, G, B, A (the word 0xAABBGGRR) become B, G, R, X */
+		uint32_t p = out[i];
+		out[i] = 0xff000000u | ((p >> 16) & 0xffu) | (p & 0xff00u) | ((p & 0xffu) << 16);
+	}
+	return 0;
+}
+
 unsigned gpu_scratch(struct gpu *g, int w, int h)
 {
 	if (!g->fbo_ok || w < 1 || h < 1 || w > g->max_tex || h > g->max_tex) return 0;

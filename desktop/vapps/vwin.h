@@ -11,6 +11,7 @@
 #include "vk.h"
 
 struct vwin;
+struct wl_display;
 
 enum { VW_PTR_MOVE, VW_PTR_DOWN, VW_PTR_UP, VW_PTR_LEAVE };
 /* Modifier bits in the `mods` the key callback gets. */
@@ -55,5 +56,14 @@ void vwin_set_title(struct vwin *w, const char *title);
 void vwin_clip_set(struct vwin *w, const char *utf8);
 char *vwin_clip_get(struct vwin *w);               /* the clipboard's text, malloc'd, or NULL */
 void vwin_destroy(struct vwin *w);
+
+/* For the Snipping app (milestone 9b). vwin_set_prepare: a function vwin_create calls once the compositor is reached and before
+   the window is made; it may bind other globals (a registry of its own) and wait for their first events. If it returns non-zero the
+   window starts fullscreen. vwin_set_fullscreen: ask for fullscreen (and back again, to the earlier size). vwin_display: the
+   connection (for other protocols). vwin_clip_get_png: the clipboard's PNG picture (malloc'd, *n bytes), or NULL. */
+void vwin_set_prepare(int (*cb)(struct wl_display *dpy, void *ud), void *ud);
+void vwin_set_fullscreen(struct vwin *w, int on);
+struct wl_display *vwin_display(struct vwin *w);
+unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n);
 
 #endif

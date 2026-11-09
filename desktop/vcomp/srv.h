@@ -20,6 +20,7 @@
 
 struct srv;
 struct gpu;
+struct wl_client;
 
 struct srv_output {
 	int width, height;      /* physical pixels */
@@ -53,6 +54,19 @@ void srv_set_gpu(struct srv *s, struct gpu *g);
 /* Draw the windows, popups, the shell's panels and the overlays on the GPU's current target (the screen, after gpu_begin),
    above whatever is there (the background). Windows that fade are drawn through a picture off-screen. */
 void srv_render(struct srv *s);
+
+/* Pictures of the screen for the Snipping app (capture.c). `grab` takes a picture of the whole screen without the windows of
+   `skip` (a client; NULL: all windows) and without the pointer: w * h pixels, 4 bytes each (B, G, R, X), top row first, into
+   `out`. It returns 0 on success. Without it the Snipping app gets no pictures. */
+typedef int (*srv_grab_fn)(void *ctx, struct wl_client *skip, uint32_t *out, int w, int h);
+void srv_set_grabber(struct srv *s, srv_grab_fn fn, void *ctx);
+/* Who may use the protocol: by default the Snipping app (user root, control group apps/snipping). Tests give their own rule. */
+void srv_set_capture_policy(struct srv *s, int (*allow)(struct wl_client *c));
+/* vinit's launch socket, used to start the Snipping app when Windows + Shift + S is pressed ("" or NULL: do not). Default /run/vinit/apps. */
+void srv_set_launch_socket(struct srv *s, const char *path);
+/* The windows, popups and panels as a capture sees them: no animations, ghosts or overlays, and none of the windows of `skip`.
+   Drawn on the GPU's current target, like srv_render. */
+void srv_render_capture(struct srv *s, struct wl_client *skip);
 
 /* Animations (about 0.2 s, a fade plus a small movement). `ms` is the length of every animation, 0 turns
    them off (default 200). srv_tick moves them on and damages what changed, and tells the desktop shell
