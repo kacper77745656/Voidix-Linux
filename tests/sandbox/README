@@ -16,9 +16,13 @@ run-test7.sh   (sound, 2026-11-09) a sandboxed app has no /dev/snd, plays throug
                apps names it, and the compositor keeps a minimised app on that list awake. Needs tests/audio/run.sh run once.
 run-test8.sh   (2026-11-09) a second start of an app while "the compositor" (rmloop) removes the app's empty control group again and
                again: no start fails (the old vapp failed more than half of them).
+run-test9.sh   (2026-11-09) a trusted app (not a packages' root app) sees the home folder as its own (idmapped mount made by vapp);
+               runs in a pivot_root'ed root because user namespaces are refused inside a chroot; controls: the old vapp, and a chroot
+               (the app starts and the log says why there is no view).
 run-test3.sh   a trusted app that leaves a helper process behind: its whole group is ended 5 s after its last window.
 run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
 run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,
                freezing on minimise.
+(run-test3.sh is stale: it needs an hh script that closes the test window, which the test root no longer has.)
 Not checkable here: the CPU budget (the workspace's CPU controller is in cgroup v1), the real GPU and sound devices,
 LibreWolf's user namespaces (the test root is itself a chroot, where the kernel refuses them).

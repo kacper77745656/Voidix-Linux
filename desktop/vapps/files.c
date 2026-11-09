@@ -6,8 +6,9 @@
  *             everything below it)
  *   Trash     restore, delete for good, empty
  *   Opening   a built-in table decides the app by the file's ending (.txt, .vxd: word processor; pictures, PDF, web files:
- *             LibreWolf); anything else asks which app. A sandboxed app cannot see the home folder, so the file is copied into
- *             ~/Downloads first and the app opens that copy; the apps asked for through /run/vinit/apps ("launch ID FILE").
+ *             LibreWolf); anything else asks which app. A trusted app opens the file where it is. A sandboxed app cannot see the
+ *             home folder, so the file is copied into ~/Downloads first and the app opens that copy; the apps asked for through
+ *             /run/vinit/apps ("launch ID FILE").
  *
  * The file work itself is in fops.c. Copying, moving and deleting run in a child process that reports over a pipe, so the
  * window stays alive and the work can be cancelled. For tests, VFILES_HOME names the home folder and VFILES_ROOT puts the app
@@ -842,8 +843,9 @@ static void launch_request(const char *id, const char *file)
 
 /* ---- opening files ----------------------------------------------------------------------------------------------------- */
 
-/* 2: one of our own apps that runs as root (it can open the file where it is). 1: trusted but its own user, 0: sandboxed. */
-static int app_class(int ai) { return apps[ai].root && apps[ai].pkg ? 2 : apps[ai].utrusted ? 1 : 0; }
+/* 2: a trusted app (Voidix's own apps, which run as root, and, since 2026-11-09, the apps the user trusts: vapp shows them the
+   home folder as their own): it opens the file where it is. 0: sandboxed (it gets a copy in ~/Downloads). (1 is not used any more.) */
+static int app_class(int ai) { return apps[ai].utrusted ? 2 : 0; }
 
 static void open_with_app(const char *file, const char *id)
 {

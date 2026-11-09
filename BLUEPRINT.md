@@ -1,3 +1,3 @@
 # Development notes
 
-vapp: a second start no longer fails when the compositor removes the group
+Trusted apps see the user's home folder (idmapped mount)

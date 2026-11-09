@@ -7,7 +7,8 @@
        compositor freezes the group while the app is not visible and ends the whole group 5 s after its last window closed;
      - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
-   but without the sandbox. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
+   but without the sandbox, and (maintainer, 2026-11-09) with the user's home folder as its own: its mount namespace shows the
+   files that are root's as the app's (an idmapped mount, see home_view), except the private folders of other apps. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
    root holding only /usr (read-only), a few /etc files written for it, the devices it needs (the GPU's render node; no
    sound card at all: its sound goes through the one socket of the mixer vaudio, and there is no microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
@@ -588,6 +589,94 @@ static void loopback_up(void)
 
 static const char *open_file;                          /* `vapp ID FILE`: one more argument for the command */
 
+/* ---- trusted apps: the user's files --------------------------------------------------------------------------------- */
+
+/* maintainer, 2026-11-09: an app the user marks trusted (not one of the packages' root apps) can use all the user's files in the
+   home folder. They are root's, and the app is its own user, so it would be shut out. It is not made root. Instead its own mount
+   namespace gets the home folder mounted again with an id mapping (an "idmapped mount"): what is root's in the home folder is
+   the app's there, and what the app makes is stored as root's, so the files app and the word processor open it as usual. Files
+   of other users (the private folders of other apps) are not mapped and stay closed to it. The app's own private folder is
+   mounted back as it is, so its files keep belonging to the app (the same folder serves it when it is sandboxed again). The
+   group apps (Downloads) keeps working. Nothing else on the system changes for the app. */
+
+#define VX_OPEN_TREE_CLONE   1u
+#define VX_AT_RECURSIVE      0x8000u
+#define VX_MOUNT_ATTR_IDMAP  0x00100000u
+#define VX_MOVE_MOUNT_EMPTY  0x4u
+#ifndef SYS_open_tree
+#define SYS_open_tree 428
+#endif
+#ifndef SYS_move_mount
+#define SYS_move_mount 429
+#endif
+#ifndef SYS_mount_setattr
+#define SYS_mount_setattr 442
+#endif
+struct vx_mount_attr { unsigned long long attr_set, attr_clr, propagation, userns_fd; };
+
+/* A user namespace that maps root's ids to the app's: file id 0 is the app's own id (and the group apps stays itself). Made by a
+   helper process that waits until the maps are written. Returns a file descriptor for it, or -1 (errno set). */
+static int make_userns(uid_t uid)
+{
+	int up[2], down[2];
+	if (pipe2(up, O_CLOEXEC)) return -1;
+	if (pipe2(down, O_CLOEXEC)) { close(up[0]); close(up[1]); return -1; }
+	pid_t c = fork();
+	if (c < 0) { int e = errno; close(up[0]); close(up[1]); close(down[0]); close(down[1]); errno = e; return -1; }
+	if (c == 0) {
+		close(up[0]);
+		close(down[1]);                                /* so that the read below ends when the parent closes its end */
+		int e = unshare(CLONE_NEWUSER) ? errno : 0;
+		(void)!write(up[1], &e, sizeof e);
+		char b;
+		if (!e) (void)!read(down[0], &b, 1);
+		_exit(e ? 1 : 0);
+	}
+	close(up[1]);
+	close(down[0]);
+	int e = -1, fd = -1;
+	if (read(up[0], &e, sizeof e) != (ssize_t)sizeof e) e = ECHILD;
+	if (!e) {
+		char p[64], m[96];
+		snprintf(p, sizeof p, "/proc/%d/uid_map", (int)c);
+		snprintf(m, sizeof m, "0 %u 1\n", (unsigned)uid);
+		if (write_file(p, m)) e = errno ? errno : EIO;
+		snprintf(p, sizeof p, "/proc/%d/gid_map", (int)c);
+		snprintf(m, sizeof m, "0 %u 1\n%u %u 1\n", (unsigned)uid, (unsigned)APPS_GID, (unsigned)APPS_GID);
+		if (!e && write_file(p, m)) e = errno ? errno : EIO;
+		snprintf(p, sizeof p, "/proc/%d/ns/user", (int)c);
+		if (!e && (fd = open(p, O_RDONLY | O_CLOEXEC)) < 0) e = errno;
+	}
+	close(down[1]);                                    /* lets the helper end */
+	close(up[0]);
+	int st;
+	waitpid(c, &st, 0);
+	if (e && fd >= 0) { close(fd); fd = -1; }
+	if (e) { errno = e; return -1; }
+	return fd;
+}
+
+/* Gives the calling process (a trusted app, still root) its own mount namespace with the view described above. On failure it
+   says in `why` which step failed; the app then simply runs without the user's files. */
+static int home_view(const char *home, const char *priv, uid_t uid, char *why, size_t whylen)
+{
+#define STEP(call, name) do { if (call) { snprintf(why, whylen, "%s: %s", name, strerror(errno)); return -1; } } while (0)
+	int userns = make_userns(uid);
+	if (userns < 0) { snprintf(why, whylen, "user namespace: %s", strerror(errno)); return -1; }
+	STEP(unshare(CLONE_NEWNS), "mount namespace");
+	STEP(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), "private mounts");
+	STEP(mount(priv, priv, NULL, MS_BIND, NULL), "own folder");           /* a mount of its own: the copy of home keeps it as it is */
+	int tree = (int)syscall(SYS_open_tree, AT_FDCWD, home, VX_OPEN_TREE_CLONE | O_CLOEXEC | VX_AT_RECURSIVE);
+	if (tree < 0) { snprintf(why, whylen, "copy of the home folder: %s", strerror(errno)); return -1; }
+	struct vx_mount_attr a = { .attr_set = VX_MOUNT_ATTR_IDMAP, .userns_fd = (unsigned long long)userns };
+	STEP(syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH, &a, sizeof a), "id mapping");   /* the top mount only, not the own folder */
+	STEP(syscall(SYS_move_mount, tree, "", AT_FDCWD, home, VX_MOVE_MOUNT_EMPTY), "putting it in place");
+	close(tree);
+	close(userns);
+#undef STEP
+	return 0;
+}
+
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d) __attribute__((noreturn));
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d)
 {
@@ -713,8 +802,13 @@ int main(int argc, char **argv)
 	if (write_file(p, CPU_MAX)) fprintf(stderr, "vapp: %s: no CPU budget (%s)\n", id, strerror(errno));
 
 	if (trust) {                                       /* our own apps: own user and group, no sandbox */
-		fprintf(stderr, "vapp: %s: started (one of Voidix's own apps: no sandbox)\n", id);
+		fprintf(stderr, "vapp: %s: started (trusted: no sandbox)\n", id);
 		cg_join(cg);
+		if (!rootapp) {                                    /* its own user, but the user's files are its too */
+			char why[160];
+			if (home_view(w.home, w.priv, uid, why, sizeof why))
+				fprintf(stderr, "vapp: %s: no view of the home folder (%s): it runs without the user's files\n", id, why);
+		}
 		become_app(uid, rootapp ? w.home : w.priv, id, &d);
 	}
 	char lp2[300];

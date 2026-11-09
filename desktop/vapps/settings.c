@@ -681,7 +681,7 @@ static void draw_apps(int x, int y, int w)
 		snprintf(q, sizeof q, "Trust %s?", nm);
 		card(x, y, w, S(&ui, 104));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), q, S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 36), S(&ui, 20), "A trusted app runs without the sandbox: it is not limited in what it can see or reach.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 36), S(&ui, 20), "A trusted app has no sandbox: it can use the internet and all your files, but not other apps' private folders.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
 		if (vui_button(&ui, R(x + S(&ui, 16), y + S(&ui, 60), S(&ui, 100), S(&ui, 32)), "Cancel", 0, 1)) confirm_id[0] = 0;
 		if (vui_button(&ui, R(x + S(&ui, 124), y + S(&ui, 60), S(&ui, 100), S(&ui, 32)), "Trust", 2, 1)) {
 			if (list_set(path("/etc/voidix/trusted"), confirm_id, 1)) snprintf(apps_note, sizeof apps_note, "Could not save the trust setting.");
