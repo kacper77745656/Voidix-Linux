@@ -159,6 +159,7 @@ struct surface {
 	struct popup *pop;
 	struct panel *panel;                    /* a surface of the desktop shell (panel.c) */
 	int entered;                            /* wl_surface.enter was sent */
+	long pix_bytes;                         /* the size of `pix`, as counted against the app's allowance (srv.c) */
 };
 
 static inline int surface_has_picture(const struct surface *sf) { return sf->pix || sf->dbuf; }
@@ -185,6 +186,7 @@ struct xdgs {
 	int nserials;
 	struct rect geom_pending; int geom_pending_set;
 	struct rect geom; int geom_set;         /* window geometry; default: the whole surface */
+	struct wl_list link;                    /* srv->xdgss: every xdg_surface there is */
 };
 
 struct positioner {
@@ -264,6 +266,7 @@ struct popup {
 	int mapped, grab;
 	struct wl_list link;                    /* srv->popups, topmost first */
 	int linked;
+	struct wl_list all;                     /* srv->all_popups: every popup there is, on the screen or not */
 };
 
 /* A picture held by the compositor itself (the Snipping app's screenshot): copies for readers are written from it. */
@@ -393,6 +396,8 @@ struct srv {
 	struct wl_list windows;                 /* topmost first */
 	struct wl_list popups;                  /* topmost first */
 	struct wl_list wmbases;                 /* struct wmbase */
+	struct wl_list xdgss;                   /* struct xdgs: every xdg_surface (so nothing keeps pointing at one that is gone) */
+	struct wl_list all_popups;              /* struct popup.all: every popup */
 	uint32_t ping_every_ms, ping_stuck_ms;  /* how often apps are pinged, and how long without an answer is "not responding" */
 	uint32_t ping_serial;
 	int shell_uid;                          /* only this user may bind the shell protocol (-1: anyone) */
@@ -458,7 +463,10 @@ long apps_next_ms(void);                                                        
 void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */
 void dbg_tick(void);
 long dbg_next_ms(void);                 /* -1: nothing to watch */
-void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));                                                       /* wp_viewporter */
+void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int log_allowed(void);                  /* a log line an app can cause at will: at most 10 a minute get through */
+int dbg_on(void);                       /* the debug log is switched on (/etc/voidix/vcomp-debug, or srv_set_debug) */
+/* viewport.c: wp_viewporter */
 void viewport_surface_gone(struct surface *sf);                                        /* the surface is destroyed: its viewport goes dead */
 struct dbuf *dbuf_of(struct wl_resource *buffer);                                      /* NULL if the wl_buffer is not a dmabuf one */
 void dbuf_ref(struct dbuf *d);

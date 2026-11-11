@@ -566,6 +566,7 @@ ok("a shell that connected and went is logged", "desktop client connected" in er
 FAKE_DESK = r"""
 import os, select, socket, sys
 path, state, answers = sys.argv[1], sys.argv[2], sys.argv[3].split(",")
+idle_ms = None          # what "idle?" is answered with (None: no answer, like a desktop from before the question existed)
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(path)
 s.sendall(("hello %s\n" % state).encode())
@@ -587,6 +588,8 @@ while True:
                 s.sendall(b"failed\n")
             if line == "release" and "release" in answers:
                 s.sendall(b"released\n")
+            if line == "idle?" and idle_ms is not None:
+                s.sendall(("idle %d\n" % idle_ms).encode())
     if sys.stdin in r:
         cmd = sys.stdin.readline()
         if not cmd:
@@ -594,6 +597,8 @@ while True:
         cmd = cmd.strip()
         if cmd.startswith("send "):
             s.sendall((cmd[5:] + "\n").encode())
+        elif cmd.startswith("idle "):
+            idle_ms = None if cmd[5:] == "off" else int(cmd[5:])
         elif cmd == "exit":
             break
 """
@@ -615,6 +620,14 @@ class Desk:
     def send(self, line):
         try:
             self.p.stdin.write("send %s\n" % line)
+            self.p.stdin.flush()
+        except OSError:
+            pass
+
+    def idle(self, ms):
+        """What the desktop answers to "idle?" from now on (None: nothing)."""
+        try:
+            self.p.stdin.write("idle %s\n" % ("off" if ms is None else ms))
             self.p.stdin.flush()
         except OSError:
             pass
@@ -804,6 +817,25 @@ until(lambda: d.rx.count("rx take") == 7)
 sh.sendall(b"idle sleep 0\n")
 lines(sh, 0.3)
 time.sleep(2.5)                      # the setting is saved after a quiet moment: the next scenarios must not start with a sleep timer
+
+# 6b. the desktop sees the mouse and touchpad: vpower asks it before locking (review 2026-11)
+d.idle(0)                            # "the user did something just now"
+time.sleep(0.2)
+locks, asked = t.count("lock"), d.rx.count("rx idle?")
+sh.sendall(b"idle lock 2\n")
+lines(sh, 0.3)
+time.sleep(4.5)
+ok("idle lock: the desktop is asked how long the user has done nothing", d.rx.count("rx idle?") > asked, d.rx[-6:])
+ok("idle lock: no lock while the desktop says the mouse is in use", t.count("lock") == locks, t.rx[-6:])
+d.idle(60000)                        # "nothing for a minute"
+ok("idle lock: locks once the desktop says nothing was done either", until(lambda: t.count("lock") == locks + 1, 5), t.rx[-6:])
+takes = d.rx.count("rx take")
+t.send("unlocked")
+until(lambda: d.rx.count("rx take") == takes + 1)
+d.idle(None)
+sh.sendall(b"idle lock 0\n")
+lines(sh, 0.3)
+time.sleep(2.5)
 
 # 6. vterm restarts while the desktop has the screen
 t.close()

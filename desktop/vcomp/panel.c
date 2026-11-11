@@ -223,7 +223,7 @@ static void shell_get_panel(struct wl_client *client, struct wl_resource *res, u
 	if (!s || s->shell.res != res) return;
 	struct surface *sf = wl_resource_get_user_data(surface);
 	if (layer > 2) { wl_resource_post_error(res, VOIDIX_SHELL_ERROR_BAD_LAYER, "no such layer"); return; }
-	if (sf->role != ROLE_NONE || sf->xs || surface_has_picture(sf) || sf->p.has_buffer) {
+	if (sf->role != ROLE_NONE || sf->xs || sf->sub || surface_has_picture(sf) || sf->p.has_buffer) {
 		wl_resource_post_error(res, VOIDIX_SHELL_ERROR_ROLE, "the surface already has a role or a picture");
 		return;
 	}
@@ -314,7 +314,7 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version, u
 		gid_t gid;
 		wl_client_get_credentials(client, &pid, &uid, &gid);
 		if ((int)uid != s->shell_uid) {
-			fprintf(stderr, "vcomp: process %d (user %d) tried to be the desktop shell: refused\n", (int)pid, (int)uid);
+			if (log_allowed()) fprintf(stderr, "vcomp: process %d (user %d) tried to be the desktop shell: refused\n", (int)pid, (int)uid);
 			wl_resource_set_implementation(r, &shell_impl, NULL, NULL);
 			wl_resource_post_error(r, VOIDIX_SHELL_ERROR_NOT_ALLOWED, "this client may not be the desktop shell");
 			return;

@@ -88,6 +88,7 @@ struct vcomp {
 	double wheel_h, wheel_v;
 	int changed, dirty_box;
 	long last_trace_ms, fps_ms, last_cb_ms;
+	long last_input_ms;                 /* when the user last moved, clicked, scrolled or typed (vpower asks: "idle?") */
 	unsigned long fps_frames;
 	double fps;
 	int quit;
@@ -203,6 +204,7 @@ static void on_motion(void *ctx, double dx, double dy)
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
+	v->last_input_ms = mono_ms();
 	move_to(v, v->px + dx, v->py + dy);
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
 	sync_cursor(v);
@@ -213,6 +215,7 @@ static void on_motion_abs(void *ctx, double fx, double fy)
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
+	v->last_input_ms = mono_ms();
 	move_to(v, fx * (v->lw - 1), fy * (v->lh - 1));
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
 	sync_cursor(v);
@@ -224,6 +227,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 	unsigned bit = code == BTN_LEFT ? 1 : code == BTN_RIGHT ? 2 : code == BTN_MIDDLE ? 4 : 0;
 	if (!v->active) return;
 	v->events++;
+	v->last_input_ms = mono_ms();
 	if (pressed) { v->buttons |= bit; v->presses++; } else v->buttons &= ~bit;
 	v->dirty_box = v->test;
 	v->changed = 1;
@@ -237,6 +241,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel, int stop)
 	(void)wheel;
 	if (!v->active) return;
 	v->events++;
+	v->last_input_ms = mono_ms();
 	v->wheel_h += h; v->wheel_v += vv;
 	v->dirty_box = v->test;
 	v->changed = 1;
@@ -248,6 +253,7 @@ static void on_key(void *ctx, unsigned code, int pressed)
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
+	v->last_input_ms = mono_ms();
 	if (pressed) v->keys++;
 	v->last_key = code; v->last_key_down = pressed;
 	int to_app = srv_has_keyboard_focus(v->srv);       /* an app has the keyboard: the keys are its own */
@@ -321,6 +327,11 @@ static void link_events(struct vcomp *v, long now)
 	while ((c = link_next(&v->link)) != LINK_NONE) {
 		if (c == LINK_RELEASE) give_up_screen(v);
 		else if (c == LINK_TAKE) take_screen(v);
+		else if (c == LINK_IDLE) {
+			char b[40];
+			snprintf(b, sizeof b, "idle %ld", now > v->last_input_ms ? now - v->last_input_ms : 0L);
+			link_send(&v->link, b);
+		}
 		else if (c == LINK_GONE) fprintf(stderr, "vcomp: vpower went away\n");
 	}
 	/* vpower may restart: connect again and say what we have. */
@@ -529,6 +540,7 @@ int main(int argc, char **argv)
 	v->hwcur = kms_cursor_init(&v->kms, v->cursors, CUR_COUNT) == 0;
 	if (v->hwcur) kms_cursor_move(&v->kms, (int)(v->px * v->scale), (int)(v->py * v->scale));
 	v->deadline_ms = mono_ms() + seconds * 1000L;
+	v->last_input_ms = mono_ms();
 	v->dirty_box = v->test;
 	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 	struct srv_output so = { .width = v->kms.width, .height = v->kms.height, .scale = v->scale,

@@ -273,6 +273,7 @@ int main(int argc, char **argv)
 	struct srv_output out = { .width = W, .height = H, .scale = SC, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
 	snprintf(out.name, sizeof out.name, "HH-1");
 	struct srv_hooks hooks = { 0 };
+	srv_set_debug(!getenv("HH_NO_DEBUG"));      /* the debug log and the "wm" lines the benches read (off by default in the real compositor) */
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
 	if (getenv("HH_FAKE_DMABUF")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf only */

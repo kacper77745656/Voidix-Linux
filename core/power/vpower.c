@@ -142,6 +142,9 @@ static long long save_at;               /* when to write the state file (0 = not
    the touchpad (0 = never). Saved with the other settings. Sleep waits while a sound is playing. */
 static int idle_lock_s, idle_sleep_s;
 static long long last_input;
+static long long idle_asked_at;           /* the desktop was asked "idle?" then and has not answered yet (0: not waiting) */
+static int idle_answered;                /* its answer has come (and is in last_input): the main loop decides */
+#define IDLE_ANSWER_MS 500               /* no answer after this long: go by the keyboards alone */
 static int idle_recheck_ms = 30000;      /* sleep put off because a sound plays: look again after this long (1 s in the test) */
 
 static void load_state(void)
@@ -482,7 +485,7 @@ static void snd_find(void)
 /* What vsound did once at start-up, now done here (code review 2026-11-08: one program fewer): on every sound card, every
    recording (capture) switch off, and the speaker and headphone paths fully open (Master sets the level). Done once per
    card, when it appears. */
-static int snd_cards_done;                 /* bit per card already set up */
+static unsigned snd_cards_done;                 /* bit per card already set up */
 
 static void snd_setup_card(int fd)
 {
@@ -523,14 +526,14 @@ static void snd_setup_card(int fd)
 static void snd_setup_all(void)
 {
 	for (int c = 0; c < 32; c++) {
-		if (snd_cards_done & (1 << c)) continue;
+		if (snd_cards_done & (1u << c)) continue;
 		char path[300];
 		snprintf(path, sizeof path, "%s/controlC%d", p_snd, c);
 		int fd = open(path, O_RDWR | O_CLOEXEC);
 		if (fd < 0) continue;
 		snd_setup_card(fd);
 		close(fd);
-		snd_cards_done |= 1 << c;
+		snd_cards_done |= 1u << c;
 	}
 }
 
@@ -999,11 +1002,13 @@ static void shell_read(int i)
 	c->inlen += n;
 	char *nl;
 	while (c->fd >= 0 && (nl = memchr(c->in, '\n', c->inlen))) {
-		*nl = 0;
-		handle_shell_line(c->in);
+		char line[sizeof c->in];                       /* out of the buffer first: handling a line may read more, or close the connection */
 		size_t used = nl - c->in + 1;
+		memcpy(line, c->in, used);
+		line[used - 1] = 0;
 		memmove(c->in, c->in + used, c->inlen - used);
 		c->inlen -= used;
+		handle_shell_line(line);
 	}
 	if (c->fd >= 0 && c->inlen == sizeof c->in - 1) c->inlen = 0;
 }
@@ -1055,6 +1060,7 @@ static void handle_vterm_line(char *line)
 	if (!strcmp(line, "unlocked")) {
 		if (locked) say("unlocked");
 		locked = 0;
+		last_input = now_ms();                          /* typing the password is the user doing something: the idle times start again */
 		wifi_pause("sleep", 0);
 		want_settle = 1;                                /* the desktop may come back now */
 		if (crash_hold && !crash_restart_at && desk_fd < 0) vterm_send("crash %d 0", crash_count);
@@ -1084,12 +1090,14 @@ static void vterm_read(void)
 	if (n < 0) return;
 	vterm_inlen += n;
 	char *nl;
-	while ((nl = memchr(vterm_in, '\n', vterm_inlen))) {
-		*nl = 0;
-		handle_vterm_line(vterm_in);
+	while (vterm_fd >= 0 && (nl = memchr(vterm_in, '\n', vterm_inlen))) {
+		char line[sizeof vterm_in];                    /* out of the buffer first (see shell_read) */
 		size_t used = nl - vterm_in + 1;
+		memcpy(line, vterm_in, used);
+		line[used - 1] = 0;
 		memmove(vterm_in, vterm_in + used, vterm_inlen - used);
 		vterm_inlen -= used;
+		handle_vterm_line(line);
 	}
 	if (vterm_inlen == sizeof vterm_in - 1) vterm_inlen = 0;
 }
@@ -1163,6 +1171,7 @@ static void desktop_gone(int clean, const char *why)
 }
 
 static void kill_desktop(const char *why);
+static void idle_answer(long long ms);
 
 static void handle_desk_line(char *line)
 {
@@ -1186,6 +1195,7 @@ static void handle_desk_line(char *line)
 	} else if (!strcmp(line, "failed")) ack_taken = -1;
 	else if (!strcmp(line, "released")) ack_released = 1;
 	else if (!strcmp(line, "bye")) desk_bye = 1;
+	else if (!strncmp(line, "idle ", 5)) idle_answer(atoll(line + 5));
 }
 
 static void desk_read(void)
@@ -1197,11 +1207,15 @@ static void desk_read(void)
 	desk_inlen += n;
 	char *nl;
 	while (desk_fd >= 0 && (nl = memchr(desk_in, '\n', desk_inlen))) {
-		*nl = 0;
-		handle_desk_line(desk_in);
+		/* Out of the buffer first: handling a line may stop the desktop (which empties the buffer; the old order then
+		   moved a "negative" amount of memory and vpower crashed: found by the review's memory checker, 2026-11). */
+		char line[sizeof desk_in];
 		size_t used = nl - desk_in + 1;
+		memcpy(line, desk_in, used);
+		line[used - 1] = 0;
 		memmove(desk_in, desk_in + used, desk_inlen - used);
 		desk_inlen -= used;
+		handle_desk_line(line);
 	}
 	if (desk_inlen == sizeof desk_in - 1) desk_inlen = 0;
 }
@@ -1651,6 +1665,40 @@ static void idle_tick(void)
 	}
 }
 
+/* The lock or sleep time is up as far as the keyboards go. vpower reads only the keyboards (reading the mouse and touchpad
+   too would wake it at every movement), so before anything happens the desktop, which sees them, is asked how long the
+   user has really done nothing (review 2026-11: before, moving the mouse did not count, and the screen locked while
+   one was reading and scrolling). */
+static void idle_check(void)
+{
+	long long now = now_ms();
+	long long due = idle_due();
+	if (idle_answered) {                                      /* the desktop's time is counted in: lock or sleep if still due */
+		idle_answered = 0;
+		if (due && now >= due) idle_tick();
+		return;
+	}
+	if (idle_asked_at) {
+		if (now < idle_asked_at + IDLE_ANSWER_MS) return;     /* still waiting for the answer */
+		idle_asked_at = 0;                                    /* none came: act */
+		if (due && now >= due) idle_tick();
+		return;
+	}
+	if (!due || now < due) return;
+	if (owner == OWN_DESK && desk_fd >= 0) { desk_send("idle?"); idle_asked_at = now; }
+	else idle_tick();
+}
+
+/* (Called while the desktop's lines are being read: it only takes note; idle_check, in the main loop, acts.) */
+static void idle_answer(long long ms)
+{
+	if (!idle_asked_at) return;
+	idle_asked_at = 0;
+	idle_answered = 1;
+	long long seen = now_ms() - (ms < 0 ? 0 : ms);            /* when the desktop last saw the user do something */
+	if (seen > last_input) last_input = seen;
+}
+
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -1761,12 +1809,12 @@ int main(int argc, char **argv)
 			if (wait < 0 || d < wait) wait = (int)d;
 		}
 		{
-			long long due = idle_due();
+			long long due = idle_asked_at ? idle_asked_at + IDLE_ANSWER_MS : idle_due();
 			if (due) { long long d = due - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
-		if (want_settle || relock) wait = 0;
+		if (want_settle || relock || idle_answered) wait = 0;
 		/* No wake-ups when nothing is pending (the old 5 s heartbeat is gone; ppoll lets SIGUSR1 in only while waiting). */
 		struct timespec ts = { wait / 1000, (wait % 1000) * 1000000L };
 		if (ppoll(p, n, wait < 0 ? NULL : &ts, &waitmask) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
@@ -1788,7 +1836,7 @@ int main(int argc, char **argv)
 			if (idx_shell[i] >= 0 && (p[idx_shell[i]].revents & (POLLIN | POLLHUP | POLLERR))) shell_read(i);
 		if (shell_connected() && wifi_poll_at && now_ms() >= wifi_poll_at) { wifi_publish(0); wifi_poll_at = 0; }
 		if (idx_wifi >= 0 && (p[idx_wifi].revents & (POLLIN | POLLHUP | POLLERR))) wifi_watch_read();
-		{ long long due = idle_due(); if (due && now_ms() >= due) idle_tick(); }
+		idle_check();
 		if (wifi_watch_fd < 0) wifi_watch_open();
 		if (!net_running && wifi_watch_fd >= 0) { close(wifi_watch_fd); wifi_watch_fd = -1; }
 		if (idx_vterm >= 0 && (p[idx_vterm].revents & (POLLIN | POLLHUP | POLLERR))) vterm_read();

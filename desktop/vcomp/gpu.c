@@ -685,7 +685,12 @@ unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_
 	a[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT; a[n++] = (EGLint)(modifier >> 32);
 	a[n++] = EGL_NONE;
 	EGLImageKHR img = p_create_image(EGLDPY(g), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, a);
-	if (img == EGL_NO_IMAGE_KHR) { gpu_log("gpu: dmabuf import %dx%d failed (EGL 0x%x)", w, h, eglGetError()); return 0; }
+	static int complaints;                    /* an app can make this fail as often as it likes: only the first few are logged */
+	if (img == EGL_NO_IMAGE_KHR) {
+		EGLint e = eglGetError();
+		if (complaints < 8 && ++complaints) gpu_log("gpu: dmabuf import %dx%d failed (EGL 0x%x)%s", w, h, e, complaints == 8 ? "; further failures are not logged" : "");
+		return 0;
+	}
 	GLuint t = 0;
 	glGenTextures(1, &t);
 	glBindTexture(GL_TEXTURE_2D, t);
@@ -695,7 +700,7 @@ unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	p_image_target(GL_TEXTURE_2D, (GLeglImageOES)img);
 	if (glGetError() != GL_NO_ERROR) {
-		gpu_log("gpu: dmabuf texture %dx%d failed", w, h);
+		if (complaints < 8 && ++complaints) gpu_log("gpu: dmabuf texture %dx%d failed%s", w, h, complaints == 8 ? "; further failures are not logged" : "");
 		glDeleteTextures(1, &t);
 		p_destroy_image(EGLDPY(g), img);
 		return 0;

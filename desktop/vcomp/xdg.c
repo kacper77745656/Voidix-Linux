@@ -41,6 +41,19 @@ struct window *surface_window(const struct surface *sf)
 	return NULL;
 }
 
+/* An error that belongs on the app's xdg_wm_base object; on `fallback` when that object is gone already. */
+static void base_error(struct xdgs *xs, struct wl_resource *fallback, uint32_t code, const char *msg)
+{
+	wl_resource_post_error(xs && xs->wm_base ? xs->wm_base : fallback, code, "%s", msg);
+}
+
+/* A popup is only ever on the screen as part of a window that is on the screen (never on its own, floating over other apps). */
+static int popup_has_window(const struct popup *p)
+{
+	const struct window *w = p->surf ? surface_window(p->surf) : NULL;
+	return w && w->mapped && !w->minimized;
+}
+
 /* A line of text from an app, made safe to print: printable ASCII only. */
 static void clean_copy(char *dst, size_t n, const char *src)
 {
@@ -150,9 +163,11 @@ void window_map_toplevel(struct window *w)
 	w->mapped = 1;
 	wl_list_insert(&s->windows, &w->link);
 	w->linked = 1;
-	char t[64];
-	clean_copy(t, sizeof t, w->title);
-	fprintf(stderr, "vcomp: window mapped at %d,%d size %dx%d title \"%s\"\n", w->x, w->y, g.w, g.h, t);
+	if (dbg_on()) {                   /* (the title only with the debug switch: it does not belong in the system log) */
+		char t[64];
+		clean_copy(t, sizeof t, w->title);
+		fprintf(stderr, "vcomp: window mapped at %d,%d size %dx%d title \"%s\"\n", w->x, w->y, g.w, g.h, t);
+	}
 	srv_damage_window(s, w);
 	anim_window_in(w);
 	seat_focus_window(s, w);
@@ -461,7 +476,7 @@ static void popup_destroy_req(struct wl_client *c, struct wl_resource *r)
 	struct popup *p = wl_resource_get_user_data(r);
 	/* Only the topmost popup may be destroyed. */
 	if (p->mapped && p->srv->popups.next != &p->link) {
-		wl_resource_post_error(p->xs ? p->xs->wm_base : r, XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP, "popup destroyed before the popups above it");
+		base_error(p->xs, r, XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP, "popup destroyed before the popups above it");
 		return;
 	}
 	wl_resource_destroy(r);
@@ -482,8 +497,9 @@ static void popup_reposition(struct wl_client *c, struct wl_resource *r, struct 
 	(void)c;
 	struct popup *p = wl_resource_get_user_data(r);
 	const struct positioner *pos = positioner_of(positioner);
+	if (!p->xs) return;                       /* its xdg_surface is gone: nothing to place */
 	if (pos->w <= 0 || pos->h <= 0 || pos->anchor_rect.w <= 0 || pos->anchor_rect.h <= 0) {
-		wl_resource_post_error(p->xs->wm_base, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
+		base_error(p->xs, r, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
 		return;
 	}
 	struct rect was = p->surf ? surface_phys_rect(p->srv, p->surf) : (struct rect){ 0, 0, 0, 0 };
@@ -503,6 +519,7 @@ static void popup_resource_destroy(struct wl_resource *res)
 	p->res = NULL;
 	popup_unmap(p);
 	if (p->linked) { wl_list_remove(&p->link); p->linked = 0; }
+	wl_list_remove(&p->all);
 	if (p->xs) {
 		p->xs->pop = NULL;
 		p->xs->sent_first_configure = p->xs->acked = 0;
@@ -589,7 +606,7 @@ static void xdgs_get_toplevel(struct wl_client *client, struct wl_resource *res,
 	struct surface *sf = xs->surf;
 	if (xs->win || xs->pop) { wl_resource_post_error(res, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "xdg_surface already has a role"); return; }
 	if (!sf) { wl_resource_post_error(res, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT, "the wl_surface is gone"); return; }
-	if (sf->role != ROLE_NONE && sf->role != ROLE_TOPLEVEL) { wl_resource_post_error(xs->wm_base, XDG_WM_BASE_ERROR_ROLE, "the surface has another role"); return; }
+	if (sf->role != ROLE_NONE && sf->role != ROLE_TOPLEVEL) { base_error(xs, res, XDG_WM_BASE_ERROR_ROLE, "the surface has another role"); return; }
 	struct window *w = calloc(1, sizeof *w);
 	if (!w) { wl_client_post_no_memory(client); return; }
 	w->res = wl_resource_create(client, &xdg_toplevel_interface, wl_resource_get_version(res), id);
@@ -609,13 +626,13 @@ static void xdgs_get_popup(struct wl_client *client, struct wl_resource *res, ui
 	struct surface *sf = xs->surf;
 	if (xs->win || xs->pop) { wl_resource_post_error(res, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "xdg_surface already has a role"); return; }
 	if (!sf) { wl_resource_post_error(res, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT, "the wl_surface is gone"); return; }
-	if (sf->role != ROLE_NONE && sf->role != ROLE_POPUP) { wl_resource_post_error(xs->wm_base, XDG_WM_BASE_ERROR_ROLE, "the surface has another role"); return; }
-	if (!parent) { wl_resource_post_error(xs->wm_base, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "a popup needs a parent"); return; }
+	if (sf->role != ROLE_NONE && sf->role != ROLE_POPUP) { base_error(xs, res, XDG_WM_BASE_ERROR_ROLE, "the surface has another role"); return; }
+	if (!parent) { base_error(xs, res, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "a popup needs a parent"); return; }
 	struct xdgs *pxs = wl_resource_get_user_data(parent);
-	if (!pxs->win && !pxs->pop) { wl_resource_post_error(xs->wm_base, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "the popup parent has no role"); return; }
+	if (pxs == xs || (!pxs->win && !pxs->pop)) { base_error(xs, res, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT, "the popup parent has no role"); return; }
 	const struct positioner *pos = positioner_of(positioner);
 	if (pos->w <= 0 || pos->h <= 0 || pos->anchor_rect.w <= 0 || pos->anchor_rect.h <= 0) {
-		wl_resource_post_error(xs->wm_base, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
+		base_error(xs, res, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "incomplete positioner");
 		return;
 	}
 	struct popup *p = calloc(1, sizeof *p);
@@ -629,6 +646,7 @@ static void xdgs_get_popup(struct wl_client *client, struct wl_resource *res, ui
 	p->rules = *pos;
 	p->rules.res = NULL;
 	wl_resource_set_implementation(p->res, &popup_impl, p, popup_resource_destroy);
+	wl_list_insert(&p->srv->all_popups, &p->all);
 	xs->pop = p;
 	sf->pop = p;
 	sf->role = ROLE_POPUP;
@@ -665,6 +683,16 @@ static const struct xdg_surface_interface xdgs_impl = {
 static void xdgs_resource_destroy(struct wl_resource *res)
 {
 	struct xdgs *xs = wl_resource_get_user_data(res);
+	/* Popups that were opened from this surface lose their parent: they are closed, and nothing points here any more (a
+	   popup that kept pointing at freed memory could be made to read it: review 2026-11). */
+	struct popup *p;
+	wl_list_for_each(p, &xs->srv->all_popups, all)
+		if (p->parent == xs) {
+			if (p->mapped && p->res) xdg_popup_send_popup_done(p->res);
+			popup_unmap(p);
+			p->parent = NULL;
+		}
+	wl_list_remove(&xs->link);
 	if (xs->surf) xs->surf->xs = NULL;
 	if (xs->win) xs->win->xs = NULL;
 	if (xs->pop) xs->pop->xs = NULL;
@@ -738,7 +766,7 @@ void xdg_postcommit(struct surface *sf, int has_content)
 				xs->sent_first_configure = xs->acked = 0;
 				xs->nserials = 0;
 			}
-		} else if (!p->mapped && xs->acked) {
+		} else if (!p->mapped && xs->acked && popup_has_window(p)) {
 			p->mapped = 1;
 			wl_list_insert(&s->popups, &p->link);
 			p->linked = 1;
@@ -774,9 +802,9 @@ static void wm_destroy_req(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c;
 	struct srv *s = ((struct wmbase *)wl_resource_get_user_data(r))->srv;
-	struct surface *sf;
-	wl_list_for_each(sf, &s->surfaces, link)
-		if (sf->xs && sf->xs->wm_base == r) {
+	struct xdgs *xs;                          /* (every xdg_surface counts, also one whose wl_surface is gone already) */
+	wl_list_for_each(xs, &s->xdgss, link)
+		if (xs->wm_base == r) {
 			wl_resource_post_error(r, XDG_WM_BASE_ERROR_DEFUNCT_SURFACES, "xdg_wm_base destroyed before its surfaces");
 			return;
 		}
@@ -808,6 +836,7 @@ static void wm_get_xdg_surface(struct wl_client *client, struct wl_resource *res
 	xs->srv = s;
 	xs->surf = sf;
 	xs->wm_base = res;
+	wl_list_insert(&s->xdgss, &xs->link);
 	wl_resource_set_implementation(xs->res, &xdgs_impl, xs, xdgs_resource_destroy);
 	sf->xs = xs;
 }
@@ -919,6 +948,8 @@ static const struct xdg_wm_base_interface wm_impl = { wm_destroy_req, wm_create_
 static void wmbase_destroy(struct wl_resource *res)
 {
 	struct wmbase *b = wl_resource_get_user_data(res);
+	struct xdgs *xs;                          /* (when the app disconnects this object can go before its surfaces) */
+	wl_list_for_each(xs, &b->srv->xdgss, link) if (xs->wm_base == res) xs->wm_base = NULL;
 	wl_list_remove(&b->link);
 	free(b);
 }

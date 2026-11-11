@@ -1,8 +1,11 @@
-/* A short log for finding problems on the laptop: /run/vcomp-debug.log (milestone 8, 2026-11-08). It records how scrolling
-   went (each scroll from start to stop, and where it was sent) and how long apps take to end after they are asked to
-   close a window: when an app connects, disconnects, and when its process is really gone. At most DBG_MAX_LINES lines, so
-   it can never fill the memory (/run is in memory); after that it says it is full and writes nothing more. Times are
-   seconds since vcomp started. */
+/* A log for finding problems: /run/vcomp-debug.log. OFF unless the file /etc/voidix/vcomp-debug exists when the compositor
+   starts (review 2026-11: it used to be always on; it holds window titles, and watching for ended processes woke the
+   compositor ten times a second after every app that closed). When on, it records how scrolling went (each scroll from start
+   to stop, and where it was sent), every freeze and thaw of an app, and how long apps take to end after they are asked to
+   close a window. The same switch turns on the "vcomp: wm ..." lines on the standard error output (every move and state
+   change of a window, with its title; the test benches read them): without it no window title is ever written to the system
+   log. At most DBG_MAX_LINES lines, so it can never fill the memory (/run is in memory); after that it says it is full and
+   writes nothing more. Times are seconds since vcomp started. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <errno.h>
@@ -11,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #define DBG_MAX_LINES 3000
 #define DBG_MAX_WATCH 16
@@ -18,6 +22,15 @@
 static FILE *lf;
 static int lines, opened;
 static double t0;
+static int enabled = -1;                  /* -1: not looked yet */
+
+int dbg_on(void)
+{
+	if (enabled < 0) enabled = access("/etc/voidix/vcomp-debug", F_OK) == 0;
+	return enabled;
+}
+
+void srv_set_debug(int on) { enabled = on ? 1 : 0; }
 
 static double now_s(void)
 {
@@ -26,8 +39,20 @@ static double now_s(void)
 	return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+/* May a line that an app can cause as often as it likes go to the system log? At most 10 such lines a minute, so no app can
+   flood the log (which is copied to the disk). */
+int log_allowed(void)
+{
+	static double window_start;
+	static int count;
+	double t = now_s();
+	if (t - window_start >= 60) { window_start = t; count = 0; }
+	return count++ < 10;
+}
+
 void dbg(const char *fmt, ...)
 {
+	if (!dbg_on()) return;
 	if (!opened) { opened = 1; t0 = now_s(); lf = fopen("/run/vcomp-debug.log", "w"); }
 	if (!lf || lines > DBG_MAX_LINES) return;
 	if (lines++ == DBG_MAX_LINES) { fprintf(lf, "(log full)\n"); fflush(lf); return; }
@@ -80,6 +105,7 @@ static struct wl_listener created_listener = { .notify = client_created };
 
 void dbg_init(struct srv *s)
 {
+	if (!dbg_on()) return;                    /* nothing is watched, nothing is written */
 	dbg("vcomp started");
 	wl_display_add_client_created_listener(s->display, &created_listener);
 }

@@ -176,7 +176,7 @@ static void cap_bind(struct wl_client *client, void *data, uint32_t version, uin
 		uid_t uid;
 		gid_t gid;
 		wl_client_get_credentials(client, &pid, &uid, &gid);
-		fprintf(stderr, "vcomp: process %d (user %d) asked for screen pictures: refused\n", (int)pid, (int)uid);
+		if (log_allowed()) fprintf(stderr, "vcomp: process %d (user %d) asked for screen pictures: refused\n", (int)pid, (int)uid);
 		wl_resource_set_implementation(r, &cap_impl, NULL, NULL);
 		wl_resource_post_error(r, VOIDIX_CAPTURE_ERROR_NOT_ALLOWED, "only the Snipping app may take pictures of the screen");
 		return;

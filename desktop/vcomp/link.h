@@ -5,13 +5,17 @@
                        released                           it has let go of the screen (after "release")
                        failed                             it could not take the screen
                        bye                                it ends on purpose (not a crash)
+                       idle MS                            answer to "idle?": nothing was typed, moved or clicked for MS ms
      vpower -> vcomp   take                               open and show the desktop
                        release                            stop drawing and give the screen up
+                       idle?                              how long has the user done nothing? (vpower asks when its lock or
+                                                          sleep timer is due: it only watches the keyboards itself, the
+                                                          mouse and touchpad are seen here)
    Without vpower (the tests, or a system where it is not running) the desktop simply takes the screen at once. */
 #ifndef VCOMP_LINK_H
 #define VCOMP_LINK_H
 
-enum { LINK_NONE, LINK_TAKE, LINK_RELEASE, LINK_GONE };
+enum { LINK_NONE, LINK_TAKE, LINK_RELEASE, LINK_GONE, LINK_IDLE };
 
 struct link {
 	int fd;                    /* -1: not connected */

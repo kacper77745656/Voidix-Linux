@@ -38,6 +38,7 @@ static struct rect phys(const struct srv *s, struct rect r)
 /* One line on stderr when a window changes where it is or what state it is in (the bench reads these). */
 static void wm_log(const struct window *w, const char *why)
 {
+	if (!dbg_on()) return;                    /* window titles do not belong in the system log (review 2026-11) */
 	char t[48];
 	size_t n = 0;
 	for (; w->title[n] && n + 1 < sizeof t; n++) {
@@ -575,7 +576,7 @@ void window_end_app(struct window *w)
 	uid_t uid;
 	gid_t gid;
 	wl_client_get_credentials(c, &pid, &uid, &gid);
-	fprintf(stderr, "vcomp: ending the app \"%s\" (process %d): asked to close, it did not answer within 5 s\n", w->app_id[0] ? w->app_id : w->title, (int)pid);
+	fprintf(stderr, "vcomp: ending an app (process %d): asked to close, it did not answer within 5 s\n", (int)pid);
 	dbg("ending app pid %d: it did not answer within 5 s of being asked to close \"%.60s\"", (int)pid, w->title);
 	if (pid > 1 && pid != getpid() && kill(pid, SIGKILL))
 		fprintf(stderr, "vcomp: cannot end process %d: %s; cutting its connection instead\n", (int)pid, strerror(errno));
@@ -953,6 +954,8 @@ void wm_window_gone(struct srv *s, struct window *w)
 		w->resizing = 0;
 		damage_overlays(s);
 		m->snap_cand = 0;
+		if (s->seat.wm_grab) s->seat.suppress_release = 1;   /* the button that began it is still down: its release is nobody's
+		                                                         (it used to go to whatever window was underneath) */
 		end_grab(s);
 		m->cursor = CUR_ARROW;
 	}

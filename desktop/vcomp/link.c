@@ -66,7 +66,7 @@ int link_next(struct link *l)
 		char *nl = memchr(l->in, '\n', (size_t)l->inlen);
 		if (nl) {
 			*nl = 0;
-			int what = !strcmp(l->in, "take") ? LINK_TAKE : !strcmp(l->in, "release") ? LINK_RELEASE : LINK_NONE;
+			int what = !strcmp(l->in, "take") ? LINK_TAKE : !strcmp(l->in, "release") ? LINK_RELEASE : !strcmp(l->in, "idle?") ? LINK_IDLE : LINK_NONE;
 			int used = (int)(nl - l->in) + 1;
 			memmove(l->in, l->in + used, (size_t)(l->inlen - used));
 			l->inlen -= used;

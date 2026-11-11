@@ -1,6 +1,10 @@
 /* apps.c: the app rules of milestone 9 that need to know about windows (maintainer, 2026-11-08). Every app started from the
-   desktop runs in its own control group /sys/fs/cgroup/apps/ID (made by vapp); the compositor knows which group a window's
-   app is in from the app's process (/proc/PID/cgroup), which the app cannot fake.
+   desktop runs in its own control group /sys/fs/cgroup/apps/ID (made by vapp) and, unless it is one of Voidix's own, as
+   its own user. The compositor knows which app a window belongs to from the user the kernel reports for the connection
+   (vapp keeps the list of users, /var/lib/voidix/apps/uids), which an app cannot fake; for Voidix's own apps (root) it
+   reads the group of the process that connected (/proc/PID/cgroup). Before the review of 2026-11 only the process was
+   looked at: an app that let a short-lived child process make the connection counted as "not an app", and was then
+   never frozen and never ended.
      - Freezing: an app none of whose windows can be seen (all minimised, or fully covered by other windows, or the screen
        is away: lock screen, rescue terminal) is frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment
        one of its windows can be seen again. Not frozen: an app that is playing sound, and apps listed in
@@ -35,6 +39,7 @@ struct app {
 	long long hidden_since;     /* 0 = not hidden */
 	long long nowin_since;      /* 0 = has windows */
 	int nowin_holder;
+	int nclients;               /* connections to the compositor it has now */
 	int awake_hidden;
 	long long closing_until;    /* a window of it is being closed: not frozen until then */           /* hidden, but kept running (sound, background list) */           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
 };
@@ -44,6 +49,9 @@ struct cl { struct wl_client *c; int app; struct wl_listener gone; };
 static struct app apps[MAX_APPS];
 static struct cl *clients[MAX_CLIENTS];
 static char cg_root[256] = "/sys/fs/cgroup/apps";
+static char uids_file[256] = "/var/lib/voidix/apps/uids";
+#define APP_UID_FIRST 20001
+#define APP_UID_LAST 29999
 static int ready;
 static long long slow_at;                 /* next look at apps that may have ended */
 #define VAUDIO_PLAYING "/run/vaudio/playing"
@@ -64,6 +72,8 @@ static void setup(void)
 	ready = 1;
 	const char *e = getenv("VCOMP_APPS_CGROUP");
 	if (e && e[0]) snprintf(cg_root, sizeof cg_root, "%s", e);
+	e = getenv("VCOMP_APPS_UIDS");
+	if (e && e[0]) snprintf(uids_file, sizeof uids_file, "%s", e);
 	/* Groups a crashed compositor left frozen are thawed: nobody would ever thaw them otherwise. */
 	DIR *d = opendir(cg_root);
 	if (!d) return;
@@ -127,6 +137,20 @@ static void app_of_pid(pid_t pid, char *id, size_t n)
 	fclose(f);
 }
 
+/* Which app runs as this user (vapp's list: "ID UID" per line); "" if none. */
+static void app_of_uid(uid_t uid, char *id, size_t n)
+{
+	id[0] = 0;
+	if (uid < APP_UID_FIRST || uid > APP_UID_LAST) return;
+	FILE *f = fopen(uids_file, "re");
+	if (!f) return;
+	char line[256], a[64];
+	unsigned u;
+	while (fgets(line, sizeof line, f))
+		if (sscanf(line, "%63s %u", a, &u) == 2 && u == uid) { snprintf(id, n, "%s", a); break; }
+	fclose(f);
+}
+
 /* Which sandbox the app runs in now (vapp writes its first process to /run/vapp/ID.pid); 0 if none (Voidix's own apps). A new
    start of the app (vapp ends a closing copy and makes a fresh sandbox) changes it. */
 static int sandbox_of(const char *id)
@@ -146,6 +170,7 @@ static void client_gone(struct wl_listener *l, void *data)
 	(void)data;
 	struct cl *c = wl_container_of(l, c, gone);
 	for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] == c) clients[i] = NULL;
+	if (c->app >= 0 && apps[c->app].nclients > 0) apps[c->app].nclients--;
 	wl_list_remove(&l->link);
 	free(c);
 }
@@ -160,10 +185,11 @@ static int app_of_client(struct wl_client *wc)
 		if (clients[i] && clients[i]->c == wc) return clients[i]->app;
 		if (!clients[i] && free_slot < 0) free_slot = i;
 	}
-	pid_t pid = 0; uid_t u; gid_t g;
+	pid_t pid = 0; uid_t u = 0; gid_t g;
 	wl_client_get_credentials(wc, &pid, &u, &g);
 	char id[64];
-	app_of_pid(pid, id, sizeof id);
+	app_of_uid(u, id, sizeof id);                 /* an app's own user: cannot be faked, and does not depend on a process still being there */
+	if (!id[0]) app_of_pid(pid, id, sizeof id);   /* Voidix's own apps (root), by their control group */
 	int a = id[0] ? find_app(id, 1) : -1;
 	if (a >= 0 && apps[a].nowin_since) {          /* a new connection while its 5 s run: a fresh copy is starting, it stays */
 		dbg("app %s connects again during its last 5 s: started again, not ended", apps[a].id);
@@ -175,6 +201,7 @@ static int app_of_client(struct wl_client *wc)
 		if (c) {
 			c->c = wc;
 			c->app = a;
+			if (a >= 0) apps[a].nclients++;
 			c->gone.notify = client_gone;
 			wl_client_add_destroy_listener(wc, &c->gone);
 			clients[free_slot] = c;
@@ -311,11 +338,7 @@ static void read_background(void)
 	}
 }
 
-static int app_has_client(int a)
-{
-	for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] && clients[i]->app == a) return 1;
-	return 0;
-}
+static int app_has_client(int a) { return apps[a].nclients > 0; }   /* (counted, not searched: this is asked after every event) */
 
 /* Forget apps whose group is gone or empty (they ended), and remove empty groups. Only apps without a connection to the
    compositor can have ended, so only those are looked at. */

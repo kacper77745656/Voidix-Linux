@@ -194,6 +194,11 @@ static void subsurface_resource_destroy(struct wl_resource *res)
 
 static void subcomp_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
 
+/* How deep subsurfaces may be nested. GTK and Firefox use one or two levels. Without a limit an app could build a chain
+   so long that drawing it (one function call per level) overruns the stack, or, past the 64 levels the loop below looks at,
+   close a chain into a ring: both end the whole desktop (review 2026-11). */
+#define SUB_MAX_DEPTH 16
+
 static int is_ancestor(const struct surface *anc, const struct surface *sf)
 {
 	for (int i = 0; sf && i < 64; i++) {
@@ -201,6 +206,28 @@ static int is_ancestor(const struct surface *anc, const struct surface *sf)
 		sf = sf->sub ? sf->sub->parent : NULL;
 	}
 	return 0;
+}
+
+/* How many levels are above this surface (0: it is nobody's subsurface). */
+static int levels_above(const struct surface *sf)
+{
+	int d = 0;
+	while (sf->sub && sf->sub->parent && d <= SUB_MAX_DEPTH) { sf = sf->sub->parent; d++; }
+	return d;
+}
+
+/* How many levels of subsurfaces hang below this surface (0: none). Every tree is at most SUB_MAX_DEPTH deep, so this ends. */
+static int levels_below(const struct surface *sf, int budget)
+{
+	int best = 0;
+	const struct subsurf *e;
+	if (budget <= 0) return 0;
+	wl_list_for_each(e, &sf->stack, link) {
+		if (e == &sf->self || !e->surf) continue;
+		int h = 1 + levels_below(e->surf, budget - 1);
+		if (h > best) best = h;
+	}
+	return best;
 }
 
 static void subcomp_get_subsurface(struct wl_client *client, struct wl_resource *res, uint32_t id,
@@ -213,6 +240,10 @@ static void subcomp_get_subsurface(struct wl_client *client, struct wl_resource 
 		return;
 	}
 	if (is_ancestor(sf, par)) { wl_resource_post_error(res, WL_SUBCOMPOSITOR_ERROR_BAD_PARENT, "the parent is a subsurface of the surface"); return; }
+	if (levels_above(par) + 1 + levels_below(sf, SUB_MAX_DEPTH + 1) > SUB_MAX_DEPTH) {
+		wl_resource_post_error(res, WL_SUBCOMPOSITOR_ERROR_BAD_PARENT, "subsurfaces nested more than %d deep", SUB_MAX_DEPTH);
+		return;
+	}
 	struct subsurf *sub = calloc(1, sizeof *sub);
 	if (!sub) { wl_client_post_no_memory(client); return; }
 	sub->res = wl_resource_create(client, &wl_subsurface_interface, wl_resource_get_version(res), id);

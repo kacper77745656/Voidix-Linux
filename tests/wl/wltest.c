@@ -45,6 +45,7 @@ struct app {
 	struct wl_display *dpy;
 	struct wl_registry *reg;
 	struct wl_compositor *comp;
+	struct wl_subcompositor *subc;
 	struct wl_shm *shm;
 	struct xdg_wm_base *wm;
 	struct wl_seat *seat;
@@ -477,6 +478,7 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
 	struct app *a = data;
 	if (!strcmp(iface, "wl_compositor")) a->comp = wl_registry_bind(r, name, &wl_compositor_interface, ver < 6 ? ver : 6);
 	else if (!strcmp(iface, "wl_shm")) a->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+	else if (!strcmp(iface, "wl_subcompositor")) a->subc = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
 	else if (!strcmp(iface, "xdg_wm_base")) { a->wm = wl_registry_bind(r, name, &xdg_wm_base_interface, ver < 7 ? ver : 7); xdg_wm_base_add_listener(a->wm, &wm_listener, a); }
 	else if (!strcmp(iface, "wl_seat")) { a->seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 7 ? ver : 7); wl_seat_add_listener(a->seat, &seat_listener, a); }
 	else if (!strcmp(iface, "wl_output")) { a->out = wl_registry_bind(r, name, &wl_output_interface, ver < 4 ? ver : 4); wl_output_add_listener(a->out, &out_listener, a); }
@@ -565,9 +567,27 @@ static int run_window(struct app *a, int secs)
 
 static void shown(struct app *a) { (void)a; }
 
+/* The abuse window, really on the screen (configured and with its picture). */
+static void abuse_map(struct app *a)
+{
+	a->configured = 0;
+	wl_surface_commit(a->surf);
+	for (int i = 0; i < 20 && !a->configured; i++) wl_display_roundtrip(a->dpy);
+	wl_display_roundtrip(a->dpy);
+}
+
+static struct xdg_positioner *abuse_positioner(struct app *a)
+{
+	struct xdg_positioner *pos = xdg_wm_base_create_positioner(a->wm);
+	xdg_positioner_set_size(pos, 120, 80);
+	xdg_positioner_set_anchor_rect(pos, 10, 10, 50, 20);
+	return pos;
+}
+
 static int abuse(struct app *a, const char *what)
 {
 	int expect_code = -1;
+	int fine_if_alive = 0;            /* cases the server must simply survive (review 2026-11): no error is the right answer */
 	a->lw = 100; a->lh = 100; a->scale = 1; a->color = 0x808080;
 	make_window(a, "abuse");
 	if (!strcmp(what, "buffer-before-configure")) {
@@ -628,6 +648,85 @@ static int abuse(struct app *a, const char *what)
 		wl_surface_damage_buffer(a->surf, 0, 0, w, h);
 		wl_surface_commit(a->surf);
 		expect_code = -2;
+	} else if (!strcmp(what, "short-stride")) {
+		/* rows shorter than the picture is wide: libwayland lets it through (it only wants stride >= width in pixels); a
+		   server that believes it reads four times the app's memory */
+		abuse_map(a);
+		int w = 400, h = 300;
+		size_t sz = (size_t)w * h;
+		int fd = memfd_create("stride", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, sz)) return 3;
+		struct wl_shm_pool *pool = wl_shm_create_pool(a->shm, fd, sz);
+		struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, w, WL_SHM_FORMAT_XRGB8888);
+		wl_surface_attach(a->surf, b, 0, 0);
+		wl_surface_damage_buffer(a->surf, 0, 0, w, h);
+		wl_surface_commit(a->surf);
+		expect_code = -2;
+	} else if (!strcmp(what, "popup-orphan")) {
+		/* a popup whose parent is destroyed under it, and which is then asked to move (the server used to look at the freed parent) */
+		abuse_map(a);
+		struct xdg_positioner *pos = abuse_positioner(a);
+		struct wl_surface *ps = wl_compositor_create_surface(a->comp);
+		struct xdg_surface *pxs = xdg_wm_base_get_xdg_surface(a->wm, ps);
+		struct xdg_popup *pop = xdg_surface_get_popup(pxs, a->xs, pos);
+		wl_surface_commit(ps);
+		wl_display_roundtrip(a->dpy);
+		if (a->deco) zxdg_toplevel_decoration_v1_destroy(a->deco);
+		xdg_toplevel_destroy(a->top);
+		xdg_surface_destroy(a->xs);
+		for (int i = 0; i < 50; i++) xdg_popup_reposition(pop, pos, (uint32_t)i);
+		wl_surface_commit(ps);
+		fine_if_alive = 1;
+	} else if (!strcmp(what, "wm-base-gone")) {
+		/* xdg_wm_base destroyed while an xdg_surface (whose wl_surface is gone) and its popup still use it */
+		abuse_map(a);
+		struct xdg_positioner *pos = abuse_positioner(a), *empty = xdg_wm_base_create_positioner(a->wm);
+		struct wl_surface *ps = wl_compositor_create_surface(a->comp);
+		struct xdg_surface *pxs = xdg_wm_base_get_xdg_surface(a->wm, ps);
+		struct xdg_popup *pop = xdg_surface_get_popup(pxs, a->xs, pos);
+		wl_display_roundtrip(a->dpy);
+		wl_surface_destroy(ps);
+		wl_surface_destroy(a->surf);
+		xdg_wm_base_destroy(a->wm);
+		xdg_popup_reposition(pop, empty, 1);              /* an error that used to be sent on the destroyed object */
+		expect_code = XDG_WM_BASE_ERROR_DEFUNCT_SURFACES;
+	} else if (!strcmp(what, "deep-subsurfaces") || !strcmp(what, "deep-subsurfaces-up")) {
+		/* a chain of subsurfaces far deeper than any app needs, built from the top down or from the bottom up */
+		if (!a->subc) return 3;
+		int up = what[16] != 0;
+		struct wl_surface *sf[200];
+		for (int i = 0; i < 200; i++) sf[i] = wl_compositor_create_surface(a->comp);
+		if (!up) {
+			wl_subcompositor_get_subsurface(a->subc, sf[0], a->surf);
+			for (int i = 1; i < 200; i++) wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i - 1]);
+		} else {
+			for (int i = 0; i + 1 < 200; i++) wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i + 1]);
+			wl_subcompositor_get_subsurface(a->subc, sf[199], a->surf);
+		}
+		expect_code = WL_SUBCOMPOSITOR_ERROR_BAD_PARENT;
+	} else if (!strcmp(what, "many-objects")) {
+		/* far more objects than any app has */
+		for (int i = 0; i < 60000; i++) (void)wl_compositor_create_region(a->comp);
+		expect_code = WL_DISPLAY_ERROR_NO_MEMORY;
+	} else if (!strcmp(what, "many-pictures")) {
+		/* one big picture shown on many surfaces: the server keeps a copy for each (over a gigabyte in all) */
+		if (!a->subc) return 3;
+		abuse_map(a);
+		int w = 8000, h = 4000;
+		size_t sz = (size_t)w * h * 4;
+		int fd = memfd_create("big", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, sz)) return 3;
+		struct wl_shm_pool *pool = wl_shm_create_pool(a->shm, fd, sz);
+		struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+		for (int i = 0; i < 10; i++) {
+			struct wl_surface *s = wl_compositor_create_surface(a->comp);
+			struct wl_subsurface *ss = wl_subcompositor_get_subsurface(a->subc, s, a->surf);
+			wl_subsurface_set_desync(ss);
+			wl_surface_attach(s, b, 0, 0);
+			wl_surface_commit(s);
+		}
+		wl_surface_commit(a->surf);
+		expect_code = WL_DISPLAY_ERROR_NO_MEMORY;
 	} else {
 		fprintf(stderr, "wltest: unknown abuse case %s\n", what);
 		return 2;
@@ -658,8 +757,12 @@ static int abuse(struct app *a, const char *what)
 		LOG(a, "ABUSE %s: refused, error %d on %s", what, code, iface ? iface->name : "?");
 		return expect_code >= 0 && code != expect_code ? 1 : 0;
 	}
+	if (fine_if_alive && !wl_display_get_error(a->dpy) && wl_display_roundtrip(a->dpy) >= 0) {
+		LOG(a, "ABUSE %s: survived (the server still answers)", what);
+		return 0;
+	}
 	LOG(a, "ABUSE %s: NOT REFUSED (errno %d)", what, wl_display_get_error(a->dpy));
-	return !strcmp(what, "shrink-memory") || !strcmp(what, "role-twice") ? 1 : 1;
+	return 1;
 }
 
 int main(int argc, char **argv)

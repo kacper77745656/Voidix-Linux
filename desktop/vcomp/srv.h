@@ -103,6 +103,10 @@ void srv_set_active(struct srv *s, int active);
 /* Which pointer shape to show now: CUR_ARROW, or a double arrow over a window edge (draw.h). */
 int srv_cursor_kind(const struct srv *s);
 
+/* The debug log (dbg.c) and the "vcomp: wm ..." lines: normally switched by the file /etc/voidix/vcomp-debug; a test program
+   sets it itself, before srv_create. */
+void srv_set_debug(int on);
+
 /* For the test box and the tests. */
 int srv_window_count(const struct srv *s);
 int srv_client_count(const struct srv *s);

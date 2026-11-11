@@ -212,6 +212,90 @@ void srv_render_capture(struct srv *s, struct wl_client *skip)
 	panel_render(s);
 }
 
+/* ---- what one app may take of the compositor's memory -----------------------
+   Every object an app makes, and every picture it shows from shared memory, costs the compositor memory (it keeps its own
+   copy of such pictures). An app that asks for more than any real app needs is disconnected, instead of the compositor
+   growing until the machine runs out of memory (review 2026-11). */
+#define CLIENT_MAX_OBJECTS 20000                        /* objects alive at once (a browser with many windows has a few thousand) */
+#define CLIENT_MAX_PICTURE_BYTES (1024L * 1024 * 1024)  /* copies of shared-memory pictures (a full-screen one is 21 MB) */
+
+struct climit {
+	struct wl_listener gone, made;
+	struct wl_client *client;
+	unsigned since_count;
+	long pix_bytes;
+};
+
+static void climit_gone(struct wl_listener *l, void *data)
+{
+	(void)data;
+	struct climit *c = wl_container_of(l, c, gone);
+	free(c);
+}
+
+static enum wl_iterator_result count_one(struct wl_resource *r, void *data)
+{
+	(void)r;
+	++*(unsigned *)data;
+	return WL_ITERATOR_CONTINUE;
+}
+
+static void climit_made(struct wl_listener *l, void *data)
+{
+	(void)data;
+	struct climit *c = wl_container_of(l, c, made);
+	if (++c->since_count < 1024) return;                 /* a full count now and then is enough */
+	c->since_count = 0;
+	unsigned n = 0;
+	wl_client_for_each_resource(c->client, count_one, &n);
+	if (n <= CLIENT_MAX_OBJECTS) return;
+	if (log_allowed()) fprintf(stderr, "vcomp: an app made more than %d objects: disconnected\n", CLIENT_MAX_OBJECTS);
+	wl_client_post_no_memory(c->client);
+}
+
+static void climit_new_client(struct wl_listener *l, void *data)
+{
+	(void)l;
+	struct wl_client *client = data;
+	struct climit *c = calloc(1, sizeof *c);
+	if (!c) { wl_client_destroy(client); return; }
+	c->client = client;
+	c->gone.notify = climit_gone;
+	c->made.notify = climit_made;
+	wl_client_add_destroy_late_listener(client, &c->gone);   /* "late": after its surfaces are gone, which still use this */
+	wl_client_add_resource_created_listener(client, &c->made);
+}
+
+static struct wl_listener climit_listener = { .notify = climit_new_client };
+
+static struct climit *climit_of(struct wl_client *client)
+{
+	struct wl_listener *l = client ? wl_client_get_destroy_late_listener(client, climit_gone) : NULL;
+	if (!l) return NULL;
+	struct climit *c = wl_container_of(l, c, gone);
+	return c;
+}
+
+/* The surface's copy of its picture is to become `bytes` big (0: it is freed). 0, or -1 if that is more than the app may have. */
+static int pix_account(struct surface *s, long bytes)
+{
+	struct climit *c = climit_of(s->client);
+	if (c) {
+		if (bytes > s->pix_bytes && c->pix_bytes - s->pix_bytes + bytes > CLIENT_MAX_PICTURE_BYTES) return -1;
+		c->pix_bytes += bytes - s->pix_bytes;
+	}
+	s->pix_bytes = bytes;
+	return 0;
+}
+
+static void surface_free_pix(struct surface *s)
+{
+	if (!s->pix) return;
+	free(s->pix);
+	s->pix = NULL;
+	pix_account(s, 0);
+}
+
 /* ---- frame callbacks ------------------------------------------------------ */
 
 static void frame_cb_destroy(struct wl_resource *res)
@@ -425,7 +509,7 @@ static void surface_offset(struct wl_client *c, struct wl_resource *res, int32_t
 /* Give back the picture the surface held (a shared-memory copy or a GPU buffer). */
 void surface_release_picture(struct surface *s)
 {
-	if (s->pix) { free(s->pix); s->pix = NULL; }
+	surface_free_pix(s);
 	if (s->dbuf) {
 		if (s->dbuf->res) wl_buffer_send_release(s->dbuf->res);
 		dbuf_unref(s->dbuf);
@@ -456,9 +540,23 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		wl_resource_post_error(s->res, WL_DISPLAY_ERROR_INVALID_OBJECT, "unsupported picture format");
 		return -1;
 	}
+	/* The rows must be as long as the picture is wide. libwayland only checks that the stride is at least the width in
+	   PIXELS; with a stride below 4 x width the copy below would read past the end of the app's memory (and end the whole
+	   desktop). Found in the review of 2026-11. */
+	if (stride < w * 4) {
+		wl_resource_post_error(ps->buffer, WL_SHM_ERROR_INVALID_STRIDE, "the picture's rows are too short: stride %d for a width of %d", stride, w);
+		return -1;
+	}
 	int resized = !s->pix || s->bw != w || s->bh != h;
 	uint32_t *np = s->pix;
 	if (resized) {
+		/* (while both copies exist the old one is still counted; the new size is checked against the allowance first) */
+		struct climit *lim = climit_of(s->client);
+		if (lim && lim->pix_bytes - s->pix_bytes + (long)w * h * 4 > CLIENT_MAX_PICTURE_BYTES) {
+			if (log_allowed()) fprintf(stderr, "vcomp: an app wants more than %ld MB of pictures kept: disconnected\n", CLIENT_MAX_PICTURE_BYTES >> 20);
+			wl_client_post_no_memory(s->client);
+			return -1;
+		}
 		np = malloc((size_t)w * h * 4);
 		if (!np) { wl_client_post_no_memory(s->client); return -1; }
 	}
@@ -505,6 +603,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		free(s->pix);
 		s->pix = np;
 		s->bw = w; s->bh = h;
+		pix_account(s, (long)w * h * 4);
 	}
 	s->has_alpha = fmt == WL_SHM_FORMAT_ARGB8888;
 	if (all) { *full = 1; *nout = 0; }
@@ -525,7 +624,7 @@ static int take_dmabuf(struct surface *s, struct pstate *ps, struct dbuf *d)
 		dbuf_ref(d);
 		s->dbuf = d;
 	}
-	if (s->pix) { free(s->pix); s->pix = NULL; }
+	surface_free_pix(s);
 	surface_free_texture(s);
 	s->bw = d->w; s->bh = d->h;
 	s->has_alpha = d->has_alpha;
@@ -715,7 +814,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	surface_free_texture(s);
 	if (s->dbuf) dbuf_unref(s->dbuf);
 	free(s->input);
-	free(s->pix);
+	surface_free_pix(s);
 	wl_list_remove(&s->link);
 	free(s);
 	srv_changed(srv);
@@ -806,9 +905,12 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 	s->ping_stuck_ms = 5000;
 	s->shell_uid = 0;
 	wl_list_init(&s->popups);
+	wl_list_init(&s->xdgss);
+	wl_list_init(&s->all_popups);
 	s->display = wl_display_create();
 	if (!s->display) { free(s); return NULL; }
 	s->loop = wl_display_get_event_loop(s->display);
+	wl_display_add_client_created_listener(s->display, &climit_listener);
 
 	const char *dir = socket_dir ? socket_dir : getenv("XDG_RUNTIME_DIR");
 	if (!dir || !*dir) dir = "/run/vcomp";

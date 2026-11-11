@@ -131,6 +131,8 @@ void seat_focus_window(struct srv *s, struct window *w)
 {
 	struct window *prev = s->active;
 	if (prev == w && s->seat.kb_focus == (w ? w->surf : NULL)) return;
+	if (prev && prev != w && prev->mapped) window_dismiss_popups(prev);   /* menus and tips of the window that loses the focus close:
+	                                                               nothing of an app stays floating over the window that has it */
 	panel_dismiss(s);                                           /* a menu of the shell that had the keyboard loses it */
 	s->active = w;
 	if (prev && prev != w) window_focus_changed(prev);          /* the title bars change colour */
@@ -509,8 +511,9 @@ static void write_blob(struct srv *s, struct blob *b, int fd)
 		size_t off = 0;
 		while (off < b->n) {
 			ssize_t r = write(out, b->p + off, b->n - off);
-			if (r <= 0 && errno != EINTR) break;
-			if (r > 0) off += (size_t)r;
+			if (r < 0 && errno == EINTR) continue;
+			if (r <= 0) break;
+			off += (size_t)r;
 		}
 		close(out);
 		return;
