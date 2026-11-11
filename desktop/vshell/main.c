@@ -425,13 +425,14 @@ static int ctl_client(const char *run_dir, const char *line)
 	snprintf(path, sizeof path, "%s/ctl", run_dir);
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
-	if (fd < 0 || strlen(path) >= sizeof a.sun_path) return 1;
+	if (fd < 0) return 1;
+	if (strlen(path) >= sizeof a.sun_path) { close(fd); return 1; }
 	strcpy(a.sun_path, path);
-	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "vshell: no shell to talk to (%s)\n", strerror(errno)); return 1; }
+	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "vshell: no shell to talk to (%s)\n", strerror(errno)); close(fd); return 1; }
 	struct timeval tv = { 2, 0 };
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 	int n = snprintf(msg, sizeof msg, "%.600s\n", line);
-	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL) != n) return 1;
+	if (send(fd, msg, (size_t)n, MSG_NOSIGNAL) != n) { close(fd); return 1; }
 	int bad = 1;
 	ssize_t r;
 	size_t total = 0;
@@ -532,13 +533,14 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[4 + MAX_CLI + MAX_LAUNCHES];
+		struct pollfd pf[5 + MAX_CLI + MAX_LAUNCHES];
 		int ln_i[MAX_LAUNCHES];
-		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, cl_i[MAX_CLI];
+		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
 		if (lfd >= 0) pf[ls_i = np++] = (struct pollfd){ .fd = lfd, .events = POLLIN };
 		if (sh->rec_fd >= 0) pf[rc_i = np++] = (struct pollfd){ .fd = sh->rec_fd, .events = POLLIN };
+		if (sh->clock_fd >= 0) pf[ck_i = np++] = (struct pollfd){ .fd = sh->clock_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
 			if (clis[i].fd > 0) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i].fd, .events = POLLIN };
@@ -550,9 +552,8 @@ int main(int argc, char **argv)
 		if (c < dl) dl = c;
 		if (sh->rep_code && sh->rep_at < dl) dl = sh->rep_at;
 		for (int i = 0; i < MAX_CLI; i++) if (clis[i].fd > 0 && clis[i].born + 2000 < dl) dl = clis[i].born + 2000;
-		long long wait = dl - now;
-		if (wait < 0) wait = 0;
-		if (wait > 60000) wait = 60000;
+		/* With nothing due the shell sleeps until something happens (it used to wake once a minute at least). */
+		long long wait = dl >= (1LL << 59) ? -1 : dl - now < 0 ? 0 : dl - now > 3600000 ? 3600000 : dl - now;
 		int r = poll(pf, (nfds_t)np, (int)wait);
 		if (r > 0 && (pf[wl_i].revents & (POLLIN | POLLERR | POLLHUP))) {
 			if (wl_display_read_events(sh->dpy) < 0) break;
@@ -564,6 +565,7 @@ int main(int argc, char **argv)
 			if (pw_i >= 0 && (pf[pw_i].revents & (POLLIN | POLLHUP | POLLERR))) power_read(sh);
 			if (ls_i >= 0 && (pf[ls_i].revents & POLLIN)) clis_accept(sh, lfd);
 			if (rc_i >= 0 && (pf[rc_i].revents & POLLIN)) rec_event(sh);
+			if (ck_i >= 0 && (pf[ck_i].revents & POLLIN)) clock_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
 				if (cl_i[i] >= 0 && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, &clis[i]);

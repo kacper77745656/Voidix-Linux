@@ -1,38 +1,12 @@
-/* What a key types on a UK keyboard. The table is a copy of the one in core/lib/kbd.c (vterm and vunlock), because the
-   compositor hands apps raw Linux key codes ("no keymap") and libxkbcommon is not part of milestone 7. See vk.h. */
+/* What a key types on a UK keyboard: the compositor hands our own programs raw Linux key codes ("no keymap"; libxkbcommon
+   is not used), and the table is core/lib's (uk_keys.h: the same one vterm and vunlock use). See vk.h. */
 #include "vk.h"
-#include <linux/input-event-codes.h>
-
-/* [key] = { normal, shift, altgr }; letters are lower case here and made capitals by Shift or Caps Lock. */
-static const uint32_t uk[KEY_MAX + 1][3] = {
-	[KEY_1] = { '1', '!' }, [KEY_2] = { '2', '"' }, [KEY_3] = { '3', 0xa3 /* pound */ },
-	[KEY_4] = { '4', '$', 0x20ac /* euro */ }, [KEY_5] = { '5', '%' }, [KEY_6] = { '6', '^' },
-	[KEY_7] = { '7', '&' }, [KEY_8] = { '8', '*' }, [KEY_9] = { '9', '(' }, [KEY_0] = { '0', ')' },
-	[KEY_MINUS] = { '-', '_' }, [KEY_EQUAL] = { '=', '+' },
-	[KEY_Q] = { 'q' }, [KEY_W] = { 'w' }, [KEY_E] = { 'e' }, [KEY_R] = { 'r' }, [KEY_T] = { 't' },
-	[KEY_Y] = { 'y' }, [KEY_U] = { 'u' }, [KEY_I] = { 'i' }, [KEY_O] = { 'o' }, [KEY_P] = { 'p' },
-	[KEY_LEFTBRACE] = { '[', '{' }, [KEY_RIGHTBRACE] = { ']', '}' },
-	[KEY_A] = { 'a' }, [KEY_S] = { 's' }, [KEY_D] = { 'd' }, [KEY_F] = { 'f' }, [KEY_G] = { 'g' },
-	[KEY_H] = { 'h' }, [KEY_J] = { 'j' }, [KEY_K] = { 'k' }, [KEY_L] = { 'l' },
-	[KEY_SEMICOLON] = { ';', ':' }, [KEY_APOSTROPHE] = { '\'', '@' },
-	[KEY_GRAVE] = { '`', 0xac /* not sign */, 0xa6 /* broken bar */ },
-	[KEY_BACKSLASH] = { '#', '~' },
-	[KEY_102ND] = { '\\', '|' },
-	[KEY_Z] = { 'z' }, [KEY_X] = { 'x' }, [KEY_C] = { 'c' }, [KEY_V] = { 'v' }, [KEY_B] = { 'b' },
-	[KEY_N] = { 'n' }, [KEY_M] = { 'm' },
-	[KEY_COMMA] = { ',', '<' }, [KEY_DOT] = { '.', '>' }, [KEY_SLASH] = { '/', '?' },
-	[KEY_SPACE] = { ' ', ' ' },
-	[KEY_KP0] = { '0', '0' }, [KEY_KP1] = { '1', '1' }, [KEY_KP2] = { '2', '2' }, [KEY_KP3] = { '3', '3' },
-	[KEY_KP4] = { '4', '4' }, [KEY_KP5] = { '5', '5' }, [KEY_KP6] = { '6', '6' }, [KEY_KP7] = { '7', '7' },
-	[KEY_KP8] = { '8', '8' }, [KEY_KP9] = { '9', '9' }, [KEY_KPDOT] = { '.', '.' },
-	[KEY_KPSLASH] = { '/', '/' }, [KEY_KPASTERISK] = { '*', '*' }, [KEY_KPMINUS] = { '-', '-' },
-	[KEY_KPPLUS] = { '+', '+' },
-};
+#include "uk_keys.h"
 
 uint32_t vk_key_char(unsigned code, int shift, int caps, int altgr)
 {
 	if (code > KEY_MAX) return 0;
-	const uint32_t *m = uk[code];
+	const uint32_t *m = uk_keys[code];
 	if (altgr && m[2]) return m[2];
 	if (m[0] >= 'a' && m[0] <= 'z') return (shift ^ !!caps) ? m[0] - 32 : m[0];
 	if (shift && m[1]) return m[1];

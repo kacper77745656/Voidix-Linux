@@ -309,9 +309,11 @@ static void cards_layout(struct shell *sh)
 		if (i < shown) {
 			if (!c->p) {
 				struct cref *r = malloc(sizeof *r);
+				if (!r) continue;
 				r->sh = sh;
 				r->id = c->id;
 				c->p = panel_new(sh, VOIDIX_SHELL_LAYER_TOAST, &card_ops, r);
+				if (!c->p) { free(r); continue; }
 				panel_resize(c->p, CARD_W, c->h);
 				panel_move(c->p, x, y, 0);
 				panel_show(c->p, VOIDIX_PANEL_EFFECT_DROP);
@@ -324,8 +326,8 @@ static void cards_layout(struct shell *sh)
 		}
 	}
 	if (k->n > shown) {
-		if (!k->more) {
-			k->more = panel_new(sh, VOIDIX_SHELL_LAYER_TOAST, &more_ops, sh);
+		if (!k->more && !(k->more = panel_new(sh, VOIDIX_SHELL_LAYER_TOAST, &more_ops, sh))) return;
+		if (!k->more->w) {
 			panel_resize(k->more, CARD_W, MORE_H);
 			panel_move(k->more, x, y, 0);
 			panel_show(k->more, VOIDIX_PANEL_EFFECT_DROP);
@@ -389,6 +391,7 @@ void cards_init(struct shell *sh)
 {
 	struct cards *k = K(sh);
 	k->level = panel_new(sh, VOIDIX_SHELL_LAYER_TOAST, &level_ops, sh);
+	if (!k->level) return;
 	panel_resize(k->level, CARD_W, LEVEL_H);
 	panel_move(k->level, sh->W - EDGE - CARD_W, EDGE, 0);
 	k->level_icon = VK_ICON_VOLUME;

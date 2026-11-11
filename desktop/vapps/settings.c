@@ -1002,7 +1002,7 @@ static void on_timer(struct vwin *w)
 	if (next) vwin_wake_at(win, next);
 	vwin_redraw(win);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); } vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };

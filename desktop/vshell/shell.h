@@ -69,10 +69,10 @@ struct panel {
 	int pend_x, pend_y, pend_animate, pend_move;
 	int shown;                         /* show was asked for (and hide not yet) */
 	int dirty;
-	int bw, bh;                        /* size of the buffers made, physical */
+	int bw, bh;                        /* size of the buffer made, physical (0: none; a hidden panel has none) */
 	void *map;
 	size_t map_size;
-	struct pbuf b[2];
+	struct pbuf b;
 	const struct panel_ops *ops;
 	void *data;
 	int grabbed;
@@ -179,7 +179,7 @@ struct ctx {
 /* ---- the shell --------------------------------------------------------------------------------------------------------- */
 
 #define MAX_LAUNCHES 4
-struct launch { int fd; int app; long long until; };   /* a start asked of vinit, its answer not read yet (fd 0: free) */
+struct launch { int fd; char id[64]; long long until; };   /* a start asked of vinit, its answer not read yet (fd 0: free) */
 
 struct shell {
 	struct launch launches[MAX_LAUNCHES];
@@ -226,7 +226,9 @@ struct shell {
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
 	long long battery_at;
 	char clock_time[16], clock_date[16];
-	long long clock_at;
+	int clock_fd;                                        /* a timer that fires at every full minute of the wall clock, -1 = none */
+	long long clock_at;                                  /* (only without that timer: when the clock is looked at again) */
+	long long apps_stamp;                                /* what the app files looked like when they were last read */
 	int ctl_fd;
 	int rec_fd;                                          /* inotify on the list of apps that are recording (vaudio), -1 = not watching */
 	const char *rec_path;
@@ -246,7 +248,7 @@ long long now_ms(void);
 
 /* data.c */
 void data_init(struct shell *sh);
-void data_load_apps(struct shell *sh);
+int data_load_apps(struct shell *sh);                           /* 1 if the list was read again (the files had changed) */
 struct app *app_by_id(struct shell *sh, const char *id);
 int app_index(struct shell *sh, const char *id);
 int is_pinned(struct shell *sh, const char *id);
@@ -266,6 +268,7 @@ void launches_events(struct shell *sh, const struct pollfd *pf, const int *idx);
 long long launches_deadline(struct shell *sh);
 void launches_tick(struct shell *sh, long long now);
 void clock_update(struct shell *sh, long long now);
+void clock_event(struct shell *sh);                             /* the minute timer fired (or the clock was set) */
 void battery_update(struct shell *sh);
 void power_connect(struct shell *sh);
 void power_read(struct shell *sh);
@@ -279,7 +282,7 @@ void data_tick(struct shell *sh, long long now);
 /* bar.c */
 void bar_init(struct shell *sh);
 void bar_rebuild(struct shell *sh, int force);
-void bar_redraw(struct shell *sh);
+void bar_redraw(struct shell *sh);                              /* the right pill: status icons and the clock */
 void bar_set_hidden(struct shell *sh, int hidden);
 void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h);  /* on screen, logical */
 void bar_activate_app(struct shell *sh, const char *app_id, int app);

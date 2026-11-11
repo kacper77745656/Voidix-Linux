@@ -1574,7 +1574,7 @@ static void rearm(void)
 	NEXT(status_until);
 	if (job.active && !job_visible()) NEXT(job.start + 400);
 	if (job_visible() && job.total == 0) NEXT(now + 60);
-	if (ui.focus >= 0) NEXT((now / 500 + 1) * 500);
+	NEXT(vui_caret_due(&ui));
 	NEXT(quit_at);
 #undef NEXT
 	if (next) vwin_wake_at(win, next);
@@ -1610,7 +1610,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 }
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_resized(struct vwin *w) { ui.s = w->scale; }
-static void on_focus(struct vwin *w, int has) { (void)w; (void)has; vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) ui.blink0 = vwin_now_ms(); vwin_redraw(win); }
 
 static void move_cursor(int to, int extend)
 {

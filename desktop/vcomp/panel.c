@@ -63,6 +63,14 @@ static void begin_anim(struct panel *p, int a0, int a1, int dx0, int dy0, int dx
 	srv_damage_phys(s, p->an_shown);
 }
 
+/* A panel that has gone from the screen keeps no picture (review 2026-11): the compositor's copy of it and the copy in GPU memory
+   are given back, and the shell commits a new picture before it shows the panel again (see `hide` in the protocol file). The
+   home menu alone was 2.8 MB twice over, kept for as long as the desktop ran. */
+static void panel_forget_picture(struct panel *p)
+{
+	if (p->surf && surface_has_picture(p->surf)) surface_release_picture(p->surf);
+}
+
 static void panel_show_now(struct panel *p, uint32_t effect)
 {
 	struct srv *s = p->srv;
@@ -93,6 +101,7 @@ static void panel_hide_now(struct panel *p, uint32_t effect)
 		panel_damage_now(p);
 		p->visible = 0;
 		p->an.active = 0;
+		panel_forget_picture(p);
 		srv_changed(s);
 		return;
 	}
@@ -481,7 +490,7 @@ void panel_animate(struct srv *s, uint32_t now)
 			p->an.active = 0;
 			p->an_shown = (struct rect){ 0, 0, 0, 0 };
 			srv_damage_phys(s, panel_phys(p, 0, 0));
-			if (p->hiding) { p->hiding = 0; p->visible = 0; }
+			if (p->hiding) { p->hiding = 0; p->visible = 0; panel_forget_picture(p); }
 			continue;
 		}
 		p->an_shown = panel_phys(p, dx, dy);

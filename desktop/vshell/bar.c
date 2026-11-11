@@ -125,8 +125,7 @@ void bar_redraw(struct shell *sh)
 	int old = b->right_w;
 	measure_right(sh);
 	if (b->right_w != old) right_place(sh, b->right->shown);
-	panel_damage(b->right);
-	panel_damage(b->mid);
+	panel_damage(b->right);             /* (the centre pill shows nothing of this: it was drawn again every minute too) */
 }
 
 /* ---- drawing ----------------------------------------------------------------------------------------------------------- */
@@ -164,7 +163,7 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 			else vk_rrect(c, x + (float)((ITEM - 4) * sc) / 2, y + (float)((ITEM - 3 - 3) * sc), (float)(4 * sc), (float)(3 * sc), (float)sc * 1.5f, C_TEXT2);
 		}
 		if (it->nwin > 1) {                                   /* the number of windows (Claude's drawing: not in the mock-up) */
-			char n[8];
+			char n[16];
 			snprintf(n, sizeof n, "%d", it->nwin > 9 ? 9 : it->nwin);
 			float bx = x + (float)(ITEM - 15) * (float)sc, by = y + (float)(1 * sc);
 			vk_rrect_border(c, bx, by, (float)(14 * sc), (float)(14 * sc), (float)(7 * sc), (float)sc, C_ACCENT, C_PILL);
@@ -198,7 +197,7 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	x += (18 + 14) * sc;
 	if (sh->have_battery) {
 		vk_battery(c, x, (int)gy + 9 * sc, 22 * sc, sh->battery_pct, C_TEXT);
-		char t[8];
+		char t[16];
 		snprintf(t, sizeof t, "%d%%", sh->battery_pct);
 		draw_text(sh, c, VK_REGULAR, 13, (float)x / (float)sc + 22 + 6, gy / (float)sc, 40, t, C_TEXT, 60);
 	}

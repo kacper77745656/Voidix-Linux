@@ -1,5 +1,5 @@
-/* Panels: a Wayland surface with the panel role, its two shared-memory buffers, and what to draw. See shell.h.
-   A panel is drawn completely whenever it is dirty, at most once per turn of the event loop. */
+/* Panels: a Wayland surface with the panel role, its shared-memory buffer, and what to draw. See shell.h.
+   A panel that is shown is drawn completely whenever it is dirty, at most once per turn of the event loop. */
 #define _GNU_SOURCE
 #include "shell.h"
 #include <stdio.h>
@@ -28,33 +28,31 @@ static void panel_dismissed(void *data, struct voidix_panel *vp)
 
 static const struct voidix_panel_listener panel_listener = { .dismissed = panel_dismissed };
 
-static void free_buffers(struct panel *p)
+static void free_buffer(struct panel *p)
 {
-	for (int i = 0; i < 2; i++) {
-		if (p->b[i].buf) wl_buffer_destroy(p->b[i].buf);
-		p->b[i] = (struct pbuf){ 0 };
-	}
+	if (p->b.buf) wl_buffer_destroy(p->b.buf);
+	p->b = (struct pbuf){ 0 };
 	if (p->map) munmap(p->map, p->map_size);
 	p->map = NULL;
 	p->bw = p->bh = 0;
 }
 
-static int make_buffers(struct panel *p, int pw, int ph)
+/* One buffer for each panel (review 2026-11; there were two): the compositor copies a panel's picture when it is committed and
+   gives the buffer back at once, so the next picture can be drawn into the same one. */
+static int make_buffer(struct panel *p, int pw, int ph)
 {
-	free_buffers(p);
-	size_t stride = (size_t)pw * 4, one = stride * (size_t)ph, total = one * 2;
+	free_buffer(p);
+	size_t stride = (size_t)pw * 4, total = stride * (size_t)ph;
 	int fd = memfd_create("vshell-panel", MFD_CLOEXEC);
 	if (fd < 0) return -1;
 	if (ftruncate(fd, (off_t)total)) { close(fd); return -1; }
 	void *m = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (m == MAP_FAILED) { close(fd); return -1; }
 	struct wl_shm_pool *pool = wl_shm_create_pool(p->sh->shm, fd, (int32_t)total);
-	for (int i = 0; i < 2; i++) {
-		p->b[i].p = p;
-		p->b[i].pix = (uint32_t *)((char *)m + (size_t)i * one);
-		p->b[i].buf = wl_shm_pool_create_buffer(pool, (int32_t)((size_t)i * one), pw, ph, (int32_t)stride, WL_SHM_FORMAT_ARGB8888);
-		wl_buffer_add_listener(p->b[i].buf, &buffer_listener, &p->b[i]);
-	}
+	p->b.p = p;
+	p->b.pix = m;
+	p->b.buf = wl_shm_pool_create_buffer(pool, 0, pw, ph, (int32_t)stride, WL_SHM_FORMAT_ARGB8888);
+	wl_buffer_add_listener(p->b.buf, &buffer_listener, &p->b);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	p->map = m;
@@ -89,7 +87,7 @@ void panel_destroy(struct panel *p)
 	if (sh->grab_panel == p) sh->grab_panel = NULL;
 	voidix_panel_destroy(p->vp);
 	wl_surface_destroy(p->surf);
-	free_buffers(p);
+	free_buffer(p);
 	free(p);
 }
 
@@ -97,12 +95,10 @@ void panel_resize(struct panel *p, int w, int h)
 {
 	if (w < 1) w = 1;
 	if (h < 1) h = 1;
-	int s = p->sh->scale;
-	if (w == p->w && h == p->h && p->bw == w * s && p->bh == h * s) return;
+	if (w == p->w && h == p->h) return;
 	p->w = w;
 	p->h = h;
-	make_buffers(p, w * s, h * s);
-	p->dirty = 1;
+	p->dirty = 1;                       /* the buffer of the new size is made when the panel is next drawn */
 }
 
 void panel_move(struct panel *p, int x, int y, int animate)
@@ -122,16 +118,20 @@ void panel_damage(struct panel *p)
 
 void panel_flush(struct panel *p)
 {
-	if (!p->dirty || !p->map) return;
-	struct pbuf *b = !p->b[0].busy ? &p->b[0] : !p->b[1].busy ? &p->b[1] : NULL;
-	if (!b) return;                     /* both are with the compositor: try again next turn */
+	/* A hidden panel is not drawn and has no buffer (review 2026-11): the menus, the level bar and, under a full-screen
+	   window, the pills cost no memory and no drawing while they are away. It is drawn when it is shown. */
+	if (!p->dirty || !p->shown) return;
+	if (p->b.busy) return;              /* the buffer is with the compositor: drawn when it comes back (a release event) */
+	int s = p->sh->scale;
+	if ((!p->map || p->bw != p->w * s || p->bh != p->h * s) && make_buffer(p, p->w * s, p->h * s)) return;
+	struct pbuf *b = &p->b;
 	if (p->pend_move) {
 		voidix_panel_set_position(p->vp, p->pend_x, p->pend_y, (uint32_t)p->pend_animate);
 		p->x = p->pend_x;
 		p->y = p->pend_y;
 		p->pend_move = 0;
 	}
-	struct vk_canvas c = { p->bw, p->bh, b->pix };
+	struct vk_canvas c = { p->bw, p->bh, b->pix, 0 };
 	vk_clear(&c);
 	if (p->ops->draw) p->ops->draw(p, &c);
 	wl_surface_attach(p->surf, b->buf, 0, 0);
@@ -154,10 +154,10 @@ void panel_flush_all(struct shell *sh)
 void panel_show(struct panel *p, unsigned effect)
 {
 	if (p->shown) return;
+	p->shown = 1;
 	p->dirty = 1;
 	panel_flush(p);                     /* the content is there before the panel is */
 	voidix_panel_show(p->vp, effect);
-	p->shown = 1;
 }
 
 void panel_hide(struct panel *p, unsigned effect)
@@ -165,6 +165,7 @@ void panel_hide(struct panel *p, unsigned effect)
 	if (!p->shown) return;
 	voidix_panel_hide(p->vp, effect);
 	p->shown = 0;
+	free_buffer(p);                     /* the compositor fades its own copy out, and forgets it when the panel is gone */
 }
 
 void panel_grab(struct panel *p)

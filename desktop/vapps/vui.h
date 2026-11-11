@@ -52,11 +52,9 @@ struct vui {
 	struct vui_rect clip;                 /* widgets outside it cannot be hit (a scroll area's window) */
 	int clip_on;
 	int shx, shy;                         /* what is added to a widget's x, y to get the window position (a scrolled area: -offset) */
-	struct vk_canvas saved_cv;            /* the window's picture while a scroll area draws into its own */
-	struct vk_canvas *saved_ptr;
+	struct vk_canvas *saved_ptr;          /* the window's picture while a scroll area is drawn */
 	int saved_ox, saved_oy, saved_shy;
-	struct vk_canvas area;                /* the scroll area's own picture */
-	struct vui_rect area_r;
+	struct vk_canvas area;                /* the scroll area: the part of the window's picture it covers (not a copy) */
 };
 #define S(ui, n) ((n) * (ui)->s)
 /* Where a point given to a widget call lands in the current picture (use it when drawing by hand onto ui->cv). */
@@ -89,6 +87,13 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
 int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint);
 void vui_focus(struct vui *ui, int id);
 void vui_focus_next(struct vui *ui);       /* the next text field drawn gets the focus (when a form appears) */
+/* The caret of a text field blinks for ten seconds after the last key or click and then stays lit, and it is only there while
+   the window has the keyboard: a window that is only looked at, or not looked at, does not wake up twice a second for ever
+   (review 2026-11). `since` is the time of that last key or click. vui_caret_on: is the caret to be drawn now; vui_caret_next:
+   when it changes next (0: not any more). vui_caret_due: the same for this vui's own text field (0 if none has the focus). */
+int vui_caret_on(long long since);
+long long vui_caret_next(long long since);
+long long vui_caret_due(struct vui *ui);
 /* Scrolling: draw everything of the area between begin and end; `*offset` is how far it is scrolled (physical px). The
    widgets inside use window coordinates as if the area was not scrolled and started at r.x, r.y. */
 void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset);

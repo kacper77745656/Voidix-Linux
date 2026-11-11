@@ -37,6 +37,7 @@ struct vwin {
 	int px, py;                    /* the pointer, physical pixels (valid while pointer_in) */
 	int pointer_in;
 	int active;                    /* the window is the active one */
+	int kbd;                       /* the keys come to this window now (not while a menu of the shell has them) */
 	struct vk_font *font;          /* Inter */
 	void *priv;
 };
@@ -50,6 +51,7 @@ void vwin_run(struct vwin *w);
 void vwin_quit(struct vwin *w);
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */
 void vwin_wake_at(struct vwin *w, long long ms);   /* call ops->timer at this time (vwin_now_ms), 0 cancels */
+void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a time before `ms` is already set */
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */
 void vwin_unwatch_fd(struct vwin *w, int fd);
 void vwin_set_title(struct vwin *w, const char *title);

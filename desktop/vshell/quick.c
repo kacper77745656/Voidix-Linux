@@ -70,7 +70,7 @@ static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int
 	float kx = (float)TRACK_X + fw, ky = ty + 2;
 	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(8 * sc), C_ACCENT);
 	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(5 * sc), C_TEXT);
-	char v[8];
+	char v[16];
 	snprintf(v, sizeof v, "%d", pct);
 	int w = text_w(sh, VK_REGULAR, 12, v);
 	draw_text(sh, c, VK_REGULAR, 12, (float)(INNER_X + INNER_W) - (float)w, y, ROW_H, v, C_TEXT2, 28);

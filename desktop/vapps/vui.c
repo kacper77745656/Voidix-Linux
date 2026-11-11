@@ -91,8 +91,30 @@ void vui_end(struct vui *ui)
 	ui->scroll = 0;
 	ui->nkeys = 0;
 	if (!ui->down) ui->active = -1;
-	/* A text field with the focus blinks its caret: ask for a picture at the next change. */
-	if (ui->focus >= 0) vwin_wake_at(ui->win, (vwin_now_ms() / 500 + 1) * 500);
+	/* A text field with the focus blinks its caret: ask for a picture at the next change (if the app has not asked for an
+	   earlier time already). */
+	vwin_wake_sooner(ui->win, vui_caret_due(ui));
+}
+
+#define BLINK_MS 500
+#define BLINK_FOR_MS 10000
+
+int vui_caret_on(long long since)
+{
+	long long e = vwin_now_ms() - since;
+	return e < 0 || e >= BLINK_FOR_MS || (e / BLINK_MS) % 2 == 0;
+}
+
+long long vui_caret_next(long long since)
+{
+	long long e = vwin_now_ms() - since;
+	if (e < 0 || e >= BLINK_FOR_MS) return 0;
+	return since + (e / BLINK_MS + 1) * BLINK_MS;
+}
+
+long long vui_caret_due(struct vui *ui)
+{
+	return ui->focus >= 0 && ui->win->kbd ? vui_caret_next(ui->blink0) : 0;
 }
 
 /* The widget's place in the window, shifted for a scrolled area. */
@@ -379,7 +401,7 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		}
 		vui_text(ui, tx - scroll_x, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw + scroll_x);
 	}
-	if (focused && ((vwin_now_ms() - ui->blink0) / 500) % 2 == 0)
+	if (focused && ui->win->kbd && vui_caret_on(ui->blink0))
 		vk_rrect(ui->cv, (float)VX(ui, tx + caret_x - scroll_x), (float)VY(ui, r.y + S(ui, 7)), (float)(S(ui, 1) < 1 ? 1 : S(ui, 1)),
 		         (float)(r.h - S(ui, 14)), 0, C_TEXT);
 	return result;
@@ -393,52 +415,27 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	if (vui_over(ui, r) && ui->scroll) { *offset += ui->scroll; ui->scroll = 0; }
 	if (*offset > max) *offset = max;
 	if (*offset < 0) *offset = 0;
-	ui->area_r = r;
-	ui->area.w = r.w; ui->area.h = r.h;
-	ui->area.pix = calloc((size_t)r.w * r.h, 4);
-	/* The area starts with the window's picture under it, so rounded corners and the background match. */
-	if (ui->area.pix) {
-		struct vk_canvas *w = ui->cv;
-		int sx = VX(ui, r.x), sy = VY(ui, r.y);
-		for (int y = 0; y < r.h; y++) {
-			int wy = sy + y;
-			if (wy < 0 || wy >= w->h) continue;
-			for (int x = 0; x < r.w; x++) {
-				int wx = sx + x;
-				if (wx >= 0 && wx < w->w) ui->area.pix[(size_t)y * r.w + x] = w->pix[(size_t)wy * w->w + wx];
-			}
-		}
-	}
-	ui->saved_cv = *ui->cv;
-	ui->saved_ptr = ui->cv;
+	/* The area is drawn straight into the window's picture, through a canvas that is the part of it inside r: what the
+	   widgets draw until vui_scroll_end is cut off at the area's edges. (Until the review of 2026-11 every picture got a
+	   copy of the area made, drawn into and copied back: 7 MB allocated and copied twice for each picture of a full window.) */
+	struct vk_canvas *w = ui->cv;
+	int sx = VX(ui, r.x), sy = VY(ui, r.y);
+	int x0 = sx < 0 ? 0 : sx > w->w ? w->w : sx, y0 = sy < 0 ? 0 : sy > w->h ? w->h : sy;
+	int x1 = sx + r.w < x0 ? x0 : sx + r.w > w->w ? w->w : sx + r.w, y1 = sy + r.h < y0 ? y0 : sy + r.h > w->h ? w->h : sy + r.h;
+	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	if (ui->area.pix) ui->cv = &ui->area;
-	ui->ox = r.x; ui->oy = r.y;
+	ui->area = (struct vk_canvas){ x1 - x0, y1 - y0, vk_row(w, y0) + x0, w->stride ? w->stride : w->w };
+	ui->cv = &ui->area;
+	ui->ox += x0;
+	ui->oy += y0 - ui->shy;
 	ui->shy = -*offset;
 	ui->clip = r;
 	ui->clip_on = 1;
-	/* a scrollbar, drawn by the caller's end call, needs these */
-	ui->area.pix = ui->area.pix;
 }
 
 void vui_scroll_end(struct vui *ui)
 {
-	struct vk_canvas *dst = ui->saved_ptr;
-	if (ui->cv == &ui->area && ui->area.pix) {
-		/* copy the area back (it already held the window's picture) */
-		int sx = ui->area_r.x - ui->saved_ox, sy = ui->area_r.y - ui->saved_oy;
-		for (int y = 0; y < ui->area.h; y++) {
-			int wy = sy + y;
-			if (wy < 0 || wy >= dst->h) continue;
-			for (int x = 0; x < ui->area.w; x++) {
-				int wx = sx + x;
-				if (wx >= 0 && wx < dst->w) dst->pix[(size_t)wy * dst->w + wx] = ui->area.pix[(size_t)y * ui->area.w + x];
-			}
-		}
-		free(ui->area.pix);
-		ui->area.pix = NULL;
-	}
-	ui->cv = dst;
+	ui->cv = ui->saved_ptr;
 	ui->ox = ui->saved_ox; ui->oy = ui->saved_oy; ui->shy = ui->saved_shy;
 	ui->clip_on = 0;
 }
