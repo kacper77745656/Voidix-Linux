@@ -9,7 +9,7 @@
 CC      ?= cc
 CFLAGS  ?= -O2
 DEPS    ?= /usr
-# The Spleen font comes from core/lib (in the source archive: ./lib).
+# The Spleen font and the UK key table come from core/lib (in the source archive: ./lib).
 CORELIB := $(firstword $(wildcard ../core/lib lib))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
@@ -184,7 +184,7 @@ dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vtestwin/*' --exclude='vglwin/xdg-*' --exclude=vglwin/vglwin --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^tests/wl/wltest.c,vtestwin/vtestwin.c,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell vglwin vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/LICENSE.spleen tests/wl/wltest.c \
+		-cf - Makefile vcomp vkit vshell vglwin vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen tests/wl/wltest.c \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all install clean dist

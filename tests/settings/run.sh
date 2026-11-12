@@ -6,6 +6,8 @@ V=/home/claude/build/vroot
 SCRIPT=${1:-set1.txt}
 SECS=${2:-14}
 HERE=$(dirname "$0")
+mkdir -p /tmp/claude-0/s9
+sh $HERE/setup.sh $V
 mkdir -p $V/work/socks; rm -f $V/work/socks/log.txt
 python3 -I $HERE/fakes.py $V/work/socks > /tmp/claude-0/s9/fakes.log 2>&1 &
 FP=$!

@@ -888,8 +888,13 @@ static int open_path(const char *path)
 	if (path[0] != '/') {
 		char cwd[PATH_MAX];
 		if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
-		snprintf(abs, sizeof abs, "%s/%s", cwd, path);
-		path = abs;
+		size_t cl = strlen(cwd), pl = strlen(path);
+		if (cl + 1 + pl < sizeof abs) {          /* (a name too long for that stays as it was given) */
+			memcpy(abs, cwd, cl);
+			abs[cl] = '/';
+			memcpy(abs + cl + 1, path, pl + 1);
+			path = abs;
+		}
 	}
 	size_t n;
 	char *data = read_file(path, &n, err, sizeof err);
@@ -1354,8 +1359,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 	}
 	/* the caret */
 	if (focused && !has_sel() && modal == M_NONE) {
-		long long ph = (vwin_now_ms() - blink0) / 500;
-		if (!(ph & 1)) {
+		if (vui_caret_on(blink0)) {
 			int x, y, h;
 			caret_point(caret, caret_eol, &x, &y, &h);
 			if (y + h > top && y < bot) {
@@ -1532,6 +1536,7 @@ static void draw_modal(struct vk_canvas *c)
 			const char *dot = strrchr(name_buf, '.');
 			ui.anchor = 0;
 			ui.cursor = dot && dot != name_buf ? (int)(dot - name_buf) : (int)strlen(name_buf);
+			vwin_redraw(win);                 /* the field is drawn already: the next picture shows the name selected */
 		}
 		vui_text(&ui, cr.x + 24 * s, ty + 48 * s, 22 * s, "Save in", 13 * s, C_TEXT2, VK_REGULAR, cr.w - 48 * s);
 		int fw = (cr.w - 48 * s - (nfolders - 1) * 8 * s) / (nfolders ? nfolders : 1);
@@ -1599,7 +1604,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int blocked = modal != M_NONE || popup != P_NONE;
 	if (blocked) ui.mx = ui.my = -1;
 	int popup_before = popup;
-	draw_doc(c, w->active);
+	draw_doc(c, w->kbd);
 	toolbar(c, blocked);
 	int opened_now = popup != popup_before;               /* the press that opened it is not "outside" */
 	status_bar(c);
@@ -1628,9 +1633,9 @@ static void rearm(void)
 #define NEXT(t) do { long long t_ = (t); if (t_ && (!next || t_ < next)) next = t_; } while (0)
 	NEXT(status_until);
 	NEXT(quit_at);
-	if (win->active && modal == M_NONE) NEXT(blink0 + ((now - blink0) / 500 + 1) * 500);
+	if (win->kbd && modal == M_NONE && !has_sel()) NEXT(vui_caret_next(blink0));     /* the document's caret (see vui.h) */
 	if (dragging && drag_scroll) NEXT(now + 30);
-	if (ui.focus >= 0) NEXT((now / 500 + 1) * 500);
+	NEXT(vui_caret_due(&ui));
 #undef NEXT
 	if (next) vwin_wake_at(win, next);
 }

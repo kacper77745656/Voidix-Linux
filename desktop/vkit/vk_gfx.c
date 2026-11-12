@@ -24,7 +24,7 @@ uint32_t vk_blend(uint32_t dst, uint32_t col, unsigned cov)
 
 void vk_clear(struct vk_canvas *c)
 {
-	memset(c->pix, 0, (size_t)c->w * (size_t)c->h * 4);
+	for (int y = 0; y < c->h; y++) memset(vk_row(c, y), 0, (size_t)c->w * 4);
 }
 
 /* A rounded rectangle's coverage at the pixel (px, py). */
@@ -46,7 +46,7 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 	int x0 = imax(0, (int)floorf(x)), x1 = imin(c->w, (int)ceilf(x + w));
 	int y0 = imax(0, (int)floorf(y)), y1 = imin(c->h, (int)ceilf(y + h));
 	for (int py = y0; py < y1; py++) {
-		uint32_t *row = c->pix + (size_t)py * (size_t)c->w;
+		uint32_t *row = vk_row(c, py);
 		float dy = fabsf((float)py + 0.5f - cy);
 		/* Rows in the straight middle band of a plain shape: the pixels well inside are fully covered. */
 		int fa = x1, fb = x1 - 1;
@@ -86,7 +86,7 @@ void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col)
 	int x0 = imax(0, (int)floorf(cx - r - 1)), x1 = imin(c->w, (int)ceilf(cx + r + 1));
 	int y0 = imax(0, (int)floorf(cy - r - 1)), y1 = imin(c->h, (int)ceilf(cy + r + 1));
 	for (int py = y0; py < y1; py++) {
-		uint32_t *row = c->pix + (size_t)py * (size_t)c->w;
+		uint32_t *row = vk_row(c, py);
 		for (int px = x0; px < x1; px++) {
 			float d = hypotf((float)px + 0.5f - cx, (float)py + 0.5f - cy) - r;
 			float cov = clampf(0.5f - d, 0, 1);
@@ -102,7 +102,7 @@ void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float 
 	int by0 = imax(0, (int)floorf(fminf(y0, y1) - hw - 1)), by1 = imin(c->h, (int)ceilf(fmaxf(y0, y1) + hw + 1));
 	float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
 	for (int py = by0; py < by1; py++) {
-		uint32_t *row = c->pix + (size_t)py * (size_t)c->w;
+		uint32_t *row = vk_row(c, py);
 		for (int px = bx0; px < bx1; px++) {
 			float qx = (float)px + 0.5f - x0, qy = (float)py + 0.5f - y0;
 			float t = len2 > 0 ? clampf((qx * dx + qy * dy) / len2, 0, 1) : 0;
@@ -118,7 +118,7 @@ void vk_mask(struct vk_canvas *c, const uint8_t *cov, int w, int h, int x, int y
 	for (int j = 0; j < h; j++) {
 		int py = y + j;
 		if (py < 0 || py >= c->h) continue;
-		uint32_t *row = c->pix + (size_t)py * (size_t)c->w;
+		uint32_t *row = vk_row(c, py);
 		for (int i = 0; i < w; i++) {
 			int px = x + i;
 			unsigned a = cov[(size_t)j * (size_t)w + (size_t)i];
@@ -132,8 +132,8 @@ void vk_blit(struct vk_canvas *dst, const struct vk_canvas *src, int x, int y)
 	for (int j = 0; j < src->h; j++) {
 		int py = y + j;
 		if (py < 0 || py >= dst->h) continue;
-		const uint32_t *s = src->pix + (size_t)j * (size_t)src->w;
-		uint32_t *row = dst->pix + (size_t)py * (size_t)dst->w;
+		const uint32_t *s = vk_row(src, j);
+		uint32_t *row = vk_row(dst, py);
 		for (int i = 0; i < src->w; i++) {
 			int px = x + i;
 			if (px < 0 || px >= dst->w) continue;

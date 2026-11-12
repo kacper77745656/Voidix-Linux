@@ -377,8 +377,11 @@ static void search_sync(void)
 		if (in_home && !strncmp(x->path, "Trash/", 6)) continue;
 		struct row *r = row_add();
 		if (!r) return;
-		if (rl + 1 + strlen(x->path) >= sizeof r->path) { nrows--; continue; }
-		snprintf(r->path, sizeof r->path, "%s/%s", search_root, x->path);
+		size_t xl = strlen(x->path);
+		if (rl + 1 + xl >= sizeof r->path) { nrows--; continue; }
+		memcpy(r->path, search_root, rl);
+		r->path[rl] = '/';
+		memcpy(r->path + rl + 1, x->path, xl + 1);
 		snprintf(r->name, sizeof r->name, "%s", base_of(x->path));
 		rel_parent(r->path, r->sub, sizeof r->sub);
 		r->size = x->size;
@@ -1198,7 +1201,10 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 		size_t l = e ? (size_t)(e - p) : strlen(p);
 		snprintf(seg[n], sizeof seg[0], "%.*s", (int)l, p);
 		/* the folder up to and including this piece */
-		snprintf(full[n], sizeof full[0], "%s/%.*s", home, (int)(p + l - rel), rel);
+		size_t fl = (size_t)(p + l - base);
+		if (fl >= sizeof full[0]) fl = sizeof full[0] - 1;
+		memcpy(full[n], base, fl);
+		full[n][fl] = 0;
 		n++;
 		p += l;
 		if (*p == '/') p++;
@@ -1574,7 +1580,7 @@ static void rearm(void)
 	NEXT(status_until);
 	if (job.active && !job_visible()) NEXT(job.start + 400);
 	if (job_visible() && job.total == 0) NEXT(now + 60);
-	if (ui.focus >= 0) NEXT((now / 500 + 1) * 500);
+	NEXT(vui_caret_due(&ui));
 	NEXT(quit_at);
 #undef NEXT
 	if (next) vwin_wake_at(win, next);
@@ -1610,7 +1616,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 }
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_resized(struct vwin *w) { ui.s = w->scale; }
-static void on_focus(struct vwin *w, int has) { (void)w; (void)has; vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) ui.blink0 = vwin_now_ms(); vwin_redraw(win); }
 
 static void move_cursor(int to, int extend)
 {

@@ -16,8 +16,13 @@
 
 struct vk_canvas {
 	int w, h;
-	uint32_t *pix;                 /* w * h premultiplied pixels, row after row */
+	uint32_t *pix;                 /* premultiplied pixels, row after row */
+	int stride;                    /* pixels from one row to the next; 0 means w (a picture of its own). A canvas with a
+	                                  bigger stride is a part of another picture: what is drawn into it lands there, cut off
+	                                  at its edges (vui's scroll areas, review 2026-11) */
 };
+/* Where row y of the canvas starts. */
+static inline uint32_t *vk_row(const struct vk_canvas *c, int y) { return c->pix + (size_t)y * (size_t)(c->stride ? c->stride : c->w); }
 
 #define VK_RGB(rgb) (0xff000000u | (uint32_t)(rgb))
 #define VK_RGBA(rgb, a) (((uint32_t)(a) << 24) | ((uint32_t)(rgb) & 0xffffffu))

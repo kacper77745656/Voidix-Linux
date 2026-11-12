@@ -53,7 +53,7 @@ struct priv {
 	int lw, lh;                    /* logical size */
 	int min_w, min_h;
 	int configured, quit, dirty;
-	struct buf bufs[2];
+	struct buf buf;                /* the one picture (see do_draw) */
 	long long wake_at;
 	struct watch watches[MAX_FDS];
 	int nwatch;
@@ -84,7 +84,7 @@ long long vwin_now_ms(void)
 static void buf_release(void *data, struct wl_buffer *b)
 {
 	struct priv *p = data;
-	for (int i = 0; i < 2; i++) if (p->bufs[i].b == b) p->bufs[i].busy = 0;
+	if (p->buf.b == b) p->buf.busy = 0;
 }
 static const struct wl_buffer_listener buf_listener = { buf_release };
 
@@ -114,16 +114,14 @@ static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
 	if (!p->configured || !w->w || !w->h) return;
-	struct buf *b = NULL;
-	for (int i = 0; i < 2; i++) {
-		struct buf *c = &p->bufs[i];
-		if (c->busy) continue;
-		if (c->b && (c->w != w->w || c->h != w->h)) buf_free(c);
-		if (!c->b && buf_make(p, c, w->w, w->h)) return;
-		b = c;
-		break;
-	}
-	if (!b) return;                      /* both are still with the compositor: try again after a release */
+	/* One buffer is enough (review 2026-11; there were two, each the size of the window: 21 MB for a full-screen one): the
+	   compositor copies a shared-memory picture when it is committed and gives the buffer back at once, so it is free again
+	   by the time the next picture is due. If it is not (the compositor has not got to the commit yet), the picture is made
+	   when the release arrives, which also keeps the app from drawing faster than the compositor takes pictures. */
+	struct buf *b = &p->buf;
+	if (b->busy) return;
+	if (b->b && (b->w != w->w || b->h != w->h)) buf_free(b);
+	if (!b->b && buf_make(p, b, w->w, w->h)) return;
 	struct vk_canvas cv = { w->w, w->h, b->map };
 	/* Cleared before the app draws, so that a click handled while drawing (the app changes what it shows after the widgets
 	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
@@ -246,6 +244,7 @@ static void p_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32
 	(void)ptr; (void)t;
 	p->serial = serial;
 	send_ptr(p, st == WL_POINTER_BUTTON_STATE_PRESSED ? VW_PTR_DOWN : VW_PTR_UP, (int)b);
+	p->dirty = 1;                        /* (see deliver_key) */
 }
 static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis, wl_fixed_t v)
 {
@@ -270,6 +269,7 @@ static void k_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct w
 	struct priv *p = data;
 	(void)k; (void)s; (void)keys;
 	p->serial = serial;
+	p->pub->kbd = 1;
 	if (p->pub->ops->focus) p->pub->ops->focus(p->pub, 1);
 	p->dirty = 1;
 }
@@ -280,6 +280,7 @@ static void k_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct w
 	p->serial = serial;
 	p->rep_code = 0;
 	p->pub->mods = 0;
+	p->pub->kbd = 0;
 	if (p->pub->ops->focus) p->pub->ops->focus(p->pub, 0);
 	p->dirty = 1;
 }
@@ -292,6 +293,10 @@ static void deliver_key(struct priv *p, unsigned code)
 	if (m & (VW_CTRL | VW_ALT)) ch = 0;
 	p->rep_ch = ch;
 	if (w->ops->key) w->ops->key(w, code, ch, m);
+	/* A key always gets a new picture, and so does a click (p_button). Until the review of 2026-11 that was left to each
+	   handler, and the ones that forgot (Writer's Ctrl+S, for one) went unnoticed only because the caret's blinking made a
+	   picture every half second: with the blinking gone their change showed at the next event. */
+	p->dirty = 1;
 }
 
 static int is_modifier(unsigned code)
@@ -349,12 +354,21 @@ static void src_send(void *data, struct wl_data_source *s, const char *mime, int
 {
 	struct priv *p = data;
 	(void)s; (void)mime;
+	/* The other end is whoever pastes. It may read slowly or not at all, and that must not hold this app (review 2026-11: the
+	   write used to wait for ever): give up when nothing was taken for two seconds. */
+	int fl = fcntl(fd, F_GETFL);
+	if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 	if (p->clip) {
 		size_t n = strlen(p->clip), off = 0;
 		while (off < n) {
 			ssize_t r = write(fd, p->clip + off, n - off);
-			if (r <= 0) break;
-			off += (size_t)r;
+			if (r > 0) { off += (size_t)r; continue; }
+			if (r < 0 && errno == EINTR) continue;
+			if (r < 0 && errno == EAGAIN) {
+				struct pollfd pf = { fd, POLLOUT, 0 };
+				if (poll(&pf, 1, 2000) > 0 && (pf.revents & POLLOUT)) continue;
+			}
+			break;
 		}
 	}
 	close(fd);
@@ -576,6 +590,11 @@ unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n_out)
 void vwin_set_title(struct vwin *w, const char *title) { struct priv *p = w->priv; xdg_toplevel_set_title(p->top, title); wl_display_flush(p->dpy); }
 void vwin_quit(struct vwin *w) { ((struct priv *)w->priv)->quit = 1; }
 void vwin_wake_at(struct vwin *w, long long ms) { ((struct priv *)w->priv)->wake_at = ms; }
+void vwin_wake_sooner(struct vwin *w, long long ms)
+{
+	struct priv *p = w->priv;
+	if (ms && (!p->wake_at || ms < p->wake_at)) p->wake_at = ms;
+}
 
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *, int, void *), void *ud)
 {
@@ -605,7 +624,7 @@ void vwin_run(struct vwin *w)
 		if (p->wake_at && (due < 0 || p->wake_at < due)) due = p->wake_at;
 		if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
 		int timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
-		/* A picture we could not make because both buffers were busy is retried when a release arrives (that is an event). */
+		/* A picture we could not make because the buffer was busy is retried when its release arrives (that is an event). */
 		int nready = poll(pf, (nfds_t)(1 + p->nwatch), timeout);
 		if (nready > 0 && (pf[0].revents & (POLLIN | POLLERR | POLLHUP))) {
 			if (wl_display_read_events(p->dpy) < 0) break;
@@ -634,11 +653,17 @@ void vwin_run(struct vwin *w)
 void vwin_destroy(struct vwin *w)
 {
 	struct priv *p = w->priv;
-	for (int i = 0; i < 2; i++) buf_free(&p->bufs[i]);
+	buf_free(&p->buf);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
 	xdg_toplevel_destroy(p->top);
 	xdg_surface_destroy(p->xs);
 	wl_surface_destroy(p->surf);
+	/* Our side of the other objects (the connection is closed next, so nothing needs to be sent for them): without this
+	   the memory checker reported ten of them at every exit of every app, and a real leak would have been lost among them. */
+	struct wl_proxy *rest[] = { (struct wl_proxy *)p->offer, (struct wl_proxy *)p->src, (struct wl_proxy *)p->dd, (struct wl_proxy *)p->kb,
+		(struct wl_proxy *)p->ptr, (struct wl_proxy *)p->dm, (struct wl_proxy *)p->ddm, (struct wl_proxy *)p->seat, (struct wl_proxy *)p->wm,
+		(struct wl_proxy *)p->shm, (struct wl_proxy *)p->comp, (struct wl_proxy *)p->reg };
+	for (size_t i = 0; i < sizeof rest / sizeof rest[0]; i++) if (rest[i]) wl_proxy_destroy(rest[i]);
 	wl_display_disconnect(p->dpy);
 	vk_font_close(w->font);
 	free(p->clip);

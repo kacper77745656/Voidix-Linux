@@ -298,7 +298,7 @@ void home_open(struct shell *sh)
 	place(sh);
 	panel_show(h->p, VOIDIX_PANEL_EFFECT_RISE);
 	panel_grab(h->p);
-	bar_redraw(sh);
+	panel_damage(sh->bar.mid);                       /* the home button is lit */
 }
 
 void home_close(struct shell *sh)
@@ -309,7 +309,7 @@ void home_close(struct shell *sh)
 	if (sh->ctx.open && sh->ctx.return_to_home) ctx_close(sh);
 	panel_ungrab(h->p);
 	panel_hide(h->p, VOIDIX_PANEL_EFFECT_RISE);
-	bar_redraw(sh);
+	panel_damage(sh->bar.mid);
 }
 
 void home_toggle(struct shell *sh)

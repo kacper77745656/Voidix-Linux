@@ -151,23 +151,25 @@ static int list_set(const char *file, const char *id, int on)
 	if (!o) { free(t); return -1; }
 	if (t) {
 		for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
-			char line[600];
-			snprintf(line, sizeof line, "%s", l);
+			/* The words of the line, without its comment. (Whole lines, however long: until the review of 2026-11 a line
+			   was cut at 600 characters here, which could have cut an app's name short in the list of trusted apps.) */
 			char *h = strchr(l, '#');
-			char code[600];
-			snprintf(code, sizeof code, "%.*s", h ? (int)(h - l) : (int)strlen(l), l);
-			int words = 0, found = 0;
+			size_t cl = h ? (size_t)(h - l) : strlen(l);
+			char *code = strndup(l, cl);
+			if (!code) { free(t); free(o); return -1; }
+			int found = 0;
 			char *save = NULL;
-			for (char *w = strtok_r(code, " \t\r", &save); w; w = strtok_r(NULL, " \t\r", &save)) { words++; if (!strcmp(w, id)) found = 1; }
-			if (!found) { strcat(o, line); strcat(o, "\n"); continue; }
+			for (char *w = strtok_r(code, " \t\r", &save); w; w = strtok_r(NULL, " \t\r", &save)) if (!strcmp(w, id)) found = 1;
+			if (!found) { strcat(o, l); strcat(o, "\n"); free(code); continue; }
 			/* the line has ID in it: rewrite it without ID (and drop it if nothing is left) */
-			char rebuilt[600] = "";
-			snprintf(code, sizeof code, "%.*s", h ? (int)(h - l) : (int)strlen(l), l);
+			memcpy(code, l, cl);
+			code[cl] = 0;
+			int wrote = 0;
 			save = NULL;
 			for (char *w = strtok_r(code, " \t\r", &save); w; w = strtok_r(NULL, " \t\r", &save))
-				if (strcmp(w, id)) { if (rebuilt[0]) strcat(rebuilt, " "); strcat(rebuilt, w); }
-			if (rebuilt[0]) { strcat(o, rebuilt); strcat(o, "\n"); }
-			(void)words;
+				if (strcmp(w, id)) { if (wrote) strcat(o, " "); strcat(o, w); wrote = 1; }
+			if (wrote) strcat(o, "\n");
+			free(code);
 		}
 	}
 	if (on) { strcat(o, id); strcat(o, "\n"); }
@@ -184,6 +186,8 @@ struct app {
 	char id[64], name[64], icon[128];
 	int vk_icon;
 	int pkg_trusted;                      /* trusted by a package (Voidix's own): cannot be changed here */
+	int trusted, net, bg;                 /* what the settings files say: read when the list is loaded and after a change made
+	                                         here, not for every picture (net: 1 allowed, 0 denied, -1 never asked) */
 };
 static struct app apps[MAX_APPS];
 static int napps;
@@ -211,6 +215,16 @@ static int pkg_trusted(const char *id)
 	}
 	closedir(d);
 	return yes;
+}
+
+static void load_states(void)
+{
+	for (int i = 0; i < napps; i++) {
+		struct app *a = &apps[i];
+		a->trusted = a->pkg_trusted || list_has(path("/etc/voidix/trusted"), a->id);
+		a->net = net_state(a->id);
+		a->bg = list_has(path("/etc/voidix/background"), a->id);
+	}
 }
 
 static int by_name(const void *x, const void *y) { return strcasecmp(((const struct app *)x)->name, ((const struct app *)y)->name); }
@@ -258,6 +272,7 @@ static void load_apps(void)
 	}
 	closedir(d);
 	qsort(apps, (size_t)napps, sizeof apps[0], by_name);
+	load_states();
 }
 
 /* ---- the power service (vpower) ---------------------------------------------------------------------------------------- */
@@ -637,7 +652,7 @@ static void draw_apps(int x, int y, int w)
 			vui_text(&ui, x + S(&ui, 16) + (isz - tw) / 2, ry + (rowh - isz) / 2, isz, l, S(&ui, 16), C_LIGHT, VK_SEMIBOLD, isz);
 		}
 		int tx = x + S(&ui, 16) + isz + S(&ui, 12), tmax = ic - tx - S(&ui, 8);
-		int trusted = a->pkg_trusted || list_has(path("/etc/voidix/trusted"), a->id);
+		int trusted = a->trusted;
 		vui_text(&ui, tx, ry + S(&ui, 10), S(&ui, 24), a->name, S(&ui, 15), C_TEXT, VK_SEMIBOLD, tmax);
 		vui_text(&ui, tx, ry + S(&ui, 32), S(&ui, 20), a->pkg_trusted ? "Voidix app" : trusted ? "Trusted: runs without the sandbox" : "Runs in the sandbox",
 		         S(&ui, 12), C_TEXT2, VK_REGULAR, tmax);
@@ -648,10 +663,11 @@ static void draw_apps(int x, int y, int w)
 			int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 13), t);
 			vui_text(&ui, ic + (colw - tw) / 2, ry, rowh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, colw);
 		} else {
-			int ns = net_state(a->id);
+			int ns = a->net;
 			if (vui_toggle(&ui, ic + (colw - S(&ui, 44)) / 2, ty, ns == 1, 1)) {
 				if (net_set(a->id, ns != 1)) snprintf(apps_note, sizeof apps_note, "Could not save the internet setting.");
 				else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, ns != 1 ? "allowed" : "not allowed");
+				load_states();
 			}
 			if (ns < 0) {
 				const char *t = "not asked yet";
@@ -660,10 +676,11 @@ static void draw_apps(int x, int y, int w)
 			}
 		}
 		/* background */
-		int bg = list_has(path("/etc/voidix/background"), a->id);
+		int bg = a->bg;
 		if (vui_toggle(&ui, ic + colw + (colw - S(&ui, 44)) / 2, ty, bg, 1)) {
 			if (list_set(path("/etc/voidix/background"), a->id, !bg)) snprintf(apps_note, sizeof apps_note, "Could not save the background setting.");
 			else snprintf(apps_note, sizeof apps_note, "%s %s run in the background.", a->name, !bg ? "may" : "may not");
+			load_states();
 		}
 		/* trusted */
 		if (a->pkg_trusted) {
@@ -672,6 +689,7 @@ static void draw_apps(int x, int y, int w)
 			if (trusted) {
 				if (list_set(path("/etc/voidix/trusted"), a->id, 0)) snprintf(apps_note, sizeof apps_note, "Could not save the trust setting.");
 				else snprintf(apps_note, sizeof apps_note, "%s is sandboxed again from its next start.", a->name);
+				load_states();
 			} else { snprintf(confirm_id, sizeof confirm_id, "%.63s", a->id); scroll_off[PG_APPS] = 1 << 20; }
 		}
 	}
@@ -689,6 +707,7 @@ static void draw_apps(int x, int y, int w)
 			if (list_set(path("/etc/voidix/trusted"), confirm_id, 1)) snprintf(apps_note, sizeof apps_note, "Could not save the trust setting.");
 			else snprintf(apps_note, sizeof apps_note, "%s is trusted from its next start.", nm);
 			confirm_id[0] = 0;
+			load_states();
 		}
 		y += S(&ui, 120);
 	}
@@ -880,18 +899,27 @@ static void draw_power(int x, int y, int w)
 	/* battery */
 	y = section(x, y, w, "BATTERY");
 	card(x, y, w, rowh);
-	int cap = read_int(path("/sys/class/power_supply/BAT0/capacity"), -1), found = cap >= 0;
-	if (!found) { cap = read_int(path("/sys/class/power_supply/BAT1/capacity"), -1); found = cap >= 0; }
-	char *st = read_all(path("/sys/class/power_supply/BAT%d/status", found && read_int(path("/sys/class/power_supply/BAT0/capacity"), -1) >= 0 ? 0 : 1));
-	if (st) { char *nl = strchr(st, '\n'); if (nl) *nl = 0; }
+	static int cap = -1;                       /* read at most once a second, not for every picture */
+	static char st[32];
+	static long long read_at;
+	long long now = vwin_now_ms();
+	if (!read_at || now - read_at >= 1000) {
+		int bat = 0;
+		read_at = now;
+		cap = read_int(path("/sys/class/power_supply/BAT0/capacity"), -1);
+		if (cap < 0) { bat = 1; cap = read_int(path("/sys/class/power_supply/BAT1/capacity"), -1); }
+		char *t = read_all(path("/sys/class/power_supply/BAT%d/status", bat));
+		st[0] = 0;
+		if (t) { t[strcspn(t, "\n")] = 0; snprintf(st, sizeof st, "%s", t); free(t); }
+	}
+	int found = cap >= 0;
 	if (found) {
 		char t[80];
 		snprintf(t, sizeof t, "%d%%", cap);
 		vk_battery(ui.cv, VX(&ui, x + S(&ui, 16)), VY(&ui, y + (rowh - S(&ui, 28)) / 2), S(&ui, 28), cap, C_TEXT);
 		vui_text(&ui, x + S(&ui, 60), y + S(&ui, 12), S(&ui, 26), t, S(&ui, 18), C_TEXT, VK_SEMIBOLD, w);
-		vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), st ? st : "", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
+		vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), st, S(&ui, 12), C_TEXT2, VK_REGULAR, w);
 	} else vui_text(&ui, x + S(&ui, 16), y, rowh, "No battery found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w);
-	free(st);
 	y += rowh + S(&ui, 24);
 	/* Power Saver (maintainer, 2026-11-09: switched on only here or in the quick panel; vpower remembers it) */
 	y = section(x, y, w, "POWER SAVER");
@@ -1002,7 +1030,7 @@ static void on_timer(struct vwin *w)
 	if (next) vwin_wake_at(win, next);
 	vwin_redraw(win);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); } vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };

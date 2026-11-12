@@ -27,9 +27,10 @@ int text_baseline(struct text *t, int weight, int px, int box_h);
 int text_draw(struct text *t, struct canvas *c, int weight, int px, int x, int baseline, const char *utf8,
               uint32_t rgb, struct rect clip, int maxw);
 
-/* The same into a picture with transparency: `pix` holds premultiplied 0xAARRGGBB pixels, `w` x `h` of them, and
-   `argb` is the letters' colour with its alpha (not premultiplied). Used by the shell (vshell, through vkit). */
-int text_draw_argb(struct text *t, uint32_t *pix, int w, int h, int weight, int px, int x, int baseline, const char *utf8,
+/* The same into a picture with transparency: `pix` holds premultiplied 0xAARRGGBB pixels, `w` x `h` of them with `stride`
+   pixels from one row to the next (w, or more when the picture is a part of a bigger one), and `argb` is the letters' colour
+   with its alpha (not premultiplied). Used by the shell and our own apps (through vkit). */
+int text_draw_argb(struct text *t, uint32_t *pix, int w, int h, int stride, int weight, int px, int x, int baseline, const char *utf8,
                    uint32_t argb, struct rect clip, int maxw);
 
 /* For drawing the letters on the GPU (gpu_text.c): the same line as text_draw, but only worked out. */

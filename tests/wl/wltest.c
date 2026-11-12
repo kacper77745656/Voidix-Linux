@@ -643,7 +643,7 @@ static int abuse(struct app *a, const char *what)
 		if (fd < 0 || ftruncate(fd, sz)) return 3;
 		struct wl_shm_pool *pool = wl_shm_create_pool(a->shm, fd, sz);
 		struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
-		ftruncate(fd, 0);                                 /* the memory behind the picture is gone */
+		if (ftruncate(fd, 0)) return 3;                   /* the memory behind the picture is gone */
 		wl_surface_attach(a->surf, b, 0, 0);
 		wl_surface_damage_buffer(a->surf, 0, 0, w, h);
 		wl_surface_commit(a->surf);
@@ -696,12 +696,22 @@ static int abuse(struct app *a, const char *what)
 		int up = what[16] != 0;
 		struct wl_surface *sf[200];
 		for (int i = 0; i < 200; i++) sf[i] = wl_compositor_create_surface(a->comp);
+		/* Eight at a time, with the server's answer read in between: sent in one go, the rest of the requests reached a
+		   server that had already thrown us out, the connection was reset under us and the error could not be read any
+		   more (the case then failed four runs out of five with "NOT REFUSED (errno 104)"). */
+		int gone = 0;
 		if (!up) {
 			wl_subcompositor_get_subsurface(a->subc, sf[0], a->surf);
-			for (int i = 1; i < 200; i++) wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i - 1]);
+			for (int i = 1; i < 200 && !gone; i++) {
+				wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i - 1]);
+				if (i % 8 == 7 && wl_display_roundtrip(a->dpy) < 0) gone = 1;
+			}
 		} else {
-			for (int i = 0; i + 1 < 200; i++) wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i + 1]);
-			wl_subcompositor_get_subsurface(a->subc, sf[199], a->surf);
+			for (int i = 0; i + 1 < 200 && !gone; i++) {
+				wl_subcompositor_get_subsurface(a->subc, sf[i], sf[i + 1]);
+				if (i % 8 == 7 && wl_display_roundtrip(a->dpy) < 0) gone = 1;
+			}
+			if (!gone) wl_subcompositor_get_subsurface(a->subc, sf[199], a->surf);
 		}
 		expect_code = WL_SUBCOMPOSITOR_ERROR_BAD_PARENT;
 	} else if (!strcmp(what, "many-objects")) {

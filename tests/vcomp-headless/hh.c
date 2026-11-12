@@ -90,7 +90,7 @@ static void draw_scene(struct wl_client *skip)
 		blit_tree(w->surf);
 	}
 	struct panel *pn;                                            /* the desktop shell's panels (pill, menus, cards) */
-	wl_list_for_each_reverse(pn, &srv->shell.panels, link)
+	wl_list_for_each(pn, &srv->shell.panels, link)               /* bottom first, as vcomp's panel_render draws them */
 		if (pn->shown && pn->surf) blit_tree(pn->surf);
 	struct popup *p;
 	wl_list_for_each_reverse(p, &srv->popups, link)

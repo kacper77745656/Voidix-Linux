@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/timerfd.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -78,7 +79,12 @@ static int parse_app(struct shell *sh, const char *dir, const char *file, struct
 	}
 	fclose(f);
 	if (!valid_id(a->id) || !a->command[0]) { shell_log("app file %s ignored (%s)", file, !valid_id(a->id) ? "bad name" : "no command"); return -1; }
-	if (!a->name[0]) snprintf(a->name, sizeof a->name, "%s", a->id);
+	if (!a->name[0]) {
+		size_t il = strlen(a->id);
+		if (il >= sizeof a->name) il = sizeof a->name - 1;
+		memcpy(a->name, a->id, il);
+		a->name[il] = 0;
+	}
 	if (!strncmp(a->icon, "vk:", 3)) a->vk_icon = vk_icon_by_name(a->icon + 3);
 	(void)sh;
 	return 0;
@@ -89,20 +95,58 @@ static int by_name(const void *x, const void *y)
 	return strcasecmp(((const struct app *)x)->name, ((const struct app *)y)->name);
 }
 
-void data_load_apps(struct shell *sh)
+/* What the app files look like now: their names, sizes and times, and the folder's time, in one number. */
+static long long apps_stamp(struct shell *sh)
 {
-	for (int i = 0; i < sh->napps; i++) vk_image_free(sh->apps[i].img);
+	unsigned long long h = 1469598103934665603ULL;
+	struct stat st;
+	DIR *d = opendir(sh->apps_dir);
+	if (!d) return 1;
+	if (!fstat(dirfd(d), &st)) h = (h ^ (unsigned long long)st.st_mtim.tv_sec ^ ((unsigned long long)st.st_mtim.tv_nsec << 32)) * 1099511628211ULL;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		size_t n = strlen(e->d_name);
+		if (n < 5 || strcmp(e->d_name + n - 4, ".app") || fstatat(dirfd(d), e->d_name, &st, 0)) continue;
+		unsigned long long f = (unsigned long long)st.st_mtim.tv_sec * 1000003ULL + (unsigned long long)st.st_mtim.tv_nsec + (unsigned long long)st.st_size * 7919ULL;
+		for (size_t i = 0; i < n; i++) f = (f ^ (unsigned char)e->d_name[i]) * 1099511628211ULL;
+		h += f;                                              /* the order in which the folder lists them does not matter */
+	}
+	closedir(d);
+	return (long long)(h | 2);                                   /* never 0 (nothing read yet) or 1 (no folder) */
+}
+
+/* Read the app files, when they changed since the last time (the home menu asks each time it opens, so a new app shows up
+   without a restart). Until the review of 2026-11 they were read at every opening, which also forgot that an app was still
+   starting (a second click then started it twice), threw the icons away and left the pills pointing at the wrong apps when
+   the list had changed. Returns 1 if the list was read. */
+int data_load_apps(struct shell *sh)
+{
+	long long stamp = apps_stamp(sh);
+	if (stamp == sh->apps_stamp) return 0;
+	sh->apps_stamp = stamp;
+	struct { char id[64]; long long until; } was[MAX_APPS];
+	int nwas = 0;
+	for (int i = 0; i < sh->napps; i++) {
+		if (sh->apps[i].starting_until) { memcpy(was[nwas].id, sh->apps[i].id, 64); was[nwas++].until = sh->apps[i].starting_until; }
+		vk_image_free(sh->apps[i].img);
+		sh->apps[i].img = NULL;
+	}
 	sh->napps = 0;
 	DIR *d = opendir(sh->apps_dir);
-	if (!d) return;
 	struct dirent *e;
-	while ((e = readdir(d)) && sh->napps < MAX_APPS) {
+	while (d && (e = readdir(d)) && sh->napps < MAX_APPS) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
 		if (parse_app(sh, sh->apps_dir, e->d_name, &sh->apps[sh->napps]) == 0) sh->napps++;
 	}
-	closedir(d);
+	if (d) closedir(d);
 	qsort(sh->apps, (size_t)sh->napps, sizeof sh->apps[0], by_name);
+	for (int k = 0; k < nwas; k++) {
+		struct app *a = app_by_id(sh, was[k].id);
+		if (a) a->starting_until = was[k].until;
+	}
+	bar_rebuild(sh, 1);                                          /* the pills hold places in the list */
+	return 1;
 }
 
 int app_index(struct shell *sh, const char *id)
@@ -284,7 +328,11 @@ int windows_of(struct shell *sh, const char *app_id)
 
 void clock_update(struct shell *sh, long long now)
 {
-	time_t t = time(NULL);
+	/* The exact clock, not time(): that one is only moved on at the kernel's ticks and can still say :59 in the first
+	   milliseconds of a minute, which is just when the minute timer wakes us (the pill then stayed a minute behind). */
+	struct timespec ts;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	time_t t = ts.tv_sec;
 	struct tm tm;
 	localtime_r(&t, &tm);
 	int h = tm.tm_hour % 12;
@@ -297,6 +345,32 @@ void clock_update(struct shell *sh, long long now)
 	snprintf(sh->clock_date, sizeof sh->clock_date, "%.15s", b);
 	sh->clock_at = now + (60 - tm.tm_sec) * 1000LL;
 	if (changed) bar_redraw(sh);
+}
+
+/* The clock's timer: it fires at the next full minute of the wall clock, and also the moment that clock is set (the time
+   from the network after the start) or jumps (waking from sleep). Until the review of 2026-11 the shell counted sixty seconds
+   of running time instead, so after a sleep the pill showed the time from before it for up to a minute, and after the clock
+   was set, the old time. The battery is read with it: one wake-up a minute for both (it was three). */
+static void clock_arm(struct shell *sh)
+{
+	if (sh->clock_fd < 0) return;
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	struct itimerspec it = { .it_value = { .tv_sec = now.tv_sec - now.tv_sec % 60 + 60 } };
+	if (timerfd_settime(sh->clock_fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &it, NULL)) {
+		close(sh->clock_fd);
+		sh->clock_fd = -1;                                        /* back to counting (data_tick) */
+	}
+}
+
+void clock_event(struct shell *sh)
+{
+	uint64_t n;
+	if (sh->clock_fd >= 0) (void)!read(sh->clock_fd, &n, sizeof n);       /* fails with ECANCELED when the clock was set: all the same here */
+	clock_update(sh, now_ms());
+	battery_update(sh);
+	if (sh->rec_fd < 0) rec_init(sh);
+	clock_arm(sh);
 }
 
 static int read_text(const char *path, char *out, size_t n)
@@ -334,7 +408,7 @@ void battery_update(struct shell *sh)
 		sh->have_battery = found;
 		sh->battery_pct = pct;
 		sh->battery_charging = charging;
-		bar_rebuild(sh, 1);
+		bar_redraw(sh);
 		quick_state_changed(sh);
 	}
 	/* Cards at 15% and at 5% while not charging; each once per discharge (it starts again after charging or above 15%). */
@@ -345,7 +419,7 @@ void battery_update(struct shell *sh)
 		if (pct <= 5 && sh->battery_warned < 2) { sh->battery_warned = 2; cards_notify(sh, "battery", "Battery very low", detail); }
 		else if (pct > 5 && sh->battery_warned < 1) { sh->battery_warned = 1; cards_notify(sh, "battery", "Battery low", detail); }
 	}
-	sh->battery_at = now_ms() + 30000;
+	sh->battery_at = now_ms() + 60000;
 }
 
 /* ---- vpower -------------------------------------------------------------------------------------------------------------- */
@@ -367,8 +441,15 @@ void power_connect(struct shell *sh)
 	sh->power_fd = unix_connect(sh->power_path, 1);
 	sh->power_inlen = 0;
 	sh->have_power = sh->power_fd >= 0;
-	if (sh->power_fd < 0) sh->power_retry_at = now_ms() + 2000;
-	else quick_state_changed(sh);
+	if (sh->power_fd < 0) {
+		/* vinit starts vpower again within a second or two when it stops, so the first tries come quickly; a vpower that
+		   stays away is looked for less and less often (review 2026-11: every 2 seconds for ever kept the shell awake). */
+		sh->power_retry_ms = sh->power_retry_ms ? (sh->power_retry_ms >= 15000 ? 30000 : sh->power_retry_ms * 2) : 2000;
+		sh->power_retry_at = now_ms() + sh->power_retry_ms;
+	} else {
+		sh->power_retry_ms = 0;
+		quick_state_changed(sh);
+	}
 }
 
 void power_send(struct shell *sh, const char *fmt, ...)
@@ -392,7 +473,7 @@ void power_send(struct shell *sh, const char *fmt, ...)
 static void power_line(struct shell *sh, char *line)
 {
 	int a, b;
-	char word[32];
+	char word[sizeof sh->wifi_state];
 	if (sscanf(line, "volume %d %d", &a, &b) == 2) {
 		sh->volume = a < 0 ? 0 : a > 100 ? 100 : a;
 		sh->muted = b != 0;
@@ -407,7 +488,7 @@ static void power_line(struct shell *sh, char *line)
 		sh->mic = a != 0;
 	} else if (!strncmp(line, "wifi ", 5)) {
 		char ssid[80] = "";
-		if (sscanf(line + 5, "%31s", word) == 1) {
+		if (sscanf(line + 5, "%23s", word) == 1) {
 			const char *rest = line + 5 + strlen(word);
 			while (*rest == ' ') rest++;
 			snprintf(ssid, sizeof ssid, "%s", strcmp(rest, "-") ? rest : "");
@@ -540,7 +621,7 @@ int launch_app_now(struct shell *sh, struct app *a)
 	int slot = -1;
 	for (int i = 0; i < MAX_LAUNCHES; i++) if (sh->launches[i].fd <= 0) { slot = i; break; }
 	if (slot < 0) { shell_log("cannot start %s: too many starts at once", a->id); return -1; }
-	int fd = unix_connect(sh->launch_path, 0);
+	int fd = unix_connect(sh->launch_path, 1);                   /* never waits: process 1 answers at once or not at all */
 	if (fd < 0) { shell_log("cannot start %s: no connection to vinit (%s)", a->id, strerror(errno)); return -1; }
 	char msg[100];
 	int n = snprintf(msg, sizeof msg, "launch %s\n", a->id);
@@ -549,15 +630,15 @@ int launch_app_now(struct shell *sh, struct app *a)
 		close(fd);
 		return -1;
 	}
-	fcntl(fd, F_SETFL, O_NONBLOCK);
-	sh->launches[slot] = (struct launch){ fd, (int)(a - sh->apps), now + 3000 };
+	sh->launches[slot] = (struct launch){ .fd = fd, .until = now + 3000 };
+	memcpy(sh->launches[slot].id, a->id, sizeof a->id);
 	a->starting_until = now + START_MS;
 	return 0;
 }
 
 static void launch_done(struct shell *sh, struct launch *l, const char *answer)
 {
-	struct app *a = l->app >= 0 && l->app < sh->napps ? &sh->apps[l->app] : NULL;
+	struct app *a = app_by_id(sh, l->id);
 	close(l->fd);
 	l->fd = 0;
 	if (!a || !strncmp(answer, "ok", 2)) return;
@@ -661,7 +742,7 @@ void rec_init(struct shell *sh)
 	*sl = 0;
 	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (fd < 0) return;
-	if (inotify_add_watch(fd, dir[0] ? dir : "/", IN_MOVED_TO | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE) < 0) { close(fd); return; }   /* retried at the battery check */
+	if (inotify_add_watch(fd, dir[0] ? dir : "/", IN_MOVED_TO | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE) < 0) { close(fd); return; }   /* retried with the clock */
 	sh->rec_fd = fd;
 	rec_read(sh, sh->rec_names, &sh->rec_n);                           /* who records now: no card for that (the shell was restarted) */
 }
@@ -678,19 +759,27 @@ void data_init(struct shell *sh)
 	long long now = now_ms();
 	clock_update(sh, now);
 	battery_update(sh);
+	sh->clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC);
+	clock_arm(sh);
 }
 
+/* When something here is due (LLONG_MAX: nothing; the clock and the battery have their timer). */
 long long data_next_deadline(struct shell *sh)
 {
-	long long d = sh->clock_at;
-	if (sh->battery_at < d) d = sh->battery_at;
+	long long d = LLONG_MAX;
+	if (sh->clock_fd < 0) {                                      /* no timer on the wall clock: count the time, as it used to be */
+		d = sh->clock_at;
+		if (sh->battery_at < d) d = sh->battery_at;
+	}
 	if (sh->power_fd < 0 && sh->power_retry_at < d) d = sh->power_retry_at;
 	return d;
 }
 
 void data_tick(struct shell *sh, long long now)
 {
-	if (now >= sh->clock_at) clock_update(sh, now);
-	if (now >= sh->battery_at) { battery_update(sh); if (sh->rec_fd < 0) rec_init(sh); }
+	if (sh->clock_fd < 0) {
+		if (now >= sh->clock_at) clock_update(sh, now);
+		if (now >= sh->battery_at) { battery_update(sh); if (sh->rec_fd < 0) rec_init(sh); }
+	}
 	if (sh->power_fd < 0 && now >= sh->power_retry_at) power_connect(sh);
 }

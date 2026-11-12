@@ -28,9 +28,10 @@ wantnot fi4 "Trash/clip.mp4" "nothing left in the Trash"
 run fi6 16
 want fi6 "launch writer /work/fhome/Documents/notes.txt" "a root app opens the file where it is"
 want fi6 "launch librewolf /home/app/Downloads/report.pdf" "a sandboxed app gets a copy in Downloads (path as the sandbox sees it)"
-want fi6 "launch notes /work/fhome/Downloads/archive.bin" "a trusted app that is not root gets the real Downloads path"
-want fi6 "launch busy /home/app/Downloads/archive (2).bin" "a second copy gets a new name (spaces in the path are fine)"
-want fi6 "Downloads/archive (2).bin f root:20000 664 307200" "the copies are shared with the apps' group"
+want fi6 "launch notes /work/fhome/Documents/archive.bin" "an app the user trusts opens the file where it is (since 2026-11-09 it sees the home folder)"
+want fi6 "launch busy /home/app/Downloads/archive.bin" "another sandboxed app gets its copy too"
+want fi6 "Downloads/archive.bin f root:20000 664 307200" "the copies are shared with the apps' group"
+wantnot fi6 "Downloads/archive (2).bin" "the trusted app's opening made no copy (new names for second copies: see fops-tests.c)"
 
 run fi7 10
 wantnot fi7 "Documents/archive.bin" "delete for good removed the file"

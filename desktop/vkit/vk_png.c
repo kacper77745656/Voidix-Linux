@@ -210,6 +210,6 @@ struct vk_image *vk_image_scaled(const struct vk_image *im, int w, int h)
 void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y)
 {
 	if (!im) return;
-	struct vk_canvas src = { im->w, im->h, im->pix };
+	struct vk_canvas src = { im->w, im->h, im->pix, 0 };
 	vk_blit(c, &src, x, y);
 }

@@ -150,6 +150,10 @@
     </request>
 
     <request name="hide">
+      <description summary="take the panel off the screen">
+        When the panel has gone (after the effect) the compositor forgets its picture: the shell
+        attaches and commits one again before the next `show`. Its position is kept.
+      </description>
       <arg name="effect" type="uint" enum="effect"/>
     </request>
 

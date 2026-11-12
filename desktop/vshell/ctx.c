@@ -203,7 +203,7 @@ void ctx_open_pill(struct shell *sh, int item, int x, int y)
 			struct win *w = &sh->wins[i];
 			if (!w->used || strcmp(w->app_id, it.app_id)) continue;
 			struct ctx_item *ci = add(c, w->title[0] ? w->title : (a ? a->name : it.app_id), CTX_ACTIVATE, "", w->id);
-			if (ci && (w->flags & 2)) ci->active = 1;
+			if (ci && (w->flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) ci->active = 1;
 			shown++;
 		}
 		add_sep(c);

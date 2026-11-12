@@ -64,6 +64,7 @@ void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 		ui->keys[ui->nkeys].code = code;
 		ui->keys[ui->nkeys].ch = ch;
 		ui->keys[ui->nkeys].mods = mods;
+		ui->keys[ui->nkeys].after_press = ui->press;        /* typed after a click that this frame has still to handle */
 		ui->nkeys++;
 	}
 	ui->blink0 = vwin_now_ms();
@@ -91,8 +92,30 @@ void vui_end(struct vui *ui)
 	ui->scroll = 0;
 	ui->nkeys = 0;
 	if (!ui->down) ui->active = -1;
-	/* A text field with the focus blinks its caret: ask for a picture at the next change. */
-	if (ui->focus >= 0) vwin_wake_at(ui->win, (vwin_now_ms() / 500 + 1) * 500);
+	/* A text field with the focus blinks its caret: ask for a picture at the next change (if the app has not asked for an
+	   earlier time already). */
+	vwin_wake_sooner(ui->win, vui_caret_due(ui));
+}
+
+#define BLINK_MS 500
+#define BLINK_FOR_MS 10000
+
+int vui_caret_on(long long since)
+{
+	long long e = vwin_now_ms() - since;
+	return e < 0 || e >= BLINK_FOR_MS || (e / BLINK_MS) % 2 == 0;
+}
+
+long long vui_caret_next(long long since)
+{
+	long long e = vwin_now_ms() - since;
+	if (e < 0 || e >= BLINK_FOR_MS) return 0;
+	return since + (e / BLINK_MS + 1) * BLINK_MS;
+}
+
+long long vui_caret_due(struct vui *ui)
+{
+	return ui->focus >= 0 && ui->win->kbd ? vui_caret_next(ui->blink0) : 0;
 }
 
 /* The widget's place in the window, shifted for a scrolled area. */
@@ -264,16 +287,79 @@ static void insert_text(struct vui *ui, char *buf, size_t cap, size_t *n, const 
 	ui->anchor = ui->cursor;
 }
 
+/* The keys of this frame go into the field that has the focus: `which` -1 all of them, 0 only those that came before this
+   frame's press of the mouse button, 1 only those after it (see vui_field). Returns 1 for Enter, -1 for Esc. */
+static int field_keys(struct vui *ui, char *buf, size_t cap, int password, int which)
+{
+	int result = 0;
+	size_t n = strlen(buf);
+	if ((size_t)ui->cursor > n) ui->cursor = (int)n;
+	if ((size_t)ui->anchor > n) ui->anchor = (int)n;
+	for (int k = 0; k < ui->nkeys; k++) {
+		if (which >= 0 && ui->keys[k].after_press != which) continue;
+		unsigned code = ui->keys[k].code;
+		uint32_t ch = ui->keys[k].ch;
+		int mods = ui->keys[k].mods, shift = mods & VW_SHIFT, ctrl = mods & VW_CTRL;
+		if (ctrl && code == KEY_A) { ui->anchor = 0; ui->cursor = (int)n; }
+		else if (ctrl && (code == KEY_C || code == KEY_X) && !password) {
+			size_t a = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->cursor : (size_t)ui->anchor;
+			size_t b = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->anchor : (size_t)ui->cursor;
+			if (b > a) {
+				char *t = strndup(buf + a, b - a);
+				if (t) { vwin_clip_set(ui->win, t); free(t); }
+				if (code == KEY_X) { delete_sel(ui, buf, &n); }
+			}
+		} else if (ctrl && code == KEY_V) {
+			char *t = vwin_clip_get(ui->win);
+			if (t) {
+				char *nl = strpbrk(t, "\r\n");
+				if (nl) *nl = 0;
+				insert_text(ui, buf, cap, &n, t, strlen(t));
+				free(t);
+			}
+		} else if (code == KEY_ENTER || code == KEY_KPENTER) result = 1;
+		else if (code == KEY_ESC) result = -1;
+		else if (code == KEY_BACKSPACE) {
+			if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
+			else if (ui->cursor > 0) { ui->anchor = (int)prev_char(buf, (size_t)ui->cursor); delete_sel(ui, buf, &n); }
+		} else if (code == KEY_DELETE) {
+			if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
+			else if ((size_t)ui->cursor < n) { ui->anchor = (int)next_char(buf, (size_t)ui->cursor, n); delete_sel(ui, buf, &n); }
+		} else if (code == KEY_LEFT) {
+			ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor < ui->anchor ? ui->cursor : ui->anchor) : (int)prev_char(buf, (size_t)ui->cursor);
+			if (!shift) ui->anchor = ui->cursor;
+		} else if (code == KEY_RIGHT) {
+			ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor > ui->anchor ? ui->cursor : ui->anchor) : (int)next_char(buf, (size_t)ui->cursor, n);
+			if (!shift) ui->anchor = ui->cursor;
+		} else if (code == KEY_HOME) { ui->cursor = 0; if (!shift) ui->anchor = 0; }
+		else if (code == KEY_END) { ui->cursor = (int)n; if (!shift) ui->anchor = (int)n; }
+		else if (ch >= 32 && ch != 127) {
+			char u[4];
+			int ul = vk_utf8(ch, u, sizeof u);
+			if (ul > 0) insert_text(ui, buf, cap, &n, u, (size_t)ul);
+		}
+		n = strlen(buf);
+	}
+	return result;
+}
+
 int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint)
 {
 	int id = reg(ui, r), hover, held, clicked, result = 0;
 	state(ui, id, r, &hover, &held, &clicked);
 	int took = 0;                                  /* got the focus from vui_focus_next in this very call */
 	if (ui->focus == -2) { ui->focus = id; took = 1; ui->cursor = ui->anchor = (int)strlen(buf); ui->blink0 = vwin_now_ms(); }
+	int gained = 0;                                /* got the focus from a click in this very call */
 	if (ui->press && vui_over(ui, r)) {
-		if (ui->focus != id) { ui->focus = id; ui->cursor = ui->anchor = (int)strlen(buf); }
+		if (ui->focus != id) { ui->focus = id; gained = 1; ui->cursor = ui->anchor = (int)strlen(buf); }
 		ui->blink0 = vwin_now_ms();
-	} else if (ui->press && ui->focus == id && !took) ui->focus = -1;   /* (the click that opened the form is not a click outside) */
+	} else if (ui->press && ui->focus == id && !took) {   /* (the click that opened the form is not a click outside) */
+		/* A click somewhere else takes the focus away. What was typed before that click still belongs in here: when the
+		   keys and the click come in the same picture (a busy machine, a quick hand) they were thrown away until the
+		   review of 2026-11, and the field that the click gave the focus to got the keys typed before it. */
+		result = field_keys(ui, buf, cap, password, 0);
+		ui->focus = -1;
+	}
 	int focused = ui->focus == id;
 	size_t n = strlen(buf);
 	if (focused && (size_t)ui->cursor > n) ui->cursor = ui->anchor = (int)n;   /* only the focused field owns the caret */
@@ -294,50 +380,9 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		ui->cursor = ui->anchor = best;
 	}
 	if (focused) {
-		for (int k = 0; k < ui->nkeys; k++) {
-			unsigned code = ui->keys[k].code;
-			uint32_t ch = ui->keys[k].ch;
-			int mods = ui->keys[k].mods, shift = mods & VW_SHIFT, ctrl = mods & VW_CTRL;
-			if (ctrl && code == KEY_A) { ui->anchor = 0; ui->cursor = (int)n; }
-			else if (ctrl && (code == KEY_C || code == KEY_X) && !password) {
-				size_t a = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->cursor : (size_t)ui->anchor;
-				size_t b = (size_t)ui->cursor < (size_t)ui->anchor ? (size_t)ui->anchor : (size_t)ui->cursor;
-				if (b > a) {
-					char *t = strndup(buf + a, b - a);
-					if (t) { vwin_clip_set(ui->win, t); free(t); }
-					if (code == KEY_X) { delete_sel(ui, buf, &n); }
-				}
-			} else if (ctrl && code == KEY_V) {
-				char *t = vwin_clip_get(ui->win);
-				if (t) {
-					char *nl = strpbrk(t, "\r\n");
-					if (nl) *nl = 0;
-					insert_text(ui, buf, cap, &n, t, strlen(t));
-					free(t);
-				}
-			} else if (code == KEY_ENTER || code == KEY_KPENTER) result = 1;
-			else if (code == KEY_ESC) result = -1;
-			else if (code == KEY_BACKSPACE) {
-				if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
-				else if (ui->cursor > 0) { ui->anchor = (int)prev_char(buf, (size_t)ui->cursor); delete_sel(ui, buf, &n); }
-			} else if (code == KEY_DELETE) {
-				if (ui->cursor != ui->anchor) delete_sel(ui, buf, &n);
-				else if ((size_t)ui->cursor < n) { ui->anchor = (int)next_char(buf, (size_t)ui->cursor, n); delete_sel(ui, buf, &n); }
-			} else if (code == KEY_LEFT) {
-				ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor < ui->anchor ? ui->cursor : ui->anchor) : (int)prev_char(buf, (size_t)ui->cursor);
-				if (!shift) ui->anchor = ui->cursor;
-			} else if (code == KEY_RIGHT) {
-				ui->cursor = ui->cursor != ui->anchor && !shift ? (ui->cursor > ui->anchor ? ui->cursor : ui->anchor) : (int)next_char(buf, (size_t)ui->cursor, n);
-				if (!shift) ui->anchor = ui->cursor;
-			} else if (code == KEY_HOME) { ui->cursor = 0; if (!shift) ui->anchor = 0; }
-			else if (code == KEY_END) { ui->cursor = (int)n; if (!shift) ui->anchor = (int)n; }
-			else if (ch >= 32 && ch != 127) {
-				char u[4];
-				int ul = vk_utf8(ch, u, sizeof u);
-				if (ul > 0) insert_text(ui, buf, cap, &n, u, (size_t)ul);
-			}
-			n = strlen(buf);
-		}
+		int kr = field_keys(ui, buf, cap, password, gained ? 1 : -1);
+		if (kr) result = kr;
+		n = strlen(buf);
 		ui->nkeys = 0;
 	}
 	/* draw */
@@ -379,7 +424,7 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		}
 		vui_text(ui, tx - scroll_x, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw + scroll_x);
 	}
-	if (focused && ((vwin_now_ms() - ui->blink0) / 500) % 2 == 0)
+	if (focused && ui->win->kbd && vui_caret_on(ui->blink0))
 		vk_rrect(ui->cv, (float)VX(ui, tx + caret_x - scroll_x), (float)VY(ui, r.y + S(ui, 7)), (float)(S(ui, 1) < 1 ? 1 : S(ui, 1)),
 		         (float)(r.h - S(ui, 14)), 0, C_TEXT);
 	return result;
@@ -393,52 +438,27 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	if (vui_over(ui, r) && ui->scroll) { *offset += ui->scroll; ui->scroll = 0; }
 	if (*offset > max) *offset = max;
 	if (*offset < 0) *offset = 0;
-	ui->area_r = r;
-	ui->area.w = r.w; ui->area.h = r.h;
-	ui->area.pix = calloc((size_t)r.w * r.h, 4);
-	/* The area starts with the window's picture under it, so rounded corners and the background match. */
-	if (ui->area.pix) {
-		struct vk_canvas *w = ui->cv;
-		int sx = VX(ui, r.x), sy = VY(ui, r.y);
-		for (int y = 0; y < r.h; y++) {
-			int wy = sy + y;
-			if (wy < 0 || wy >= w->h) continue;
-			for (int x = 0; x < r.w; x++) {
-				int wx = sx + x;
-				if (wx >= 0 && wx < w->w) ui->area.pix[(size_t)y * r.w + x] = w->pix[(size_t)wy * w->w + wx];
-			}
-		}
-	}
-	ui->saved_cv = *ui->cv;
-	ui->saved_ptr = ui->cv;
+	/* The area is drawn straight into the window's picture, through a canvas that is the part of it inside r: what the
+	   widgets draw until vui_scroll_end is cut off at the area's edges. (Until the review of 2026-11 every picture got a
+	   copy of the area made, drawn into and copied back: 7 MB allocated and copied twice for each picture of a full window.) */
+	struct vk_canvas *w = ui->cv;
+	int sx = VX(ui, r.x), sy = VY(ui, r.y);
+	int x0 = sx < 0 ? 0 : sx > w->w ? w->w : sx, y0 = sy < 0 ? 0 : sy > w->h ? w->h : sy;
+	int x1 = sx + r.w < x0 ? x0 : sx + r.w > w->w ? w->w : sx + r.w, y1 = sy + r.h < y0 ? y0 : sy + r.h > w->h ? w->h : sy + r.h;
+	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	if (ui->area.pix) ui->cv = &ui->area;
-	ui->ox = r.x; ui->oy = r.y;
+	ui->area = (struct vk_canvas){ x1 - x0, y1 - y0, vk_row(w, y0) + x0, w->stride ? w->stride : w->w };
+	ui->cv = &ui->area;
+	ui->ox += x0;
+	ui->oy += y0 - ui->shy;
 	ui->shy = -*offset;
 	ui->clip = r;
 	ui->clip_on = 1;
-	/* a scrollbar, drawn by the caller's end call, needs these */
-	ui->area.pix = ui->area.pix;
 }
 
 void vui_scroll_end(struct vui *ui)
 {
-	struct vk_canvas *dst = ui->saved_ptr;
-	if (ui->cv == &ui->area && ui->area.pix) {
-		/* copy the area back (it already held the window's picture) */
-		int sx = ui->area_r.x - ui->saved_ox, sy = ui->area_r.y - ui->saved_oy;
-		for (int y = 0; y < ui->area.h; y++) {
-			int wy = sy + y;
-			if (wy < 0 || wy >= dst->h) continue;
-			for (int x = 0; x < ui->area.w; x++) {
-				int wx = sx + x;
-				if (wx >= 0 && wx < dst->w) dst->pix[(size_t)wy * dst->w + wx] = ui->area.pix[(size_t)y * ui->area.w + x];
-			}
-		}
-		free(ui->area.pix);
-		ui->area.pix = NULL;
-	}
-	ui->cv = dst;
+	ui->cv = ui->saved_ptr;
 	ui->ox = ui->saved_ox; ui->oy = ui->saved_oy; ui->shy = ui->saved_shy;
 	ui->clip_on = 0;
 }

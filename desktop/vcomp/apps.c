@@ -80,7 +80,7 @@ static void setup(void)
 	struct dirent *de;
 	while ((de = readdir(d))) {
 		if (de->d_name[0] == '.') continue;
-		char p[512];
+		char p[sizeof cg_root + 256 + 16];
 		snprintf(p, sizeof p, "%s/%s/cgroup.freeze", cg_root, de->d_name);
 		int fd = open(p, O_WRONLY | O_CLOEXEC);
 		if (fd >= 0) { (void)!write(fd, "0", 1); close(fd); }
@@ -123,7 +123,7 @@ static void app_of_pid(pid_t pid, char *id, size_t n)
 	if (!f) return;
 	const char *base = strrchr(cg_root, '/');        /* the group folder's own name, normally "apps" */
 	base = base ? base + 1 : cg_root;
-	char key[80];
+	char key[sizeof cg_root + 4];
 	snprintf(key, sizeof key, "/%s/", base);
 	while (fgets(line, sizeof line, f)) {
 		if (strncmp(line, "0::", 3)) continue;
@@ -304,7 +304,7 @@ static void scan_sound(void)
 			size_t l = strlen(pc->d_name);
 			if (strncmp(pc->d_name, "pcm", 3) || l < 4 || pc->d_name[l - 1] != 'p') continue;
 			for (int sub = 0; sub < 16; sub++) {
-				char sp[400], line[160];
+				char sp[600], line[160];
 				snprintf(sp, sizeof sp, "%s/%s/sub%d/status", cp, pc->d_name, sub);
 				FILE *f = fopen(sp, "re");
 				if (!f) break;
@@ -347,7 +347,7 @@ static void check_ended(void)
 	for (int a = 0; a < MAX_APPS; a++) {
 		if (!apps[a].used || app_has_client(a)) continue;
 		char p[512], line[64];
-		snprintf(p, sizeof p, "%s/%s/cgroup.events", cg_root, apps[a].id);
+		snprintf(p, sizeof p, "%s/%.63s/cgroup.events", cg_root, apps[a].id);
 		FILE *e = fopen(p, "re");
 		int populated = 0;
 		if (e) {
@@ -355,7 +355,7 @@ static void check_ended(void)
 			fclose(e);
 		}
 		if (!populated) {
-			snprintf(p, sizeof p, "%s/%s", cg_root, apps[a].id);
+			snprintf(p, sizeof p, "%s/%.63s", cg_root, apps[a].id);
 			if (e && rmdir(p) != 0) {                   /* e.g. started again this very moment: keep it */
 				dbg("app %s: its group could not be removed (%s)", apps[a].id, strerror(errno));
 				continue;
