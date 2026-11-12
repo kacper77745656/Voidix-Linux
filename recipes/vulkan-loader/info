@@ -1,0 +1,12 @@
+name        = vulkan-loader
+version     = 1.4.363.0
+release     = 1
+description = The Vulkan loader (libvulkan) and the Vulkan headers: lets programs use Mesa's Intel Vulkan driver (Wayland only, no X11)
+license     = Apache-2.0 (headers: Apache-2.0 OR MIT)
+url         = https://github.com/KhronosGroup/Vulkan-Loader
+# Source from the Debian pool (sha256 as listed in Debian's signed vulkan-loader_1.4.363.0-1.dsc). The archive carries the
+# matching Vulkan-Headers in vulkan-headers/. Added in the full review (maintainer, 2026-11-12: "Add a Vulkan loader").
+source      = https://deb.debian.org/debian/pool/main/v/vulkan-loader/vulkan-loader_1.4.363.0.orig.tar.xz
+sha256      = 2e31548f8328deb7aaf2d4a7f2e1a0a56c394660aeb6665c5dd7dfbab8d67997
+build-needs = libwayland python
+build-tools = cmake ninja

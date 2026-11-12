@@ -1,3 +1,3 @@
 # Development notes
 
-Review: the test windows leave the desktop package
+Review: memory controller off, Vulkan loader recipe
