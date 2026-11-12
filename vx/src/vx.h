@@ -35,7 +35,7 @@ void sl_free(struct strlist *l);
 
 /* ---- sha256.c (Mbed TLS / PSA) ---- */
 #define SHA256_LEN 32
-struct sha256 { unsigned char opaque[512]; };
+struct sha256 { _Alignas(max_align_t) unsigned char opaque[512]; };   /* holds a psa_hash_operation_t: aligned like one */
 void sha256_init(struct sha256 *h);
 void sha256_update(struct sha256 *h, const void *data, size_t len);
 void sha256_final(struct sha256 *h, unsigned char out[SHA256_LEN]);

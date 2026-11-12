@@ -44,6 +44,7 @@ struct zw { int fd; ZSTD_CCtx *cc; unsigned char in[1 << 17]; size_t inlen; unsi
 
 static void zw_flush(struct zw *w, ZSTD_EndDirective mode)
 {
+	if (w->err) { w->inlen = 0; return; }            /* the file is already bad: pkg_write reports it at the end */
 	ZSTD_inBuffer in = { w->in, w->inlen, 0 };
 	int done;
 	do {
@@ -52,7 +53,7 @@ static void zw_flush(struct zw *w, ZSTD_EndDirective mode)
 		if (ZSTD_isError(rem)) die("zstd: %s", ZSTD_getErrorName(rem));
 		for (size_t o = 0; o < out.pos;) {
 			ssize_t r = write(w->fd, w->out + o, out.pos - o);
-			if (r < 0) { if (errno == EINTR) continue; w->err = 1; return; }
+			if (r < 0) { if (errno == EINTR) continue; w->err = 1; w->inlen = 0; return; }   /* e.g. a full disk */
 			o += r;
 		}
 		done = mode == ZSTD_e_end ? rem == 0 : in.pos == in.size;

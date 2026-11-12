@@ -8,13 +8,31 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* ---- ownership map: every non-directory path owned by an installed package ---- */
+/* ---- ownership map: every non-directory path owned by an installed package. Loaded once per command and kept up to
+ * date as packages go in or out. A path has two owners for a moment when a file moves from one package to another in one
+ * install (the old owner's new version no longer has it). ---- */
 struct own { char *path, *pkg; };
 struct ownmap { struct own *v; size_t n, cap; };
 
 static int cmpown(const void *a, const void *b)
 {
 	return strcmp(((const struct own *)a)->path, ((const struct own *)b)->path);
+}
+
+static void ownmap_add(struct ownmap *m, const struct pkg *p, const char *name)
+{
+	for (size_t j = 0; j < p->n; j++) {
+		if (p->ent[j].type == ENT_DIR) continue;
+		if (m->n == m->cap) m->v = xrealloc(m->v, (m->cap = m->cap ? m->cap * 2 : 256) * sizeof *m->v);
+		m->v[m->n].path = xstrdup(p->ent[j].path);
+		m->v[m->n].pkg = xstrdup(name);
+		m->n++;
+	}
+}
+
+static void ownmap_sort(struct ownmap *m)
+{
+	if (m->n) qsort(m->v, m->n, sizeof *m->v, cmpown);
 }
 
 static void ownmap_load(const char *root, struct ownmap *m)
@@ -24,30 +42,72 @@ static void ownmap_load(const char *root, struct ownmap *m)
 	for (size_t i = 0; i < names.n; i++) {
 		struct pkg p;
 		if (db_load(root, names.v[i], &p)) continue;
-		for (size_t j = 0; j < p.n; j++) {
-			if (p.ent[j].type == ENT_DIR) continue;
-			if (m->n == m->cap) m->v = xrealloc(m->v, (m->cap = m->cap ? m->cap * 2 : 256) * sizeof *m->v);
-			m->v[m->n].path = xstrdup(p.ent[j].path);
-			m->v[m->n].pkg = xstrdup(names.v[i]);
-			m->n++;
-		}
+		ownmap_add(m, &p, names.v[i]);
 		pkg_free(&p);
 	}
 	sl_free(&names);
-	if (m->n) qsort(m->v, m->n, sizeof *m->v, cmpown);
+	ownmap_sort(m);
 }
 
-static const char *ownmap_find(const struct ownmap *m, const char *path)
+/* Forget what package name owned (it was removed, or is about to be added again in its new version). Keeps the order. */
+static void ownmap_drop(struct ownmap *m, const char *name)
+{
+	size_t k = 0;
+	for (size_t i = 0; i < m->n; i++) {
+		if (!strcmp(m->v[i].pkg, name)) { free(m->v[i].path); free(m->v[i].pkg); continue; }
+		m->v[k++] = m->v[i];
+	}
+	m->n = k;
+}
+
+/* An owner of path other than not (NULL: none). not == NULL: any owner. */
+static const char *ownmap_other(const struct ownmap *m, const char *path, const char *not)
 {
 	struct own key = { (char *)path, NULL };
 	struct own *f = m->n ? bsearch(&key, m->v, m->n, sizeof *m->v, cmpown) : NULL;
-	return f ? f->pkg : NULL;
+	if (!f) return NULL;
+	while (f > m->v && !strcmp(f[-1].path, path)) f--;
+	for (; f < m->v + m->n && !strcmp(f->path, path); f++)
+		if (!not || strcmp(f->pkg, not)) return f->pkg;
+	return NULL;
 }
 
 static void ownmap_free(struct ownmap *m)
 {
 	for (size_t i = 0; i < m->n; i++) { free(m->v[i].path); free(m->v[i].pkg); }
 	free(m->v);
+}
+
+/* ---- a package's paths, sorted, for quick "does it have this path" questions ---- */
+struct pathset { const char **v; size_t n; };
+
+static int cmpstrp(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void pathset_make(struct pathset *s, const struct pkg *p, int links_only)
+{
+	s->v = xmalloc((p->n + 1) * sizeof *s->v);
+	s->n = 0;
+	for (size_t i = 0; i < p->n; i++)
+		if (!links_only || p->ent[i].type == ENT_LINK) s->v[s->n++] = p->ent[i].path;
+	if (s->n) qsort(s->v, s->n, sizeof *s->v, cmpstrp);
+}
+
+static int pathset_has(const struct pathset *s, const char *path)
+{
+	return s->n && bsearch(&path, s->v, s->n, sizeof *s->v, cmpstrp) != NULL;
+}
+
+/* The packages of one install command (read before anything changes). */
+struct tx { struct pkg *p; struct pathset *paths; int n; };
+
+static const struct pathset *tx_paths(const struct tx *t, const char *name)
+{
+	for (int i = 0; t && i < t->n; i++)
+		if (!strcmp(kv_get(&t->p[i].meta, "name"), name)) return &t->paths[i];
+	return NULL;
 }
 
 /* ---- what a set of packages provides ---- */
@@ -87,15 +147,16 @@ static int check_needs(const struct pkg *p, const struct strlist *names, const s
 	return check_needs_ex(p, names, libs, NULL, NULL);
 }
 
-static void remove_entries(const char *root, const struct pkg *old, const struct pkg *keep)
+/* Remove the entries of package name (old) that keep (its new version, or NULL) does not have. A file that another
+ * package owns now (it moved there in this install) stays. */
+static void remove_entries(const char *root, const char *name, const struct pkg *old, const struct pathset *keep,
+                           const struct ownmap *own)
 {
 	/* Reverse order: files before the directories holding them. */
 	for (size_t i = old->n; i-- > 0;) {
 		const struct entry *e = &old->ent[i];
-		int kept = 0;
-		for (size_t j = 0; keep && j < keep->n && !kept; j++)
-			kept = !strcmp(keep->ent[j].path, e->path);
-		if (kept) continue;
+		if (keep && pathset_has(keep, e->path)) continue;
+		if (e->type != ENT_DIR && ownmap_other(own, e->path, name)) continue;
 		char *full = xasprintf("%s/%s", root, e->path);
 		if (e->type == ENT_DIR) rmdir(full);     /* only if empty */
 		else if (unlink(full) && errno != ENOENT) warn("cannot remove %s: %s", full, strerror(errno));
@@ -103,18 +164,30 @@ static void remove_entries(const char *root, const struct pkg *old, const struct
 	}
 }
 
-static int install_one(const struct install_opts *o, const char *file, const struct ownmap *own)
+/* Install one package of the command (p: its header, already read; paths: its sorted paths). */
+static int install_one(const struct install_opts *o, const char *file, struct pkg *pp, const struct pathset *paths,
+                       const struct ownmap *own, const struct tx *t)
 {
-	struct pkg p;
-	if (pkg_read(file, &p, NULL)) return -1;
+	struct pkg p = *pp;
 	const char *name = kv_get(&p.meta, "name");
-	if (!name) { warn("%s: no name", file); pkg_free(&p); return -1; }
+	if (!name) { warn("%s: no name", file); return -1; }
 
 	/* Safety: no entry may pass through a symlink (on the system or inside
-	 * the package), or a crafted package could write outside the root. */
+	 * the package), or a crafted package could write outside the root.
+	 * The folders above an entry are looked at once for all entries in the same folder. */
 	int bad = 0;
+	struct pathset links;
+	pathset_make(&links, &p, 1);
+	char *checked = NULL;                            /* the folder whose whole chain was checked last */
 	for (size_t i = 0; i < p.n && !bad; i++) {
 		char *path = xstrdup(p.ent[i].path);
+		char *last = strrchr(path, '/');
+		if (last) {
+			*last = 0;
+			int same = checked && !strcmp(checked, path);
+			*last = '/';
+			if (same) { free(path); continue; }
+		}
 		for (char *sl = strchr(path, '/'); sl && !bad; sl = strchr(sl + 1, '/')) {
 			*sl = 0;
 			char *full = xasprintf("%s/%s", o->root, path);
@@ -123,17 +196,19 @@ static int install_one(const struct install_opts *o, const char *file, const str
 				warn("%s: /%s goes through the symlink /%s; refusing", name, p.ent[i].path, path);
 				bad = 1;
 			}
-			for (size_t j = 0; j < p.n && !bad; j++)
-				if (p.ent[j].type == ENT_LINK && !strcmp(p.ent[j].path, path)) {
-					warn("%s: /%s is inside the package's own symlink /%s; refusing", name, p.ent[i].path, path);
-					bad = 1;
-				}
+			if (!bad && pathset_has(&links, path)) {
+				warn("%s: /%s is inside the package's own symlink /%s; refusing", name, p.ent[i].path, path);
+				bad = 1;
+			}
 			free(full);
 			*sl = '/';
 		}
+		if (last && !bad) { *last = 0; free(checked); checked = xstrdup(path); }
 		free(path);
 	}
-	if (bad) { pkg_free(&p); return -1; }
+	free(checked);
+	free(links.v);
+	if (bad) return -1;
 
 	/* Conflicts: a path owned by another package, or present but unowned. */
 	for (size_t i = 0; i < p.n; i++) {
@@ -146,14 +221,19 @@ static int install_one(const struct install_opts *o, const char *file, const str
 			} else if (S_ISDIR(st.st_mode)) {
 				warn("%s: %s is a directory on the system", name, e->path); bad = 1;
 			} else {
-				const char *owner = ownmap_find(own, e->path);
-				if (owner && strcmp(owner, name)) { warn("%s: %s belongs to package %s", name, e->path, owner); bad = 1; }
-				else if (!owner && !o->force) { warn("%s: %s already exists (not from any package; --force overwrites)", name, e->path); bad = 1; }
+				const char *owner = ownmap_other(own, e->path, name);
+				const struct pathset *theirs = owner ? tx_paths(t, owner) : NULL;
+				if (owner && (!theirs || pathset_has(theirs, e->path))) {
+					/* Taken only from a package of this same install whose new version gives it up. */
+					warn("%s: %s belongs to package %s", name, e->path, owner); bad = 1;
+				} else if (!owner && !ownmap_other(own, e->path, NULL) && !o->force) {
+					warn("%s: %s already exists (not from any package; --force overwrites)", name, e->path); bad = 1;
+				}
 			}
 		}
 		free(full);
 	}
-	if (bad) { pkg_free(&p); return -1; }
+	if (bad) return -1;
 
 	/* Unpack file data next to its destination (*.vxnew), verified. */
 	struct pkg data;
@@ -166,7 +246,6 @@ static int install_one(const struct install_opts *o, const char *file, const str
 			free(tmp);
 		}
 		warn("%s: not installed, nothing was changed", name);
-		pkg_free(&p);
 		return -1;
 	}
 	pkg_free(&data);
@@ -195,7 +274,7 @@ static int install_one(const struct install_opts *o, const char *file, const str
 	struct pkg old;
 	int had_old = db_load(o->root, name, &old) == 0;
 	if (had_old) {
-		remove_entries(o->root, &old, &p);
+		remove_entries(o->root, name, &old, paths, own);
 		char *a = xasprintf("%s-%s", kv_get(&old.meta, "version"), kv_get(&old.meta, "release"));
 		char *b = xasprintf("%s-%s", kv_get(&p.meta, "version"), kv_get(&p.meta, "release"));
 		int c = vercmp(b, a);
@@ -207,17 +286,24 @@ static int install_one(const struct install_opts *o, const char *file, const str
 		info("installed %s %s-%s", name, kv_get(&p.meta, "version"), kv_get(&p.meta, "release"));
 	}
 	if (db_store(o->root, &p)) die("cannot record %s in the database", name);
-	pkg_free(&p);
 	return 0;
 }
 
 int vx_install(const struct install_opts *o, char **files, int nfiles)
 {
+	/* Every package is read (its header: name, needs, paths) before anything changes. One that cannot be read stops
+	 * the whole command: nothing is installed. */
+	struct pkg *ps = xmalloc(nfiles * sizeof *ps);
+	struct pathset *paths = xmalloc(nfiles * sizeof *paths);
+	for (int i = 0; i < nfiles; i++) {
+		if (pkg_read(files[i], &ps[i], NULL)) die("cannot read %s: nothing installed", files[i]);
+		if (!kv_get(&ps[i].meta, "name")) die("%s: no name: nothing installed", files[i]);
+		pathset_make(&paths[i], &ps[i], 0);
+	}
+	struct tx t = { ps, paths, nfiles };
 	if (!o->nodeps) {
 		struct strlist names = { 0 }, libs = { 0 }, newnames = { 0 };
-		struct pkg *ps = xmalloc(nfiles * sizeof *ps);
 		for (int i = 0; i < nfiles; i++) {
-			if (pkg_read(files[i], &ps[i], NULL)) die("cannot read %s", files[i]);
 			add_provides(&ps[i], &names, &libs);
 			sl_add(&newnames, kv_get(&ps[i].meta, "name"));
 		}
@@ -229,18 +315,29 @@ int vx_install(const struct install_opts *o, char **files, int nfiles)
 			if (db_load(o->root, inst.v[i], &p) == 0) { add_provides(&p, &names, &libs); pkg_free(&p); }
 		}
 		int bad = 0;
-		for (int i = 0; i < nfiles; i++) { bad |= check_needs(&ps[i], &names, &libs); pkg_free(&ps[i]); }
-		free(ps);
+		for (int i = 0; i < nfiles; i++) bad |= check_needs(&ps[i], &names, &libs);
 		sl_free(&names); sl_free(&libs); sl_free(&newnames); sl_free(&inst);
-		if (bad) { warn("nothing installed (--nodeps skips this check)"); return 1; }
+		if (bad) {
+			warn("nothing installed (--nodeps skips this check)");
+			for (int i = 0; i < nfiles; i++) { free(paths[i].v); pkg_free(&ps[i]); }
+			free(paths); free(ps);
+			return 1;
+		}
 	}
+	/* Who owns what: read once, then kept up to date package by package. */
+	struct ownmap own = { 0 };
+	ownmap_load(o->root, &own);
 	int rc = 0;
 	for (int i = 0; i < nfiles; i++) {
-		struct ownmap own = { 0 };
-		ownmap_load(o->root, &own);
-		if (install_one(o, files[i], &own)) rc = 1;
-		ownmap_free(&own);
+		const char *name = kv_get(&ps[i].meta, "name");
+		if (install_one(o, files[i], &ps[i], &paths[i], &own, &t)) { rc = 1; continue; }
+		ownmap_drop(&own, name);
+		ownmap_add(&own, &ps[i], name);
+		ownmap_sort(&own);
 	}
+	ownmap_free(&own);
+	for (int i = 0; i < nfiles; i++) { free(paths[i].v); pkg_free(&ps[i]); }
+	free(paths); free(ps);
 	/* One write to the disk for everything installed (files were not synced one by one). */
 	if (!rc && sync_fs(o->root)) rc = 1;
 	return rc;
@@ -270,15 +367,19 @@ int vx_remove(const struct install_opts *o, char **names, int nnames)
 		sl_free(&inst); sl_free(&pn); sl_free(&pl); sl_free(&bn); sl_free(&bl);
 		if (bad) { warn("nothing removed (--nodeps skips this check)"); sl_free(&removing); return 1; }
 	}
+	struct ownmap own = { 0 };
+	ownmap_load(o->root, &own);
 	int rc = 0;
 	for (int i = 0; i < nnames; i++) {
 		struct pkg p;
 		if (db_load(o->root, names[i], &p)) { warn("%s is not installed", names[i]); rc = 1; continue; }
-		remove_entries(o->root, &p, NULL);
+		remove_entries(o->root, names[i], &p, NULL, &own);
 		db_delete(o->root, names[i]);
+		ownmap_drop(&own, names[i]);
 		info("removed %s", names[i]);
 		pkg_free(&p);
 	}
+	ownmap_free(&own);
 	sl_free(&removing);
 	return rc;
 }

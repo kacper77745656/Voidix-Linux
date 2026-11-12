@@ -24,7 +24,8 @@ PASS2="linux-headers gmp mpfr gawk m4 ncurses bash coreutils diffutils file find
 if [ "$PASS" = 1 ]; then LIST=${*:-$PASS1}; OUT=$TEMP; MODE="--bootstrap $WORK/sysroot --repo $TEMP"
 else LIST=${*:-$PASS2}; OUT=$FINAL; MODE="--repo $FINAL:$TEMP"; fi
 mkdir -p "$OUT"
-[ -f "$REPO/recipes/vx/vx-0.1.tar.gz" ] || make -s -C "$REPO/vx" dist
+# vx's own source archive (the recipe names it), made from vx/ when it is missing.
+[ -f "$REPO/recipes/vx/$(sed -n 's/^source *= *//p' "$REPO/recipes/vx/info")" ] || make -s -C "$REPO/vx" dist
 
 for p in $LIST; do
 	ver=$(sed -n 's/^version *= *//p' "$REPO/recipes/$p/info")

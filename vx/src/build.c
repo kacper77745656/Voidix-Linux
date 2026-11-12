@@ -537,7 +537,7 @@ int vx_build(const struct build_opts *o)
 	sb.argv = argv;
 	sb.envp = envp;
 
-	/* Log to work/build.log and to the terminal. */
+	/* The build's output goes to work/build.log only; the terminal gets its last 25 lines if it fails. */
 	char *logp = xasprintf("%s/build.log", work);
 	int logfd = open(logp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (logfd < 0) die("cannot create %s", logp);

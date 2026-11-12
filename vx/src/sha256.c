@@ -47,7 +47,7 @@ int sha256_file(const char *path, unsigned char out[SHA256_LEN])
 	ssize_t r;
 	while ((r = read(fd, buf, sizeof buf)) > 0) sha256_update(&h, buf, r);
 	close(fd);
-	if (r < 0) return -1;
+	if (r < 0) { psa_hash_abort((psa_hash_operation_t *)h.opaque); return -1; }
 	sha256_final(&h, out);
 	return 0;
 }
