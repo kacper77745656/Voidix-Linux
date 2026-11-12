@@ -1,3 +1,3 @@
 # Development notes
 
-XWayland step 4: only apps with x11 = yes reach the X server
+BLUEPRINT: XWayland step 5, kit m10a and its ledger row
