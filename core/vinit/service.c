@@ -20,6 +20,10 @@
                                                     when it has nothing to do)
      socket-type   = stream | seqpacket            (default stream)
      socket-mode   = 0660                          (permissions of the socket file, octal)
+     socket-group  = x11                           (the socket file's group: apps, gpu or x11; default root)
+     socket-link   = /tmp/.X11-unix/X0             (vinit also makes this link to the socket, in a folder of
+                                                    root's that only root can add to; under /tmp or /run)
+     groups        = gpu ...                       (more groups the service is in: apps, gpu or x11)
      about         = one line description
 */
 #define _GNU_SOURCE
@@ -41,6 +45,15 @@ static char *trim(char *s)
 	char *e = s + strlen(s);
 	while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
 	return s;
+}
+
+/* The fixed groups (vinit.h); -1 for any other name. */
+static long fixed_group(const char *name)
+{
+	if (!strcmp(name, "apps")) return APPS_GID;
+	if (!strcmp(name, "gpu")) return GPU_GID;
+	if (!strcmp(name, "x11")) return X11_GID;
+	return -1;
 }
 
 static int cap_bit(const char *name)
@@ -111,9 +124,30 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 			else { snprintf(err, errlen, "%s line %d: socket-type is stream or seqpacket", path, ln); fclose(f); return -1; }
 		}
 		else if (!strcmp(k, "socket-mode")) s->sock_mode = (unsigned)strtoul(v, NULL, 8) & 0777;
+		else if (!strcmp(k, "socket-group")) {
+			long g = fixed_group(v);
+			if (g < 0) { snprintf(err, errlen, "%s line %d: socket-group is apps, gpu or x11", path, ln); fclose(f); return -1; }
+			s->sock_gid = (gid_t)g;
+		}
+		else if (!strcmp(k, "socket-link")) {
+			if ((strncmp(v, "/tmp/", 5) && strncmp(v, "/run/", 5)) || strstr(v, "..") || strlen(v) >= sizeof s->sock_link ||
+			    strchr(v + 5, '/') == NULL) {
+				snprintf(err, errlen, "%s line %d: socket-link must be a path in a folder under /tmp or /run", path, ln);
+				fclose(f);
+				return -1;
+			}
+			snprintf(s->sock_link, sizeof s->sock_link, "%s", v);
+		}
 		else if (!strcmp(k, "restart")) s->restart = strcmp(v, "no") != 0;
 		else if (!strcmp(k, "disabled")) disabled = !strcmp(v, "yes");
 		else if (!strcmp(k, "boot-ok-after")) s->boot_ok_after = atoi(v);
+		else if (!strcmp(k, "groups")) {
+			for (char *t = strtok(v, " \t"); t; t = strtok(NULL, " \t")) {
+				long g = fixed_group(t);
+				if (g < 0 || s->ngroups == MAX_GROUPS) { snprintf(err, errlen, "%s line %d: groups are apps, gpu or x11", path, ln); fclose(f); return -1; }
+				s->groups[s->ngroups++] = (gid_t)g;
+			}
+		}
 		else if (!strcmp(k, "needs") || !strcmp(k, "caps")) {
 			for (char *t = strtok(v, " \t"); t; t = strtok(NULL, " \t")) {
 				if (k[0] == 'n') {
@@ -140,6 +174,7 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 		}
 	}
 	if (s->run[0] != '/') { snprintf(err, errlen, "%s: run must be an absolute path", path); return -1; }
+	if (s->sock_link[0] && !s->socket[0]) { snprintf(err, errlen, "%s: socket-link needs a socket", path); return -1; }
 	return 0;
 }
 

@@ -23,9 +23,16 @@ run-test9.sh   (2026-11-09) a trusted app (not a packages' root app) sees the ho
                runs in a pivot_root'ed root because user namespaces are refused inside a chroot; controls: the old vapp, and a chroot
                (the app starts and the log says why there is no view).
 run-test3.sh   a trusted app that leaves a helper process behind: its whole group is ended 5 s after its last window.
+run-test11.sh  (review 2026-11-10) vapp's hardening: links in the app's folder, the log's size, quoted commands, the sandbox's
+               memory file systems, a damaged user-number line.
+run-test12.sh  (XWayland, 2026-11-12) who may reach the X server: vinit's socket-group, socket-link and groups (with a new
+               user made when it starts listening), and vapp's x11 = yes (sandboxed and trusted apps, with and without it).
+               The whole path with the real Xwayland is tests/xwayland/service.sh.
 run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
 run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,
                freezing on minimise.
 (run-test3.sh is stale: it needs an hh script that closes the test window, which the test root no longer has.)
+In Claude's workspace the test root is a stand-in (the host's /usr and /etc bound into a folder: /home/claude/build/mkvroot.sh);
+the tests bind it recursively (--rbind) so that its /usr comes along.
 Not checkable here: the CPU budget (the workspace's CPU controller is in cgroup v1), the real GPU and sound devices,
 LibreWolf's user namespaces (the test root is itself a chroot, where the kernel refuses them).

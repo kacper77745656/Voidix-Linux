@@ -24,6 +24,10 @@
        Wayland app pastes); a Wayland app's clipboard is offered to X11 apps (vcomp owns CLIPBOARD on the X side) and given
        only to the X11 app whose window is active, like the rule for Wayland apps. Large X11 data comes in pieces (INCR);
        vcomp writes at most one request's worth (16 MB with BIG-REQUESTS) to an X11 app.
+     - X11 apps are told DISPLAY=:0 (vapp). With that X11 programs try the abstract socket "/tmp/.X11-unix/X0" before the
+       file; an abstract name has no owner or rights, so any program on the host network could take it and pose as the X
+       server. vcomp takes it first and never listens on it (maintainer, 2026-11-12): a connection there is refused at once and
+       X11 programs go on to the real socket.
    Not here: drag and drop, the PRIMARY selection (middle-click paste), X11 apps changing the pointer's shape.
    For tests: VCOMP_XWAYLAND_UID (the user Xwayland runs as) and VCOMP_XWAYLAND_DISPLAY (its socket). */
 #define _GNU_SOURCE
@@ -31,6 +35,7 @@
 #include "xwayland-shell-v1-server-protocol.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -135,6 +140,7 @@ struct xwl {
 	struct wl_client *client;          /* Xwayland's connection (NULL: not running) */
 	struct wl_listener client_gone;
 	struct wl_list xsurfs;
+	int abstract_fd;                   /* holds the abstract name X11 programs try first (never listened on) */
 	/* the window manager's X connection */
 	xcb_connection_t *conn;
 	struct wl_event_source *xsrc, *idle;
@@ -1404,6 +1410,27 @@ static bool global_filter(const struct wl_client *client, const struct wl_global
 	return client_uid(client) == x->uid;
 }
 
+/* Take the abstract name "/tmp/.X11-unix/X<n>" for the display whose socket is `display` (".../X<n>"). */
+static int hold_abstract(const char *display)
+{
+	const char *base = strrchr(display, '/');
+	base = base ? base + 1 : display;
+	char name[100];
+	int n = snprintf(name, sizeof name, "/tmp/.X11-unix/%s", base);
+	if (n <= 0 || (size_t)n >= sizeof name) return -1;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	memcpy(a.sun_path + 1, name, (size_t)n);                /* sun_path[0] = 0: abstract */
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) return -1;
+	if (bind(fd, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n))) {
+		fprintf(stderr, "vcomp: the abstract name %s is taken by another program: X11 apps on the host network could be "
+		                "connected to it instead of the X server\n", name);
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
 /* ---- what the rest of vcomp calls -------------------------------------------------------------------------------- */
 
 int xwl_init(struct srv *s)
@@ -1427,11 +1454,13 @@ int xwl_init(struct srv *s)
 	wl_list_init(&x->xwins);
 	wl_list_init(&x->reads);
 	wl_list_init(&x->writes);
+	x->abstract_fd = hold_abstract(x->display);
 	x->efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	x->global = wl_global_create(s->display, &xwayland_shell_v1_interface, 1, x, shell_bind);
 	if (x->efd < 0 || !x->global) {
 		if (x->global) wl_global_destroy(x->global);
 		if (x->efd >= 0) close(x->efd);
+		if (x->abstract_fd >= 0) close(x->abstract_fd);
 		free(x);
 		return 0;
 	}
@@ -1452,6 +1481,7 @@ void xwl_finish(struct srv *s)
 	wl_list_for_each_safe(xs, tmp, &x->xsurfs, link) { xs->sf = NULL; }
 	if (x->esrc) wl_event_source_remove(x->esrc);
 	close(x->efd);
+	if (x->abstract_fd >= 0) close(x->abstract_fd);
 	s->xwl = NULL;
 	free(x);
 }

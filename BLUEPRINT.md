@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: XWayland step 3 (window manager and clipboard) in the build log
+XWayland step 4: only apps with x11 = yes reach the X server

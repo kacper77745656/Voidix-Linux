@@ -1,0 +1,21 @@
+# The X server for X11 apps (maintainer, 2026-11-12: started on demand, one shared X server, only for apps whose .app file says
+# x11 = yes). No X11 process runs until an X11 app connects: vinit listens on /run/xwayland/X0 (group x11: only those apps,
+# which vapp puts in the group, may connect; X11 programs find it as display :0 through the link in /tmp/.X11-unix) and
+# starts Xwayland, which ends by itself 10 s after the last X11 app has gone (-terminate 10); vinit then waits for the next.
+# Xwayland is a Wayland app of vcomp, which recognises it by its user and is its window manager (vcomp/xwayland.c).
+#   -listenfd 3: the socket vinit listens on (Xwayland opens none of its own: no TCP, no abstract socket, no lock file)
+#   -ac: anyone who can reach the socket may use the server (who that is, is decided by the socket's group)
+#   groups = gpu: the GPU's drawing device (glamor: X11 apps drawn by the GPU, and GPU drawing for X11 games)
+#   /run/vxwayland: its own folder for the keyboard maps it compiles (not the shared /tmp)
+about = X server for X11 apps (starts on demand)
+run = /usr/bin/env WAYLAND_DISPLAY=/run/vcomp/wayland-0 XDG_RUNTIME_DIR=/run/vxwayland /usr/bin/Xwayland :0 -rootless -terminate 10 -listenfd 3 -ac
+user = vxwayland
+groups = gpu
+needs = vlog
+restart = no
+only-if = /etc/voidix/desktop
+state-dir = /run/vxwayland
+socket = /run/xwayland/X0
+socket-group = x11
+socket-mode = 0660
+socket-link = /tmp/.X11-unix/X0

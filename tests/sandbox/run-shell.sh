@@ -3,7 +3,7 @@ V=/home/claude/build/vroot
 T=${1:-10}
 unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount -t tmpfs run $V/run

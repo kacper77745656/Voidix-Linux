@@ -2,7 +2,7 @@
 V=/home/claude/build/vroot
 unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys

@@ -141,11 +141,11 @@ static void cgroups(void)
 	if (write_text("/sys/fs/cgroup/apps/cgroup.subtree_control", "+cpu +pids")) logmsg("cgroup2 apps: %s\n", strerror(errno));
 }
 
-/* Devices apps may use (milestone 9): apps run as their own users, all in the group "apps" (20000). Without udev the kernel
-   makes every device file root's only (0600), so the GPU's render nodes are given to that group (0660). The screen
-   (dri/card*) stays root's. The sound card is not given to apps: vaudio (the mixer) opens it, and apps reach it through
-   vaudio's socket. */
-#define APPS_GID 20000
+/* Devices apps may use (milestone 9): apps run as their own users. Without udev the kernel makes every device file root's
+   only (0600), so the GPU's render nodes are given to the group "gpu" (0660; every app is in it, and Xwayland: maintainer,
+   2026-11-12: a group for the GPU alone, so that Xwayland gets the GPU and not ~/Downloads, which is the group "apps").
+   The screen (dri/card*) stays root's. The sound card is not given to apps: vaudio (the mixer) opens it, and apps reach it
+   through vaudio's socket. */
 static void app_devices(void)
 {
 	DIR *dir = opendir("/dev/dri");
@@ -155,7 +155,7 @@ static void app_devices(void)
 		if (strncmp(e->d_name, "renderD", 7)) continue;
 		char p[300];
 		snprintf(p, sizeof p, "/dev/dri/%s", e->d_name);
-		if (chown(p, 0, APPS_GID) || chmod(p, 0660)) logmsg("%s: %s\n", p, strerror(errno));
+		if (chown(p, 0, GPU_GID) || chmod(p, 0660)) logmsg("%s: %s\n", p, strerror(errno));
 	}
 	closedir(dir);
 }
@@ -318,7 +318,7 @@ static void child(struct service *s, int out)
 	if (s->sock_fd < 0) env[7] = NULL;
 	if (pw->pw_uid != 0) {
 		if (s->caps) prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0);
-		if (setgroups(0, NULL) || setgid(pw->pw_gid) || setuid(pw->pw_uid)) { perror("switch user"); _exit(126); }
+		if (setgroups((size_t)s->ngroups, s->groups) || setgid(pw->pw_gid) || setuid(pw->pw_uid)) { perror("switch user"); _exit(126); }
 		if (s->caps) keep_caps(s->caps);
 		prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
 	}
@@ -371,9 +371,30 @@ static void ensure_user(const char *name)
 	logmsg("created user %s (%u)\n", name, id);
 }
 
-/* A service with `socket =`: listen on its socket now; the service itself starts on the first connection. */
+/* `socket-link =`: a link to the socket (the X server's usual place, /tmp/.X11-unix/X0, for programs that only know that). The
+   folder must be root's and closed to others: /tmp is open to everyone, and a folder someone else made there first could hold
+   a socket of theirs under that name. (/tmp is new at every start, so vinit is there first.) */
+static void socket_link(struct service *s)
+{
+	char dir[sizeof s->sock_link];
+	snprintf(dir, sizeof dir, "%s", s->sock_link);
+	*strrchr(dir, '/') = 0;
+	for (char *q = dir + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(dir, 0755); *q = '/'; }
+	mkdir(dir, 0755);
+	struct stat st;
+	if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) {
+		logmsg("%s: %s is not a folder of root's: no link to the socket\n", s->name, dir);
+		return;
+	}
+	unlink(s->sock_link);
+	if (symlink(s->socket, s->sock_link)) logmsg("%s: cannot make %s: %s\n", s->name, s->sock_link, strerror(errno));
+}
+
+/* A service with `socket =`: listen on its socket now; the service itself starts on the first connection. Its user is made
+   now if it is new (other programs may look for it before the first connection: vcomp recognises Xwayland by its user). */
 static int socket_listen(struct service *s)
 {
+	ensure_user(s->user);
 	char dir[sizeof s->socket];
 	snprintf(dir, sizeof dir, "%s", s->socket);
 	char *slash = strrchr(dir, '/');
@@ -387,12 +408,13 @@ static int socket_listen(struct service *s)
 	mode_t old = umask(0);
 	int r = fd >= 0 ? bind(fd, (struct sockaddr *)&a, sizeof a) : -1;
 	umask(old);
-	if (r || chmod(s->socket, s->sock_mode) || listen(fd, 16)) {
+	if (r || (s->sock_gid && chown(s->socket, 0, s->sock_gid)) || chmod(s->socket, s->sock_mode) || listen(fd, 16)) {
 		logmsg("%s: cannot listen on %s: %s\n", s->name, s->socket, strerror(errno));
 		if (fd >= 0) close(fd);
 		return -1;
 	}
 	s->sock_fd = fd;
+	if (s->sock_link[0]) socket_link(s);
 	return 0;
 }
 

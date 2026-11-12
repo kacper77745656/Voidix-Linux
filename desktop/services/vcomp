@@ -2,9 +2,10 @@
 # Gives the screen to the rescue terminal and the lock screen when vpower asks, and gives up every capability once
 # started (see vcomp/main.c). A stopped desktop is started again by vpower, not by process 1 (restart = no).
 # Not started at boot unless /etc/voidix/desktop exists; `vinit restart vcomp` starts it by hand either way.
+# After xwayland: only that it listens (its user, vxwayland, is made then), since vcomp recognises Xwayland by that user.
 about = desktop compositor
 run = /usr/bin/vcomp
 user = root
-needs = vlog vpower vterm
+needs = vlog vpower vterm xwayland
 restart = no
 only-if = /etc/voidix/desktop

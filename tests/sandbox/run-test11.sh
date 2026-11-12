@@ -35,7 +35,7 @@ echo "evil11 0" > $T/state/uids
 OUT=/tmp/claude-0/t11; mkdir -p $OUT; rm -f $OUT/*
 unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys

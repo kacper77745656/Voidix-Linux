@@ -174,6 +174,7 @@ install: all
 	install -Dm644 apps/snipping.app $(DESTDIR)/usr/share/apps/snipping.app
 	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
 	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
+	install -Dm644 services/xwayland $(DESTDIR)/usr/lib/voidix/services/xwayland
 	install -Dm644 $(CORELIB)/LICENSE.spleen $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.spleen
 	install -Dm644 protocol/LICENSE.xdg-shell $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-shell
 	install -Dm644 protocol/LICENSE.xdg-decoration $(DESTDIR)/usr/share/licenses/voidix-desktop/LICENSE.xdg-decoration

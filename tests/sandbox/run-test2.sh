@@ -6,7 +6,7 @@ V=/home/claude/build/vroot
 sh "$(dirname "$0")/../apps/install.sh" $V          # the test window is not part of the desktop package any more
 unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys

@@ -17,6 +17,11 @@
    .app file and then run as root (maintainer, 2026-11-08: "Settings runs as root"; the files app sees the whole home folder, which
    is root's); only the apps named in /usr/share/voidix/trusted.d (the packages') may do that, never the user's own
    /etc/voidix/trusted list. They still have their own control group (CPU budget, freezing, ending) and no sandbox.
+   X11 apps (maintainer, 2026-11-12: only apps that need it): an app whose .app file says `x11 = yes` is put in the group x11, which
+   alone may use the X server's socket (/run/xwayland/X0; vinit starts Xwayland on the first connection), and gets DISPLAY=:0.
+   In a sandbox the socket is passed in as /tmp/.X11-unix/X0 (the usual place); outside one, vinit's link of the same name is
+   used. Every other app cannot reach the X server, trusted or not. (":0" makes X11 programs try an abstract socket of that
+   name first, which any program on the host network could take; vcomp holds that name so that none can.)
    `vapp ID FILE` starts the app with one more argument, the path of a file for it to open (the files app's "open with"):
    for an app that is already running (and cannot take a second start: no `join = yes`) it refuses instead of ending it.
 
@@ -60,6 +65,9 @@
 #include <unistd.h>
 
 #define APPS_GID 20000                  /* the group that owns ~/Downloads (shared by all apps) */
+#define GPU_GID 19999                   /* the GPU's drawing devices (every app; Xwayland too). The same numbers as in vinit.h */
+#define X11_GID 19998                   /* the X server's socket (apps with x11 = yes) */
+#define X11_SOCKET "/run/xwayland/X0"
 #define UID_FIRST 20001
 #define UID_LAST 29999
 #define CPU_MAX "400000 100000"         /* 4 cores' worth of time per 100 ms: half of the 8 */
@@ -240,7 +248,7 @@ static uid_t app_uid(const char *id)
 
 /* ---- the app's description file ------------------------------------------------------------------------------------- */
 
-struct desc { char command[512]; char name[96]; int join; int root; };
+struct desc { char command[512]; char name[96]; int join; int root; int x11; };
 
 static void read_desc(const char *id, struct desc *d)
 {
@@ -253,6 +261,7 @@ static void read_desc(const char *id, struct desc *d)
 	d->command[0] = d->name[0] = 0;
 	d->join = 0;
 	d->root = 0;
+	d->x11 = 0;
 	while (fgets(line, sizeof line, f) && lines++ < 64) {
 		char *hash = strchr(line, '#');
 		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
@@ -266,6 +275,7 @@ static void read_desc(const char *id, struct desc *d)
 		else if (!strcmp(key, "name")) snprintf(d->name, sizeof d->name, "%s", val);
 		else if (!strcmp(key, "join")) d->join = !strcmp(val, "yes");
 		else if (!strcmp(key, "user")) d->root = !strcmp(val, "root");
+		else if (!strcmp(key, "x11")) d->x11 = !strcmp(val, "yes");
 	}
 	fclose(f);
 	if (d->command[0] != '/') fail("the command of %s is missing or not a full path", id);
@@ -293,7 +303,7 @@ static int split_args(char *cmd, char **argv, int max)
 	return n;
 }
 
-/* The GPU's render nodes belong to the apps' group (vinit does it at boot; again here, because the GPU can appear after vinit
+/* The GPU's render nodes belong to the group gpu (vinit does it at boot; again here, because the GPU can appear after vinit
    looked). The screen itself (card*) stays root's. The sound card is not given to apps at all: their sound goes through
    vaudio (the mixer), which is the only program that opens it. */
 static void app_devices(void)
@@ -306,8 +316,8 @@ static void app_devices(void)
 		char p[300];
 		snprintf(p, sizeof p, "/dev/dri/%s", e->d_name);
 		struct stat st;
-		if (!stat(p, &st) && (st.st_gid != APPS_GID || (st.st_mode & 0777) != 0660)) {
-			(void)!chown(p, 0, APPS_GID);
+		if (!stat(p, &st) && (st.st_gid != GPU_GID || (st.st_mode & 0777) != 0660)) {
+			(void)!chown(p, 0, GPU_GID);
 			chmod(p, 0660);
 		}
 	}
@@ -504,7 +514,7 @@ static void make_dev(const char *R)
 	}
 }
 
-static void make_etc(const char *R, const char *id, uid_t uid)
+static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 {
 	char d[600], t[600];
 	snprintf(d, sizeof d, "%s/etc", R);
@@ -513,7 +523,8 @@ static void make_etc(const char *R, const char *id, uid_t uid)
 	snprintf(t, sizeof t, "root:x:0:0:root:/:/usr/bin/false\n%s:x:%u:%u:%s:/home/app:/usr/bin/false\n", id, (unsigned)uid, (unsigned)uid, id);
 	put_file(d, t, 0644);
 	snprintf(d, sizeof d, "%s/etc/group", R);
-	snprintf(t, sizeof t, "root:x:0:\napps:x:%u:%s\n%s:x:%u:\n", APPS_GID, id, id, (unsigned)uid);
+	int n = snprintf(t, sizeof t, "root:x:0:\napps:x:%u:%s\ngpu:x:%u:%s\n%s:x:%u:\n", APPS_GID, id, GPU_GID, id, id, (unsigned)uid);
+	if (x11 && n > 0 && (size_t)n < sizeof t) snprintf(t + n, sizeof t - (size_t)n, "x11:x:%u:%s\n", X11_GID, id);
 	put_file(d, t, 0644);
 	snprintf(d, sizeof d, "%s/etc/hostname", R);
 	put_file(d, "voidix\n", 0644);
@@ -556,7 +567,7 @@ static void host_link(const char *R, const char *name)
 }
 
 /* Build the new root at R (a fresh tmpfs) and switch into it. Runs as process 1 of the new process namespace. */
-static void make_root(const char *R, const char *id, uid_t uid, const struct where *w)
+static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, int x11)
 {
 	char d[600];
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) fail("cannot make mounts private: %s", strerror(errno));
@@ -572,7 +583,7 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	bind_ro("/usr", d, MS_NOSUID | MS_NODEV);
 	static const char *links[] = { "bin", "sbin", "lib", "lib64" };
 	for (size_t i = 0; i < 4; i++) host_link(R, links[i]);
-	make_etc(R, id, uid);
+	make_etc(R, id, uid, x11);
 	make_dev(R);
 	snprintf(d, sizeof d, "%s/sys", R);
 	must_mount("/sys", d, NULL, MS_BIND, NULL);        /* not recursive: no cgroups, no debug or security file systems */
@@ -581,6 +592,12 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	/* The app's memory file systems have sizes (of the machine's memory), so that one app cannot fill the memory with files:
 	   without a size each of them could take half of it. */
 	must_mount("tmp", d, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777,size=25%");
+	if (x11) {                                         /* the X server, where X11 programs look for display :0 */
+		snprintf(d, sizeof d, "%s/tmp/.X11-unix", R);
+		mkd(d, 0755, 0);
+		snprintf(d, sizeof d, "%s/tmp/.X11-unix/X0", R);
+		bind_node(X11_SOCKET, d);
+	}
 	snprintf(d, sizeof d, "%s/var", R);
 	must_mount("var", d, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=10%");
 	snprintf(d, sizeof d, "%s/var/tmp", R);
@@ -730,8 +747,8 @@ static void become_app(uid_t uid, const char *home, const char *id, const struct
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d)
 {
 	if (uid) {
-		gid_t groups[1] = { APPS_GID };
-		if (setgroups(1, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));
+		gid_t groups[3] = { APPS_GID, GPU_GID, X11_GID };
+		if (setgroups(d->x11 ? 3 : 2, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));
 		if (setuid(0) == 0) fail("the app could become root again");
 	}
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
@@ -740,7 +757,7 @@ static void become_app(uid_t uid, const char *home, const char *id, const struct
 	snprintf(env_home, sizeof env_home, "HOME=%s", home);
 	snprintf(env_user, sizeof env_user, "USER=%s", uid ? id : "root");
 	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, env_home, env_user, "XDG_RUNTIME_DIR=/run/vcomp",
-	                "WAYLAND_DISPLAY=wayland-0", NULL };
+	                "WAYLAND_DISPLAY=wayland-0", d->x11 ? "DISPLAY=:0" : NULL, NULL };
 	snprintf(cmd, sizeof cmd, "%s", d->command);
 	int n = split_args(cmd, argv, 30);
 	if (open_file) { argv[n++] = (char *)open_file; argv[n] = NULL; }
@@ -926,7 +943,7 @@ int main(int argc, char **argv)
 	if (init == 0) {
 		char R[300];
 		snprintf(R, sizeof R, "/run/vapp/%s.root", id);
-		make_root(R, id, uid, &w);
+		make_root(R, id, uid, &w, d.x11);
 		sandbox_init(uid, id, &d);
 	}
 	/* Outside: remember who holds the sandbox (for joining later). */

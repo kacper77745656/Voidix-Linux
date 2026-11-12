@@ -35,7 +35,7 @@ printf '6000 chord 125 108\n24000 quit\n' > "$V/work/snd.txt"
 OUT=/tmp/claude-0/t7; mkdir -p $OUT; rm -f $OUT/*
 unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys

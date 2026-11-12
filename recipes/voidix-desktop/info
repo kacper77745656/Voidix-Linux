@@ -5,5 +5,5 @@ description = Voidix desktop programs (since 0.28 the full review (2026-11-12): 
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
 source      = voidix-desktop-0.28.tar.gz
 sha256      = bd4c7c55b3058b92242d1071de704b08cea5cac3fd277ed6c5baafe48d687bd1
-needs       = inter-font mesa
-build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs mesa libdrm libpciaccess zstd
+needs       = inter-font mesa xwayland libxcb
+build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp

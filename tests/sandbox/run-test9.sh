@@ -67,7 +67,7 @@ run_case() {   # NAME SRC MODE
 	if [ $mode = pivot ]; then
 		unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys
@@ -79,7 +79,7 @@ exec /usr/bin/sh /work/t9inner.sh /work/vapp9 $name" > $OUT/$name.out 2>&1
 	else
 		unshare -m sh -c "
 mount --make-rprivate /
-mount --bind $V $V
+mount --rbind $V $V
 mount --bind /dev $V/dev
 mount -t proc proc $V/proc
 mount --bind /sys $V/sys

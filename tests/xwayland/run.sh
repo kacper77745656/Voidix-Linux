@@ -49,6 +49,21 @@ os.execvpe("setpriv", ["setpriv", "--reuid=65534", "--regid=65534", "--clear-gro
 P
 XP=$!
 sleep 1.2
+# DISPLAY=:N makes X11 programs try an abstract socket of that name first: vcomp holds it, so no program can take it, and a
+# connection there is refused at once (the X11 programs then use the real socket: xclient below connects with DISPLAY=:7).
+python3 -I - > $T/abstract.txt 2>&1 <<'P'
+import errno, socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.bind('\0/tmp/.X11-unix/X7'); print('bound')
+except OSError as e:
+    print('bind', errno.errorcode[e.errno])
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    c.connect('\0/tmp/.X11-unix/X7'); print('connected')
+except OSError as e:
+    print('connect', errno.errorcode[e.errno])
+P
 DISPLAY=:$DN $CL > $T/client.txt 2>&1 &
 CP=$!
 # The clipboard (vcomp's window manager bridges it). X11 to Wayland: an X11 program copies text while the X11 window is the
@@ -75,6 +90,7 @@ wait $HP
 grep -q "Xwayland has started" $T/hh.log && ok "Xwayland is recognised by its user" || bad "Xwayland not recognised: $(tail -3 $T/hh.log | tr '\n' ' ')"
 grep -q "X11 window manager running" $T/hh.log && ok "vcomp became the X window manager" || bad "no window manager: $(grep -i 'x11\|xwayland' $T/hh.log | head -3 | tr '\n' ' ')"
 grep -q "window 'xtest window' app_id '' mapped=1 at 620,387" $T/hh.log && ok "the X11 window is a vcomp window with its title, placed at 620,387" || bad "window: $(grep 'hh: window' $T/hh.log | head -3 | tr '\n' ' ')"
+[ "$(tr '\n' ' ' < $T/abstract.txt)" = "bind EADDRINUSE connect ECONNREFUSED " ] && ok "the abstract name X11 programs try first is vcomp's: no program can take it, connecting is refused" || bad "abstract name: $(cat $T/abstract.txt | tr '\n' ' ')"
 grep -q "^screen 2880x1800" $T/client.txt && ok "the X server has the screen's real size (2880x1800: sharp)" || bad "screen: $(head -1 $T/client.txt)"
 grep -q "^configure 1240 774 400 300" $T/client.txt && ok "the X server is told the window is at 1240,774 (physical pixels)" || bad "configure: $(grep configure $T/client.txt | tr '\n' ' ')"
 grep -q "^focus in" $T/client.txt && ok "the X11 window gets the focus" || bad "no focus"

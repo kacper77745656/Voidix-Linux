@@ -12,6 +12,14 @@ enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED, S_SOCKET };
 
 #define MAX_STATE_DIRS 4
 
+/* Groups with fixed numbers (the same in vapp): apps run as their own users, all in "apps" (owns ~/Downloads); the GPU's
+   drawing devices (render nodes) belong to "gpu" (every app, and Xwayland); the X server's socket belongs to "x11" (only
+   apps whose .app file says x11 = yes). Service files name them in `groups` and `socket-group`. */
+#define APPS_GID 20000
+#define GPU_GID 19999
+#define X11_GID 19998
+#define MAX_GROUPS 4
+
 struct service {
 	char name[64];
 	char run[512];              /* command line */
@@ -30,6 +38,10 @@ struct service {
 	char socket[128];           /* "" or a socket path under /run: vinit listens there and starts the service on the first connection */
 	int sock_type;              /* SOCK_STREAM or SOCK_SEQPACKET */
 	unsigned sock_mode;         /* permissions of the socket file */
+	gid_t sock_gid;             /* the socket file's group (0: root) */
+	char sock_link[128];        /* "" or a link to the socket that vinit makes (in a folder of root's) */
+	gid_t groups[MAX_GROUPS];   /* more groups the service is in (fixed groups only) */
+	int ngroups;
 	int sock_fd;                /* the listening socket (-1 = none) */
 	long long sock_after_ms;    /* not before this time (after a quick failure): do not start again at once */
 
