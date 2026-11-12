@@ -1,3 +1,3 @@
 # Development notes
 
-XWayland steps 1-2: recipes for Xwayland 26.1 RC4 and its libraries, Mesa with X11/GLX, Vulkan loader with X11
+BLUEPRINT: XWayland step 3 (window manager and clipboard) in the build log
