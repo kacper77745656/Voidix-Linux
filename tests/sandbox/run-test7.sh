@@ -9,6 +9,7 @@
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 V=${VROOT:-/home/claude/build/vroot}
+sh "$(dirname "$0")/../apps/install.sh" $V          # the test window is not part of the desktop package any more
 sh "$REPO/tests/snip/build-hh.sh" > /dev/null 2>&1
 mkdir -p "$V/work/core/vapp" && rsync -a "$REPO/core/vapp/" "$V/work/core/vapp/"
 cp "$REPO/core/vaudio/asound.conf" "$V/usr/etc/asound.conf"

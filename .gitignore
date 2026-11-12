@@ -37,7 +37,7 @@ desktop/vapps/vsettings
 desktop/vapps/xdg-*
 desktop/vcomp/viewporter-*
 desktop/vcomp/linux-dmabuf-*
-desktop/vglwin/xdg-*
+desktop/vglwin/
 desktop/vapps/vfiles
 desktop/vapps/vwriter
 desktop/vapps/vsnip

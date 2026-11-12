@@ -8,6 +8,10 @@ V=${VROOT:-/home/claude/build/vroot}
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=/tmp/claude-0/rc; mkdir -p $OUT; rm -f $OUT/*
 mkdir -p $V/work/sroot
+# the test's own two apps (it used to rely on apps that happened to be installed in the test root)
+rm -rf $V/work/rc-apps; mkdir -p $V/work/rc-apps
+printf 'name = Viewer\ncommand = /usr/bin/true\n' > $V/work/rc-apps/viewer.app
+printf 'name = Test window\ncommand = /usr/bin/true\n' > $V/work/rc-apps/testwin.app
 cp "$HERE/../../desktop/vshell/vshell" $V/work/vshell 2>/dev/null
 printf '4000 shot /work/rc-a.ppm\n' > $V/work/rc.txt
 printf '16000 shot /work/rc-b.ppm\n20000 quit\n' >> $V/work/rc.txt
@@ -18,7 +22,7 @@ mount -t proc proc $V/proc
 mount -t tmpfs run $V/run
 chroot $V /usr/bin/sh -c 'mkdir -p /run/vcomp /run/vaudio; cd /work && HH_SCALE=2 ./hh /run/vcomp /usr/share/fonts/inter /work/rc.txt 2880 1800' > $OUT/hh.log 2>&1 &
 sleep 1.2
-chroot $V /usr/bin/env -i PATH=/usr/bin XDG_RUNTIME_DIR=/run/vcomp WAYLAND_DISPLAY=wayland-0 /work/vshell --test --fonts /usr/share/fonts/inter --apps /usr/share/apps --state /work/sroot/state --run /run/vsrun --sys /work/sroot/sys --recording /run/vaudio/recording > $OUT/vshell.log 2>&1 &
+chroot $V /usr/bin/env -i PATH=/usr/bin XDG_RUNTIME_DIR=/run/vcomp WAYLAND_DISPLAY=wayland-0 /work/vshell --test --fonts /usr/share/fonts/inter --apps /work/rc-apps --state /work/sroot/state --run /run/vsrun --sys /work/sroot/sys --recording /run/vaudio/recording > $OUT/vshell.log 2>&1 &
 sleep 3.5
 dump() { chroot $V /usr/bin/env -i PATH=/usr/bin /work/vshell --run /run/vsrun --ctl dump 2>&1 | grep -a '^card ' > $OUT/\$1.txt; }
 put() { chroot $V /usr/bin/sh -c \"printf '%s' \\\"\$1\\\" > /run/vaudio/recording.new && mv /run/vaudio/recording.new /run/vaudio/recording\"; }

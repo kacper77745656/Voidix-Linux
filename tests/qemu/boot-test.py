@@ -503,6 +503,9 @@ elif STEPS == 'update':
         wait_kind('H10-rescue-final', 'term', 10, 2)
         run_commands(m, 'H10-', ['vinit status | grep -E "vcomp|vshell|vpower|vterm"'])
     if os.environ.get('UPDATE_TESTWIN'):
+        # NOTE (2026-11-12): the test window is not part of voidix-desktop any more. This part needs it in the image: put it
+        # there with tests/apps/install.sh ROOT BUILD (BUILD: a desktop build folder after `make test-progs`) before the image
+        # is packed.
         # The test window of the laptop round (voidix-desktop 0.6): launched from the home menu like any app, two windows,
         # snapping, maximising, and the stuck one (marked, then ended by Alt+F4). The pictures are judged by eye as well.
         BLUE, RED = (0x2a, 0x5a, 0x8a), (0x7a, 0x2a, 0x2a)

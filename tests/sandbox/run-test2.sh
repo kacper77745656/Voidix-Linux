@@ -3,6 +3,7 @@
 # 2026-11-08 (code review) that ends the first copy and starts a fresh one (no joining; the shell never asks while a window
 # is open). The trusted test window runs in the foreground of its vapp (no sandbox to hold it), so it is started with &.
 V=/home/claude/build/vroot
+sh "$(dirname "$0")/../apps/install.sh" $V          # the test window is not part of the desktop package any more
 unshare -m sh -c "
 mount --make-rprivate /
 mount --bind $V $V
