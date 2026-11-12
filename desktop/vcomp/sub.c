@@ -102,7 +102,8 @@ struct surface *sub_pick(struct srv *s, struct surface *root, double lx, double 
 		int w, h;
 		surface_logical_size(root, &w, &h);
 		if (x < 0 || y < 0 || x >= w || y >= h) continue;
-		if (!rgn_contains(root->input, (int)floor(x), (int)floor(y))) continue;
+		int k = surface_units(root);                  /* (an input region is in the client's surface coordinates) */
+		if (!rgn_contains(root->input, (int)floor(x * k), (int)floor(y * k))) continue;
 		*sx = x; *sy = y;
 		return root;
 	}

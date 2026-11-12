@@ -24,3 +24,8 @@ screen with a 2x scale: they draw the page at the real pixel size and tell us th
 without it the page showed twice too big and cut off. Copied unchanged from wayland-protocols 1.49 (stable/viewporter/, the
 same tarball as above; SHA-256 in SHA256SUM, licence notice in LICENSE.viewporter). vcomp offers version 1. Not offered: the
 fractional-scale protocol (the screen scale is a whole number).
+
+xwayland-shell-v1.xml: how Xwayland (the X server for X11 apps) tells the compositor which of its Wayland surfaces belongs to
+which X11 window: it gives a surface a serial number and puts the same number on the X window. Copied unchanged from
+wayland-protocols 1.49 (staging/xwayland-shell/, the same tarball as above; SHA-256 in SHA256SUM, licence notice in
+LICENSE.xwayland-shell). vcomp offers version 1, and only to Xwayland (recognised by the user it runs as).

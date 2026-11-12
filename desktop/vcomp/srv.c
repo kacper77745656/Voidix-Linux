@@ -501,6 +501,7 @@ static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *re
 	(void)c;
 	struct surface *s = wl_resource_get_user_data(res);
 	if (scale < 1 || scale > 8) { wl_resource_post_error(res, WL_SURFACE_ERROR_INVALID_SCALE, "invalid buffer scale %d", scale); return; }
+	if (s->units > 1) return;                       /* Xwayland's pictures always have the screen's scale (see xwayland.c) */
 	s->p.scale = scale;
 }
 
@@ -532,7 +533,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		wl_client_post_no_memory(s->client);
 		return -1;
 	}
-	if (w % scale || h % scale) {
+	if (s->units <= 1 && (w % scale || h % scale)) {      /* (Xwayland's X11 windows have any size in physical pixels) */
 		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size %dx%d is not a multiple of the scale %d", w, h, scale);
 		return -1;
 	}
@@ -614,7 +615,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 /* A new GPU picture: it replaces whatever the surface showed (the old buffer goes back to the app). */
 static int take_dmabuf(struct surface *s, struct pstate *ps, struct dbuf *d)
 {
-	if (d->w % ps->scale || d->h % ps->scale) {
+	if (s->units <= 1 && (d->w % ps->scale || d->h % ps->scale)) {
 		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size %dx%d is not a multiple of the scale %d", d->w, d->h, ps->scale);
 		return -1;
 	}
@@ -693,6 +694,7 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 	}
 
 	if (roles) {
+		xwl_surface_postcommit(s);                      /* (first: an X11 window may get its vcomp window now) */
 		xdg_postcommit(s, surface_has_picture(s));
 		panel_postcommit(s);
 	}
@@ -802,6 +804,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	struct srv *srv = s->srv;
 	struct rect was = surface_phys_rect(srv, s);
 	seat_surface_gone(srv, s);
+	xwl_surface_gone(s);
 	xdg_surface_gone(s);
 	panel_surface_gone(s);
 	sub_surface_gone(s);
@@ -832,6 +835,7 @@ static void compositor_create_surface(struct wl_client *client, struct wl_resour
 	s->scale = 1;
 	wl_list_init(&s->frames);
 	ps_init(&s->p);
+	xwl_surface_new(s);
 	sub_surface_init(s);
 	s->res = wl_resource_create(client, &wl_surface_interface, wl_resource_get_version(res), id);
 	if (!s->res) { free(s); wl_client_post_no_memory(client); return; }
@@ -936,7 +940,8 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s) || capture_init(s)) {
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s) || capture_init(s) ||
+	    xwl_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
 		free(s);
@@ -950,6 +955,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 void srv_destroy(struct srv *s)
 {
 	if (!s) return;
+	xwl_finish(s);
 	wl_display_destroy_clients(s->display);
 	capture_finish(s);
 	panel_finish(s);

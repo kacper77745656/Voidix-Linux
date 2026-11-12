@@ -99,6 +99,7 @@ void srv_damage_window(struct srv *s, struct window *w)
 	srv_damage_phys(s, w->shown);
 	srv_damage_phys(s, now);
 	w->shown = now;
+	if (w->xw) xwl_window_changed(w);              /* an X11 window: the X server learns where it is now */
 }
 
 int window_corner_phys(const struct srv *s, const struct window *w)
@@ -557,6 +558,12 @@ void window_activate(struct window *w)
    ended at once, which cut LibreWolf off while it was only busy on the slow stick). */
 void window_close(struct window *w)
 {
+	if (w->xw) {                                      /* an X11 window: asked through the X server */
+		xwl_close(w);
+		w->close_at = seat_now() + 5000;
+		if (!w->close_at) w->close_at = 1;
+		return;
+	}
 	struct wl_client *c = w->res ? wl_resource_get_client(w->res) : NULL;
 	if (!c) return;
 	apps_closing(c);                                  /* a frozen app is thawed so it can close */
@@ -569,6 +576,7 @@ void window_close(struct window *w)
 /* End the app of a window that did not answer after it was asked to close. */
 void window_end_app(struct window *w)
 {
+	if (w->xw) { xwl_end_app(w); return; }
 	struct wl_client *c = w->res ? wl_resource_get_client(w->res) : NULL;
 	if (!c) return;
 	struct srv *s = w->srv;
@@ -999,7 +1007,7 @@ static void alt_open(struct srv *s, int dir)
 	m->alt_n = 0;
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link)
-		if (w->mapped && w->surf && m->alt_n < (int)(sizeof m->alt_list / sizeof m->alt_list[0])) m->alt_list[m->alt_n++] = w;
+		if (w->mapped && w->surf && !w->x11_or && m->alt_n < (int)(sizeof m->alt_list / sizeof m->alt_list[0])) m->alt_list[m->alt_n++] = w;
 	if (m->alt_n == 0) return;
 	m->alt_active = 1;
 	m->alt_sel = m->alt_n > 1 ? (dir > 0 ? 1 : m->alt_n - 1) : 0;

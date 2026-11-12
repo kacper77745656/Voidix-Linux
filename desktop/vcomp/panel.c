@@ -371,7 +371,7 @@ void shell_sync(struct srv *s)
 	if (!sh->res) return;
 	struct window *w;
 	wl_list_for_each_reverse(w, &s->windows, link) {                    /* bottom first, so the oldest are announced first */
-		if (!w->mapped || !w->surf || !surface_has_picture(w->surf)) continue;
+		if (!w->mapped || !w->surf || !surface_has_picture(w->surf) || w->x11_or) continue;
 		if (!w->id) w->id = ++sh->next_window_id;
 		uint32_t fl = window_flags(s, w);
 		const char *title = w->title, *app = w->app_id;

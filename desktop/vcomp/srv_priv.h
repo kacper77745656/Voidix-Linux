@@ -160,7 +160,16 @@ struct surface {
 	struct panel *panel;                    /* a surface of the desktop shell (panel.c) */
 	int entered;                            /* wl_surface.enter was sent */
 	long pix_bytes;                         /* the size of `pix`, as counted against the app's allowance (srv.c) */
+	/* X11 (xwayland.c): a surface of Xwayland. Its coordinates are the X server's, which are physical pixels: `units` of them
+	   make one logical pixel (the screen scale; 1 for every other surface), and its pictures always have the screen's scale. */
+	int units;
+	struct xwin *xw;                        /* the X11 window it shows */
+	uint64_t x11_serial, x11_serial_pending;   /* xwayland_surface_v1.set_serial (applied at commit) */
+	int x11_serial_set;
 };
+
+/* Surface coordinates of a surface's client per logical pixel (2 for Xwayland's on a 2x screen, see `units`). */
+static inline int surface_units(const struct surface *sf) { return sf->units > 0 ? sf->units : 1; }
 
 static inline int surface_has_picture(const struct surface *sf) { return sf->pix || sf->dbuf; }
 
@@ -226,6 +235,9 @@ struct window {
 	char sent_title[256], sent_app_id[128];
 	struct anim an;                         /* appearing, restoring or changing shape */
 	struct rect an_shown;                   /* the frame as last drawn while animating (physical) */
+	struct xwin *xw;                        /* an X11 app's window (xwayland.c); then `res` is NULL */
+	int x11_or;                             /* an X11 menu, tip or drop-down ("override-redirect"): no frame, never the
+	                                           active window, not in the shell's list or Alt+Tab, always on top */
 };
 
 /* A surface of the desktop shell: a pill, a menu, the level bar or a card (panel.c). */
@@ -419,6 +431,7 @@ struct srv {
 	struct capture cap;
 	struct flash flash;
 	struct wl_list blob_jobs;               /* clipboard writes going on (seat.c) */
+	struct xwl *xwl;                        /* X11 apps through Xwayland (xwayland.c); NULL: off */
 };
 
 /* srv.c */
@@ -456,6 +469,9 @@ void flash_tick(struct srv *s, uint32_t now);
 void flash_render(struct srv *s);
 int apps_client_id(struct wl_client *wc, char *out, size_t n);                          /* apps.c: the app a client belongs to ("" if none) */
 void apps_keep_awake(struct wl_client *wc);                                             /* thaw it for a few seconds */
+void apps_closing_id(const char *id);                                                   /* the same as apps_closing, for an X11 app */
+int apps_process_id(int pid, char *out, size_t n);                                      /* the app a process belongs to (0 and the id, or -1) */
+void apps_end_id(const char *id);                                                       /* end every process of the app (cgroup.kill) */
 uint32_t seat_now(void);
 void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
 int apps_client_frozen(struct wl_client *c);
@@ -548,6 +564,24 @@ void wm_start_resize(struct srv *s, struct window *w, uint32_t edges);
 int wm_key(struct srv *s, unsigned code, int pressed);
 void wm_render_window(struct srv *s, const struct window *w);    /* border, title bar and the body behind the picture */
 void wm_render_overlays(struct srv *s);
+
+/* xwayland.c: X11 apps (maintainer, 2026-11-12). Xwayland is started by vinit on the first X11 connection and recognised here by
+   the user it runs as; vcomp is its window manager. */
+int xwl_init(struct srv *s);
+void xwl_finish(struct srv *s);
+int xwl_is_client(const struct srv *s, const struct wl_client *c);   /* the connection is Xwayland's */
+void xwl_surface_new(struct surface *sf);                    /* a surface was made: Xwayland's get their units */
+void xwl_surface_postcommit(struct surface *sf);             /* a surface was committed: its X11 window may be known now */
+void xwl_surface_gone(struct surface *sf);
+void xwl_map(struct window *w);                              /* an X11 window's surface has its first picture */
+void xwl_configure(struct window *w, int width, int height); /* size (logical, 0: keep) and place, like an xdg configure */
+void xwl_close(struct window *w);                            /* ask the X11 app to close the window */
+void xwl_end_app(struct window *w);                          /* end the app that did not answer */
+void xwl_focus(struct srv *s, struct window *w);             /* the active window changed (any window, or NULL) */
+void xwl_window_changed(struct window *w);                   /* moved, resized, minimised or raised: tell the X server */
+void xwl_restack(struct srv *s);                             /* keep X11 menus above everything after a raise */
+int xwl_app_id(const struct window *w, char *out, size_t n);  /* the app an X11 window belongs to (0 and the id, or -1) */
+int xwl_ping_unanswered(const struct window *w);             /* asked to close: did the app fail to answer the X11 ping? */
 
 /* xdg.c */
 int xdg_init(struct srv *s);

@@ -212,6 +212,44 @@ static int app_of_client(struct wl_client *wc)
 
 static void freeze(int a, int on, const char *why);
 
+/* The app a process belongs to, the same way as for a connection: its user if it is an app's own, else its control group.
+   0 and the id, or -1 and "" (X11 apps: xwayland.c learns the process of a window from the X server). */
+int apps_process_id(int pid, char *out, size_t n)
+{
+	if (n) out[0] = 0;
+	if (pid <= 0 || !n) return -1;
+	setup();
+	char p[64], line[128];
+	snprintf(p, sizeof p, "/proc/%d/status", pid);
+	FILE *f = fopen(p, "re");
+	unsigned uid = 0;
+	int have = 0;
+	if (f) {
+		while (fgets(line, sizeof line, f)) if (sscanf(line, "Uid: %u", &uid) == 1) { have = 1; break; }
+		fclose(f);
+	}
+	if (have) app_of_uid(uid, out, n);
+	if (!out[0]) app_of_pid(pid, out, n);
+	return out[0] ? 0 : -1;
+}
+
+/* End every process of the app (an X11 app that did not answer after it was asked to close). */
+void apps_end_id(const char *id)
+{
+	if (!id || !id[0]) return;
+	setup();
+	if (write_cg(id, "cgroup.kill", "1") == 0) dbg("app %s ended (did not answer)", id);
+}
+
+/* The same for an app known by its id (an X11 app: its windows are Xwayland's, see xwayland.c). */
+void apps_closing_id(const char *id)
+{
+	int a = id && id[0] ? find_app(id, 1) : -1;
+	if (a < 0) return;
+	apps[a].closing_until = ms_now() + 6000;
+	freeze(a, 0, "a window is being closed");
+}
+
 /* One of the app's windows is being closed: thaw it and keep it awake for 6 s so it can answer and close. */
 void apps_closing(struct wl_client *wc)
 {
@@ -428,8 +466,13 @@ void apps_tick(struct srv *s)
 	int nabove = 0;
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {                       /* top first */
-		if (!w->mapped || !w->res) continue;
-		int a = app_of_client(wl_resource_get_client(w->res));
+		if (!w->mapped || (!w->res && !w->xw)) continue;
+		int a = -1;
+		if (w->res) a = app_of_client(wl_resource_get_client(w->res));
+		else {                                                     /* an X11 app's window: the app is known by its process */
+			char id[64];
+			if (xwl_app_id(w, id, sizeof id) == 0) a = find_app(id, 1);
+		}
 		if (w->minimized) { if (a >= 0) windows[a]++; continue; }
 		struct rect f = window_frame_rect(w);
 		if (a >= 0) {

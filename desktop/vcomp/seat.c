@@ -63,7 +63,7 @@ static void set_ptr_focus(struct srv *s, struct surface *sf, double sx, double s
 	if (sf) {
 		uint32_t serial = srv_next_serial(s);
 		FOR_CLIENT(r, &st->pointers, sf->client) {
-			wl_pointer_send_enter(r, serial, sf->res, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+			wl_pointer_send_enter(r, serial, sf->res, wl_fixed_from_double(sx * surface_units(sf)), wl_fixed_from_double(sy * surface_units(sf)));
 			ptr_frame(r);
 		}
 	}
@@ -130,6 +130,7 @@ void seat_set_kb_focus(struct srv *s, struct surface *sf)
 void seat_focus_window(struct srv *s, struct window *w)
 {
 	struct window *prev = s->active;
+	if (w && w->x11_or) return;                                 /* an X11 menu or tip never becomes the active window */
 	if (prev == w && s->seat.kb_focus == (w ? w->surf : NULL)) return;
 	if (prev && prev != w && prev->mapped) window_dismiss_popups(prev);   /* menus and tips of the window that loses the focus close:
 	                                                               nothing of an app stays floating over the window that has it */
@@ -145,6 +146,7 @@ void seat_focus_window(struct srv *s, struct window *w)
 	} else {
 		seat_set_kb_focus(s, NULL);
 	}
+	xwl_focus(s, w);                                            /* the X server's own focus follows */
 	srv_flush(s);
 }
 
@@ -201,7 +203,7 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 	if (under) {
 		struct wl_resource *r;
 		FOR_CLIENT(r, &st->pointers, under->client) {
-			wl_pointer_send_motion(r, time_ms, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+			wl_pointer_send_motion(r, time_ms, wl_fixed_from_double(sx * surface_units(under)), wl_fixed_from_double(sy * surface_units(under)));
 			ptr_frame(r);
 		}
 	}
@@ -416,7 +418,7 @@ static void seat_get_pointer(struct wl_client *client, struct wl_resource *res, 
 	if (f && f->client == client) {
 		double sx, sy;
 		to_surface(s, f, s->seat.px, s->seat.py, &sx, &sy);
-		wl_pointer_send_enter(r, srv_next_serial(s), f->res, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+		wl_pointer_send_enter(r, srv_next_serial(s), f->res, wl_fixed_from_double(sx * surface_units(f)), wl_fixed_from_double(sy * surface_units(f)));
 		ptr_frame(r);
 	}
 }

@@ -76,6 +76,7 @@ static void send_serial_configure(struct xdgs *xs)
 void window_configure(struct window *w, int width, int height)
 {
 	struct srv *s = w->srv;
+	if (w->xw) { xwl_configure(w, width, height); return; }   /* an X11 window (xwayland.c) */
 	if (!w->xs) return;
 	struct wl_array states;
 	wl_array_init(&states);
@@ -101,6 +102,7 @@ void window_raise(struct window *w)
 	wl_list_remove(&w->link);
 	wl_list_insert(&s->windows, &w->link);
 	srv_damage_window(s, w);
+	xwl_restack(s);                                     /* X11 menus stay on top; the X server learns the new order */
 	seat_repick(s, seat_now());
 }
 
@@ -111,6 +113,8 @@ void window_send_close(struct window *w)
 		wl_client_get_credentials(wl_resource_get_client(w->res), &pid, &u, &g);
 		dbg("asked app pid %d to close its window \"%.60s\"", (int)pid, w->title);
 		xdg_toplevel_send_close(w->res);
+	} else if (w->xw) {
+		xwl_close(w);
 	}
 	srv_flush(w->srv);
 }
@@ -753,7 +757,8 @@ void xdg_postcommit(struct surface *sf, int has_content)
 				xs->nserials = 0;
 			}
 		} else if (!w->mapped && xs->acked) {
-			window_map_toplevel(w);
+			if (w->xw) xwl_map(w);                     /* an X11 window: its own rules (xwayland.c) */
+			else window_map_toplevel(w);
 		} else if (w->mapped) {
 			wm_commit(w);
 		}
@@ -909,6 +914,10 @@ void xdg_ping_tick(struct srv *s, uint32_t now)
 	wl_list_for_each_safe(w, tmp, &s->windows, link) {
 		if (!w->close_at || (int32_t)(now - w->close_at) < 0) continue;
 		w->close_at = 0;
+		if (w->xw) {                                                   /* X11: only an app that did not answer the ping is ended */
+			if (xwl_ping_unanswered(w)) { window_end_app(w); return; }
+			continue;
+		}
 		if (!w->xs || !w->xs->wm_base) continue;
 		struct wmbase *wb = wl_resource_get_user_data(w->xs->wm_base);
 		if (wb && wb->pinging) { window_end_app(w); return; }          /* (the window list changed: the rest waits for the next round) */
