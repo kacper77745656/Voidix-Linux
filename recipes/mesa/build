@@ -1,4 +1,6 @@
 [ -n "$VX_HOST" ] && { echo "mesa is built in normal mode only"; exit 1; }
+# (2026-11-12, XWayland: X11 apps get OpenGL through GLX with direct rendering, and Vulkan's X11 surfaces; not
+# VK_EXT_acquire_xlib_display, which hands a whole screen to one app.)
 # Choices made with maintainer (2026-11-01): Wayland only, no libglvnd,
 # no VA-API (Mesa has no Intel video decode anyway), no ray tracing; Intel only.
 # LLVM and Clang are used only by the build tools mesa_clc and the precompiled
@@ -13,8 +15,8 @@ sed -i "s/dep_libdrm, dep_llvm, dep_thread, idep_xmlconfig,/dep_libdrm, $P, dep_
 grep -q 'dep_llvm.partial_dependency' src/gallium/auxiliary/meson.build || { echo "mesa: LLVM patch (auxiliary) did not apply"; exit 1; }
 grep -q 'dep_llvm.partial_dependency' src/gallium/targets/dri/meson.build || { echo "mesa: LLVM patch (dri) did not apply"; exit 1; }
 meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
-	-Dplatforms=wayland -Dgallium-drivers=iris -Dvulkan-drivers=intel \
-	-Dopengl=true -Dgles1=disabled -Dgles2=enabled -Degl=enabled -Dgbm=enabled -Dglx=disabled \
+	-Dplatforms=x11,wayland -Dgallium-drivers=iris -Dvulkan-drivers=intel \
+	-Dopengl=true -Dgles1=disabled -Dgles2=enabled -Degl=enabled -Dgbm=enabled -Dglx=dri -Dglx-direct=true -Dxlib-lease=disabled \
 	-Dglvnd=disabled -Dllvm=enabled -Dshared-llvm=enabled -Ddraw-use-llvm=false \
 	-Dmesa-clc=enabled -Dinstall-mesa-clc=false -Dprecomp-compiler=enabled -Dinstall-precomp-compiler=false \
 	-Dspirv-tools=enabled -Dintel-rt=disabled -Dintel-elk=false \

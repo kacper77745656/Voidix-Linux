@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "libXfont2 is built in normal mode only"; exit 1; }
+# Xwayland only needs the built-in fonts ("fixed" and "cursor"); X11 apps draw their own text (Xft, Pango).
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-devel-docs \
+	--disable-freetype --disable-bdfformat --disable-snfformat --disable-fc --without-bzip2 --without-fop --without-xmlto
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "libxcvt is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# The library only: the "cvt" command (prints a mode line) is not needed.
+rm -f "$DEST/usr/bin/cvt"
+rmdir "$DEST/usr/bin" 2>/dev/null || true

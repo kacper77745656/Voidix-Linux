@@ -1,7 +1,7 @@
 name        = mesa
 version     = 26.2.5
-release     = 2
-description = Mesa: Intel graphics drivers (OpenGL, OpenGL ES, EGL, GBM and Vulkan) for Lunar Lake
+release     = 3
+description = Mesa: Intel graphics drivers (OpenGL, OpenGL ES, EGL, GBM and Vulkan) for Lunar Lake, for Wayland and (since release 3, through Xwayland) X11 apps with GLX
 license     = MIT AND Apache-2.0
 url         = https://www.mesa3d.org/
 source      = https://archive.mesa3d.org/mesa-26.2.5.tar.xz
@@ -10,5 +10,5 @@ sha256      = 794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5
 # LLVM, Clang, the SPIR-V libraries and the Python modules are only needed to
 # build it (the Intel drivers compile their built-in shader library with
 # Mesa's own tool, mesa_clc, during the build).
-build-needs = meson ninja python python-mako python-markupsafe python-pyyaml python-packaging zlib bzip2-libs xz-libs zstd expat libffi libdrm libpciaccess libwayland wayland-protocols libudev-zero flex bison pkgconf llvm spirv-tools spirv-headers spirv-llvm-translator glslang
+build-needs = meson ninja python python-mako python-markupsafe python-pyyaml python-packaging zlib bzip2-libs xz-libs zstd expat libffi libdrm libpciaccess libwayland wayland-protocols libudev-zero flex bison pkgconf llvm spirv-tools spirv-headers spirv-llvm-translator glslang xorgproto libX11 libxcb libXau libXdmcp libXext libXfixes libxshmfence libXxf86vm
 needs       = libdrm libwayland expat zlib zstd

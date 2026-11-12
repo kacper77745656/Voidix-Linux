@@ -1,0 +1,10 @@
+name        = libxcvt
+version     = 0.1.3
+release     = 1
+description = libxcvt: computes display modes (VESA CVT timings); Xwayland uses it for the screen sizes it offers X11 apps
+license     = MIT
+url         = https://www.x.org/
+# Source: X.Org's release archive; its PGP signature was checked on 2026-11-12 (Alan Coopersmith's key).
+source      = https://xorg.freedesktop.org/archive/individual/lib/libxcvt-0.1.3.tar.xz
+sha256      = a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf

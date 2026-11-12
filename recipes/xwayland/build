@@ -1,0 +1,42 @@
+# Xwayland (normal mode only). The X server hashes glyph images with SHA-1 (render/glyph.c). Instead of one more library,
+# a small adapter gives it libsha1's interface on top of Mbed TLS (PSA), which Voidix already has (maintainer, 2026-11-12).
+[ -n "$VX_HOST" ] && { echo "xwayland is built in normal mode only"; exit 1; }
+mkdir -p vx-sha1
+cat > vx-sha1/libsha1.h <<'H'
+/* libsha1's interface (sha1_begin, sha1_hash, sha1_end) as Xwayland's os/xsha1.c uses it, made from Mbed TLS's SHA-1
+   (PSA API). Written for Voidix (recipes/xwayland/build). A failure here cannot happen with a working Mbed TLS. */
+#include <psa/crypto.h>
+#include <stdlib.h>
+typedef psa_hash_operation_t sha1_ctx;
+static inline void sha1_begin(sha1_ctx *c)
+{
+	if (psa_crypto_init() != PSA_SUCCESS) abort();
+	*c = psa_hash_operation_init();
+	if (psa_hash_setup(c, PSA_ALG_SHA_1) != PSA_SUCCESS) abort();
+}
+static inline void sha1_hash(const void *data, unsigned long len, sha1_ctx *c)
+{
+	if (psa_hash_update(c, data, len) != PSA_SUCCESS) abort();
+}
+static inline void sha1_end(unsigned char hval[20], sha1_ctx *c)
+{
+	size_t n;
+	if (psa_hash_finish(c, hval, 20, &n) != PSA_SUCCESS || n != 20) abort();
+}
+H
+printf 'Name: libsha1\nDescription: SHA-1 from Mbed TLS (Voidix adapter for Xwayland)\nVersion: 0.0\nCflags: -I%s\nLibs: -ltfpsacrypto -pthread\n' "$PWD/vx-sha1" > vx-sha1/libsha1.pc
+export PKG_CONFIG_PATH="$PWD/vx-sha1${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+# Not built: Xvfb, XDMCP, font servers and font files, emulated input (libei), libdecor (rootful only), systemd, SELinux,
+# docs. The server listens on its Unix socket only (vcomp hands it over); keyboard maps are compiled into /tmp.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dxvfb=false -Dxdmcp=false -Dxdm-auth-1=false -Dxwayland_ei=false -Dlibdecor=false -Dsystemd_notify=false \
+	-Dxselinux=false -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false -Ddtrace=false -Dlibunwind=false \
+	-Dglamor=true -Dglx=true -Ddri3=true -Dmitshm=true -Dsha1=libsha1 -Dipv6=false -Dlisten_tcp=false \
+	-Ddefault_font_path=built-ins -Dxkb_dir=/usr/share/X11/xkb -Dxkb_bin_dir=/usr/bin -Dxkb_output_dir=/tmp \
+	-Dxkb_default_layout=gb
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+# The menu entry for desktops that list X servers as apps is not wanted (vcomp starts Xwayland itself).
+rm -rf "$DEST/usr/share/applications"
+# The adapter is only for building; the server finds xkbcomp in /usr/bin and the keyboard data in /usr/share/X11/xkb.
+grep -q 'HAVE_SHA1_IN_LIBSHA1 1' build/include/dix-config.h || { echo "xwayland: SHA-1 adapter not used"; exit 1; }

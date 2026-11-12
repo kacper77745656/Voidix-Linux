@@ -1,0 +1,11 @@
+name        = xkbcomp
+version     = 1.5.0
+release     = 1
+description = xkbcomp: compiles keyboard maps for the X server (Xwayland runs it when it starts)
+license     = MIT
+url         = https://www.x.org/
+# Source: X.Org's release archive; its PGP signature was checked on 2026-11-12 (Peter Hutterer's key).
+source      = https://xorg.freedesktop.org/archive/individual/app/xkbcomp-1.5.0.tar.xz
+sha256      = 2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf xorgproto xtrans libXau libXdmcp libxcb libX11 libxkbfile bison
+needs       = xkeyboard-config

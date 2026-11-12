@@ -1,0 +1,10 @@
+name        = libfontenc
+version     = 1.1.9
+release     = 1
+description = libfontenc: font encoding tables (libXfont2 needs it)
+license     = MIT
+url         = https://www.x.org/
+# Source: X.Org's release archive; its PGP signature was checked on 2026-11-12 (Alan Coopersmith's key).
+source      = https://xorg.freedesktop.org/archive/individual/lib/libfontenc-1.1.9.tar.xz
+sha256      = 9d8392705cb10803d5fe1d27d236cbab3f664e26841ce01916bbbe430cf273e2
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf xorgproto

@@ -1,0 +1,10 @@
+name        = libXxf86vm
+version     = 1.1.7
+release     = 1
+description = libXxf86vm: the XFree86 video mode extension client library (Mesa's direct-rendering GLX for X11 apps needs it)
+license     = MIT
+url         = https://www.x.org/
+# Source: X.Org's release archive; its PGP signature was checked on 2026-11-12 (Alan Coopersmith's key).
+source      = https://xorg.freedesktop.org/archive/individual/lib/libXxf86vm-1.1.7.tar.xz
+sha256      = ae50c0f669e0af5a67cc4cd0f54f21d64a64d2660af883e80e95d3fe51b945d8
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf xorgproto xtrans libXau libXdmcp libxcb libX11 libXext

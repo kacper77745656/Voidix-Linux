@@ -1,0 +1,10 @@
+name        = libXfont2
+version     = 2.0.9
+release     = 1
+description = libXfont2: the X server's font library, built for the X server's two built-in fonts only (no font files, no font servers, no FreeType)
+license     = MIT
+url         = https://www.x.org/
+# Source: X.Org's release archive; its PGP signature was checked on 2026-11-12 (Peter Hutterer's key).
+source      = https://xorg.freedesktop.org/archive/individual/lib/libXfont2-2.0.9.tar.xz
+sha256      = f042a370666815e7b941e9b7019024755bd1c6c2954afbfa515af378251799e2
+build-needs = xorgproto xtrans libfontenc zlib pkgconf

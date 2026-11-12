@@ -1,0 +1,4 @@
+[ -n "$VX_HOST" ] && { echo "libXxf86vm is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

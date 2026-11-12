@@ -1,12 +1,13 @@
 # Vulkan loader (normal mode only). The Vulkan headers from the same archive go in first (into the package as well, for
-# programs built on Voidix in C; their XML registry is used here and then left out); then the loader with Wayland support
-# only. Debian's archive leaves out the loader's generated sources, so they are made from the registry (Python).
+# programs built on Voidix in C; their XML registry is used here and then left out); then the loader with Wayland and X11
+# surfaces (X11 for apps under Xwayland, 2026-11-12). Debian's archive leaves out the loader's generated sources, so they are
+# made from the registry (Python).
 [ -n "$VX_HOST" ] && { echo "vulkan-loader is built in normal mode only"; exit 1; }
 cmake -S vulkan-headers -B build-headers -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DVULKAN_HEADERS_ENABLE_TESTS=OFF
 DESTDIR="$DEST" cmake --install build-headers
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
 	-DCMAKE_PREFIX_PATH="$DEST/usr" -DSYSCONFDIR=/etc \
-	-DBUILD_WSI_WAYLAND_SUPPORT=ON -DBUILD_WSI_XCB_SUPPORT=OFF -DBUILD_WSI_XLIB_SUPPORT=OFF -DBUILD_WSI_XLIB_XRANDR_SUPPORT=OFF \
+	-DBUILD_WSI_WAYLAND_SUPPORT=ON -DBUILD_WSI_XCB_SUPPORT=ON -DBUILD_WSI_XLIB_SUPPORT=ON -DBUILD_WSI_XLIB_XRANDR_SUPPORT=OFF \
 	-DBUILD_TESTS=OFF -DENABLE_WERROR=OFF -DLOADER_CODEGEN=ON -DVULKAN_HEADERS_INSTALL_DIR="$DEST/usr"
 mkdir -p loader/generated tests/framework/layer/generated tests/framework/generated
 cmake --build build --target loader_codegen
