@@ -1,0 +1,9 @@
+name        = x11-test
+version     = 1
+release     = 1
+description = Test only (XWayland, 2026-11-12): "X11 test window" in the home menu, a small X11 program (an app with x11 = yes) to try X11 windows, menus and the clipboard; not part of Voidix, removed with vx remove x11-test
+license     = TBD (Voidix)
+# Made by tests/xwayland/kit/make-source.sh (xclient.c and x11-test.app).
+source      = x11-test-1.tar.gz
+sha256      = 4b8b1605def772f691c640201a8f59b3cc59ebb478ca6d662f920adb16bfe3b8
+build-needs = libxcb libXau libXdmcp

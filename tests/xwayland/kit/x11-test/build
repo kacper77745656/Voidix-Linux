@@ -1,0 +1,4 @@
+# The small X11 program of the XWayland tests (tests/xwayland/xclient.c) in its laptop mode, and its home-menu entry.
+$CC $CFLAGS $LDFLAGS -Wall -Wextra -o x11-test-window xclient.c -lxcb
+install -Dm755 x11-test-window "$DEST/usr/bin/x11-test-window"
+install -Dm644 x11-test.app "$DEST/usr/share/apps/x11-test.app"

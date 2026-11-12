@@ -46,3 +46,4 @@ desktop/vcomp/voidix-capture-v1-*
 core/vaudio/vaudio
 core/vaudio/libasound_module_pcm_voidix.so
 desktop/vcomp/xwayland-shell-v1-*
+tests/xwayland/kit/x11-test/x11-test-*.tar.gz
