@@ -4,8 +4,10 @@
 # may connect is decided by who can reach the socket) and runs
 # the small X11 app tests/xwayland/xclient. Checks: Xwayland is recognised and managed; the X11 window becomes a vcomp window
 # with its title; the X server is told where it is in physical pixels (2x screen); a click lands at the right X pixel; keys
-# reach it; a menu (override-redirect) is shown without a frame; the close button asks the app (WM_DELETE_WINDOW); Xwayland
-# ends by itself about 10 s after its last app although vcomp stays connected (XFixes).
+# reach it; a menu (override-redirect) is shown without a frame; the clipboard both ways while an X11 window is the active
+# one (text copied in an X11 program reaches the Wayland side; a Wayland clipboard is pasted in an X11 program), and neither
+# way when none is; the close button asks the app (WM_DELETE_WINDOW); Xwayland ends by itself about 10 s after its last
+# app although vcomp stays connected (XFixes).
 # Usage: tests/xwayland/run.sh [XWAYLAND-BINARY]     (as root; needs hh, xclient: see the end of this file)
 XW=${1:-/usr/bin/Xwayland}
 HH=${HH:-/home/claude/build/work-asan/hh}
@@ -22,9 +24,12 @@ cat > $T/script.txt <<'S'
 4000 info
 4300 click 720 462
 4800 type ab
-5500 shot /tmp/xwtest/a.ppm
-6000 click 806 375
-7000 info
+5400 clipsave /tmp/xwtest/clip.txt
+5600 cliptext voidix-paste
+5700 shot /tmp/xwtest/a.ppm
+7500 click 806 375
+8000 info
+9000 clipsave /tmp/xwtest/clip2.txt
 24000 quit
 S
 HH_SCALE=2 HH_NO_DEBUG= VCOMP_XWAYLAND_UID=65534 VCOMP_XWAYLAND_DISPLAY=$XS VCOMP_APPS_CGROUP=$T/cg \
@@ -46,8 +51,22 @@ XP=$!
 sleep 1.2
 DISPLAY=:$DN $CL > $T/client.txt 2>&1 &
 CP=$!
-X0=$(date +%s)
+# The clipboard (vcomp's window manager bridges it). X11 to Wayland: an X11 program copies text while the X11 window is the
+# active one (after the click at 4.3 s); the compositor reads it at 5.4 s (hh clipsave), as a Wayland app would (xclip, kept in the foreground, ends
+# after two requests, TARGETS and the text, or when the clipboard changes). Wayland to X11: the clipboard is set at 5.6 s
+# (hh cliptext, as by a Wayland app) and an X11 program pastes it at about 6.5 s. After the X11 window has closed (7.5 s)
+# no X11 window is active: an X11 program pastes (gets nothing) and copies (the clipboard read at 9 s is unchanged).
+(
+	sleep 2.6; printf 'voidix-clip' | DISPLAY=:$DN timeout 8 xclip -quiet -selection clipboard -loops 2 2>/dev/null &
+	sleep 2; DISPLAY=:$DN timeout 3 xclip -o -selection clipboard > $T/paste.txt 2> $T/paste.err
+	sleep 1.7; DISPLAY=:$DN timeout 3 xclip -o -selection clipboard > $T/paste2.txt 2> $T/paste2.err
+	printf 'background' | DISPLAY=:$DN timeout 1 xclip -quiet -selection clipboard -loops 1 2>/dev/null
+	wait
+) &
+XJ=$!
 wait $CP
+wait $XJ
+X0=$(date +%s)
 # Xwayland must end by itself (10 s after the app), while hh still runs.
 for i in $(seq 1 30); do kill -0 $XP 2>/dev/null || break; sleep 1; done
 XEND=$(( $(date +%s) - X0 ))
@@ -63,8 +82,12 @@ grep -q "^button 1 200 150" $T/client.txt && ok "a click at its middle arrives a
 [ "$(grep -c '^key ' $T/client.txt)" -ge 2 ] && ok "typed keys reach it" || bad "keys: $(grep key $T/client.txt | tr '\n' ' ')"
 grep -q "window '' app_id '' mapped=1 at 50,50" $T/hh.log && ok "the menu (override-redirect) is shown at 50,50 (100,100 px)" || bad "menu: $(grep 'hh: window' $T/hh.log | tr '\n' ' ')"
 grep -q "^delete" $T/client.txt && ok "the close button asks the app to close (WM_DELETE_WINDOW)" || bad "close: $(tail -2 $T/client.txt | tr '\n' ' ')"
-[ "$XALIVE" = 0 ] && [ "$XEND" -le 16 ] && ok "Xwayland ended by itself after its last app ($XEND s)" || bad "Xwayland still running after $XEND s (alive=$XALIVE)"
+[ "$XALIVE" = 0 ] && [ "$XEND" -le 13 ] && ok "Xwayland ended by itself after its last app ($XEND s)" || bad "Xwayland still running after $XEND s (alive=$XALIVE)"
 grep -q "Xwayland has ended" $T/hh.log && ok "vcomp noticed Xwayland ending" || bad "end not noticed"
+[ "$(cat $T/clip.txt 2>/dev/null)" = voidix-clip ] && ok "text copied in an X11 program reaches the Wayland clipboard" || bad "clipboard: '$(cat $T/clip.txt 2>/dev/null)' $(grep 'hh: clipboard\|x11 clipboard' $T/hh.log | tr '\n' ' ')"
+[ "$(cat $T/paste.txt 2>/dev/null)" = voidix-paste ] && ok "a Wayland clipboard is pasted in an X11 program" || bad "paste: '$(cat $T/paste.txt 2>/dev/null)' $(cat $T/paste.err 2>/dev/null) $(grep 'x11 clipboard' $T/hh.log | tr '\n' ' ')"
+[ -f $T/paste2.txt ] && [ ! -s $T/paste2.txt ] && ok "with no X11 window active, an X11 program gets nothing from the clipboard" || bad "pasted with no X11 window active: '$(cat $T/paste2.txt 2>/dev/null)'"
+[ "$(cat $T/clip2.txt 2>/dev/null)" = voidix-paste ] && ok "with no X11 window active, what an X11 program copies does not reach the clipboard" || bad "clipboard after a background copy: '$(cat $T/clip2.txt 2>/dev/null)'"
 grep -q "ERROR: AddressSanitizer\|runtime error" $T/hh.log && bad "memory checker: $(grep -m2 'ERROR\|runtime error' $T/hh.log | tr '\n' ' ')" || ok "no memory errors in the compositor"
 echo "xwayland: $pass passed, $fail failed"
 # Build: /home/claude/build/bhh.sh asan; gcc -o /home/claude/build/xclient tests/xwayland/xclient.c -lxcb

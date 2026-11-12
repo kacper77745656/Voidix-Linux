@@ -4,11 +4,14 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -148,15 +151,72 @@ static int hh_grab(void *ctx, struct wl_client *skip, uint32_t *out, int w, int 
 }
 static int hh_allow(struct wl_client *c) { (void)c; return 1; }
 
-/* "clipsave FILE": what the compositor itself holds on the clipboard (a screenshot), written to a file. */
+/* Reading an app's clipboard: the data comes through the event loop (an X11 app's comes by way of vcomp's window manager). */
+struct cread { FILE *fp; size_t total; char mime[64]; struct wl_event_source *src; };
+
+static int cread_readable(int fd, uint32_t mask, void *data)
+{
+	(void)mask;
+	struct cread *c = data;
+	char buf[4096];
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof buf)) > 0) { fwrite(buf, 1, (size_t)n, c->fp); c->total += (size_t)n; }
+	if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+	fprintf(stderr, "hh: clipboard held by an app: %zu bytes of %s\n", c->total, c->mime);
+	fclose(c->fp);
+	wl_event_source_remove(c->src);
+	close(fd);
+	free(c);
+	return 0;
+}
+
+/* "clipsave FILE": what is on the clipboard, written to a file: the compositor's own (a screenshot) at once; an app's
+   (a Wayland app's, or an X11 app's) as text, when it has come. */
 static void clipsave(const char *file)
 {
 	struct data_source *src = srv->seat.selection;
 	FILE *fp = fopen(file, "wb");
 	if (!fp) { perror(file); return; }
 	if (src && src->blob) fwrite(src->blob->p, 1, src->blob->n, fp);
+	else if (src && (src->res || src->send)) {
+		const char *mime = NULL;
+		for (int i = 0; i < src->nmime; i++) if (!strcmp(src->mime[i], "text/plain;charset=utf-8")) mime = src->mime[i];
+		for (int i = 0; i < src->nmime && !mime; i++) if (!strncmp(src->mime[i], "text/", 5) || !strcmp(src->mime[i], "UTF8_STRING")) mime = src->mime[i];
+		int p[2];
+		struct cread *c = calloc(1, sizeof *c);
+		if (mime && c && pipe2(p, O_CLOEXEC | O_NONBLOCK) == 0) {
+			if (src->res) wl_data_source_send_send(src->res, mime, p[1]);
+			else src->send(src, mime, p[1]);
+			close(p[1]);
+			wl_display_flush_clients(srv->display);
+			c->fp = fp;
+			snprintf(c->mime, sizeof c->mime, "%s", mime);
+			c->src = wl_event_loop_add_fd(srv->loop, p[0], WL_EVENT_READABLE, cread_readable, c);
+			return;
+		}
+		free(c);
+		fprintf(stderr, "hh: clipboard held by an app, no text in it\n");
+		fclose(fp);
+		return;
+	}
 	fclose(fp);
 	fprintf(stderr, "hh: clipboard %s (%zu bytes)\n", src && src->blob ? "held by the compositor" : "not held by the compositor", src && src->blob ? src->blob->n : (size_t)0);
+}
+
+/* "cliptext TEXT": put text on the clipboard as a Wayland app would (here held by the compositor), for X11 apps to paste. */
+static void cliptext(const char *text)
+{
+	struct data_source *src = calloc(1, sizeof *src);
+	struct blob *b = calloc(1, sizeof *b);
+	char *mime = strdup("text/plain;charset=utf-8");
+	char *copy = strdup(text);
+	if (!src || !b || !mime || !copy) { free(src); free(b); free(mime); free(copy); return; }
+	b->p = (unsigned char *)copy; b->n = strlen(copy); b->ref = 1;
+	src->srv = srv; src->blob = b;
+	src->mime[0] = mime; src->nmime = 1;
+	seat_set_source(srv, src);
+	xwl_selection_changed(srv);
+	fprintf(stderr, "hh: clipboard set to %zu bytes of text\n", b->n);
 }
 
 static void dump_tree(struct surface *sf, int depth)
@@ -209,6 +269,7 @@ static void run_step(struct step *st)
 	double x, y;
 	if (!strcmp(st->cmd, "shot")) shot(st->arg);
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
+	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
 	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {

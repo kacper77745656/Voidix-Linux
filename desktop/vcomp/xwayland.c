@@ -19,8 +19,13 @@
        pictures are taken at the screen's scale, and pointer positions sent to Xwayland are multiplied by it.
      - Which app an X11 window belongs to (pills, freezing, ending): the process of the X client that made the window, as
        the X server reports it (X-Resource extension), then its user or control group as for any app (apps.c).
-   Not here yet (later steps): the clipboard between X11 and Wayland apps, drag and drop, X11 apps changing the pointer's
-   shape. For tests: VCOMP_XWAYLAND_UID (the user Xwayland runs as) and VCOMP_XWAYLAND_DISPLAY (its socket). */
+     - The clipboard (CLIPBOARD; text and any type with a MIME name, like image/png): an X11 app that copies while one of its
+       windows is the active one puts it on vcomp's clipboard (a source vcomp holds for it, read from the X app when a
+       Wayland app pastes); a Wayland app's clipboard is offered to X11 apps (vcomp owns CLIPBOARD on the X side) and given
+       only to the X11 app whose window is active, like the rule for Wayland apps. Large X11 data comes in pieces (INCR);
+       vcomp writes at most one request's worth (16 MB with BIG-REQUESTS) to an X11 app.
+   Not here: drag and drop, the PRIMARY selection (middle-click paste), X11 apps changing the pointer's shape.
+   For tests: VCOMP_XWAYLAND_UID (the user Xwayland runs as) and VCOMP_XWAYLAND_DISPLAY (its socket). */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include "xwayland-shell-v1-server-protocol.h"
@@ -50,7 +55,8 @@ enum {
 	A_NET_WM_STATE_FOCUSED, A_NET_WM_WINDOW_TYPE, A_NET_WM_WINDOW_TYPE_NORMAL, A_NET_WM_WINDOW_TYPE_DIALOG,
 	A_NET_WM_WINDOW_TYPE_UTILITY, A_NET_WM_WINDOW_TYPE_SPLASH, A_NET_WM_WINDOW_TYPE_MENU, A_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
 	A_NET_WM_WINDOW_TYPE_POPUP_MENU, A_NET_WM_WINDOW_TYPE_TOOLTIP, A_NET_WM_WINDOW_TYPE_NOTIFICATION, A_NET_WM_WINDOW_TYPE_COMBO,
-	A_NET_WM_WINDOW_TYPE_DND, A_NET_WM_MOVERESIZE, A_MOTIF_WM_HINTS, A_NET_WM_PING, A_NET_WM_CM_S0, A_COUNT
+	A_NET_WM_WINDOW_TYPE_DND, A_NET_WM_MOVERESIZE, A_MOTIF_WM_HINTS, A_NET_WM_PING, A_NET_WM_CM_S0,
+	A_CLIPBOARD, A_TARGETS, A_TIMESTAMP, A_INCR, A_TEXT, A_VCOMP_SEL, A_VCOMP_TARGETS, A_COUNT
 };
 static const char *const atom_names[A_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WL_SURFACE_SERIAL", "WM_S0",
@@ -60,6 +66,7 @@ static const char *const atom_names[A_COUNT] = {
 	"_NET_WM_WINDOW_TYPE_UTILITY", "_NET_WM_WINDOW_TYPE_SPLASH", "_NET_WM_WINDOW_TYPE_MENU", "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
 	"_NET_WM_WINDOW_TYPE_POPUP_MENU", "_NET_WM_WINDOW_TYPE_TOOLTIP", "_NET_WM_WINDOW_TYPE_NOTIFICATION", "_NET_WM_WINDOW_TYPE_COMBO",
 	"_NET_WM_WINDOW_TYPE_DND", "_NET_WM_MOVERESIZE", "_MOTIF_WM_HINTS", "_NET_WM_PING", "_NET_WM_CM_S0",
+	"CLIPBOARD", "TARGETS", "TIMESTAMP", "INCR", "TEXT", "_VCOMP_SELECTION", "_VCOMP_TARGETS",
 };
 
 #define MAX_XWINS 4096                 /* X windows tracked at once (an app with more is its own problem: the rest go unmanaged) */
@@ -91,6 +98,32 @@ struct xwin {
 	uint32_t ping_ts;                  /* a _NET_WM_PING is out (its timestamp), 0: none */
 };
 
+/* The clipboard. A read: a Wayland app pastes what an X11 app copied (the X app is asked to convert it into our property). */
+#define CLIP_MAX (64u << 20)               /* largest clipboard content passed either way */
+struct xread {
+	struct wl_list link;
+	int fd;                            /* the Wayland reader's pipe */
+	xcb_atom_t target;
+	int latin1;                        /* STRING: made UTF-8 for the reader */
+	int started, incr;                 /* asked; it comes in pieces */
+	unsigned char *buf;
+	size_t n, cap;
+	struct wl_event_source *timer;
+};
+/* A write: an X11 app pastes what a Wayland app copied (the data is read from the Wayland app, then put into its property). */
+struct xwrite {
+	struct wl_list link;
+	struct xwl *x;
+	xcb_window_t requestor;
+	xcb_atom_t property, target, type;
+	xcb_timestamp_t time;
+	int latin1;                        /* STRING: the UTF-8 text is made Latin-1 */
+	int fd;                            /* our end of the pipe the Wayland app writes into */
+	struct wl_event_source *src, *timer;
+	unsigned char *buf;
+	size_t n, cap;
+};
+
 /* xwayland_surface_v1 objects: they point at their surface until it is gone. */
 struct xsurf { struct wl_list link; struct wl_resource *res; struct surface *sf; };
 
@@ -110,6 +143,14 @@ struct xwl {
 	struct wl_list xwins;
 	int nxwins;
 	xcb_window_t focused;              /* the X window we gave the focus to (XCB_NONE: none) */
+	/* the clipboard */
+	uint8_t xfixes_event;               /* the first XFixes event number */
+	struct data_source *clip;           /* the source we hold for an X11 app's clipboard (NULL: none) */
+	int targets_wait;                   /* asked the X11 owner for its TARGETS */
+	struct wl_list reads, writes;
+	size_t max_req;                     /* bytes one property may take in one request */
+	int own;                            /* we own CLIPBOARD on the X side (for a Wayland app's clipboard) */
+	xcb_timestamp_t own_time;           /* since when */
 	/* connecting (thread) */
 	pthread_t th;
 	int connecting, cancelled;
@@ -234,12 +275,11 @@ static void read_hints(struct xwl *x, struct xwin *xw)
 	free(r);
 }
 
-/* The app of the window: the process of its X client (the X server knows it from the connection), then apps.c's rules. */
-static void read_app(struct xwl *x, struct xwin *xw)
+/* The app of an X window: the process of its X client (the X server knows it from the connection), then apps.c's rules.
+   "" if it is not an app. */
+static void app_of(struct xwl *x, xcb_window_t id, char *out, size_t n)
 {
-	if (xw->app_known) return;
-	xw->app_known = 1;
-	xcb_res_client_id_spec_t spec = { .client = xw->id, .mask = XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID };
+	xcb_res_client_id_spec_t spec = { .client = id, .mask = XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID };
 	xcb_res_query_client_ids_reply_t *r = xcb_res_query_client_ids_reply(x->conn, xcb_res_query_client_ids(x->conn, 1, &spec), NULL);
 	int pid = 0;
 	if (r) {
@@ -249,8 +289,15 @@ static void read_app(struct xwl *x, struct xwin *xw)
 				pid = (int)*xcb_res_client_id_value_value(it.data);
 		free(r);
 	}
-	if (pid <= 0 || apps_process_id(pid, xw->app, sizeof xw->app) != 0) xw->app[0] = 0;
-	dbg("x11 window 0x%x: process %d, app \"%s\"", xw->id, pid, xw->app);
+	if (pid <= 0 || apps_process_id(pid, out, n) != 0) out[0] = 0;
+	dbg("x11 window 0x%x: process %d, app \"%s\"", id, pid, out);
+}
+
+static void read_app(struct xwl *x, struct xwin *xw)
+{
+	if (xw->app_known) return;
+	xw->app_known = 1;
+	app_of(x, xw->id, xw->app, sizeof xw->app);
 }
 
 /* ---- telling the X server ------------------------------------------------------------------------------------------- */
@@ -532,8 +579,457 @@ static void on_client_message(struct xwl *x, xcb_client_message_event_t *e)
 	/* _NET_ACTIVE_WINDOW from an app is not followed: apps do not take the focus by themselves (as on Wayland). */
 }
 
+/* ---- the clipboard ---------------------------------------------------------------------------------------------------- */
+
+/* An X11 app may put its clipboard on vcomp's, and read vcomp's, only while one of its windows is the active one (the
+   window has the keyboard: the same rule as for Wayland apps). */
+static int is_active_app(struct xwl *x, xcb_window_t id)
+{
+	struct xwin *fw = x->focused != XCB_NONE ? xwin_find(x, x->focused) : NULL;
+	if (!fw) return 0;
+	read_app(x, fw);
+	char app[64];
+	app_of(x, id, app, sizeof app);
+	return !strcmp(app, fw->app);
+}
+
+/* STRING (Latin-1) to UTF-8. */
+static unsigned char *latin1_to_utf8(const unsigned char *p, size_t n, size_t *out_n)
+{
+	unsigned char *o = malloc(n * 2 + 1);
+	if (!o) return NULL;
+	size_t k = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (p[i] < 0x80) o[k++] = p[i];
+		else { o[k++] = (unsigned char)(0xc0 | p[i] >> 6); o[k++] = (unsigned char)(0x80 | (p[i] & 0x3f)); }
+	}
+	*out_n = k;
+	return o;
+}
+
+/* UTF-8 to STRING (Latin-1), in place (it never grows): characters Latin-1 does not have become '?'. */
+static size_t utf8_to_latin1(unsigned char *p, size_t n)
+{
+	size_t k = 0;
+	for (size_t i = 0; i < n;) {
+		unsigned c = p[i];
+		if (c < 0x80) { p[k++] = (unsigned char)c; i++; continue; }
+		size_t len = (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 1;
+		unsigned cp = len == 2 && i + 1 < n ? (c & 0x1fu) << 6 | (p[i + 1] & 0x3fu) : 0x100;
+		p[k++] = cp < 0x100 ? (unsigned char)cp : '?';
+		i += i + len <= n ? len : n - i;
+	}
+	return k;
+}
+
+/* -- X11 to Wayland: the source vcomp holds for an X11 app's clipboard; a Wayland app's paste is read from the X11 app -- */
+
+struct xclip { struct xwl *x; xcb_atom_t atom[SRV_MAX_MIMES]; unsigned char latin1[SRV_MAX_MIMES]; };
+
+static void read_next(struct xwl *x);
+
+static void read_free(struct xread *r)
+{
+	wl_list_remove(&r->link);
+	if (r->timer) wl_event_source_remove(r->timer);
+	if (r->fd >= 0) close(r->fd);
+	free(r->buf);
+	free(r);
+}
+
+/* The read at the head of the queue has ended (ok: its data is complete): the data goes to the reader, the next one starts. */
+static void read_end(struct xwl *x, int ok)
+{
+	if (wl_list_empty(&x->reads)) return;
+	struct xread *r = wl_container_of(x->reads.next, r, link);
+	if (ok && r->latin1) {
+		size_t m;
+		unsigned char *u = latin1_to_utf8(r->buf, r->n, &m);
+		if (u) seat_write_data(x->srv, u, m, r->fd);
+		free(u);
+	} else if (ok) {
+		seat_write_data(x->srv, r->buf, r->n, r->fd);
+	}
+	read_free(r);
+	read_next(x);
+}
+
+static int read_timeout(void *data)
+{
+	dbg("x11 clipboard: the X11 app did not give its data within 5 s");
+	read_end(data, 0);
+	return 0;
+}
+
+/* One read at a time: they all use our one property. */
+static void read_next(struct xwl *x)
+{
+	if (wl_list_empty(&x->reads) || !x->conn) return;
+	struct xread *r = wl_container_of(x->reads.next, r, link);
+	if (r->started) return;
+	r->started = 1;
+	r->timer = wl_event_loop_add_timer(x->srv->loop, read_timeout, x);
+	if (r->timer) wl_event_source_timer_update(r->timer, 5000);
+	xcb_delete_property(x->conn, x->check, x->atom[A_VCOMP_SEL]);
+	xcb_convert_selection(x->conn, x->check, x->atom[A_CLIPBOARD], r->target, x->atom[A_VCOMP_SEL], XCB_CURRENT_TIME);
+	xflush(x);
+}
+
+/* Data is in our property: take it (deleting it tells an app that sends in pieces to send the next one). Returns 1 for an
+   empty piece (the end of a transfer in pieces), -1 when something is wrong, 0 otherwise. */
+static int read_take(struct xwl *x, struct xread *r)
+{
+	xcb_get_property_reply_t *p = xcb_get_property_reply(x->conn,
+		xcb_get_property(x->conn, 1, x->check, x->atom[A_VCOMP_SEL], XCB_GET_PROPERTY_TYPE_ANY, 0, CLIP_MAX / 4), NULL);
+	if (!p) return -1;
+	int ret = 0;
+	size_t len = (size_t)xcb_get_property_value_length(p);
+	if (!r->incr && p->type == x->atom[A_INCR]) {
+		r->incr = 1;                               /* the app sends it in pieces, beginning now (we deleted the property) */
+	} else if (len == 0) {
+		ret = r->incr ? 1 : 0;
+	} else if (p->bytes_after || r->n + len > CLIP_MAX) {
+		ret = -1;
+	} else {
+		if (r->n + len > r->cap) {
+			size_t cap = r->cap ? r->cap : 65536;
+			while (cap < r->n + len) cap *= 2;
+			unsigned char *b = realloc(r->buf, cap);
+			if (!b) { free(p); return -1; }
+			r->buf = b;
+			r->cap = cap;
+		}
+		memcpy(r->buf + r->n, xcb_get_property_value(p), len);
+		r->n += len;
+	}
+	free(p);
+	return ret;
+}
+
+/* A Wayland app pastes: ask the X11 app for its data in that type (one read at a time, in the order asked). */
+static void clip_send(struct data_source *src, const char *mime, int fd)
+{
+	struct xclip *c = src->ctx;
+	struct xwl *x = c->x;
+	if (!x || !x->conn || wl_list_length(&x->reads) >= 8) return;
+	int i = 0;
+	while (i < src->nmime && strcmp(src->mime[i], mime)) i++;
+	if (i == src->nmime) return;
+	struct xread *r = calloc(1, sizeof *r);
+	if (!r) return;
+	r->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+	if (r->fd < 0) { free(r); return; }
+	r->target = c->atom[i];
+	r->latin1 = c->latin1[i];
+	wl_list_insert(x->reads.prev, &r->link);
+	read_next(x);
+}
+
+static void clip_gone(struct data_source *src)
+{
+	struct xclip *c = src->ctx;
+	if (c->x && c->x->clip == src) c->x->clip = NULL;
+	free(c);
+}
+
+static void add_mime(struct data_source *src, struct xclip *c, const char *mime, size_t len, xcb_atom_t atom, int latin1)
+{
+	if (src->nmime >= SRV_MAX_MIMES || len == 0 || len > 255) return;
+	for (int i = 0; i < src->nmime; i++) if (strlen(src->mime[i]) == len && !memcmp(src->mime[i], mime, len)) return;
+	char *m = strndup(mime, len);
+	if (!m) return;
+	c->atom[src->nmime] = atom;
+	c->latin1[src->nmime] = (unsigned char)latin1;
+	src->mime[src->nmime++] = m;
+}
+
+/* The X11 app said in which types it has its clipboard: that becomes vcomp's clipboard (text as UTF-8, and every type named
+   like a MIME type, such as text/html or image/png, as it is). */
+static void got_targets(struct xwl *x, xcb_atom_t prop)
+{
+	if (prop == XCB_NONE) return;
+	xcb_get_property_reply_t *p = xcb_get_property_reply(x->conn, xcb_get_property(x->conn, 1, x->check, prop, XCB_ATOM_ATOM, 0, 256), NULL);
+	if (!p) return;
+	int n = p->format == 32 ? xcb_get_property_value_length(p) / 4 : 0;
+	if (n > 256) n = 256;
+	const xcb_atom_t *a = xcb_get_property_value(p);
+	struct data_source *src = calloc(1, sizeof *src);
+	struct xclip *c = calloc(1, sizeof *c);
+	if (!src || !c) { free(src); free(c); free(p); return; }
+	src->srv = x->srv;
+	src->send = clip_send;
+	src->gone = clip_gone;
+	src->ctx = c;
+	c->x = x;
+	int utf8 = 0, latin1 = 0;
+	for (int i = 0; i < n; i++) {
+		if (a[i] == x->atom[A_UTF8_STRING]) utf8 = 1;
+		else if (a[i] == XCB_ATOM_STRING) latin1 = 1;
+	}
+	static const char utf8_mime[] = "text/plain;charset=utf-8";
+	if (utf8 || latin1) add_mime(src, c, utf8_mime, sizeof utf8_mime - 1, utf8 ? x->atom[A_UTF8_STRING] : XCB_ATOM_STRING, !utf8);
+	xcb_get_atom_name_cookie_t ck[256];
+	for (int i = 0; i < n; i++) ck[i] = xcb_get_atom_name(x->conn, a[i]);
+	for (int i = 0; i < n; i++) {
+		xcb_get_atom_name_reply_t *r = xcb_get_atom_name_reply(x->conn, ck[i], NULL);
+		if (!r) continue;
+		const char *name = xcb_get_atom_name_name(r);
+		size_t len = (size_t)xcb_get_atom_name_name_length(r);
+		if (memchr(name, '/', len)) add_mime(src, c, name, len, a[i], 0);
+		free(r);
+	}
+	if (utf8 || latin1) add_mime(src, c, "text/plain", 10, utf8 ? x->atom[A_UTF8_STRING] : XCB_ATOM_STRING, !utf8);
+	free(p);
+	if (!src->nmime) { free(src); free(c); return; }
+	dbg("x11 clipboard: an X11 app copied (%d types)", src->nmime);
+	seat_set_source(x->srv, src);                         /* (the source it replaces is let go of: clip_gone) */
+	x->clip = src;
+}
+
+/* Who owns CLIPBOARD on the X side changed (XFixes tells us). */
+static void on_owner(struct xwl *x, xcb_xfixes_selection_notify_event_t *e)
+{
+	if (e->selection != x->atom[A_CLIPBOARD]) return;
+	if (e->owner == x->check) { x->own_time = e->selection_timestamp; return; }   /* ours (for a Wayland app's clipboard) */
+	x->own = 0;
+	if (e->owner != XCB_NONE && is_active_app(x, e->owner)) {
+		x->targets_wait = 1;
+		xcb_convert_selection(x->conn, x->check, x->atom[A_CLIPBOARD], x->atom[A_TARGETS], x->atom[A_VCOMP_TARGETS], e->selection_timestamp);
+		xflush(x);
+		return;
+	}
+	/* The X11 app whose clipboard vcomp held gave it up or went away (as when a Wayland app quits), or an X11 app in the
+	   background took it: what vcomp held cannot be read any more (it would come from that app). */
+	if (x->clip) seat_set_source(x->srv, NULL);
+	if (e->owner != XCB_NONE) dbg("x11 clipboard: copied by an X11 app that is not the active one: not taken");
+}
+
+/* -- Wayland to X11: vcomp owns CLIPBOARD on the X side and answers an X11 app's paste with a Wayland app's data -- */
+
+struct tgt { xcb_atom_t atom; const char *mime; int latin1; };
+
+/* The X types a Wayland clipboard is offered in: text as UTF8_STRING, TEXT and STRING; every MIME type under its own name. */
+static int wayland_targets(struct xwl *x, const struct data_source *sel, struct tgt *t, int max)
+{
+	int n = 0;
+	const char *text = NULL;
+	static const char *const pref[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain" };
+	for (size_t p = 0; p < sizeof pref / sizeof pref[0] && !text; p++)
+		for (int i = 0; i < sel->nmime; i++) if (!strcmp(sel->mime[i], pref[p])) { text = sel->mime[i]; break; }
+	if (text) {
+		t[n++] = (struct tgt){ x->atom[A_UTF8_STRING], text, 0 };
+		t[n++] = (struct tgt){ x->atom[A_TEXT], text, 0 };
+		t[n++] = (struct tgt){ XCB_ATOM_STRING, text, 1 };
+	}
+	xcb_intern_atom_cookie_t ck[SRV_MAX_MIMES];
+	int idx[SRV_MAX_MIMES], m = 0;
+	for (int i = 0; i < sel->nmime; i++)
+		if (strchr(sel->mime[i], '/')) { ck[m] = xcb_intern_atom(x->conn, 0, (uint16_t)strlen(sel->mime[i]), sel->mime[i]); idx[m++] = i; }
+	for (int j = 0; j < m; j++) {
+		xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x->conn, ck[j], NULL);
+		if (r && n < max) t[n++] = (struct tgt){ r->atom, sel->mime[idx[j]], 0 };
+		free(r);
+	}
+	return n;
+}
+
+static void notify_requestor(struct xwl *x, xcb_window_t req, xcb_atom_t target, xcb_atom_t prop, xcb_timestamp_t time)
+{
+	xcb_selection_notify_event_t ev = { 0 };
+	ev.response_type = XCB_SELECTION_NOTIFY;
+	ev.time = time;
+	ev.requestor = req;
+	ev.selection = x->atom[A_CLIPBOARD];
+	ev.target = target;
+	ev.property = prop;
+	xcb_send_event(x->conn, 0, req, XCB_EVENT_MASK_NO_EVENT, (const char *)&ev);
+}
+
+static void write_free(struct xwrite *w)
+{
+	wl_list_remove(&w->link);
+	if (w->src) wl_event_source_remove(w->src);
+	if (w->timer) wl_event_source_remove(w->timer);
+	if (w->fd >= 0) close(w->fd);
+	free(w->buf);
+	free(w);
+}
+
+/* The Wayland app's data is complete (ok) or not coming: the X11 app is given it in its property, or told there is none.
+   It is written in one request (no INCR): at most max_req bytes. */
+static void write_end(struct xwrite *w, int ok)
+{
+	struct xwl *x = w->x;
+	xcb_atom_t prop = XCB_NONE;
+	if (ok && w->latin1) w->n = utf8_to_latin1(w->buf, w->n);
+	if (ok && w->n <= x->max_req) {
+		xcb_change_property(x->conn, XCB_PROP_MODE_REPLACE, w->requestor, w->property, w->type, 8, (uint32_t)w->n, w->buf);
+		prop = w->property;
+	} else if (ok) {
+		dbg("x11 clipboard: %zu bytes are more than an X11 app can be given at once", w->n);
+	}
+	notify_requestor(x, w->requestor, w->target, prop, w->time);
+	write_free(w);
+	xflush(x);
+}
+
+static int write_readable(int fd, uint32_t mask, void *data)
+{
+	(void)mask;
+	struct xwrite *w = data;
+	for (;;) {
+		if (w->n == w->cap) {
+			size_t cap = w->cap ? w->cap * 2 : 65536;
+			unsigned char *b = realloc(w->buf, cap);
+			if (!b) { write_end(w, 0); return 0; }
+			w->buf = b;
+			w->cap = cap;
+		}
+		ssize_t r = read(fd, w->buf + w->n, w->cap - w->n);
+		if (r > 0) {
+			w->n += (size_t)r;
+			if (w->n > w->x->max_req) { write_end(w, 1); return 0; }    /* too much: write_end says so and gives none */
+			continue;
+		}
+		if (r < 0 && errno == EINTR) continue;
+		if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+		write_end(w, r == 0);
+		return 0;
+	}
+}
+
+static int write_timeout(void *data)
+{
+	dbg("x11 clipboard: the Wayland app did not give its data within 5 s");
+	write_end(data, 0);
+	return 0;
+}
+
+/* Get the data from the Wayland clipboard for an X11 app's paste. Returns 0 if it cannot be. */
+static int write_start(struct xwl *x, const xcb_selection_request_event_t *e, xcb_atom_t prop, struct data_source *sel, const struct tgt *t)
+{
+	if (wl_list_length(&x->writes) >= 8 || (!sel->blob && !sel->res)) return 0;
+	struct xwrite *w = calloc(1, sizeof *w);
+	if (!w) return 0;
+	w->x = x;
+	w->requestor = e->requestor;
+	w->property = prop;
+	w->target = e->target;
+	w->time = e->time;
+	w->latin1 = t->latin1;
+	w->type = t->latin1 ? XCB_ATOM_STRING : e->target == x->atom[A_TEXT] ? x->atom[A_UTF8_STRING] : e->target;
+	w->fd = -1;
+	wl_list_insert(&x->writes, &w->link);
+	if (sel->blob) {                                     /* the compositor's own (a screenshot): at hand */
+		w->buf = malloc(sel->blob->n ? sel->blob->n : 1);
+		if (!w->buf) { write_free(w); return 0; }
+		memcpy(w->buf, sel->blob->p, sel->blob->n);
+		w->n = sel->blob->n;
+		write_end(w, 1);
+		return 1;
+	}
+	int p[2];
+	if (pipe2(p, O_CLOEXEC)) { write_free(w); return 0; }
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	wl_data_source_send_send(sel->res, t->mime, p[1]);
+	close(p[1]);
+	w->fd = p[0];
+	w->src = wl_event_loop_add_fd(x->srv->loop, p[0], WL_EVENT_READABLE, write_readable, w);
+	w->timer = wl_event_loop_add_timer(x->srv->loop, write_timeout, w);
+	if (!w->src || !w->timer) { write_free(w); return 0; }
+	wl_event_source_timer_update(w->timer, 5000);
+	srv_flush(x->srv);
+	return 1;
+}
+
+/* An X11 app asks for the clipboard we own: given only to the app whose window is active. Returns 1 when the answer comes
+   later (the data is being read from the Wayland app); else 0, with *answer the property answered with or XCB_NONE ("no"). */
+static int answer_request(struct xwl *x, const xcb_selection_request_event_t *e, xcb_atom_t prop, xcb_atom_t *answer)
+{
+	*answer = XCB_NONE;
+	struct data_source *sel = x->srv->seat.selection;
+	if (e->selection != x->atom[A_CLIPBOARD] || !x->own || !sel || sel == x->clip) return 0;
+	if (!is_active_app(x, e->requestor)) { dbg("x11 clipboard: asked for by an X11 app that is not the active one: refused"); return 0; }
+	struct tgt t[3 + SRV_MAX_MIMES];
+	int n = wayland_targets(x, sel, t, (int)(sizeof t / sizeof t[0]));
+	if (e->target == x->atom[A_TARGETS]) {
+		xcb_atom_t a[2 + 3 + SRV_MAX_MIMES];
+		int k = 0;
+		a[k++] = x->atom[A_TARGETS];
+		a[k++] = x->atom[A_TIMESTAMP];
+		for (int i = 0; i < n; i++) a[k++] = t[i].atom;
+		xcb_change_property(x->conn, XCB_PROP_MODE_REPLACE, e->requestor, prop, XCB_ATOM_ATOM, 32, (uint32_t)k, a);
+		*answer = prop;
+		return 0;
+	}
+	if (e->target == x->atom[A_TIMESTAMP]) {
+		uint32_t ts = x->own_time;
+		xcb_change_property(x->conn, XCB_PROP_MODE_REPLACE, e->requestor, prop, XCB_ATOM_INTEGER, 32, 1, &ts);
+		*answer = prop;
+		return 0;
+	}
+	for (int i = 0; i < n; i++)
+		if (t[i].atom == e->target) return write_start(x, e, prop, sel, &t[i]);
+	return 0;
+}
+
+static void on_selection_request(struct xwl *x, xcb_selection_request_event_t *e)
+{
+	xcb_atom_t prop = e->property != XCB_NONE ? e->property : e->target;   /* (very old clients name the property so) */
+	xcb_atom_t got;
+	if (answer_request(x, e, prop, &got)) return;
+	notify_requestor(x, e->requestor, e->target, got, e->time);
+	xflush(x);
+}
+
+/* An answer to our conversions: the X11 app's TARGETS, or data for a Wayland app's paste. */
+static void on_selection_notify(struct xwl *x, xcb_selection_notify_event_t *e)
+{
+	if (e->requestor != x->check || e->selection != x->atom[A_CLIPBOARD]) return;
+	if (e->target == x->atom[A_TARGETS]) {
+		if (x->targets_wait) { x->targets_wait = 0; got_targets(x, e->property); }
+		return;
+	}
+	if (wl_list_empty(&x->reads)) return;
+	struct xread *r = wl_container_of(x->reads.next, r, link);
+	if (!r->started || e->target != r->target) return;
+	if (e->property == XCB_NONE) { read_end(x, 0); return; }     /* the app cannot give it in that type */
+	int t = read_take(x, r);
+	if (t < 0) read_end(x, 0);
+	else if (!r->incr) read_end(x, 1);
+	else if (r->timer) wl_event_source_timer_update(r->timer, 5000);
+}
+
+/* A piece of a transfer in pieces (INCR) is in our property. */
+static void on_own_property(struct xwl *x, xcb_property_notify_event_t *e)
+{
+	if (e->atom != x->atom[A_VCOMP_SEL] || e->state != XCB_PROPERTY_NEW_VALUE || wl_list_empty(&x->reads)) return;
+	struct xread *r = wl_container_of(x->reads.next, r, link);
+	if (!r->started || !r->incr) return;
+	int t = read_take(x, r);
+	if (t != 0) read_end(x, t > 0);
+	else if (r->timer) wl_event_source_timer_update(r->timer, 5000);
+}
+
+static void clipboard_stop(struct xwl *x)
+{
+	struct xread *r, *rt;
+	wl_list_for_each_safe(r, rt, &x->reads, link) read_free(r);
+	struct xwrite *w, *wt;
+	wl_list_for_each_safe(w, wt, &x->writes, link) write_free(w);
+	if (x->clip) {                                        /* the X11 app's clipboard cannot be read any more */
+		((struct xclip *)x->clip->ctx)->x = NULL;
+		struct data_source *c = x->clip;
+		x->clip = NULL;
+		if (x->srv->seat.selection == c) seat_set_source(x->srv, NULL);
+	}
+	x->own = 0;
+	x->targets_wait = 0;
+}
+
 static void on_property(struct xwl *x, xcb_property_notify_event_t *e)
 {
+	if (e->window == x->check) { on_own_property(x, e); return; }
 	struct xwin *xw = xwin_find(x, e->window);
 	if (!xw) return;
 	if (e->atom == XCB_ATOM_WM_NAME || e->atom == x->atom[A_NET_WM_NAME]) read_title(x, xw);
@@ -559,6 +1055,7 @@ static void on_property(struct xwl *x, xcb_property_notify_event_t *e)
 static void handle_event(struct xwl *x, xcb_generic_event_t *ev)
 {
 	uint8_t type = ev->response_type & 0x7f;
+	if (x->xfixes_event && type == x->xfixes_event + XCB_XFIXES_SELECTION_NOTIFY) { on_owner(x, (void *)ev); return; }
 	switch (type) {
 	case XCB_CREATE_NOTIFY: {
 		xcb_create_notify_event_t *e = (void *)ev;
@@ -609,6 +1106,13 @@ static void handle_event(struct xwl *x, xcb_generic_event_t *ev)
 	}
 	case XCB_PROPERTY_NOTIFY: on_property(x, (void *)ev); break;
 	case XCB_CLIENT_MESSAGE: on_client_message(x, (void *)ev); break;
+	case XCB_SELECTION_REQUEST: on_selection_request(x, (void *)ev); break;
+	case XCB_SELECTION_NOTIFY: on_selection_notify(x, (void *)ev); break;
+	case XCB_SELECTION_CLEAR: {
+		xcb_selection_clear_event_t *e = (void *)ev;
+		if (e->owner == x->check && e->selection == x->atom[A_CLIPBOARD]) x->own = 0;
+		break;
+	}
 	case XCB_FOCUS_IN: {
 		/* Only we give the focus: an app that took it (XSetInputFocus) gets it taken back. */
 		xcb_focus_in_event_t *e = (void *)ev;
@@ -679,9 +1183,11 @@ static void wm_start(struct xwl *x, xcb_connection_t *c)
 		wm_stop(x);
 		return;
 	}
+	/* Our own window: the WM check window, and where clipboard conversions are put (its property changes tell us of pieces). */
 	x->check = xcb_generate_id(c);
+	uint32_t pmask = XCB_EVENT_MASK_PROPERTY_CHANGE;
 	xcb_create_window(c, XCB_COPY_FROM_PARENT, x->check, x->root, 0, 0, 10, 10, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
-	                  XCB_COPY_FROM_PARENT, 0, NULL);
+	                  XCB_COPY_FROM_PARENT, XCB_CW_EVENT_MASK, &pmask);
 	xcb_change_property(c, XCB_PROP_MODE_REPLACE, x->root, x->atom[A_NET_SUPPORTING_WM_CHECK], XCB_ATOM_WINDOW, 32, 1, &x->check);
 	xcb_change_property(c, XCB_PROP_MODE_REPLACE, x->check, x->atom[A_NET_SUPPORTING_WM_CHECK], XCB_ATOM_WINDOW, 32, 1, &x->check);
 	xcb_change_property(c, XCB_PROP_MODE_REPLACE, x->check, x->atom[A_NET_WM_NAME], x->atom[A_UTF8_STRING], 8, 5, "vcomp");
@@ -698,7 +1204,16 @@ static void wm_start(struct xwl *x, xcb_connection_t *c)
 	xcb_xfixes_query_version_reply_t *fv = xcb_xfixes_query_version_reply(c, xcb_xfixes_query_version(c, 6, 0), NULL);
 	if (fv && fv->major_version >= 6) xcb_xfixes_set_client_disconnect_mode(c, XCB_XFIXES_CLIENT_DISCONNECT_FLAGS_TERMINATE);
 	else fprintf(stderr, "vcomp: the X server has no XFixes 6: it will not end by itself while vcomp is connected\n");
+	/* The clipboard: XFixes tells us whenever CLIPBOARD gets a new owner. */
+	const xcb_query_extension_reply_t *fx = xcb_get_extension_data(c, &xcb_xfixes_id);
+	if (fv && fx && fx->present) {
+		x->xfixes_event = fx->first_event;
+		xcb_xfixes_select_selection_input(c, x->check, x->atom[A_CLIPBOARD], XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+		                                  XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY | XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE);
+	}
 	free(fv);
+	uint32_t maxreq = xcb_get_maximum_request_length(c);    /* in 4-byte units (BIG-REQUESTS is used if the server has it) */
+	x->max_req = maxreq > 64 ? (size_t)maxreq * 4 - 64 : 0;
 	xcb_res_query_version_reply_t *rv = xcb_res_query_version_reply(c, xcb_res_query_version(c, 1, 2), NULL);
 	free(rv);
 	/* Windows that were there before we came (an app was quicker): take them on. */
@@ -727,6 +1242,7 @@ static void wm_start(struct xwl *x, xcb_connection_t *c)
 	/* Surfaces whose serial arrived before we knew the windows. */
 	struct xwin *xw;
 	wl_list_for_each(xw, &x->xwins, link) match_serial(x, xw);
+	xwl_selection_changed(x->srv);                       /* a Wayland app's clipboard is there already: offer it */
 	xcb_flush(c);
 	handle_events(x);
 }
@@ -735,6 +1251,7 @@ static void wm_stop(struct xwl *x)
 {
 	struct xwin *xw, *tmp;
 	wl_list_for_each_safe(xw, tmp, &x->xwins, link) xwin_free(x, xw);
+	clipboard_stop(x);
 	if (x->xsrc) { wl_event_source_remove(x->xsrc); x->xsrc = NULL; }
 	if (x->idle) { wl_event_source_remove(x->idle); x->idle = NULL; }
 	if (x->conn) { xcb_disconnect(x->conn); x->conn = NULL; }
@@ -908,6 +1425,8 @@ int xwl_init(struct srv *s)
 	snprintf(x->display, sizeof x->display, "%s", e && e[0] ? e : XWL_DISPLAY);
 	wl_list_init(&x->xsurfs);
 	wl_list_init(&x->xwins);
+	wl_list_init(&x->reads);
+	wl_list_init(&x->writes);
 	x->efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	x->global = wl_global_create(s->display, &xwayland_shell_v1_interface, 1, x, shell_bind);
 	if (x->efd < 0 || !x->global) {
@@ -1088,6 +1607,23 @@ void xwl_restack(struct srv *s)
 			xcb_configure_window(x->conn, w->xw->id, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
 			break;
 		}
+	xflush(x);
+}
+
+/* The Wayland clipboard changed (a Wayland app copied, or the compositor did, or it was emptied): X11 apps are offered it
+   (we own CLIPBOARD on the X side), or no longer. */
+void xwl_selection_changed(struct srv *s)
+{
+	struct xwl *x = X(s);
+	if (!x || !x->conn) return;
+	struct data_source *sel = s->seat.selection;
+	if (sel && sel != x->clip) {
+		xcb_set_selection_owner(x->conn, x->check, x->atom[A_CLIPBOARD], XCB_CURRENT_TIME);
+		x->own = 1;
+	} else if (!sel && x->own) {
+		xcb_set_selection_owner(x->conn, XCB_NONE, x->atom[A_CLIPBOARD], XCB_CURRENT_TIME);
+		x->own = 0;
+	}
 	xflush(x);
 }
 

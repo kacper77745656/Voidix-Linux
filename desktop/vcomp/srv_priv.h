@@ -290,8 +290,13 @@ struct blob {
 
 struct data_source {
 	struct srv *srv;
-	struct wl_resource *res;                /* NULL for a source of the compositor's own (blob) */
+	struct wl_resource *res;                /* NULL for a source of the compositor's own (blob, or `send`) */
 	struct blob *blob;                      /* the compositor's own source: what it offers (image/png) */
+	/* Or a source the compositor holds for an X11 app (xwayland.c): `send` writes the data in that format to fd (it takes its
+	   own copy of fd), `gone` is called when the source stops being the clipboard. */
+	void (*send)(struct data_source *src, const char *mime, int fd);
+	void (*gone)(struct data_source *src);
+	void *ctx;
 	struct wl_client *client;
 	char *mime[SRV_MAX_MIMES];
 	int nmime;
@@ -464,6 +469,9 @@ void capture_hotkey(struct srv *s);                                             
 void capture_tick(struct srv *s, uint32_t now);
 long capture_next_ms(const struct srv *s, uint32_t now);                                /* -1: nothing to wait for */
 int seat_set_png(struct srv *s, const unsigned char *png, size_t n);                    /* the compositor's own clipboard content */
+void seat_set_source(struct srv *s, struct data_source *src);                           /* a source of the compositor's (X11 apps) becomes the clipboard; NULL empties it */
+void seat_write_data(struct srv *s, const unsigned char *p, size_t n, int fd);          /* write bytes to a reader's pipe without waiting */
+void xwl_selection_changed(struct srv *s);                                              /* xwayland.c: the clipboard has a new owner */
 void flash_start(struct srv *s, struct rect logical);
 void flash_tick(struct srv *s, uint32_t now);
 void flash_render(struct srv *s);

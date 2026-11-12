@@ -539,7 +539,8 @@ static void offer_receive(struct wl_client *client, struct wl_resource *res, con
 		for (int i = 0; i < o->src->nmime; i++)
 			if (!strcmp(o->src->mime[i], mime)) {
 				if (o->src->blob) write_blob(s, o->src->blob, fd);
-				else wl_data_source_send_send(o->src->res, mime, fd);
+				else if (o->src->res) wl_data_source_send_send(o->src->res, mime, fd);
+				else if (o->src->send) o->src->send(o->src, mime, fd);   /* an X11 app's clipboard (xwayland.c) */
 				break;
 			}
 	}
@@ -580,6 +581,7 @@ static void source_resource_destroy(struct wl_resource *res)
 	if (s->seat.selection == src) {
 		s->seat.selection = NULL;
 		if (s->seat.kb_focus) send_selection_to(s, s->seat.kb_focus->client);
+		xwl_selection_changed(s);
 	}
 	for (int i = 0; i < src->nmime; i++) free(src->mime[i]);
 	free(src);
@@ -611,9 +613,33 @@ static void retire_source(struct data_source *old)
 	if (old->res) { wl_data_source_send_cancelled(old->res); return; }
 	struct data_offer *o, *tmp;
 	wl_list_for_each_safe(o, tmp, &old->offers, link) { wl_list_remove(&o->link); wl_list_init(&o->link); o->src = NULL; }
+	if (old->gone) old->gone(old);
 	for (int i = 0; i < old->nmime; i++) free(old->mime[i]);
 	blob_unref(old->blob);
 	free(old);
+}
+
+/* A source the compositor made for an X11 app becomes the clipboard, or (NULL) the clipboard is emptied (xwayland.c). */
+void seat_set_source(struct srv *s, struct data_source *src)
+{
+	struct seat *st = &s->seat;
+	if (src) wl_list_init(&src->offers);
+	struct data_source *old = st->selection;
+	st->selection = src;
+	if (old) retire_source(old);
+	if (st->kb_focus) { send_selection_to(s, st->kb_focus->client); srv_flush(s); }
+}
+
+/* Bytes for a reader of the clipboard (an X11 app's data, xwayland.c), written a piece at a time as the reader takes them. */
+void seat_write_data(struct srv *s, const unsigned char *p, size_t n, int fd)
+{
+	struct blob *b = calloc(1, sizeof *b);
+	unsigned char *copy = malloc(n ? n : 1);
+	if (!b || !copy) { free(b); free(copy); return; }
+	if (n) memcpy(copy, p, n);
+	b->p = copy; b->n = n; b->ref = 1;
+	write_blob(s, b, fd);
+	blob_unref(b);
 }
 
 /* Put a PNG picture on the clipboard as the compositor's own (the app that made it may quit). */
@@ -634,6 +660,7 @@ int seat_set_png(struct srv *s, const unsigned char *png, size_t n)
 	st->selection = src;
 	if (old) retire_source(old);
 	if (st->kb_focus) { send_selection_to(s, st->kb_focus->client); srv_flush(s); }
+	xwl_selection_changed(s);
 	return 0;
 }
 
@@ -659,6 +686,7 @@ static void device_set_selection(struct wl_client *client, struct wl_resource *r
 	st->selection = src;
 	if (old) retire_source(old);
 	send_selection_to(s, client);
+	xwl_selection_changed(s);
 	srv_flush(s);
 }
 
