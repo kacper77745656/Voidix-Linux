@@ -1,3 +1,3 @@
 # Development notes
 
-Recipes that build against Mesa list Mesa's X libraries (round m10b stopped at xwayland)
+BLUEPRINT: round 18 (kit m10b) ROUND OK, system version 25
