@@ -2,6 +2,10 @@
 # Build the Voidix boot file: one EFI program with the kernel, vunlock as
 # /init, the device's firmware, and a command line naming the disk.
 # Usage: image/make-boot-file.sh DEVICE LUKS_UUID VUNLOCK OUT.EFI
+# VUNLOCK must come from Voidix's own GCC (the voidix-core package, or core/ built in a root with the gcc package),
+# never from the first-stage cross compiler (toolchain/bootstrap.sh): its libgcc has no unwinder for static-pie, so
+# vunlock crashes when Argon2's threads end (the m10a boot file, 2026-11-13). Test every boot file by unlocking a disk:
+# tests/qemu/make-unlock-disk.sh and tests/qemu/unlock-test.py.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/home/claude/build}

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: round 18 (kit m10b) ROUND OK, system version 25
+Boot file m10c: vunlock from Voidix's own GCC; QEMU unlock test
