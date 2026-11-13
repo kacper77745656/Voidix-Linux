@@ -16,5 +16,6 @@ DESTDIR="$DEST" cmake --install build
 rm -rf "$DEST/usr/share/vulkan/registry"
 # The C++ bindings (vulkan.hpp and friends, about 30 MB of headers) are left out too: nothing on Voidix uses them.
 rm -f "$DEST"/usr/include/vulkan/*.hpp "$DEST"/usr/include/vulkan/*.cppm
-# The loader must not carry the build folder's path (the headers were found under $DEST).
-! grep -rl "$DEST" "$DEST/usr/lib" > /dev/null 2>&1 || { echo "vulkan-loader: build path left in the package"; exit 1; }
+# The loader must not carry the build folder's path (the headers were found under $DEST). "$DEST/usr", not "$DEST": on Voidix
+# DEST is /dest, which the loader's own text "create/destroy" contains (round m10b stopped there, 2026-11-13).
+! grep -rl "$DEST/usr" "$DEST/usr/lib" > /dev/null 2>&1 || { echo "vulkan-loader: build path left in the package"; exit 1; }
