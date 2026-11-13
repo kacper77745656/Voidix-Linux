@@ -9,4 +9,4 @@ url         = https://gitlab.freedesktop.org/xorg/xserver
 source      = https://xorg.freedesktop.org/archive/individual/xserver/xwayland-26.0.99.904.tar.xz
 sha256      = 4057e542874377bbd7a070321522152827102783782b5b2100a11c42e83ad09c
 needs       = xkbcomp xkeyboard-config
-build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf xorgproto xtrans libXau libXdmcp libxcb libX11 libxkbfile libXfont2 libfontenc libxcvt libxshmfence pixman libdrm libpciaccess mesa libepoxy libwayland wayland-protocols mbedtls expat zstd
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi pkgconf xorgproto xtrans libXau libXdmcp libxcb libX11 libxkbfile libXfont2 libfontenc libxcvt libxshmfence pixman libdrm libpciaccess mesa libepoxy libwayland wayland-protocols mbedtls expat zstd libXext libXfixes libXxf86vm

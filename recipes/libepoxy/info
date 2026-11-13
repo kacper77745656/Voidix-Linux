@@ -7,4 +7,4 @@ url         = https://github.com/anholt/libepoxy
 # Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).
 source      = https://deb.debian.org/debian/pool/main/libe/libepoxy/libepoxy_1.5.10.orig.tar.gz
 sha256      = a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15
-build-needs = meson ninja python zlib bzip2-libs xz-libs libffi mesa libdrm libpciaccess zstd zstd-libs libwayland expat xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11
+build-needs = meson ninja python zlib bzip2-libs xz-libs libffi mesa libdrm libpciaccess zstd zstd-libs libwayland expat xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXext libXfixes libxshmfence libXxf86vm

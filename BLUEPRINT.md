@@ -1,3 +1,3 @@
 # Development notes
 
-vulkan-loader: check for $DEST/usr, not $DEST (on Voidix DEST is /dest, found in "create/destroy")
+Recipes that build against Mesa list Mesa's X libraries (round m10b stopped at xwayland)
