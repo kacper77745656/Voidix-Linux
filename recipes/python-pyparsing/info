@@ -1,0 +1,12 @@
+name        = python-pyparsing
+version     = 3.3.3
+release     = 1
+description = pyparsing: a parsing library (the Vulkan registry scripts need it to make the Vulkan loader's generated code; build tool)
+license     = MIT
+url         = https://github.com/pyparsing/pyparsing
+# Added 2026-11-13 (maintainer: "Add pyparsing"): round m10a stopped at vulkan-loader on the laptop, because the registry's
+# reg.py imports pyparsing and Voidix's Python does not have it (the workspace Python had it, so it was not seen there).
+source      = https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz
+sha256      = 928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36
+build-needs = python zlib bzip2-libs xz-libs
+needs       = python
