@@ -132,8 +132,8 @@ cmd_partition() {
 		$(( P3_START_MIB * 1048576 / SS )) $(( ESP_MIB * 1048576 / SS )) \
 		$(( P4_START_MIB * 1048576 / SS )) $(( LUKS_MIB * 1048576 / SS )) |
 		sfdisk --no-reread --no-tell-kernel --force -q --append "$DISK"
-	sfdisk --part-label "$DISK" 3 "Voidix boot" >/dev/null
-	sfdisk --part-label "$DISK" 4 "Voidix" >/dev/null
+	sfdisk --no-reread --no-tell-kernel --part-label "$DISK" 3 "Voidix boot" >/dev/null
+	sfdisk --no-reread --no-tell-kernel --part-label "$DISK" 4 "Voidix" >/dev/null
 
 	say "4/5 telling the running kernel (Arch's partition stays in use)"
 	partx -u -n $ARCH_PARTNO "$DISK"
@@ -193,8 +193,14 @@ cmd_copy() {
 	if ! blkid /dev/mapper/voidix-ssd >/dev/null 2>&1; then
 		mkfs.ext4 -q -L voidix -b 4096 /dev/mapper/voidix-ssd
 	fi
-	say "3/6 opening the stick (read only; type the password)"
-	[ -e /dev/mapper/voidix-stick ] || cryptsetup open --readonly "$STICK" voidix-stick
+	say "3/6 opening the stick (type the password)"
+	# Not --readonly: if the stick was not shut down cleanly, ext4 must replay its journal, which needs a writable
+	# device even for a read-only mount (maintainer first run, 2026-11-14: "cannot mount ... read-only"). The file
+	# system itself is mounted read only; only the journal replay writes, as Voidix would at its next start.
+	if [ -e /dev/mapper/voidix-stick ] && [ "$(cat /sys/block/$(basename "$(readlink -f /dev/mapper/voidix-stick)")/ro)" = 1 ]; then
+		cryptsetup close voidix-stick
+	fi
+	[ -e /dev/mapper/voidix-stick ] || cryptsetup open "$STICK" voidix-stick
 	mount -o ro /dev/mapper/voidix-stick "$MNT/stick"
 	mount /dev/mapper/voidix-ssd "$MNT/ssd"
 	[ -d "$MNT/stick/var/lib/vx/generations" ] || die "the stick does not look like Voidix"
