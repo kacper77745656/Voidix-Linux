@@ -11,8 +11,8 @@ CACHE=${CACHE:-/var/cache/vx}
 WORK=${WORK:-/var/tmp/vx-work}
 JOBS=${JOBS:-8}
 OUT=$K/out
-if [ "$TOOLS" = /boot/tools ] && ! [ -d /boot/tools ]; then mount /dev/sda1 /boot; fi
-[ -d "$TOOLS" ] || { echo "cannot find $TOOLS (is the stick's first partition mounted on /boot?)"; exit 1; }
+if [ "$TOOLS" = /boot/tools ] && ! [ -d /boot/tools ]; then . "$K/boot-part.sh" && boot_part; fi
+[ -d "$TOOLS" ] || { echo "cannot find $TOOLS (is the boot partition mounted on /boot?)"; exit 1; }
 mkdir -p "$OUT"
 for r in "$@"; do
 	ver=$(sed -n 's/^version *= *//p' "$K/recipes/$r/info")

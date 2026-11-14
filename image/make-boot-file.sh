@@ -1,7 +1,9 @@
 #!/bin/sh
 # Build the Voidix boot file: one EFI program with the kernel, vunlock as
 # /init, the device's firmware, and a command line naming the disk.
-# Usage: image/make-boot-file.sh DEVICE LUKS_UUID VUNLOCK OUT.EFI
+# Usage: image/make-boot-file.sh DEVICE LUKS_UUID VUNLOCK OUT.EFI [ESP_VOLUME_ID]
+# ESP_VOLUME_ID (e.g. 7D1D-0A13): the FAT volume id of the system's boot partition, put on the command line as
+# voidix.esp= so the kit scripts can find it (kit/boot-part.sh); without it they use the stick's /dev/sda1.
 # VUNLOCK must come from Voidix's own GCC (the voidix-core package, or core/ built in a root with the gcc package),
 # never from the first-stage cross compiler (toolchain/bootstrap.sh): its libgcc has no unwinder for static-pie, so
 # vunlock crashes when Argon2's threads end (the m10a boot file, 2026-11-13). Test every boot file by unlocking a disk:
@@ -9,7 +11,7 @@
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/home/claude/build}
-DEVICE=$1 UUID=$2 VUNLOCK=$3 OUT=$4
+DEVICE=$1 UUID=$2 VUNLOCK=$3 OUT=$4 ESP=${5:-}
 STAGE=$(dirname "$OUT")/initramfs
 rm -rf "${STAGE:?}"
 mkdir -p "$STAGE"
@@ -37,6 +39,6 @@ LIST=$STAGE/initramfs.list
 # driver_async_probe=xe: other drivers start while the GPU driver loads its
 # firmware. (The kernel still waits for all of them before running /init.)
 LOG=$(dirname "$OUT")/kernel-build.log
-"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID driver_async_probe=xe" "$OUT" > "$LOG" 2>&1 ||
+"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID${ESP:+ voidix.esp=$ESP} driver_async_probe=xe" "$OUT" > "$LOG" 2>&1 ||
 	{ tail -20 "$LOG"; exit 1; }
 grep -E "^[0-9]+ requested|^== built" "$LOG"
