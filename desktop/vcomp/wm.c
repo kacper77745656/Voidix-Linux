@@ -1036,6 +1036,23 @@ static void alt_close(struct srv *s, int commit)
 	srv_changed(s);
 }
 
+
+/* Ctrl+Shift+Esc: Activity's window to the front, or Activity started through vinit (at most once in 3 seconds, while it starts). */
+#define ACTIVITY_APP "activity"
+static void activity_hotkey(struct srv *s)
+{
+	static uint32_t asked_at;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->mapped || !w->res) continue;
+		char id[64];
+		apps_client_id(wl_resource_get_client(w->res), id, sizeof id);
+		if (!strcmp(id, ACTIVITY_APP)) { window_activate(w); return; }
+	}
+	uint32_t now = seat_now();
+	if (asked_at && now - asked_at < 3000) return;
+	if (srv_launch_app(s, ACTIVITY_APP) == 0) asked_at = now;
+}
 int wm_key(struct srv *s, unsigned code, int pressed)
 {
 	struct wm *m = &s->wm;
@@ -1069,6 +1086,8 @@ int wm_key(struct srv *s, unsigned code, int pressed)
 	if (ctrl && alt && (code == KEY_F1 || code == KEY_F2)) { consume_add(m, code); return 1; }
 	/* Windows+Shift+S (maintainer, 2026-10-17): choose an area to take a picture of; the Snipping app does the choosing. */
 	if (meta && shift && !alt && !ctrl && code == KEY_S) { capture_hotkey(s); consume_add(m, code); return 1; }
+	/* Ctrl+Shift+Esc (maintainer, 2026-11-14): Activity, the task manager; brought to the front when it is open already. */
+	if (ctrl && shift && !alt && !meta && code == KEY_ESC) { activity_hotkey(s); consume_add(m, code); return 1; }
 	if (alt && !meta && code == KEY_TAB) {
 		alt_open(s, shift ? -1 : 1);
 		if (m->alt_active) { consume_add(m, code); return 1; }

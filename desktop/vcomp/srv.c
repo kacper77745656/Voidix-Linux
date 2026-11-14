@@ -319,6 +319,70 @@ void srv_frame_done(struct srv *s, uint32_t time_ms)
 	wl_display_flush_clients(s->display);
 }
 
+/* The frame watch (2026-11-14). maintainer: "every now and then everything but the mouse freezes"; closing the window from the
+   pill, or going to the rescue terminal and back, brought it back, and vcomp had not frozen the app (debug log). Apps draw
+   their next picture only after a frame callback, so a window whose callbacks are never answered stands still. Where it is
+   seen on screen (a mapped window that is not minimized, a mapped popup, a shown panel, and their subsurfaces) and its app is
+   not frozen, a wait longer than FRAME_WATCH_MS is a fault: the reason is written once, and the callbacks are answered. */
+static int frames_owed(const struct surface *sf)
+{
+	const struct surface *top = sf;
+	while (top->sub && top->sub->parent) top = top->sub->parent;
+	if (top->sub) return 0;                                     /* a subsurface without a parent is not shown */
+	int shown = top->win ? top->win->mapped && !top->win->minimized : top->pop ? top->pop->mapped : top->panel ? top->panel->visible : 0;
+	return shown && !apps_client_frozen(sf->client);
+}
+
+long srv_frame_watch_next_ms(struct srv *s, uint32_t now)
+{
+	long best = -1;
+	struct surface *sf;
+	wl_list_for_each(sf, &s->surfaces, link) {
+		if (wl_list_empty(&sf->frames) || sf->frames_warned || !frames_owed(sf)) continue;
+		long d = (long)FRAME_WATCH_MS - (long)(uint32_t)(now - sf->frames_since);
+		if (d < 0) d = 0;
+		if (best < 0 || d < best) best = d;
+	}
+	return best;
+}
+
+int srv_frame_watch(struct srv *s, uint32_t now, const char *state)
+{
+	int n = 0;
+	struct surface *sf;
+	wl_list_for_each(sf, &s->surfaces, link) {
+		if (wl_list_empty(&sf->frames) || !frames_owed(sf)) continue;
+		uint32_t waited = now - sf->frames_since;
+		if (waited < FRAME_WATCH_MS) continue;
+		static uint32_t logged_at;             /* at most one line in 30 s (a lasting fault would fill the log) */
+		static int unlogged;
+		if (!sf->frames_warned && logged_at && now - logged_at < 30000) { unlogged++; sf->frames_warned = 1; }
+		if (!sf->frames_warned) {
+			const struct surface *top = sf;
+			while (top->sub && top->sub->parent) top = top->sub->parent;
+			char app[64];
+			apps_client_id(sf->client, app, sizeof app);
+			fprintf(stderr, "vcomp: frame watch: a %s of %s waited %u ms for its frame signal (visible %d, picture %d%s); %s; answered now\n",
+				sf->sub ? "subsurface" : top->win ? "window" : top->pop ? "menu" : "panel", app[0] ? app : "(no app)", (unsigned)waited,
+				surface_visible(sf), surface_has_picture(sf), sf->xw ? ", X11" : "", state);
+			dbg("frame watch: %s waited %u ms (visible %d, picture %d); %s", app[0] ? app : "(no app)", (unsigned)waited,
+			    surface_visible(sf), surface_has_picture(sf), state);
+			if (unlogged) fprintf(stderr, "vcomp: frame watch: (%d more waits in the 30 s before this one, not written)\n", unlogged);
+			unlogged = 0;
+			logged_at = now ? now : 1;
+			sf->frames_warned = 1;
+		}
+		struct frame_cb *cb, *tmp;
+		wl_list_for_each_safe(cb, tmp, &sf->frames, link) {
+			wl_callback_send_done(cb->res, now);
+			wl_resource_destroy(cb->res);
+		}
+		n++;
+	}
+	if (n) wl_display_flush_clients(s->display);
+	return n;
+}
+
 int srv_wants_frame(const struct srv *s)
 {
 	const struct surface *sf;
@@ -689,6 +753,7 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 		ps->has_input = 0;
 	}
 	if (!wl_list_empty(&ps->frames)) {
+		if (wl_list_empty(&s->frames)) { s->frames_since = seat_now(); s->frames_warned = 0; }
 		wl_list_insert_list(s->frames.prev, &ps->frames);
 		wl_list_init(&ps->frames);
 	}

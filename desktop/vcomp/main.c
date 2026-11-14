@@ -88,6 +88,8 @@ struct vcomp {
 	double wheel_h, wheel_v;
 	int changed, dirty_box;
 	long last_trace_ms, fps_ms, last_cb_ms;
+	long last_shown_ms;            /* the last picture that reached the screen (the frame watch reports it) */
+	int present_busy;              /* gpu_present said "not now" for the last frame (a page flip still pending) */
 	long last_input_ms;                 /* when the user last moved, clicked, scrolled or typed (vpower asks: "idle?") */
 	unsigned long fps_frames;
 	double fps;
@@ -428,6 +430,7 @@ static void frame(struct vcomp *v, long now)
 	scene(v);
 	double t1 = mono_us();
 	int r = gpu_present(&v->gpu, &v->kms);
+	v->present_busy = r == 1;
 	if (r == 1) return;
 	double t2 = mono_us();
 	v->paint_ms = (t1 - t0) / 1000;
@@ -436,6 +439,7 @@ static void frame(struct vcomp *v, long now)
 	if (!v->frames) fprintf(stderr, "vcomp: first frame: draw %.1f ms, show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
 	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
 	region_clear(&v->dmg);
+	v->last_shown_ms = now;
 	v->frames++;
 	v->fps_frames++;
 	srv_frame_done(v->srv, (uint32_t)now);
@@ -605,6 +609,13 @@ int main(int argc, char **argv)
 		if (v->active && !v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
 			srv_frame_done(v->srv, (uint32_t)now);          /* apps waiting for a frame that has nothing to show */
 			v->last_cb_ms = now;
+		}
+		if (v->active) {                        /* the frame watch (srv.c): windows that wait too long for their frame callbacks */
+			char st[200];
+			snprintf(st, sizeof st, "compositor: damage %d, page flip pending %d, last frame shown %ld ms ago, last callbacks %ld ms ago%s",
+				 v->dmg.n, v->kms.flip_pending, v->last_shown_ms ? now - v->last_shown_ms : -1, now - v->last_cb_ms,
+				 v->present_busy ? ", present busy" : "");
+			srv_frame_watch(v->srv, (uint32_t)now, st);
 		}
 		if (v->trace && v->changed && now - v->last_trace_ms >= 100 && !v->dmg.n && !v->kms.flip_pending) {
 			state_line(v, "change");

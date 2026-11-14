@@ -175,6 +175,8 @@ long srv_next_ms(struct srv *s)
 	if (d >= 0 && (best < 0 || d < best)) best = d;
 	d = capture_next_ms(s, seat_now());
 	if (d >= 0 && (best < 0 || d < best)) best = d;
+	d = srv_frame_watch_next_ms(s, seat_now());
+	if (d >= 0 && (best < 0 || d < best)) best = d;
 	return best;
 }
 

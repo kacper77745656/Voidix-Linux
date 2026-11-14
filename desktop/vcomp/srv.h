@@ -87,6 +87,12 @@ long srv_next_ms(struct srv *s);
 /* A picture has just been shown: answer the apps' frame requests. */
 void srv_frame_done(struct srv *s, uint32_t time_ms);
 int srv_wants_frame(const struct srv *s);   /* apps are waiting for a frame callback */
+/* The frame watch (2026-11-14): a window that has waited FRAME_WATCH_MS for its frame callbacks although it is on screen and
+   its app is not frozen gets them now, and why it had to wait is written to the log (once per wait). `state` describes the
+   compositor's side (damage, page flip). Returns how many surfaces were answered. */
+#define FRAME_WATCH_MS 2000
+int srv_frame_watch(struct srv *s, uint32_t now, const char *state);
+long srv_frame_watch_next_ms(struct srv *s, uint32_t now);
 
 /* Input, as libinput reports it. The pointer position is in logical pixels.
    srv_key returns 1 if an app has the keyboard focus (the key went to it). */

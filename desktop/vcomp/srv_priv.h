@@ -152,6 +152,8 @@ struct surface {
 	struct wl_resource *viewport;           /* its wp_viewport, if any (viewport.c) */
 	int has_alpha;
 	struct wl_list frames;                  /* frame callbacks to answer after the next picture */
+	uint32_t frames_since;                  /* when the oldest of them was asked for (seat_now; the frame watch, srv.c) */
+	int frames_warned;                      /* the frame watch has written about this wait already */
 
 	enum role role;
 	struct xdgs *xs;
@@ -483,6 +485,7 @@ void apps_end_id(const char *id);                                               
 uint32_t seat_now(void);
 void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
 int apps_client_frozen(struct wl_client *c);
+int srv_launch_app(struct srv *s, const char *id);   /* "launch ID" on vinit's socket (capture.c) */   /* the app id of a connection, or "" */
 long apps_next_ms(void);                                                                /* -1: no timer needed */
 void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */
 void dbg_tick(void);

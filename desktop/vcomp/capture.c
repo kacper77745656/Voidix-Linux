@@ -210,6 +210,7 @@ int capture_init(struct srv *s)
 /* "launch snipping" on vinit's socket. The answer ("ok" or "error ...") is read and thrown away when it comes (or after 5 s). */
 struct launch_job {
 	struct srv *s;
+	char id[32];
 	int fd;
 	struct wl_event_source *src, *timer;
 	int slot;
@@ -232,7 +233,7 @@ static int job_readable(int fd, uint32_t mask, void *data)
 		ssize_t r = read(fd, buf, sizeof buf - 1);
 		if (r > 0) {
 			buf[r] = 0;
-			if (strncmp(buf, "ok", 2)) fprintf(stderr, "vcomp: could not start the Snipping app: %.150s", buf);
+			if (strncmp(buf, "ok", 2)) fprintf(stderr, "vcomp: could not start the app %s: %.150s", j->id, buf);
 		}
 	}
 	job_done(j);
@@ -241,34 +242,43 @@ static int job_readable(int fd, uint32_t mask, void *data)
 
 static int job_timeout(void *data) { job_done(data); return 0; }
 
+/* "launch ID" on vinit's socket, for the Snipping app (Windows+Shift+S) and Activity (Ctrl+Shift+Esc, wm.c). 0: asked. */
+int srv_launch_app(struct srv *s, const char *id)
+{
+	struct capture *c = &s->cap;
+	if (!c->launch_path[0]) return -1;                   /* starting apps is switched off (tests) */
+	int slot = -1;
+	for (int i = 0; i < CAP_MAX_LAUNCH; i++) if (!c->jobs[i]) { slot = i; break; }
+	if (slot < 0) return -1;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	if (strlen(c->launch_path) >= sizeof a.sun_path || strlen(id) >= sizeof ((struct launch_job *)0)->id) return -1;
+	strcpy(a.sun_path, c->launch_path);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) return -1;
+	char msg[64];
+	int len = snprintf(msg, sizeof msg, "launch %s\n", id);
+	if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0 || send(fd, msg, (size_t)len, MSG_NOSIGNAL | MSG_DONTWAIT) != len) {
+		fprintf(stderr, "vcomp: cannot start the app %s: %s\n", id, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	struct launch_job *j = calloc(1, sizeof *j);
+	if (!j) { close(fd); return -1; }
+	j->s = s; j->fd = fd; j->slot = slot;
+	snprintf(j->id, sizeof j->id, "%s", id);
+	j->src = wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE, job_readable, j);
+	j->timer = wl_event_loop_add_timer(s->loop, job_timeout, j);
+	if (!j->src || !j->timer) { job_done(j); return -1; }
+	wl_event_source_timer_update(j->timer, 5000);
+	c->jobs[slot] = j;
+	return 0;
+}
+
 static void launch_app(struct srv *s)
 {
 	struct capture *c = &s->cap;
 	if (!c->launch_path[0]) return;
-	int slot = -1;
-	for (int i = 0; i < CAP_MAX_LAUNCH; i++) if (!c->jobs[i]) { slot = i; break; }
-	if (slot < 0) return;
-	struct sockaddr_un a = { .sun_family = AF_UNIX };
-	if (strlen(c->launch_path) >= sizeof a.sun_path) return;
-	strcpy(a.sun_path, c->launch_path);
-	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-	if (fd < 0) return;
-	const char msg[] = "launch " LAUNCH_APP "\n";
-	if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0 || send(fd, msg, sizeof msg - 1, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof msg - 1) {
-		fprintf(stderr, "vcomp: cannot start the Snipping app: %s\n", strerror(errno));
-		close(fd);
-		return;
-	}
-	struct launch_job *j = calloc(1, sizeof *j);
-	if (!j) { close(fd); return; }
-	j->s = s; j->fd = fd; j->slot = slot;
-	j->src = wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE, job_readable, j);
-	j->timer = wl_event_loop_add_timer(s->loop, job_timeout, j);
-	if (!j->src || !j->timer) { job_done(j); return; }
-	wl_event_source_timer_update(j->timer, 5000);
-	c->jobs[slot] = j;
-	c->launched = 1;
-	c->launched_at = seat_now();
+	if (srv_launch_app(s, LAUNCH_APP) == 0) { c->launched = 1; c->launched_at = seat_now(); }
 }
 
 /* ---- the key combination ----------------------------------------------------------------------------------------------- */

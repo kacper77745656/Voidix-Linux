@@ -52,6 +52,8 @@ static const struct def defs[VK_ICON_COUNT] = {
 	/* Claude's own, for the microphone tile and the "is recording" card: a capsule on a stand. */
 	[VK_ICON_MIC]         = { "mic", 1.7f, "R9 3.5 6 11 3|PM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3M8.5 20.5h7" },
 	[VK_ICON_HOUSE]       = { "house", 1.7f, "PM3.5 11.5L12 4.5l8.5 7M6 10v9.5h12V10M10 19.5v-5h4v5" },
+	/* Claude's own, for Activity (the task manager, 2026-11-14): a pulse line in a rounded frame. */
+	[VK_ICON_ACTIVITY]    = { "activity", 1.7f, "R3.5 4.5 17 15 2.5|PM6 12.5h2.5l1.5-3.5 2.5 6.5 2-4.5 1 1.5H18" },
 };
 
 int vk_icon_by_name(const char *name)

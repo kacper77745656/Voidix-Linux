@@ -1,0 +1,813 @@
+/* vactivity: Activity, Voidix's task manager (maintainer, 2026-11-14). Ctrl+Shift+Esc (vcomp) or the home menu. Runs as root and is
+ * one of our own (trusted) apps, so it can read every process's numbers.
+ *
+ *   At the top, numbers only: CPU (whole laptop), memory used of total, disk read / write, network down / up, how busy the
+ *   GPU is, the CPU temperature.
+ *   Below: one line per app (its control group /sys/fs/cgroup/apps/ID) and one per running Voidix service (vinit's status),
+ *   with CPU % (the whole laptop is 100 %), memory and disk read / write. Clicking a column header sorts by it (it starts by
+ *   CPU, busiest first). Apps have an End button (after a confirmation: the whole app, all its windows, through cgroup.kill);
+ *   services have none. Everything is read again every 2 seconds.
+ *
+ * Where the numbers come from:
+ *   CPU per app      cpu.stat usage_usec of its control group (includes processes that ended in between)
+ *   CPU per service  utime + stime of the service's processes (its main process and the ones it started, apps excepted)
+ *   memory           the sum of the processes' Pss (smaps_rollup): shared libraries are split between their users, so the lines
+ *                    add up (the kernel's memory controller is off, 2026-11-12, so there is no per-group count)
+ *   disk             /proc/PID/io read_bytes and write_bytes (CONFIG_TASK_IO_ACCOUNTING, turned on for this, 2026-11-14)
+ *   totals           /proc/stat, /proc/meminfo (MemTotal - MemAvailable), /proc/diskstats (whole disks), /proc/net/dev (not lo)
+ *   GPU              the graphics driver's numbers per open device file (/proc/PID/fdinfo: xe "drm-cycles-*" over
+ *                    "drm-total-cycles-*", i915 "drm-engine-*" in ns); the busiest kind of engine is shown
+ *   temperature      the thermal zone "x86_pkg_temp" (the processor package)
+ *
+ *   vactivity --print   two samples 2 s apart, printed as text (for the terminal and the tests); no window.
+ * For tests: VACTIVITY_APPS_CGROUP (default /sys/fs/cgroup/apps), VACTIVITY_STATUS (/run/vinit/status), VACTIVITY_APPDIR
+ * (/usr/share/apps).
+ */
+#define _GNU_SOURCE
+#include "vui.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define INTERVAL_MS 2000
+#define MAX_PROCS 8192
+#define MAX_ROWS 160
+
+static const char *apps_cg = "/sys/fs/cgroup/apps", *status_file = "/run/vinit/status", *app_dir = "/usr/share/apps";
+
+/* ---- small readers ------------------------------------------------------------------------------------------------------ */
+
+static int read_file(const char *p, char *buf, size_t cap)
+{
+	int fd = open(p, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	size_t n = 0;
+	for (;;) {
+		ssize_t r = read(fd, buf + n, cap - 1 - n);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) break;
+		n += (size_t)r;
+		if (n >= cap - 1) break;
+	}
+	close(fd);
+	buf[n] = 0;
+	return (int)n;
+}
+
+static unsigned long long field_ull(const char *text, const char *key)    /* "key value" or "key: value" lines */
+{
+	size_t kl = strlen(key);
+	for (const char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+		if (!strncmp(l, key, kl) && (l[kl] == ' ' || l[kl] == ':' || l[kl] == '\t')) {
+			const char *v = l + kl;
+			while (*v == ' ' || *v == ':' || *v == '\t') v++;
+			return strtoull(v, NULL, 10);
+		}
+	}
+	return 0;
+}
+
+static double now_s(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* ---- what one sample holds ------------------------------------------------------------------------------------------------ */
+
+struct proc {
+	int pid, ppid;
+	unsigned long long start;             /* start time (ticks since boot): pid + start names a process for good */
+	unsigned long long ticks;             /* utime + stime */
+	unsigned long long rd, wr;            /* bytes read from / written to the disk */
+	int app;                              /* index into apps[] (-1: not an app's) */
+	int row;                              /* the line it counts for (-1: none) */
+};
+
+struct row {
+	char key[64];                         /* the app id, or the service name */
+	char name[64];
+	int icon;
+	int service;
+	int alive;                            /* seen in this sample */
+	int pids;
+	double cpu;                           /* % of the whole laptop */
+	long long mem_kb;
+	double rd, wr;                        /* bytes per second */
+	unsigned long long usage_usec;        /* an app's cpu.stat usage_usec at the last sample (0: not read yet) */
+	int svc_pid;                          /* a service's main process */
+};
+
+static struct proc procs[2][MAX_PROCS];
+static int nprocs[2], cur_set;
+static struct row rows[MAX_ROWS];
+static int nrows;
+static int samples;                       /* how many samples were taken */
+static double last_t;
+static long ncpu = 1, hz = 100;
+
+struct totals {
+	double cpu;                           /* % */
+	long long mem_used_kb, mem_total_kb;
+	double disk_rd, disk_wr;              /* bytes / s */
+	double net_down, net_up;              /* bytes / s */
+	double gpu;                           /* %, < 0: unknown */
+	double temp;                          /* degrees C, < -200: unknown */
+};
+static struct totals tot = { .gpu = -1, .temp = -300 };
+static unsigned long long prev_cpu_all, prev_cpu_idle, prev_disk_rd, prev_disk_wr, prev_net_rx, prev_net_tx;
+
+/* GPU: per engine class, the cycles all clients used and the clock (xe), or the ns they used (i915). */
+#define MAX_CLASSES 8
+#define MAX_CLIENTS 256
+struct gpu_class { char name[16]; unsigned long long used, total, cap; int ns; };
+static struct gpu_class gcls[2][MAX_CLASSES];
+static int ngcls[2];
+
+/* ---- the app names --------------------------------------------------------------------------------------------------------- */
+
+struct appinfo { char id[64], name[64]; int icon; };
+static struct appinfo infos[MAX_ROWS];
+static int ninfos;
+
+static void trim(char *s)
+{
+	char *a = s;
+	while (isspace((unsigned char)*a)) a++;
+	memmove(s, a, strlen(a) + 1);
+	size_t n = strlen(s);
+	while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+}
+
+static void load_names(void)
+{
+	ninfos = 0;
+	DIR *d = opendir(app_dir);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d)) && ninfos < MAX_ROWS) {
+		size_t n = strlen(e->d_name);
+		if (n < 5 || n > 60 || strcmp(e->d_name + n - 4, ".app")) continue;
+		char p[600], text[4096];
+		snprintf(p, sizeof p, "%s/%s", app_dir, e->d_name);
+		if (read_file(p, text, sizeof text) < 0) continue;
+		struct appinfo *a = &infos[ninfos];
+		snprintf(a->id, sizeof a->id, "%.*s", (int)n - 4, e->d_name);
+		memcpy(a->name, a->id, sizeof a->name);
+		a->icon = VK_ICON_NONE;
+		char *sv = NULL;
+		for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+			char *hash = strchr(l, '#');
+			if (hash && (hash == l || isspace((unsigned char)hash[-1]))) *hash = 0;
+			char *eq = strchr(l, '=');
+			if (!eq) continue;
+			*eq = 0;
+			trim(l);
+			trim(eq + 1);
+			if (!strcmp(l, "name") && eq[1]) snprintf(a->name, sizeof a->name, "%s", eq + 1);
+			else if (!strcmp(l, "icon") && !strncmp(eq + 1, "vk:", 3)) a->icon = vk_icon_by_name(eq + 4);
+		}
+		ninfos++;
+	}
+	closedir(d);
+}
+
+static const struct appinfo *info_of(const char *id)
+{
+	for (int i = 0; i < ninfos; i++) if (!strcmp(infos[i].id, id)) return &infos[i];
+	return NULL;
+}
+
+/* ---- the rows ---------------------------------------------------------------------------------------------------------------- */
+
+static int row_of(const char *key, int service)
+{
+	for (int i = 0; i < nrows; i++) if (rows[i].service == service && !strcmp(rows[i].key, key)) return i;
+	if (nrows >= MAX_ROWS) return -1;
+	struct row *r = &rows[nrows];
+	memset(r, 0, sizeof *r);
+	snprintf(r->key, sizeof r->key, "%s", key);
+	r->service = service;
+	r->icon = VK_ICON_NONE;
+	if (!service) {
+		const struct appinfo *a = info_of(key);
+		if (!a) { load_names(); a = info_of(key); }
+		snprintf(r->name, sizeof r->name, "%s", a ? a->name : key);
+		if (a) r->icon = a->icon;
+	} else {
+		snprintf(r->name, sizeof r->name, "%s", key);
+	}
+	return nrows++;
+}
+
+/* ---- one sample -------------------------------------------------------------------------------------------------------------- */
+
+static int by_pid(const void *a, const void *b) { return ((const struct proc *)a)->pid - ((const struct proc *)b)->pid; }
+
+static struct proc *find_proc(struct proc *set, int n, int pid)
+{
+	struct proc key = { .pid = pid };
+	return bsearch(&key, set, (size_t)n, sizeof *set, by_pid);
+}
+
+/* The app a process belongs to: its control group is .../apps/ID[/...]. */
+static int proc_app(int pid)
+{
+	char p[64], text[512];
+	snprintf(p, sizeof p, "/proc/%d/cgroup", pid);
+	if (read_file(p, text, sizeof text) <= 0) return -1;
+	char *a = strstr(text, "/apps/");
+	if (!a) return -1;
+	a += 6;
+	char id[64];
+	size_t n = strcspn(a, "/\n");
+	if (!n || n >= sizeof id) return -1;
+	memcpy(id, a, n);
+	id[n] = 0;
+	return row_of(id, 0);
+}
+
+static int read_proc(int pid, struct proc *p)
+{
+	char path[64], text[1024];
+	snprintf(path, sizeof path, "/proc/%d/stat", pid);
+	if (read_file(path, text, sizeof text) <= 0) return -1;
+	char *e = strrchr(text, ')');
+	if (!e) return -1;
+	/* after ") ": state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice
+	   threads itrealvalue starttime */
+	char st;
+	unsigned long long f[20] = { 0 };
+	int ppid;
+	if (sscanf(e + 2, "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu", &st, &ppid, &f[0], &f[1], &f[2]) != 5) return -1;
+	if (st == 'Z' || st == 'X') return -1;                         /* ended, only not collected yet: no longer anybody's */
+	memset(p, 0, sizeof *p);
+	p->pid = pid;
+	p->ppid = ppid;
+	p->ticks = f[0] + f[1];
+	p->start = f[2];
+	p->app = -1;
+	p->row = -1;
+	snprintf(path, sizeof path, "/proc/%d/io", pid);
+	if (read_file(path, text, sizeof text) > 0) {
+		p->rd = field_ull(text, "read_bytes");
+		p->wr = field_ull(text, "write_bytes");
+	}
+	return 0;
+}
+
+static long long proc_pss_kb(int pid)
+{
+	char path[64], text[2048];
+	snprintf(path, sizeof path, "/proc/%d/smaps_rollup", pid);
+	if (read_file(path, text, sizeof text) <= 0) return 0;
+	return (long long)field_ull(text, "Pss");
+}
+
+static void sample_gpu(struct proc *set, int n)
+{
+	int g = cur_set;
+	ngcls[g] = 0;
+	static long long seen[MAX_CLIENTS];
+	int nseen = 0;
+	for (int i = 0; i < n; i++) {
+		char dpath[64];
+		snprintf(dpath, sizeof dpath, "/proc/%d/fd", set[i].pid);
+		DIR *d = opendir(dpath);
+		if (!d) continue;
+		struct dirent *e;
+		while ((e = readdir(d))) {
+			if (e->d_name[0] == '.') continue;
+			char lp[320], target[128];
+			snprintf(lp, sizeof lp, "/proc/%d/fd/%s", set[i].pid, e->d_name);
+			ssize_t tl = readlink(lp, target, sizeof target - 1);
+			if (tl <= 0) continue;
+			target[tl] = 0;
+			if (strncmp(target, "/dev/dri/", 9)) continue;
+			char ip[320], text[4096];
+			snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", set[i].pid, e->d_name);
+			if (read_file(ip, text, sizeof text) <= 0 || !strstr(text, "drm-client-id")) continue;
+			long long id = (long long)field_ull(text, "drm-client-id");
+			int dup = 0;
+			for (int k = 0; k < nseen; k++) if (seen[k] == id) dup = 1;
+			if (dup) continue;
+			if (nseen < MAX_CLIENTS) seen[nseen++] = id;
+			for (char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+				const char *pre[3] = { "drm-cycles-", "drm-total-cycles-", "drm-engine-" };
+				for (int k = 0; k < 3; k++) {
+					size_t pl = strlen(pre[k]);
+					if (strncmp(l, pre[k], pl)) continue;
+					if (k == 2 && !strncmp(l, "drm-engine-capacity-", 20)) continue;
+					char cls[16];
+					size_t cl = strcspn(l + pl, ":");
+					if (!cl || cl >= sizeof cls) continue;
+					memcpy(cls, l + pl, cl);
+					cls[cl] = 0;
+					unsigned long long v = strtoull(l + pl + cl + 1, NULL, 10);
+					int c = -1;
+					for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) c = m;
+					if (c < 0 && ngcls[g] < MAX_CLASSES) {
+						c = ngcls[g]++;
+						memset(&gcls[g][c], 0, sizeof gcls[g][c]);
+						snprintf(gcls[g][c].name, sizeof gcls[g][c].name, "%s", cls);
+						gcls[g][c].cap = 1;
+					}
+					if (c < 0) continue;
+					if (k == 0) gcls[g][c].used += v;
+					else if (k == 1) { if (v > gcls[g][c].total) gcls[g][c].total = v; }
+					else { gcls[g][c].used += v; gcls[g][c].ns = 1; }
+				}
+				if (!strncmp(l, "drm-engine-capacity-", 20)) {
+					char cls[16];
+					size_t cl = strcspn(l + 20, ":");
+					if (cl && cl < sizeof cls) {
+						memcpy(cls, l + 20, cl);
+						cls[cl] = 0;
+						for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) gcls[g][m].cap = strtoull(l + 21 + cl, NULL, 10);
+					}
+				}
+			}
+		}
+		closedir(d);
+	}
+}
+
+static double gpu_busy(double dt)
+{
+	int g = cur_set, o = !cur_set;
+	if (!ngcls[g]) return -1;
+	double best = 0;
+	for (int c = 0; c < ngcls[g]; c++) {
+		struct gpu_class *a = &gcls[g][c], *b = NULL;
+		for (int m = 0; m < ngcls[o]; m++) if (!strcmp(gcls[o][m].name, a->name)) b = &gcls[o][m];
+		if (!b || a->used < b->used) continue;
+		double used = (double)(a->used - b->used), cap = a->cap ? (double)a->cap : 1, pct;
+		if (a->ns) pct = used / (dt * 1e9 * cap) * 100;
+		else {
+			if (a->total <= b->total) continue;
+			pct = used / ((double)(a->total - b->total) * cap) * 100;
+		}
+		if (pct > best) best = pct;
+	}
+	return best > 100 ? 100 : best;
+}
+
+static void sample_totals(double dt, int first)
+{
+	char text[16384];
+	if (read_file("/proc/stat", text, sizeof text) > 0) {
+		unsigned long long v[10] = { 0 };
+		sscanf(text, "cpu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9]);
+		unsigned long long all = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7], idle = v[3] + v[4];
+		if (!first && all > prev_cpu_all) tot.cpu = 100.0 * (double)((all - prev_cpu_all) - (idle - prev_cpu_idle)) / (double)(all - prev_cpu_all);
+		prev_cpu_all = all; prev_cpu_idle = idle;
+	}
+	if (read_file("/proc/meminfo", text, sizeof text) > 0) {
+		tot.mem_total_kb = (long long)field_ull(text, "MemTotal");
+		tot.mem_used_kb = tot.mem_total_kb - (long long)field_ull(text, "MemAvailable");
+	}
+	if (read_file("/proc/diskstats", text, sizeof text) > 0) {
+		unsigned long long rd = 0, wr = 0;
+		char *sv = NULL;
+		for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+			unsigned maj, mnr;
+			char name[64];
+			unsigned long long f[8];
+			if (sscanf(l, "%u %u %63s %llu %llu %llu %llu %llu %llu %llu %llu", &maj, &mnr, name, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7]) != 11) continue;
+			/* whole disks only (their partitions and the encrypted layer on top would count the same bytes again) */
+			char sys[128];
+			snprintf(sys, sizeof sys, "/sys/block/%s/device", name);
+			if (access(sys, F_OK)) continue;
+			rd += f[2] * 512; wr += f[6] * 512;
+		}
+		if (!first) { tot.disk_rd = (double)(rd - prev_disk_rd) / dt; tot.disk_wr = (double)(wr - prev_disk_wr) / dt; }
+		prev_disk_rd = rd; prev_disk_wr = wr;
+	}
+	if (read_file("/proc/net/dev", text, sizeof text) > 0) {
+		unsigned long long rx = 0, tx = 0;
+		char *sv = NULL;
+		for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+			char *c = strchr(l, ':');
+			if (!c) continue;
+			*c = 0;
+			char *nm = l;
+			while (*nm == ' ') nm++;
+			if (!strcmp(nm, "lo")) continue;
+			unsigned long long f[9];
+			if (sscanf(c + 1, "%llu %llu %llu %llu %llu %llu %llu %llu %llu", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8]) != 9) continue;
+			rx += f[0]; tx += f[8];
+		}
+		if (!first && rx >= prev_net_rx && tx >= prev_net_tx) { tot.net_down = (double)(rx - prev_net_rx) / dt; tot.net_up = (double)(tx - prev_net_tx) / dt; }
+		prev_net_rx = rx; prev_net_tx = tx;
+	}
+	static char tzone[320];
+	static int tz_looked;
+	if (!tz_looked) {
+		tz_looked = 1;
+		DIR *d = opendir("/sys/class/thermal");
+		struct dirent *e;
+		while (d && (e = readdir(d))) {
+			if (strncmp(e->d_name, "thermal_zone", 12)) continue;
+			char p[320], t[64];
+			snprintf(p, sizeof p, "/sys/class/thermal/%s/type", e->d_name);
+			if (read_file(p, t, sizeof t) > 0 && !strncmp(t, "x86_pkg_temp", 12)) snprintf(tzone, sizeof tzone, "/sys/class/thermal/%s/temp", e->d_name);
+		}
+		if (d) closedir(d);
+	}
+	if (tzone[0] && read_file(tzone, text, 64) > 0) tot.temp = atoi(text) / 1000.0;
+}
+
+static void sample(void)
+{
+	double t = now_s(), dt = samples ? t - last_t : 0;
+	int first = samples == 0;
+	cur_set = !cur_set;
+	struct proc *cur = procs[cur_set], *old = procs[!cur_set];
+	int nold = nprocs[!cur_set], n = 0;
+	for (int i = 0; i < nrows; i++) { rows[i].alive = 0; rows[i].pids = 0; rows[i].mem_kb = 0; rows[i].rd = rows[i].wr = 0; rows[i].cpu = 0; rows[i].svc_pid = 0; }
+
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	while (d && (e = readdir(d)) && n < MAX_PROCS) {
+		if (!isdigit((unsigned char)e->d_name[0])) continue;
+		int pid = atoi(e->d_name);
+		if (read_proc(pid, &cur[n])) continue;
+		cur[n].app = proc_app(pid);
+		n++;
+	}
+	if (d) closedir(d);
+	qsort(cur, (size_t)n, sizeof *cur, by_pid);
+	nprocs[cur_set] = n;
+
+	/* the services: vinit's status (name state pid ...); each counts its main process and those it started (not apps) */
+	char text[16384];
+	if (read_file(status_file, text, sizeof text) > 0) {
+		int line = 0;
+		char *sv = NULL;
+		for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+			if (line++ == 0) continue;
+			char name[64], state[32];
+			int pid;
+			if (sscanf(l, "%63s %31s %d", name, state, &pid) != 3 || pid <= 0) continue;
+			int r = row_of(name, 1);
+			if (r >= 0) { rows[r].svc_pid = pid; rows[r].alive = 1; }
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		if (cur[i].app >= 0) { cur[i].row = cur[i].app; continue; }
+		int p = cur[i].pid;
+		for (int depth = 0; p > 1 && depth < 64 && cur[i].row < 0; depth++) {
+			for (int r = 0; r < nrows; r++) if (rows[r].service && rows[r].svc_pid == p) { cur[i].row = r; break; }
+			if (cur[i].row >= 0) break;
+			struct proc *pp = find_proc(cur, n, p);
+			if (!pp) break;
+			if (pp->app >= 0) break;
+			p = pp->ppid;
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		int r = cur[i].row;
+		if (r < 0) continue;
+		struct row *w = &rows[r];
+		w->alive = 1;
+		w->pids++;
+		w->mem_kb += proc_pss_kb(cur[i].pid);
+		struct proc *o = find_proc(old, nold, cur[i].pid);
+		if (o && o->start != cur[i].start) o = NULL;
+		if (first) continue;
+		if (o) {
+			if (cur[i].rd >= o->rd) w->rd += (double)(cur[i].rd - o->rd);
+			if (cur[i].wr >= o->wr) w->wr += (double)(cur[i].wr - o->wr);
+			if (w->service && cur[i].ticks >= o->ticks) w->cpu += (double)(cur[i].ticks - o->ticks);
+		} else {                                                       /* started since the last sample: all of it is new */
+			w->rd += (double)cur[i].rd; w->wr += (double)cur[i].wr;
+			if (w->service) w->cpu += (double)cur[i].ticks;
+		}
+	}
+	for (int r = 0; r < nrows; r++) {
+		struct row *w = &rows[r];
+		if (!w->alive) continue;
+		if (dt > 0) { w->rd /= dt; w->wr /= dt; }
+		if (w->service) { if (dt > 0) w->cpu = w->cpu / (double)hz / dt / (double)ncpu * 100; continue; }
+		char p[400];
+		snprintf(p, sizeof p, "%.300s/%.63s/cpu.stat", apps_cg, w->key);
+		unsigned long long u = 0;
+		if (read_file(p, text, sizeof text) > 0) u = field_ull(text, "usage_usec");
+		if (!first && w->usage_usec && u >= w->usage_usec && dt > 0) w->cpu = (double)(u - w->usage_usec) / 1e6 / dt / (double)ncpu * 100;
+		w->usage_usec = u;
+	}
+	sample_totals(dt, first);
+	sample_gpu(cur, n);
+	tot.gpu = first ? -1 : gpu_busy(dt);
+	last_t = t;
+	samples++;
+}
+
+/* ---- text for numbers ------------------------------------------------------------------------------------------------------ */
+
+static void fmt_bytes(char *o, size_t n, double b)              /* memory */
+{
+	if (b >= 1e9) snprintf(o, n, "%.1f GB", b / 1e9);
+	else if (b >= 1e6) snprintf(o, n, "%.0f MB", b / 1e6);
+	else snprintf(o, n, "%.0f KB", b / 1e3);
+}
+
+static void fmt_rate(char *o, size_t n, double b)               /* per second */
+{
+	if (b >= 1e9) snprintf(o, n, "%.1f GB/s", b / 1e9);
+	else if (b >= 1e6) snprintf(o, n, "%.1f MB/s", b / 1e6);
+	else if (b >= 1e3) snprintf(o, n, "%.0f KB/s", b / 1e3);
+	else snprintf(o, n, "0 KB/s");
+}
+
+/* ---- sorting --------------------------------------------------------------------------------------------------------------- */
+
+enum { COL_NAME, COL_CPU, COL_MEM, COL_DISK };
+static int sort_col = COL_CPU;
+
+static int cmp_rows(const void *pa, const void *pb)
+{
+	const struct row *a = &rows[*(const int *)pa], *b = &rows[*(const int *)pb];
+	double x = 0, y = 0;
+	switch (sort_col) {
+	case COL_NAME: return strcasecmp(a->name, b->name);
+	case COL_CPU: x = a->cpu; y = b->cpu; break;
+	case COL_MEM: x = (double)a->mem_kb; y = (double)b->mem_kb; break;
+	case COL_DISK: x = a->rd + a->wr; y = b->rd + b->wr; break;
+	}
+	if (x != y) return x < y ? 1 : -1;                              /* biggest first */
+	return strcasecmp(a->name, b->name);
+}
+
+static int list_rows(int service, int *out)
+{
+	int k = 0;
+	for (int i = 0; i < nrows; i++) if (rows[i].alive && rows[i].service == service && rows[i].pids) out[k++] = i;
+	qsort(out, (size_t)k, sizeof *out, cmp_rows);
+	return k;
+}
+
+/* ---- ending an app ------------------------------------------------------------------------------------------------------------ */
+
+static char confirm_key[64], note[200];
+static struct vwin *win;
+static long long next_at, quit_at;                            /* the next sample; the end of a timed test run (--secs) */
+static long long note_until;              /* a note that is not a question goes away by itself */
+
+static void end_app(const char *id)
+{
+	char p[400];
+	snprintf(p, sizeof p, "%.300s/%.63s/cgroup.kill", apps_cg, id);
+	int fd = open(p, O_WRONLY | O_CLOEXEC);
+	int ok = fd >= 0 && write(fd, "1", 1) == 1;
+	if (fd >= 0) close(fd);
+	const struct appinfo *a = info_of(id);
+	snprintf(note, sizeof note, ok ? "%s was ended." : "%s could not be ended.", a ? a->name : id);
+	note_until = vwin_now_ms() + 6000;
+	next_at = vwin_now_ms() + 300;                                 /* look again at once: the ended app leaves the list */
+	vwin_wake_at(win, next_at);
+}
+
+/* ---- the window ----------------------------------------------------------------------------------------------------------------- */
+
+static struct vui ui;
+static int list_off, list_h;
+
+static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
+
+static void tile(int x, int y, int w, int h, const char *label, const char *value, const char *sub)
+{
+	vk_rrect(ui.cv, (float)VX(&ui, x), (float)VY(&ui, y), (float)w, (float)h, (float)S(&ui, 12), C_TILE);
+	int px = x + S(&ui, 14), pw = w - S(&ui, 28);
+	vui_text(&ui, px, y + S(&ui, 10), S(&ui, 18), label, S(&ui, 12), C_TEXT2, VK_SEMIBOLD, pw);
+	vui_text(&ui, px, y + S(&ui, 30), S(&ui, 30), value, S(&ui, 22), C_TEXT, VK_SEMIBOLD, pw);
+	if (sub && sub[0]) vui_text(&ui, px, y + S(&ui, 62), S(&ui, 18), sub, S(&ui, 12), C_TEXT2, VK_REGULAR, pw);
+}
+
+static void draw_tiles(int x, int y, int w, int *bottom)
+{
+	char v[6][64], s[6][64];
+	const char *lab[6] = { "CPU", "Memory", "Disk", "Network", "GPU", "Temperature" };
+	if (samples > 1) snprintf(v[0], sizeof v[0], "%.0f%%", tot.cpu); else snprintf(v[0], sizeof v[0], "...");
+	snprintf(s[0], sizeof s[0], "%ld cores", ncpu);
+	fmt_bytes(v[1], sizeof v[1], (double)tot.mem_used_kb * 1024);
+	char t[48];
+	fmt_bytes(t, sizeof t, (double)tot.mem_total_kb * 1024);
+	snprintf(s[1], sizeof s[1], "of %s", t);
+	fmt_rate(t, sizeof t, tot.disk_rd); snprintf(v[2], sizeof v[2], "R %s", t);
+	fmt_rate(t, sizeof t, tot.disk_wr); snprintf(s[2], sizeof s[2], "W %s", t);
+	fmt_rate(t, sizeof t, tot.net_down); snprintf(v[3], sizeof v[3], "Down %s", t);
+	fmt_rate(t, sizeof t, tot.net_up); snprintf(s[3], sizeof s[3], "Up %s", t);
+	if (tot.gpu >= 0) snprintf(v[4], sizeof v[4], "%.0f%%", tot.gpu); else snprintf(v[4], sizeof v[4], samples > 1 ? "-" : "...");
+	snprintf(s[4], sizeof s[4], "%s", tot.gpu >= 0 ? "busiest engine" : samples > 1 ? "no app uses it" : "");
+	if (tot.temp > -200) snprintf(v[5], sizeof v[5], "%.0f °C", tot.temp); else snprintf(v[5], sizeof v[5], "-");
+	snprintf(s[5], sizeof s[5], "processor");
+	int gap = S(&ui, 10), per = 6;
+	if ((w - 5 * gap) / 6 < S(&ui, 190)) per = 3;                 /* the rates need room ("R 588.3 MB/s"): two rows of three */
+	int tw = (w - (per - 1) * gap) / per, th = S(&ui, 88);
+	for (int i = 0; i < 6; i++) {
+		int cx = x + (i % per) * (tw + gap), cy = y + (i / per) * (th + gap);
+		tile(cx, cy, tw, th, lab[i], v[i], s[i]);
+	}
+	*bottom = y + (6 / per) * (th + gap);
+}
+
+struct cols { int name, cpu, mem, disk, end, right; };
+
+static void header(struct cols c, int y)
+{
+	const char *t[4] = { "Name", "CPU", "Memory", "Disk (read / write)" };
+	int xs[4] = { c.name, c.cpu, c.mem, c.disk }, ws[4] = { c.cpu - c.name, c.mem - c.cpu, c.disk - c.mem, c.end - c.disk };
+	for (int k = 0; k < 4; k++) {
+		struct vui_rect r = R(xs[k] - S(&ui, 6), y, ws[k], S(&ui, 30));
+		if (vui_row(&ui, r, 0, (float)S(&ui, 6))) { sort_col = k; list_off = 0; }
+		char lab[64];
+		snprintf(lab, sizeof lab, "%s%s", t[k], sort_col == k ? (k == COL_NAME ? "  \xe2\x86\x91" : "  \xe2\x86\x93") : "");
+		vui_text(&ui, xs[k], y, S(&ui, 30), lab, S(&ui, 12), sort_col == k ? C_LIGHT : C_TEXT2, VK_SEMIBOLD, ws[k] - S(&ui, 8));
+	}
+}
+
+static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
+{
+	int rh = S(&ui, 40);
+	for (int i = 0; i < k; i++) {
+		struct row *w = &rows[idx[i]];
+		int ry = y + i * rh;
+		if (i) vui_divider(&ui, c.name, ry, c.right - c.name);
+		int isz = S(&ui, 22), tx = c.name;
+		if (!service) {
+			int ic = w->icon != VK_ICON_NONE ? w->icon : VK_ICON_APP;
+			vk_icon(ui.cv, ic, VX(&ui, c.name), VY(&ui, ry + (rh - isz) / 2), isz, C_LIGHT);
+			tx += isz + S(&ui, 10);
+		}
+		vui_text(&ui, tx, ry, rh, w->name, S(&ui, 14), C_TEXT, service ? VK_REGULAR : VK_SEMIBOLD, c.cpu - tx - S(&ui, 8));
+		char b[64], b2[48];
+		if (samples > 1) snprintf(b, sizeof b, "%.1f%%", w->cpu); else snprintf(b, sizeof b, "...");
+		vui_text(&ui, c.cpu, ry, rh, b, S(&ui, 14), w->cpu >= 25 ? C_LIGHT : C_TEXT, VK_REGULAR, c.mem - c.cpu);
+		fmt_bytes(b, sizeof b, (double)w->mem_kb * 1024);
+		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), C_TEXT, VK_REGULAR, c.disk - c.mem);
+		fmt_rate(b, sizeof b, w->rd);
+		fmt_rate(b2, sizeof b2, w->wr);
+		char d2[120];
+		snprintf(d2, sizeof d2, "%s / %s", b, b2);
+		vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.disk);
+		if (service || !strcmp(w->key, "activity")) continue;
+		int bh = S(&ui, 28), by = ry + (rh - bh) / 2;
+		if (!strcmp(confirm_key, w->key)) {
+			int bw = S(&ui, 66);
+			if (vui_button(&ui, R(c.right - 2 * bw - S(&ui, 6), by, bw, bh), "Cancel", 0, 1)) { confirm_key[0] = 0; note[0] = 0; }
+			if (vui_button(&ui, R(c.right - bw, by, bw, bh), "End", 2, 1)) { end_app(w->key); confirm_key[0] = 0; }
+		} else if (vui_button(&ui, R(c.right - S(&ui, 66), by, S(&ui, 66), bh), "End", 0, 1)) {
+			snprintf(confirm_key, sizeof confirm_key, "%s", w->key);
+			snprintf(note, sizeof note, "End %s? Anything not saved in it is lost.", w->name);
+			note_until = 0;
+		}
+	}
+	return y + k * rh;
+}
+
+static void draw(struct vwin *wv, struct vk_canvas *cv)
+{
+	(void)wv;
+	vui_begin(&ui, cv);
+	for (int i = 0; i < cv->w * cv->h; i++) cv->pix[i] = C_BG;
+	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 20);
+	vui_text(&ui, x, y, S(&ui, 34), "Activity", S(&ui, 24), C_TEXT, VK_SEMIBOLD, w);
+	y += S(&ui, 46);
+	int bottom;
+	draw_tiles(x, y, w, &bottom);
+	y = bottom + S(&ui, 6);
+	struct cols c;
+	c.name = x + S(&ui, 14);
+	c.right = x + w - S(&ui, 14);
+	c.end = c.right - S(&ui, 144);                                 /* room for "Cancel  End" (the columns do not move) */
+	c.disk = c.end - S(&ui, 190);
+	c.mem = c.disk - S(&ui, 100);
+	c.cpu = c.mem - S(&ui, 80);
+	header(c, y);
+	y += S(&ui, 34);
+	vk_rrect(cv, (float)x, (float)y, (float)w, (float)S(&ui, 1), 0, C_LINE);
+	int note_h = note[0] ? S(&ui, 30) : 0;
+	struct vui_rect area = R(x, y + S(&ui, 2), w, cv->h - y - S(&ui, 2) - note_h - S(&ui, 8));
+	if (area.h < S(&ui, 40)) area.h = S(&ui, 40);
+	static int idx[MAX_ROWS];
+	vui_scroll_begin(&ui, area, list_h, &list_off);
+	int ly = area.y + S(&ui, 6);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "APPS", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	ly += S(&ui, 24);
+	int k = list_rows(0, idx);
+	if (!k) { vui_text(&ui, c.name, ly, S(&ui, 36), "No apps running.", S(&ui, 13), C_TEXT2, VK_REGULAR, w); ly += S(&ui, 36); }
+	else ly = draw_rows(c, ly, idx, k, 0);
+	ly += S(&ui, 14);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "VOIDIX SERVICES", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	ly += S(&ui, 24);
+	k = list_rows(1, idx);
+	ly = draw_rows(c, ly, idx, k, 1);
+	list_h = ly - area.y + S(&ui, 12);
+	vui_scroll_end(&ui);
+	if (list_h > area.h) {
+		int th = (int)((long long)area.h * area.h / list_h), ty = area.y + (int)((long long)list_off * area.h / list_h);
+		vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+	}
+	if (note[0]) vui_text(&ui, x, cv->h - note_h - S(&ui, 4), note_h, note, S(&ui, 13), confirm_key[0] ? C_TEXT : C_LIGHT, VK_REGULAR, w);
+	vui_end(&ui);
+}
+
+static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
+static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
+static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
+{
+	(void)w;
+	if ((mods & VW_CTRL) && code == KEY_W) { vwin_quit(win); return; }
+	if (code == KEY_ESC && confirm_key[0]) { confirm_key[0] = 0; note[0] = 0; vwin_redraw(win); return; }
+	vui_key(&ui, code, ch, mods);
+}
+static void on_resized(struct vwin *w) { ui.s = w->scale; }
+static void on_timer(struct vwin *w)
+{
+	(void)w;
+	long long now = vwin_now_ms();
+	if (quit_at && now >= quit_at) { vwin_quit(win); return; }
+	if (now >= next_at) {
+		sample();
+		if (!confirm_key[0] && note[0] && note_until && now >= note_until) { note[0] = 0; note_until = 0; }
+		next_at = now + INTERVAL_MS;
+		vwin_redraw(win);
+	}
+	vwin_wake_at(win, quit_at && quit_at < next_at ? quit_at : next_at);
+}
+static void on_focus(struct vwin *w, int has) { (void)w; (void)has; vwin_redraw(win); }
+
+static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+	.resized = on_resized, .focus = on_focus };
+
+/* ---- the text form (--print) ----------------------------------------------------------------------------------------------------- */
+
+static void print_table(void)
+{
+	char a[48], b[48], c2[48];
+	printf("CPU %.1f%%  memory %.0f / %.0f MB", tot.cpu, tot.mem_used_kb / 1024.0, tot.mem_total_kb / 1024.0);
+	fmt_rate(a, sizeof a, tot.disk_rd); fmt_rate(b, sizeof b, tot.disk_wr);
+	printf("  disk read %s write %s", a, b);
+	fmt_rate(a, sizeof a, tot.net_down); fmt_rate(b, sizeof b, tot.net_up);
+	printf("  network down %s up %s", a, b);
+	if (tot.gpu >= 0) printf("  GPU %.0f%%", tot.gpu); else printf("  GPU -");
+	if (tot.temp > -200) printf("  temperature %.0f C\n", tot.temp); else printf("  temperature -\n");
+	static int idx[MAX_ROWS];
+	for (int service = 0; service < 2; service++) {
+		printf("%s\n", service ? "VOIDIX SERVICES" : "APPS");
+		int k = list_rows(service, idx);
+		for (int i = 0; i < k; i++) {
+			struct row *w = &rows[idx[i]];
+			fmt_bytes(a, sizeof a, (double)w->mem_kb * 1024);
+			fmt_rate(b, sizeof b, w->rd);
+			fmt_rate(c2, sizeof c2, w->wr);
+			printf("  %-20s %6.1f%%  %9s  read %-10s write %-10s (%d processes)\n", w->name, w->cpu, a, b, c2, w->pids);
+		}
+	}
+}
+
+int main(int argc, char **argv)
+{
+	signal(SIGPIPE, SIG_IGN);
+	if (getenv("VACTIVITY_APPS_CGROUP")) apps_cg = getenv("VACTIVITY_APPS_CGROUP");
+	if (getenv("VACTIVITY_STATUS")) status_file = getenv("VACTIVITY_STATUS");
+	if (getenv("VACTIVITY_APPDIR")) app_dir = getenv("VACTIVITY_APPDIR");
+	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+	if (ncpu < 1) ncpu = 1;
+	hz = sysconf(_SC_CLK_TCK);
+	if (hz < 1) hz = 100;
+	load_names();
+	int shot = 0, print = 0;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--print")) print = 1;
+		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
+	}
+	if (print) {
+		sample();
+		usleep(INTERVAL_MS * 1000);
+		sample();
+		print_table();
+		return 0;
+	}
+	win = vwin_create("Activity", "activity", 880, 640, 620, 440, &ops, NULL);
+	if (!win) return 1;
+	vui_init(&ui, win);
+	sample();
+	next_at = vwin_now_ms() + 500;                     /* the first rates after half a second, then every 2 s */
+	if (shot) quit_at = vwin_now_ms() + shot * 1000L;
+	vwin_wake_at(win, next_at);
+	vwin_redraw(win);
+	vwin_run(win);
+	vwin_destroy(win);
+	return 0;
+}

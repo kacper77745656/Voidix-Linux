@@ -24,6 +24,7 @@ static struct wl_event_source *tick_src;
 static long t0;
 static int W = 1920, H = 1080;
 static int quit;
+static int noframes;                       /* script "noframes 1": frame callbacks are not answered (the frame watch test) */
 
 static long now_ms(void)
 {
@@ -299,6 +300,8 @@ static void run_step(struct step *st)
 		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, 1, (uint32_t)t + 50); }
 	} else if (!strcmp(st->cmd, "wheel")) {
 		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, 0, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "noframes")) {                 /* 1: no frame callbacks from here on, as if the screen were stuck */
+		noframes = atoi(st->arg);
 	} else if (!strcmp(st->cmd, "quit")) quit = 1;
 	else fprintf(stderr, "hh: bad script line: %s %s\n", st->cmd, st->arg);
 	srv_flush(srv);
@@ -309,7 +312,8 @@ static int on_tick(void *data)
 	(void)data;
 	long t = now_ms() - t0;
 	srv_tick(srv);
-	srv_frame_done(srv, (uint32_t)t);
+	if (!noframes) srv_frame_done(srv, (uint32_t)t);
+	srv_frame_watch(srv, seat_now(), noframes ? "hh: frames stopped by the script" : "hh");
 	while (next_step < nsteps && steps[next_step].ms <= t) run_step(&steps[next_step++]);
 	wl_event_source_timer_update(tick_src, 16);
 	return 0;
