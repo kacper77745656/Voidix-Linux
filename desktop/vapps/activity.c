@@ -20,6 +20,12 @@
  *   temperature      the thermal zone "x86_pkg_temp" (the processor package)
  *
  *   vactivity --print   two samples 2 s apart, printed as text (for the terminal and the tests); no window.
+ *   vactivity --details the same with each line's memory split and its processes.
+ *
+ * Clicking a line opens it (maintainer, 2026-11-14): what its memory is made of (own memory = Pss_Anon, program files = Pss_File,
+ * shared memory = Pss_Shmem, graphics = the GPU buffers its processes' graphics clients hold, fdinfo drm-resident-*, which are
+ * not in the line's Memory but in System's Graphics memory), then each process with its CPU, memory and the same split.
+ * The CPU tile also shows the fastest core's clock (cpufreq scaling_cur_freq).
  * For tests: VACTIVITY_APPS_CGROUP (default /sys/fs/cgroup/apps), VACTIVITY_STATUS (/run/vinit/status), VACTIVITY_APPDIR
  * (/usr/share/apps), VACTIVITY_MEMINFO (/proc/meminfo).
  */
@@ -93,6 +99,10 @@ struct proc {
 	unsigned long long rd, wr;            /* bytes read from / written to the disk */
 	int app;                              /* index into apps[] (-1: not an app's) */
 	int row;                              /* the line it counts for (-1: none) */
+	char comm[16];                        /* its name (/proc/PID/comm) */
+	long long pss, anon, file, shm;       /* kB: Pss and its parts Pss_Anon (own), Pss_File (program files), Pss_Shmem (shared) */
+	long long gpu;                        /* kB: the GPU buffers of the graphics clients it opened (fdinfo drm-resident-*) */
+	double cpu;                           /* % of the whole laptop since the last sample */
 };
 
 struct row {
@@ -107,6 +117,9 @@ struct row {
 	double rd, wr;                        /* bytes per second */
 	unsigned long long usage_usec;        /* an app's cpu.stat usage_usec at the last sample (0: not read yet) */
 	int svc_pid;                          /* a service's main process */
+	long long anon_kb, file_kb, shm_kb;   /* mem_kb split: own memory, program files, shared memory */
+	long long gpu_kb;                     /* the GPU buffers its processes opened (not in mem_kb: they are graphics memory) */
+	int open;                             /* clicked open: its processes are listed under it (maintainer, 2026-11-14) */
 };
 
 static struct proc procs[2][MAX_PROCS];
@@ -124,6 +137,7 @@ struct totals {
 	double net_down, net_up;              /* bytes / s */
 	double gpu;                           /* %, < 0: unknown */
 	double temp;                          /* degrees C, < -200: unknown */
+	double fmax_ghz;                      /* the fastest core's clock now (cpufreq scaling_cur_freq), 0: unknown */
 };
 static struct totals tot = { .gpu = -1, .temp = -300 };
 static unsigned long long prev_cpu_all, prev_cpu_idle, prev_disk_rd, prev_disk_wr, prev_net_rx, prev_net_tx;
@@ -264,18 +278,23 @@ static int read_proc(int pid, struct proc *p)
 		p->rd = field_ull(text, "read_bytes");
 		p->wr = field_ull(text, "write_bytes");
 	}
+	snprintf(path, sizeof path, "/proc/%d/comm", pid);
+	if (read_file(path, text, sizeof text) > 0) { text[strcspn(text, "\n")] = 0; snprintf(p->comm, sizeof p->comm, "%.15s", text); }
 	return 0;
 }
 
-/* Pss of a process (kB) and, in *shmem, the part of it that is shared memory (memfd, tmpfs files mapped in). 0 for kernel threads. */
-static long long proc_pss_kb(int pid, long long *shmem)
+/* Pss of a process (kB) and its parts: own memory (Pss_Anon), program files (Pss_File), shared memory (Pss_Shmem: memfd, tmpfs
+   files mapped in). All 0 for kernel threads. */
+static void proc_pss(struct proc *p)
 {
 	char path[64], text[2048];
-	*shmem = 0;
-	snprintf(path, sizeof path, "/proc/%d/smaps_rollup", pid);
-	if (read_file(path, text, sizeof text) <= 0) return 0;
-	*shmem = (long long)field_ull(text, "Pss_Shmem");
-	return (long long)field_ull(text, "Pss");
+	p->pss = p->anon = p->file = p->shm = 0;
+	snprintf(path, sizeof path, "/proc/%d/smaps_rollup", p->pid);
+	if (read_file(path, text, sizeof text) <= 0) return;
+	p->pss = (long long)field_ull(text, "Pss");
+	p->anon = (long long)field_ull(text, "Pss_Anon");
+	p->file = (long long)field_ull(text, "Pss_File");
+	p->shm = (long long)field_ull(text, "Pss_Shmem");
 }
 
 static double gpu_res_kb, gpu_shr_kb;       /* the GPU buffers of all clients: resident, and the part shared with another client */
@@ -345,7 +364,7 @@ static void sample_gpu(struct proc *set, int n)
 						double v = strtod(c + 1, &end);
 						while (*end == ' ' || *end == '\t') end++;
 						if (!strncmp(end, "MiB", 3)) v *= 1024; else if (!strncmp(end, "GiB", 3)) v *= 1048576; else if (!strncmp(end, "KiB", 3)) ; else v /= 1024;
-						if (isres) gpu_res_kb += v; else gpu_shr_kb += v;
+						if (isres) { gpu_res_kb += v; set[i].gpu += (long long)v; } else gpu_shr_kb += v;
 					}
 				}
 				if (!strncmp(l, "drm-engine-capacity-", 20)) {
@@ -482,6 +501,16 @@ static void sample_totals(double dt, int first)
 		if (!first && rx >= prev_net_rx && tx >= prev_net_tx) { tot.net_down = (double)(rx - prev_net_rx) / dt; tot.net_up = (double)(tx - prev_net_tx) / dt; }
 		prev_net_rx = rx; prev_net_tx = tx;
 	}
+	/* the fastest core's clock now: a high number while the processor is barely busy is it boosting (the heat question,
+	   maintainer 2026-11-14) */
+	tot.fmax_ghz = 0;
+	for (int c = 0; c < 256; c++) {
+		char p[96], t[32];
+		snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", c);
+		if (read_file(p, t, sizeof t) <= 0) { if (c >= ncpu) break; continue; }
+		double g = atof(t) / 1e6;
+		if (g > tot.fmax_ghz) tot.fmax_ghz = g;
+	}
 	static char tzone[320];
 	static int tz_looked;
 	if (!tz_looked) {
@@ -506,7 +535,11 @@ static void sample(void)
 	cur_set = !cur_set;
 	struct proc *cur = procs[cur_set], *old = procs[!cur_set];
 	int nold = nprocs[!cur_set], n = 0;
-	for (int i = 0; i < nrows; i++) { rows[i].alive = 0; rows[i].pids = 0; rows[i].mem_kb = 0; rows[i].rd = rows[i].wr = 0; rows[i].cpu = 0; rows[i].svc_pid = 0; }
+	for (int i = 0; i < nrows; i++) {
+		struct row *w = &rows[i];
+		w->alive = 0; w->pids = 0; w->mem_kb = 0; w->rd = w->wr = 0; w->cpu = 0; w->svc_pid = 0;
+		w->anon_kb = w->file_kb = w->shm_kb = w->gpu_kb = 0;
+	}
 
 	DIR *d = opendir("/proc");
 	struct dirent *e;
@@ -549,17 +582,23 @@ static void sample(void)
 	}
 	long long rows_kb = 0, pss_shmem_kb = 0;
 	for (int i = 0; i < n; i++) {
-		long long sh, pss = proc_pss_kb(cur[i].pid, &sh);
-		pss_shmem_kb += sh;
+		proc_pss(&cur[i]);
+		long long pss = cur[i].pss;
+		pss_shmem_kb += cur[i].shm;
+		struct proc *o = find_proc(old, nold, cur[i].pid);
+		if (o && o->start != cur[i].start) o = NULL;
+		if (!first && dt > 0) {
+			unsigned long long dtk = o ? (cur[i].ticks >= o->ticks ? cur[i].ticks - o->ticks : 0) : cur[i].ticks;
+			cur[i].cpu = (double)dtk / (double)hz / dt / (double)ncpu * 100;
+		}
 		int r = cur[i].row;
 		if (r < 0) continue;
 		struct row *w = &rows[r];
 		w->alive = 1;
 		w->pids++;
 		w->mem_kb += pss;
+		w->anon_kb += cur[i].anon; w->file_kb += cur[i].file; w->shm_kb += cur[i].shm;
 		rows_kb += pss;
-		struct proc *o = find_proc(old, nold, cur[i].pid);
-		if (o && o->start != cur[i].start) o = NULL;
 		if (first) continue;
 		if (o) {
 			if (cur[i].rd >= o->rd) w->rd += (double)(cur[i].rd - o->rd);
@@ -584,6 +623,7 @@ static void sample(void)
 	}
 	sample_totals(dt, first);
 	sample_gpu(cur, n);
+	for (int i = 0; i < n; i++) if (cur[i].row >= 0) rows[cur[i].row].gpu_kb += cur[i].gpu;
 	system_lines(rows_kb, pss_shmem_kb);
 	tot.gpu = first ? -1 : gpu_busy(dt);
 	last_t = t;
@@ -676,7 +716,8 @@ static void draw_tiles(int x, int y, int w, int *bottom)
 	char v[6][64], s[6][64];
 	const char *lab[6] = { "CPU", "Memory", "Disk", "Network", "GPU", "Temperature" };
 	if (samples > 1) snprintf(v[0], sizeof v[0], "%.0f%%", tot.cpu); else snprintf(v[0], sizeof v[0], "...");
-	snprintf(s[0], sizeof s[0], "%ld cores", ncpu);
+	if (tot.fmax_ghz > 0) snprintf(s[0], sizeof s[0], "fastest core %.1f GHz \xc2\xb7 %ld cores", tot.fmax_ghz, ncpu);
+	else snprintf(s[0], sizeof s[0], "%ld cores", ncpu);
 	fmt_bytes(v[1], sizeof v[1], (double)tot.mem_used_kb * 1024);
 	char t[48];
 	fmt_bytes(t, sizeof t, (double)tot.mem_total_kb * 1024);
@@ -714,13 +755,66 @@ static void header(struct cols c, int y)
 	}
 }
 
+/* "own 120 MB · files 40 MB · shared 5 MB · graphics 300 MB" (short) or the long words (the app's own line). */
+static void fmt_split(char *o, size_t n, long long anon, long long file, long long shm, long long gpu, int lng)
+{
+	char a[24], f[24], h[24], g[24];
+	fmt_bytes(a, sizeof a, (double)anon * 1024);
+	fmt_bytes(f, sizeof f, (double)file * 1024);
+	fmt_bytes(h, sizeof h, (double)shm * 1024);
+	fmt_bytes(g, sizeof g, (double)gpu * 1024);
+	const char *dot = " \xc2\xb7 ";
+	if (lng) snprintf(o, n, "Own memory %s%sprogram files %s%sshared %s%sgraphics %s", a, dot, f, dot, h, dot, g);
+	else snprintf(o, n, "own %s%sfiles %s%sshared %s%sgfx %s", a, dot, f, dot, h, dot, g);
+}
+
+static int by_pss(const void *pa, const void *pb)
+{
+	const struct proc *a = *(const struct proc *const *)pa, *b = *(const struct proc *const *)pb;
+	if (a->pss != b->pss) return a->pss < b->pss ? 1 : -1;
+	return a->pid - b->pid;
+}
+
+/* The lines under an opened row: what its memory is made of, then each of its processes (biggest first). */
+static int draw_details(struct cols c, int y, int r)
+{
+	struct row *w = &rows[r];
+	int lh = S(&ui, 28), ind = c.name + S(&ui, 32);
+	char b[200];
+	fmt_split(b, sizeof b, w->anon_kb, w->file_kb, w->shm_kb, w->gpu_kb, 1);
+	vui_text(&ui, ind, y, lh, b, S(&ui, 12), C_TEXT2, VK_REGULAR, c.right - ind);
+	y += lh;
+	static struct proc *list[MAX_PROCS];
+	int n = 0, np = nprocs[cur_set];
+	for (int i = 0; i < np; i++) if (procs[cur_set][i].row == r) list[n++] = &procs[cur_set][i];
+	qsort(list, (size_t)n, sizeof *list, by_pss);
+	for (int i = 0; i < n; i++) {
+		struct proc *p = list[i];
+		char nm[48];
+		snprintf(nm, sizeof nm, "%s  %d", p->comm[0] ? p->comm : "?", p->pid);
+		vui_text(&ui, ind, y, lh, nm, S(&ui, 12), C_TEXT, VK_REGULAR, c.cpu - ind - S(&ui, 8));
+		if (samples > 1) snprintf(b, sizeof b, "%.1f%%", p->cpu); else snprintf(b, sizeof b, "...");
+		vui_text(&ui, c.cpu, y, lh, b, S(&ui, 12), C_TEXT, VK_REGULAR, c.mem - c.cpu);
+		fmt_bytes(b, sizeof b, (double)p->pss * 1024);
+		vui_text(&ui, c.mem, y, lh, b, S(&ui, 12), C_TEXT, VK_REGULAR, c.disk - c.mem);
+		fmt_split(b, sizeof b, p->anon, p->file, p->shm, p->gpu, 0);
+		vui_text(&ui, c.disk, y, lh, b, S(&ui, 11), C_TEXT2, VK_REGULAR, c.right - c.disk);
+		y += lh;
+	}
+	return y + S(&ui, 6);
+}
+
 static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 {
 	int rh = S(&ui, 40);
 	for (int i = 0; i < k; i++) {
 		struct row *w = &rows[idx[i]];
-		int ry = y + i * rh;
+		int ry = y;
+		y += rh;
 		if (i) vui_divider(&ui, c.name, ry, c.right - c.name);
+		/* a click on the row (not on its End button) opens or closes the list of its processes */
+		if (vui_row(&ui, R(c.name - S(&ui, 14), ry + S(&ui, 2), c.end - c.name + S(&ui, 14), rh - S(&ui, 4)), w->open, (float)S(&ui, 6))) w->open = !w->open;
+		vui_text(&ui, c.name - S(&ui, 12), ry, rh, w->open ? "\xe2\x96\xbc" : "\xe2\x96\xb6", S(&ui, 8), C_TEXT2, VK_REGULAR, S(&ui, 12));
 		int isz = S(&ui, 22), tx = c.name;
 		if (!service) {
 			int ic = w->icon != VK_ICON_NONE ? w->icon : VK_ICON_APP;
@@ -738,6 +832,7 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 		char d2[120];
 		snprintf(d2, sizeof d2, "%s / %s", b, b2);
 		vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.disk);
+		if (w->open) y = draw_details(c, y, idx[i]);
 		if (service || !strcmp(w->key, "activity")) continue;
 		int bh = S(&ui, 28), by = ry + (rh - bh) / 2;
 		if (!strcmp(confirm_key, w->key)) {
@@ -750,7 +845,7 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 			note_until = 0;
 		}
 	}
-	return y + k * rh;
+	return y;
 }
 
 static void draw(struct vwin *wv, struct vk_canvas *cv)
@@ -847,10 +942,12 @@ static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scrol
 
 /* ---- the text form (--print) ----------------------------------------------------------------------------------------------------- */
 
-static void print_table(void)
+static void print_table(int details)
 {
 	char a[48], b[48], c2[48];
-	printf("CPU %.1f%%  memory %.0f / %.0f MB", tot.cpu, tot.mem_used_kb / 1024.0, tot.mem_total_kb / 1024.0);
+	printf("CPU %.1f%%", tot.cpu);
+	if (tot.fmax_ghz > 0) printf(" (fastest core %.1f GHz)", tot.fmax_ghz);
+	printf("  memory %.0f / %.0f MB", tot.mem_used_kb / 1024.0, tot.mem_total_kb / 1024.0);
 	fmt_rate(a, sizeof a, tot.disk_rd); fmt_rate(b, sizeof b, tot.disk_wr);
 	printf("  disk read %s write %s", a, b);
 	fmt_rate(a, sizeof a, tot.net_down); fmt_rate(b, sizeof b, tot.net_up);
@@ -867,6 +964,17 @@ static void print_table(void)
 			fmt_rate(b, sizeof b, w->rd);
 			fmt_rate(c2, sizeof c2, w->wr);
 			printf("  %-20s %6.1f%%  %9s  read %-10s write %-10s (%d processes)\n", w->name, w->cpu, a, b, c2, w->pids);
+			if (!details) continue;
+			char sp[200];
+			fmt_split(sp, sizeof sp, w->anon_kb, w->file_kb, w->shm_kb, w->gpu_kb, 1);
+			printf("      %s\n", sp);
+			for (int j = 0; j < nprocs[cur_set]; j++) {
+				struct proc *p = &procs[cur_set][j];
+				if (p->row != idx[i]) continue;
+				fmt_bytes(a, sizeof a, (double)p->pss * 1024);
+				fmt_split(sp, sizeof sp, p->anon, p->file, p->shm, p->gpu, 0);
+				printf("      %-16s %7d %6.1f%%  %9s  %s\n", p->comm, p->pid, p->cpu, a, sp);
+			}
 		}
 	}
 	printf("SYSTEM\n");
@@ -890,13 +998,14 @@ int main(int argc, char **argv)
 	int shot = 0, print = 0;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--print")) print = 1;
+		else if (!strcmp(argv[i], "--details")) print = 2;
 		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
 	}
 	if (print) {
 		sample();
 		usleep(INTERVAL_MS * 1000);
 		sample();
-		print_table();
+		print_table(print == 2);
 		return 0;
 	}
 	win = vwin_create("Activity", "activity", 880, 640, 620, 440, &ops, NULL);
