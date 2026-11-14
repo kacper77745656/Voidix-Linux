@@ -1,3 +1,3 @@
 # Development notes
 
-Kernel: PROC_PAGE_MONITOR for Activity's memory column (it showed 0 KB); kit m11b; unlock test records smaps_rollup and io
+Activity: memory no app or service owns as Graphics / Kernel / Other lines; voidix-desktop 0.31, kit m11c

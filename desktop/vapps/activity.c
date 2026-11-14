@@ -34,6 +34,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -265,18 +266,24 @@ static int read_proc(int pid, struct proc *p)
 	return 0;
 }
 
-static long long proc_pss_kb(int pid)
+/* Pss of a process (kB) and, in *shmem, the part of it that is shared memory (memfd, tmpfs files mapped in). 0 for kernel threads. */
+static long long proc_pss_kb(int pid, long long *shmem)
 {
 	char path[64], text[2048];
+	*shmem = 0;
 	snprintf(path, sizeof path, "/proc/%d/smaps_rollup", pid);
 	if (read_file(path, text, sizeof text) <= 0) return 0;
+	*shmem = (long long)field_ull(text, "Pss_Shmem");
 	return (long long)field_ull(text, "Pss");
 }
+
+static double gpu_res_kb, gpu_shr_kb;       /* the GPU buffers of all clients: resident, and the part shared with another client */
 
 static void sample_gpu(struct proc *set, int n)
 {
 	int g = cur_set;
 	ngcls[g] = 0;
+	gpu_res_kb = gpu_shr_kb = 0;
 	static long long seen[MAX_CLIENTS];
 	int nseen = 0;
 	for (int i = 0; i < n; i++) {
@@ -297,6 +304,8 @@ static void sample_gpu(struct proc *set, int n)
 			snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", set[i].pid, e->d_name);
 			if (read_file(ip, text, sizeof text) <= 0 || !strstr(text, "drm-client-id")) continue;
 			long long id = (long long)field_ull(text, "drm-client-id");
+			/* i915 keeps its buffers in shared memory (counted from /proc/meminfo, system_lines): not again from here */
+			int is_i915 = strstr(text, "drm-driver:\ti915") != NULL || strstr(text, "drm-driver: i915") != NULL;
 			int dup = 0;
 			for (int k = 0; k < nseen; k++) if (seen[k] == id) dup = 1;
 			if (dup) continue;
@@ -325,6 +334,18 @@ static void sample_gpu(struct proc *set, int n)
 					if (k == 0) gcls[g][c].used += v;
 					else if (k == 1) { if (v > gcls[g][c].total) gcls[g][c].total = v; }
 					else { gcls[g][c].used += v; gcls[g][c].ns = 1; }
+				}
+				/* memory the client's GPU buffers take (xe: drm-resident-REGION / drm-shared-REGION with a unit) */
+				int isres = !strncmp(l, "drm-resident-", 13), isshr = !strncmp(l, "drm-shared-", 11);
+				if ((isres || isshr) && !is_i915) {
+					const char *c = strchr(l, ':');
+					if (c) {
+						char *end;
+						double v = strtod(c + 1, &end);
+						while (*end == ' ' || *end == '\t') end++;
+						if (!strncmp(end, "MiB", 3)) v *= 1024; else if (!strncmp(end, "GiB", 3)) v *= 1048576; else if (!strncmp(end, "KiB", 3)) ; else v /= 1024;
+						if (isres) gpu_res_kb += v; else gpu_shr_kb += v;
+					}
 				}
 				if (!strncmp(l, "drm-engine-capacity-", 20)) {
 					char cls[16];
@@ -361,6 +382,47 @@ static double gpu_busy(double dt)
 	return best > 100 ? 100 : best;
 }
 
+/* The memory no app or service owns (maintainer, 2026-11-14: the lines did not add up to the total; "split into a few"):
+     Graphics memory  on this laptop the GPU uses normal RAM; the pictures of the windows, the screen's buffers and the apps' GPU
+                      data are the graphics driver's, not any process's. = what the driver's clients report (xe fdinfo
+                      drm-resident-*, a buffer shared by two clients counted once) + shared memory that no process has mapped
+                      (Shmem - files in memory folders - the Pss_Shmem of all processes; i915's buffers are there)
+     Kernel           SUnreclaim + KernelStack + PageTables + SecPageTables (the kernel's own memory that cannot be given back)
+     Other            what is left of "used" (MemTotal - MemAvailable): memory folders (/run, /tmp), processes on no line
+                      (process 1, ...), caches that cannot be given back at once
+   The three are estimates from /proc/meminfo; together with the lines above them they add up to the total. */
+static long long mi_shmem, mi_kernel;
+static long long sys_graphics_kb, sys_kernel_kb, sys_other_kb;
+
+static long long tmpfs_used_kb(void)
+{
+	char text[16384];
+	if (read_file("/proc/mounts", text, sizeof text) <= 0) return 0;
+	long long kb = 0;
+	char *sv = NULL;
+	for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+		char dev[64], dir[256], type[32];
+		if (sscanf(l, "%63s %255s %31s", dev, dir, type) != 3 || strcmp(type, "tmpfs")) continue;
+		struct statvfs v;
+		if (statvfs(dir, &v) == 0) kb += (long long)((v.f_blocks - v.f_bfree) * (unsigned long long)v.f_frsize / 1024);
+	}
+	return kb;
+}
+
+static void system_lines(long long rows_kb, long long pss_shmem_kb)
+{
+	long long g = mi_shmem - tmpfs_used_kb() - pss_shmem_kb;
+	if (g < 0) g = 0;
+	/* xe (this laptop) keeps GPU buffers outside shared memory: what its clients report. A buffer shared between two clients
+	   (an app's picture that the compositor shows) is in both: counted once. */
+	double x = gpu_res_kb - gpu_shr_kb / 2;
+	if (x > 0) g += (long long)x;
+	sys_graphics_kb = g;
+	sys_kernel_kb = mi_kernel;
+	long long o = tot.mem_used_kb - rows_kb - sys_graphics_kb - sys_kernel_kb;
+	sys_other_kb = o > 0 ? o : 0;
+}
+
 static void sample_totals(double dt, int first)
 {
 	char text[16384];
@@ -374,6 +436,9 @@ static void sample_totals(double dt, int first)
 	if (read_file("/proc/meminfo", text, sizeof text) > 0) {
 		tot.mem_total_kb = (long long)field_ull(text, "MemTotal");
 		tot.mem_used_kb = tot.mem_total_kb - (long long)field_ull(text, "MemAvailable");
+		mi_shmem = (long long)field_ull(text, "Shmem");
+		mi_kernel = (long long)(field_ull(text, "SUnreclaim") + field_ull(text, "KernelStack") + field_ull(text, "PageTables") +
+		                        field_ull(text, "SecPageTables"));
 	}
 	if (read_file("/proc/diskstats", text, sizeof text) > 0) {
 		unsigned long long rd = 0, wr = 0;
@@ -474,13 +539,17 @@ static void sample(void)
 			p = pp->ppid;
 		}
 	}
+	long long rows_kb = 0, pss_shmem_kb = 0;
 	for (int i = 0; i < n; i++) {
+		long long sh, pss = proc_pss_kb(cur[i].pid, &sh);
+		pss_shmem_kb += sh;
 		int r = cur[i].row;
 		if (r < 0) continue;
 		struct row *w = &rows[r];
 		w->alive = 1;
 		w->pids++;
-		w->mem_kb += proc_pss_kb(cur[i].pid);
+		w->mem_kb += pss;
+		rows_kb += pss;
 		struct proc *o = find_proc(old, nold, cur[i].pid);
 		if (o && o->start != cur[i].start) o = NULL;
 		if (first) continue;
@@ -507,6 +576,7 @@ static void sample(void)
 	}
 	sample_totals(dt, first);
 	sample_gpu(cur, n);
+	system_lines(rows_kb, pss_shmem_kb);
 	tot.gpu = first ? -1 : gpu_busy(dt);
 	last_t = t;
 	samples++;
@@ -712,6 +782,23 @@ static void draw(struct vwin *wv, struct vk_canvas *cv)
 	ly += S(&ui, 24);
 	k = list_rows(1, idx);
 	ly = draw_rows(c, ly, idx, k, 1);
+	ly += S(&ui, 14);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "SYSTEM (MEMORY NO APP OR SERVICE OWNS)", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	ly += S(&ui, 24);
+	const char *sn[3] = { "Graphics memory", "Kernel", "Other (caches, small programs)" };
+	long long sv[3] = { sys_graphics_kb, sys_kernel_kb, sys_other_kb };
+	int rh = S(&ui, 40);
+	for (int i = 0; i < 3; i++) {
+		int ry = ly + i * rh;
+		if (i) vui_divider(&ui, c.name, ry, c.right - c.name);
+		vui_text(&ui, c.name, ry, rh, sn[i], S(&ui, 14), C_TEXT, VK_REGULAR, c.cpu - c.name - S(&ui, 8));
+		vui_text(&ui, c.cpu, ry, rh, "-", S(&ui, 14), C_TEXT2, VK_REGULAR, c.mem - c.cpu);
+		char b[48];
+		fmt_bytes(b, sizeof b, (double)sv[i] * 1024);
+		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), C_TEXT, VK_REGULAR, c.disk - c.mem);
+		vui_text(&ui, c.disk, ry, rh, "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.disk);
+	}
+	ly += 3 * rh;
 	list_h = ly - area.y + S(&ui, 12);
 	vui_scroll_end(&ui);
 	if (list_h > area.h) {
@@ -774,6 +861,10 @@ static void print_table(void)
 			printf("  %-20s %6.1f%%  %9s  read %-10s write %-10s (%d processes)\n", w->name, w->cpu, a, b, c2, w->pids);
 		}
 	}
+	printf("SYSTEM\n");
+	fmt_bytes(a, sizeof a, (double)sys_graphics_kb * 1024); printf("  %-20s %9s\n", "Graphics memory", a);
+	fmt_bytes(a, sizeof a, (double)sys_kernel_kb * 1024); printf("  %-20s %9s\n", "Kernel", a);
+	fmt_bytes(a, sizeof a, (double)sys_other_kb * 1024); printf("  %-20s %9s\n", "Other", a);
 }
 
 int main(int argc, char **argv)
