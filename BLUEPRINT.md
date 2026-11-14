@@ -1,3 +1,3 @@
 # Development notes
 
-Activity (task manager, Ctrl+Shift+Esc), the compositor's frame watch, per-process disk accounting in the kernel; voidix-desktop 0.30
+Kernel: PROC_PAGE_MONITOR for Activity's memory column (it showed 0 KB); kit m11b; unlock test records smaps_rollup and io
