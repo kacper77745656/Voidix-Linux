@@ -1,3 +1,3 @@
 # Development notes
 
-Activity: open a line to see its processes and what its memory is made of; fastest core clock in the CPU tile; voidix-desktop 0.33, kit m11e
+The Terminal app: tabs, copy and paste (Ctrl+Shift+C/V), runs as root with the whole processor; voidix-core 0.21, voidix-desktop 0.34, kit m11f

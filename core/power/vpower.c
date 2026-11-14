@@ -808,6 +808,27 @@ static void saver_note_before(void)
 	fclose(f);
 }
 
+/* Does the app's .app file say `cpu = all` together with `user = root`? Then vapp gave its group no processor budget (the
+   Terminal app, maintainer 2026-11-14) and Power Saver leaves it so (vapp checks that a root app is one of the packages' own; an
+   app that only claims it runs as its own user with the normal budget, which this does not change back). */
+static int app_unlimited(const char *id)
+{
+	char p[400], line[256];
+	const char *dir = getenv("VPOWER_APPS") ? getenv("VPOWER_APPS") : "/usr/share/apps";
+	snprintf(p, sizeof p, "%s/%.64s.app", dir, id);
+	FILE *f = fopen(p, "re");
+	if (!f) return 0;
+	int all = 0, root = 0;
+	while (fgets(line, sizeof line, f)) {
+		char k[32], v[32];
+		if (sscanf(line, " %31[a-z] = %31s", k, v) != 2) continue;
+		if (!strcmp(k, "cpu")) all = !strcmp(v, "all");
+		if (!strcmp(k, "user")) root = !strcmp(v, "root");
+	}
+	fclose(f);
+	return all && root;
+}
+
 /* The apps' processor budget (cpu.max of every app's group). */
 static int saver_budgets(const char *value)
 {
@@ -818,7 +839,7 @@ static int saver_budgets(const char *value)
 	struct dirent *e;
 	int n = 0;
 	while ((e = readdir(d))) {
-		if (e->d_name[0] == '.') continue;
+		if (e->d_name[0] == '.' || app_unlimited(e->d_name)) continue;
 		char p[800];
 		snprintf(p, sizeof p, "%s/%s/cpu.max", dir, e->d_name);
 		if (!write_file(p, value)) n++;

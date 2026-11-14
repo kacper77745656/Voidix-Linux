@@ -61,6 +61,13 @@ w(f"{ROOT}/sys/bus/pci/devices/0000:00:1f.0/power/control", "on\n")
 w(f"{ROOT}/sys/bus/pci/devices/0000:00:14.0/power/control", "auto\n")
 w(f"{ROOT}/sys/fs/cgroup/apps/alpha/cpu.max", "400000 100000\n")
 w(f"{ROOT}/sys/fs/cgroup/apps/beta/cpu.max", "400000 100000\n")
+# (2026-11-14) the Terminal app has no budget (its .app: cpu = all, user = root) and Power Saver leaves it so; an app that
+# claims cpu = all without being a root app is halved like the others
+w(f"{ROOT}/sys/fs/cgroup/apps/terminal/cpu.max", "max 100000\n")
+w(f"{ROOT}/sys/fs/cgroup/apps/cheater/cpu.max", "400000 100000\n")
+w(f"{ROOT}/apps/terminal.app", "name = Terminal\ncommand = /usr/bin/vterminal\nuser = root\ncpu = all\n")
+w(f"{ROOT}/apps/cheater.app", "name = Cheater\ncommand = /usr/bin/true\ncpu = all\n")
+os.environ["VPOWER_APPS"] = f"{ROOT}/apps"
 w(f"{ROOT}/sys/power/state", "")
 os.makedirs(f"{ROOT}/run/vwifi", exist_ok=True)
 os.makedirs(f"{ROOT}/var/power", exist_ok=True)
@@ -467,7 +474,8 @@ def ps_files():
                 turbo=g("devices/system/cpu/intel_pstate/no_turbo"), aspm=g("module/pcie_aspm/parameters/policy"),
                 gpu=g("bus/pci/devices/0000:00:02.0/power/control"), isa=g("bus/pci/devices/0000:00:1f.0/power/control"),
                 usb=g("bus/pci/devices/0000:00:14.0/power/control"),
-                alpha=g("fs/cgroup/apps/alpha/cpu.max"), beta=g("fs/cgroup/apps/beta/cpu.max"))
+                alpha=g("fs/cgroup/apps/alpha/cpu.max"), beta=g("fs/cgroup/apps/beta/cpu.max"),
+                term=g("fs/cgroup/apps/terminal/cpu.max"), cheat=g("fs/cgroup/apps/cheater/cpu.max"))
 
 
 flag = f"{ROOT}/run/vpower/saver"
@@ -484,6 +492,8 @@ f1 = ps_files()
 ok("Power Saver on: confirmed to the shell", o == ["powersaver 1"], o)
 ok("Power Saver on: processor preference 'power' on every core and turbo off", f1["epp0"] == "power" and f1["epp1"] == "power" and f1["turbo"] == "1", f1)
 ok("Power Saver on: every app's processor budget halved", f1["alpha"] == "200000 100000" and f1["beta"] == "200000 100000", f1)
+ok("Power Saver on: the Terminal (cpu = all, a root app) keeps the whole processor; an app only claiming it is halved",
+   f1["term"] == "max 100000" and f1["cheat"] == "200000 100000", f1)
 ok("Power Saver on: ASPM policy powersupersave; PCI devices that were 'on' are 'auto' (the one that was auto stays)",
    f1["aspm"] == "powersupersave" and f1["gpu"] == "auto" and f1["isa"] == "auto" and f1["usb"] == "auto", f1)
 nt = open(note).read().split("\n") if os.path.exists(note) else []
@@ -517,6 +527,7 @@ f3 = ps_files()
 ok("Power Saver off: confirmed to the shell", o == ["powersaver 0"], o)
 ok("Power Saver off: the processor is balanced again, turbo on, budgets normal", f3["epp0"] == "balance_performance" and f3["epp1"] == "balance_performance"
    and f3["turbo"] == "0" and f3["alpha"] == "400000 100000" and f3["beta"] == "400000 100000", f3)
+ok("Power Saver off: the Terminal still has no budget (not given the normal one)", f3["term"] == "max 100000", f3)
 ok("Power Saver off: the ASPM policy and the devices are exactly as before (the 'auto' one untouched)",
    f3["aspm"] == "default" and f3["gpu"] == "on" and f3["isa"] == "on" and f3["usb"] == "auto", f3)
 ok("Power Saver off: flag and note are gone", not os.path.exists(flag) and not os.path.exists(note))

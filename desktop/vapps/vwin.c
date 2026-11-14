@@ -15,7 +15,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 
-#define MAX_FDS 8
+#define MAX_FDS 40                      /* the Terminal app watches one per tab */
 
 struct buf {
 	struct wl_buffer *b;
@@ -172,8 +172,10 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	(void)t;
 	int act = 0;
 	uint32_t *s;
-	wl_array_for_each(s, states) if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1;
+	int max = 0;
+	wl_array_for_each(s, states) { if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1; if (*s == XDG_TOPLEVEL_STATE_MAXIMIZED) max = 1; }
 	p->pub->active = act;
+	p->pub->maximized = max;
 	if (w > 0 && h > 0) set_size(p, w, h);
 }
 static void top_close(void *data, struct xdg_toplevel *t)
@@ -585,6 +587,17 @@ unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n_out)
 	if (!eof || !n) { free(buf); return NULL; }
 	*n_out = n;
 	return buf;
+}
+
+/* For apps that draw their own top row ("titlebar = app" in their .app file): the window buttons and dragging. */
+void vwin_move(struct vwin *w) { struct priv *p = w->priv; xdg_toplevel_move(p->top, p->seat, p->serial); wl_display_flush(p->dpy); }
+void vwin_resize(struct vwin *w, unsigned edges) { struct priv *p = w->priv; xdg_toplevel_resize(p->top, p->seat, p->serial, edges); wl_display_flush(p->dpy); }
+void vwin_minimize(struct vwin *w) { struct priv *p = w->priv; xdg_toplevel_set_minimized(p->top); wl_display_flush(p->dpy); }
+void vwin_toggle_maximize(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (w->maximized) xdg_toplevel_unset_maximized(p->top); else xdg_toplevel_set_maximized(p->top);
+	wl_display_flush(p->dpy);
 }
 
 void vwin_set_title(struct vwin *w, const char *title) { struct priv *p = w->priv; xdg_toplevel_set_title(p->top, title); wl_display_flush(p->dpy); }

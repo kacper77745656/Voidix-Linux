@@ -1,0 +1,652 @@
+/* vterminal: Terminal, Voidix's terminal app on the desktop (maintainer, 2026-11-14: the rescue terminal cannot paste, because it
+ * runs outside the desktop and the clipboard lives in the compositor). Decisions, asked one at a time: in the home menu only (no
+ * shortcut); runs as root, like the rescue terminal (kits, vx and mounting work), one of our own trusted apps; Ctrl+Shift+C copies
+ * and Ctrl+Shift+V pastes (a right click pastes too), Ctrl+C keeps its terminal meaning; the Spleen font of the rescue terminal;
+ * tabs along the top like a browser, with X on each and + for a new one; the window buttons in that row (the .app file says
+ * "titlebar = app", so the compositor draws no strip of its own); tabs are just numbered ("Terminal 1", ...); closing a tab or
+ * the window ends what runs in it at once, without asking; and it may run in the background (the kit puts it on
+ * /etc/voidix/background), so a command keeps going while the window is hidden.
+ *
+ * The screen model is the rescue terminal's own (core/vterm/term.c, terminfo entry "voidix"), so programs behave the same in
+ * both. Each tab is a shell (bash) on its own pseudo-terminal. The mouse: a drag over the text selects it (Ctrl+Shift+C copies
+ * it), the wheel and Shift+PgUp/PgDn go back through the scroll-back, a drag on the free part of the tab row moves the
+ * window, a double click there maximises or restores it, and the window's edges resize it.
+ *
+ *   vterminal [--cmd 'COMMAND']   (tests: the first tab runs COMMAND with sh -c instead of bash)
+ */
+#define _GNU_SOURCE
+#include "vwin.h"
+#include "font.h"
+#include "term.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+#define MAX_TABS 32
+#define SCROLLBACK 5000
+#define PAD 6                                 /* logical px around the text */
+#define ROW_H 36                              /* the tab row, logical */
+#define TAB_W 180                             /* a tab's widest */
+#define BTN_W 28                              /* a window button's slot, logical (the compositor's size) */
+#define BTN_D 18                              /* its round button */
+#define EDGE 5                                /* the edge that resizes the window, logical */
+
+/* The rescue terminal's colours (core/vterm/render.c). */
+#define BG 0x1b1f2a
+#define FG 0xd6dbe6
+static const uint32_t palette[16] = {
+	0x2a2f3d, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0cadc,
+	0x565f89, 0xff899d, 0xb9f27c, 0xffc777, 0x8db0ff, 0xc7a9ff, 0xa4daff, 0xe6eaf5,
+};
+#define C_ROW      0x12141a                   /* the tab row */
+#define C_TAB      0x22252d                   /* an inactive tab under the pointer */
+#define C_TABTXT   0x8c93a3
+#define C_TXT      0xe8eaf0
+#define C_SEL      0x3b5a8a                   /* selected text's background */
+#define COL_BTN 0x353539                      /* the compositor's window button colours (vcomp/srv_priv.h) */
+#define COL_BTN_IDLE 0x2d2d31
+#define COL_BTN_HOVER 0x414146
+#define COL_BTN_DOWN 0x4b4b51
+#define COL_BTN_SYM 0xa9a9b0
+#define COL_BTN_SYM_IDLE 0x7a7a81
+
+struct tab {
+	struct term t;
+	int master;                               /* the pseudo-terminal (our end) */
+	pid_t pid;                                /* its shell */
+	int num;                                  /* "Terminal num" */
+	int gone;                                 /* the shell ended: the tab is closed at the next turn */
+};
+
+static struct tab *tabs[MAX_TABS];
+static int ntabs, cur;
+static struct vwin *win;
+static const char *first_cmd;
+static int cols = 80, rows = 24;              /* the text area in cells (every tab has the same size) */
+static long long last_draw, draw_due;
+
+/* selection: from (sx0, sy0) to (sx1, sy1), cells of the shown rows; on while `sel` */
+static int sel, sx0, sy0, sx1, sy1;
+/* the pointer's job while the left button is held */
+enum { P_NONE, P_SELECT, P_TAB, P_CLOSE, P_PLUS, P_BTN };
+static int pjob, pjob_arg, hover_kind = -1, hover_arg = -1;
+static long long last_row_click;
+
+static int S(int n) { return n * (win ? win->scale : 1); }
+static uint32_t rgb(uint32_t c) { return 0xff000000u | c; }
+
+/* ---- the tabs and their shells ------------------------------------------------------------------------------------------ */
+
+static void send(struct tab *tb, const char *s, size_t n)
+{
+	while (n) {
+		ssize_t w = write(tb->master, s, n);
+		if (w < 0 && errno == EINTR) continue;
+		if (w < 0 && errno == EAGAIN) { usleep(1000); continue; }
+		if (w <= 0) return;
+		s += w;
+		n -= (size_t)w;
+	}
+}
+
+static void ask_redraw(void)
+{
+	/* at most one picture per 16 ms: a command that prints a lot (a kit build) would otherwise redraw for every read */
+	long long now = vwin_now_ms();
+	if (now - last_draw >= 16) { vwin_redraw(win); last_draw = now; draw_due = 0; }
+	else if (!draw_due) { draw_due = last_draw + 16; vwin_wake_sooner(win, draw_due); }
+}
+
+static void on_pty(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)fd;
+	struct tab *tb = ud;
+	static char buf[65536];
+	for (int rounds = 0; rounds < 16; rounds++) {
+		ssize_t n = read(tb->master, buf, sizeof buf);
+		if (n > 0) {
+			term_write(&tb->t, buf, (size_t)n);
+			if (tb->t.replylen) { send(tb, tb->t.reply, tb->t.replylen); tb->t.replylen = 0; }
+			if (tabs[cur] == tb) sel = 0;
+			continue;
+		}
+		if (n < 0 && errno == EINTR) continue;
+		if (n < 0 && errno == EAGAIN) break;
+		tb->gone = 1;                             /* EIO: the shell and everything on its terminal have ended */
+		vwin_unwatch_fd(win, tb->master);
+		vwin_wake_sooner(win, vwin_now_ms());
+		break;
+	}
+	if (tabs[cur] == tb) ask_redraw();
+}
+
+static void set_size(struct tab *tb)
+{
+	struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols,
+	                      .ws_xpixel = (unsigned short)(cols * FONT_W), .ws_ypixel = (unsigned short)(rows * FONT_H) };
+	ioctl(tb->master, TIOCSWINSZ, &ws);
+}
+
+static int lowest_free_number(void)
+{
+	for (int n = 1;; n++) {
+		int used = 0;
+		for (int i = 0; i < ntabs; i++) if (tabs[i]->num == n) used = 1;
+		if (!used) return n;
+	}
+}
+
+static int new_tab(const char *cmd)
+{
+	if (ntabs >= MAX_TABS) return -1;
+	struct tab *tb = calloc(1, sizeof *tb);
+	if (!tb || term_init(&tb->t, cols, rows, SCROLLBACK)) { free(tb); return -1; }
+	tb->master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+	if (tb->master < 0 || grantpt(tb->master) || unlockpt(tb->master)) goto fail;
+	set_size(tb);
+	const char *slave = ptsname(tb->master);
+	if (!slave) goto fail;
+	pid_t pid = fork();
+	if (pid < 0) goto fail;
+	if (pid == 0) {
+		setsid();
+		int s = open(slave, O_RDWR);
+		if (s < 0) _exit(127);
+		ioctl(s, TIOCSCTTY, 0);
+		dup2(s, 0); dup2(s, 1); dup2(s, 2);
+		if (s > 2) close(s);
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		const char *home = getenv("HOME");
+		if (!home || chdir(home)) { if (chdir("/")) {} }
+		setenv("TERM", "voidix", 1);
+		setenv("COLORTERM", "truecolor", 1);
+		setenv("PS1", "\\[\\e[34m\\]\\h \\W \\$\\[\\e[0m\\] ", 1);     /* "voidix ~ #", as in the rescue terminal */
+		if (cmd) execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		else execl("/usr/bin/bash", "bash", (char *)NULL);
+		_exit(127);
+	}
+	tb->pid = pid;
+	fcntl(tb->master, F_SETFL, O_NONBLOCK);
+	tb->num = lowest_free_number();
+	if (vwin_watch_fd(win, tb->master, on_pty, tb)) goto fail_kill;
+	tabs[ntabs] = tb;
+	cur = ntabs++;
+	sel = 0;
+	return 0;
+fail_kill:
+	kill(-pid, SIGHUP);
+fail:
+	if (tb->master >= 0) close(tb->master);
+	term_free(&tb->t);
+	free(tb);
+	return -1;
+}
+
+/* Closing a tab ends what runs in it at once (maintainer: no question). The shell's whole session gets SIGHUP, as when a terminal
+   is closed, and SIGKILL if it is still there a moment later. */
+static void close_tab(int i)
+{
+	struct tab *tb = tabs[i];
+	vwin_unwatch_fd(win, tb->master);
+	if (!tb->gone) {
+		kill(-tb->pid, SIGHUP);
+		kill(-tb->pid, SIGCONT);
+	}
+	close(tb->master);
+	int st;
+	for (int k = 0; k < 20 && waitpid(tb->pid, &st, WNOHANG) == 0; k++) usleep(5000);
+	if (waitpid(tb->pid, &st, WNOHANG) == 0) { kill(-tb->pid, SIGKILL); waitpid(tb->pid, &st, 0); }
+	term_free(&tb->t);
+	free(tb);
+	memmove(&tabs[i], &tabs[i + 1], sizeof tabs[0] * (size_t)(ntabs - i - 1));
+	ntabs--;
+	if (cur > i || cur >= ntabs) cur = cur > 0 ? cur - 1 : 0;
+	sel = 0;
+	if (!ntabs) vwin_quit(win);
+	vwin_redraw(win);
+}
+
+/* ---- layout --------------------------------------------------------------------------------------------------------------- */
+
+struct rect { int x, y, w, h; };
+static int in(struct rect r, int x, int y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
+
+static int tab_w(void)
+{
+	int avail = win->w - S(8) - 3 * S(BTN_W) - S(12) - S(36);
+	int w = ntabs ? avail / ntabs : S(TAB_W);
+	if (w > S(TAB_W)) w = S(TAB_W);
+	if (w < S(60)) w = S(60);
+	return w;
+}
+static struct rect tab_rect(int i) { int w = tab_w(); return (struct rect){ S(8) + i * w, S(4), w - S(2), S(ROW_H) - S(4) }; }
+static struct rect tab_close_rect(int i) { struct rect t = tab_rect(i); int d = S(20); return (struct rect){ t.x + t.w - d - S(6), t.y + (t.h - d) / 2, d, d }; }
+static struct rect plus_rect(void) { struct rect t = tab_rect(ntabs); int d = S(28); return (struct rect){ t.x + S(2), S(4) + (S(ROW_H) - S(4) - d) / 2, d, d }; }
+static struct rect btn_rect(int i) { return (struct rect){ win->w - S(6) - (3 - i) * S(BTN_W), 0, S(BTN_W), S(ROW_H) }; }   /* 0 min, 1 max, 2 close */
+static struct rect text_rect(void) { return (struct rect){ S(PAD), S(ROW_H) + S(PAD), win->w - 2 * S(PAD), win->h - S(ROW_H) - 2 * S(PAD) }; }
+
+static void fit(void)
+{
+	struct rect r = text_rect();
+	int c = r.w / FONT_W, ro = r.h / FONT_H;
+	if (c < 2) c = 2;
+	if (ro < 1) ro = 1;
+	if (c == cols && ro == rows) return;
+	cols = c; rows = ro;
+	for (int i = 0; i < ntabs; i++) if (!term_resize(&tabs[i]->t, cols, rows)) set_size(tabs[i]);
+	sel = 0;
+}
+
+/* ---- drawing -------------------------------------------------------------------------------------------------------------- */
+
+static uint32_t colour(uint32_t c, int is_fg)
+{
+	if (c == COL_DEFAULT) return is_fg ? FG : BG;
+	if (c & COL_RGB) return c & 0xffffff;
+	if (c < 16) return palette[c];
+	if (c < 232) {
+		static const int v[6] = { 0, 95, 135, 175, 215, 255 };
+		c -= 16;
+		return (uint32_t)(v[c / 36] << 16 | v[(c / 6) % 6] << 8 | v[c % 6]);
+	}
+	int l = 8 + (int)(c - 232) * 10;
+	return (uint32_t)(l << 16 | l << 8 | l);
+}
+
+static void fill(struct vk_canvas *c, int x, int y, int w, int h, uint32_t col)
+{
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (x + w > c->w) w = c->w - x;
+	if (y + h > c->h) h = c->h - y;
+	for (int j = 0; j < h; j++) { uint32_t *p = vk_row(c, y + j) + x; for (int i = 0; i < w; i++) p[i] = rgb(col); }
+}
+
+static int selected(int x, int y)
+{
+	if (!sel) return 0;
+	int a0 = sy0 * cols + sx0, a1 = sy1 * cols + sx1, k = y * cols + x;
+	if (a0 > a1) { int t = a0; a0 = a1; a1 = t; }
+	return k >= a0 && k <= a1;
+}
+
+static void draw_cell(struct vk_canvas *c, int px, int py, const struct cell *ce, int cursor, int focused, int is_sel)
+{
+	uint32_t fg = colour(ce->fg, 1), bg = colour(ce->bg, 0);
+	if (ce->attr & A_REVERSE) { uint32_t s = fg; fg = bg; bg = s; }
+	if (ce->attr & A_DIM) fg = ((fg >> 1) & 0x7f7f7f) + ((bg >> 1) & 0x7f7f7f);
+	if (ce->attr & A_HIDDEN) fg = bg;
+	if (is_sel) bg = C_SEL;
+	if (cursor && focused) { uint32_t s = fg; fg = bg; bg = s; if (fg == bg) { fg = BG; bg = FG; } }
+	const uint16_t *g = font_glyph(ce->ch ? ce->ch : ' ');
+	int bold = (ce->attr & A_BOLD) != 0;
+	for (int r = 0; r < FONT_H; r++) {
+		if (py + r < 0 || py + r >= c->h) continue;
+		uint32_t *row = vk_row(c, py + r) + px;
+		uint16_t bits = g[r];
+		if (bold) bits |= bits >> 1;
+		for (int i = 0; i < FONT_W; i++) row[i] = rgb((bits & (0x8000u >> i)) ? fg : bg);
+	}
+	if (ce->attr & A_UNDERLINE) fill(c, px, py + FONT_H - 4, FONT_W, 2, fg);
+	if (ce->attr & A_STRIKE) fill(c, px, py + FONT_H / 2, FONT_W, 2, fg);
+	if (cursor && !focused) {                     /* the window is not the one typed into: an outline */
+		fill(c, px, py, FONT_W, 2, FG); fill(c, px, py + FONT_H - 2, FONT_W, 2, FG);
+		fill(c, px, py, 2, FONT_H, FG); fill(c, px + FONT_W - 2, py, 2, FONT_H, FG);
+	}
+}
+
+static void draw_button(struct vk_canvas *c, int i, int focused)
+{
+	struct rect b = btn_rect(i);
+	int s = win->scale, cx = b.x + b.w / 2, cy = b.y + b.h / 2, d = S(BTN_D);
+	int hover = hover_kind == P_BTN && hover_arg == i, down = pjob == P_BTN && pjob_arg == i && hover;
+	vk_circle(c, (float)cx, (float)cy, (float)d / 2, rgb(down ? COL_BTN_DOWN : hover ? COL_BTN_HOVER : focused ? COL_BTN : COL_BTN_IDLE));
+	uint32_t fg = rgb(focused ? COL_BTN_SYM : COL_BTN_SYM_IDLE);
+	if (i == 0) fill(c, cx - 4 * s, cy, 8 * s, s, fg & 0xffffff);
+	else if (i == 1) {
+		int o = win->maximized ? 2 * s : 0, q = win->maximized ? 6 * s : 8 * s;
+		int x0 = cx - 4 * s, y0 = cy - 4 * s + o;
+		if (win->maximized) {                     /* two squares, one behind the other, as the compositor draws it */
+			int bx = cx - 2 * s, by = cy - 4 * s;
+			fill(c, bx, by, q, s, fg & 0xffffff); fill(c, bx + q - s, by, s, q, fg & 0xffffff);
+		}
+		fill(c, x0, y0, q, s, fg & 0xffffff); fill(c, x0, y0 + q - s, q, s, fg & 0xffffff);
+		fill(c, x0, y0, s, q, fg & 0xffffff); fill(c, x0 + q - s, y0, s, q, fg & 0xffffff);
+	} else {
+		vk_line(c, (float)(cx - 4 * s), (float)(cy - 4 * s), (float)(cx + 4 * s), (float)(cy + 4 * s), (float)s, fg);
+		vk_line(c, (float)(cx - 4 * s), (float)(cy + 4 * s), (float)(cx + 4 * s), (float)(cy - 4 * s), (float)s, fg);
+	}
+}
+
+static void draw(struct vwin *w, struct vk_canvas *c)
+{
+	(void)w;
+	int s = win->scale, focused = win->active;
+	fill(c, 0, 0, c->w, S(ROW_H), C_ROW);
+	fill(c, 0, S(ROW_H), c->w, c->h - S(ROW_H), BG);
+	/* the tabs */
+	for (int i = 0; i < ntabs; i++) {
+		struct rect t = tab_rect(i);
+		int active = i == cur, hov = hover_kind == P_TAB && hover_arg == i;
+		if (active) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)(t.h + S(6)), (float)S(8), rgb(BG));
+		else if (hov) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)t.h, (float)S(8), rgb(C_TAB));
+		char label[32];
+		snprintf(label, sizeof label, "Terminal %d", tabs[i]->num);
+		struct rect x = tab_close_rect(i);
+		vk_text(c, win->font, active ? VK_SEMIBOLD : VK_REGULAR, S(13), t.x + S(12), t.y, t.h, label, rgb(active ? C_TXT : C_TABTXT), x.x - t.x - S(16));
+		int xh = hover_kind == P_CLOSE && hover_arg == i;
+		if (xh) vk_circle(c, (float)(x.x + x.w / 2), (float)(x.y + x.h / 2), (float)x.w / 2, rgb(COL_BTN_HOVER));
+		if (active || hov || xh) {
+			int cx = x.x + x.w / 2, cy = x.y + x.h / 2;
+			uint32_t col = rgb(xh ? C_TXT : C_TABTXT);
+			vk_line(c, (float)(cx - 4 * s), (float)(cy - 4 * s), (float)(cx + 4 * s), (float)(cy + 4 * s), (float)s, col);
+			vk_line(c, (float)(cx - 4 * s), (float)(cy + 4 * s), (float)(cx + 4 * s), (float)(cy - 4 * s), (float)s, col);
+		}
+	}
+	{                                             /* + */
+		struct rect p = plus_rect();
+		int cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+		if (hover_kind == P_PLUS) vk_circle(c, (float)cx, (float)cy, (float)p.w / 2, rgb(C_TAB));
+		uint32_t col = rgb(hover_kind == P_PLUS ? C_TXT : C_TABTXT);
+		vk_line(c, (float)(cx - 6 * s), (float)cy, (float)(cx + 6 * s), (float)cy, (float)s * 1.5f, col);
+		vk_line(c, (float)cx, (float)(cy - 6 * s), (float)cx, (float)(cy + 6 * s), (float)s * 1.5f, col);
+	}
+	for (int i = 0; i < 3; i++) draw_button(c, i, focused);
+	/* the text */
+	if (!ntabs) return;
+	struct tab *tb = tabs[cur];
+	struct rect r = text_rect();
+	for (int y = 0; y < rows; y++) {
+		const struct cell *row = term_row(&tb->t, y);
+		for (int x = 0; x < cols; x++) {
+			int cursor = tb->t.cursor_visible && !tb->t.view && x == tb->t.x && y == tb->t.y;
+			draw_cell(c, r.x + x * FONT_W, r.y + y * FONT_H, &row[x], cursor, focused, selected(x, y));
+		}
+	}
+	if (tb->t.view) {                             /* how far back: a thin bar on the right */
+		int total = tb->t.sb_count + rows, h = r.h * rows / total, y = r.y + (r.h - h) * (tb->t.sb_count - tb->t.view) / (tb->t.sb_count ? tb->t.sb_count : 1);
+		vk_rrect(c, (float)(c->w - S(5)), (float)y, (float)S(3), (float)h, (float)S(2), rgb(0x565f89));
+	}
+}
+
+/* ---- copy and paste ------------------------------------------------------------------------------------------------------ */
+
+static void copy_selection(void)
+{
+	if (!sel || !ntabs) return;
+	struct tab *tb = tabs[cur];
+	int a0 = sy0 * cols + sx0, a1 = sy1 * cols + sx1;
+	if (a0 > a1) { int t = a0; a0 = a1; a1 = t; }
+	size_t cap = (size_t)(a1 - a0 + 2) * 4 + (size_t)rows + 16, n = 0;
+	char *out = malloc(cap);
+	if (!out) return;
+	for (int y = a0 / cols; y <= a1 / cols; y++) {
+		const struct cell *row = term_row(&tb->t, y);
+		int x0 = y == a0 / cols ? a0 % cols : 0, x1 = y == a1 / cols ? a1 % cols : cols - 1;
+		size_t start = n;
+		for (int x = x0; x <= x1; x++) n += (size_t)vk_utf8(row[x].ch ? row[x].ch : ' ', out + n, cap - n);
+		if (x1 == cols - 1) while (n > start && out[n - 1] == ' ') n--;   /* the blank end of a line is not copied */
+		if (y < a1 / cols) out[n++] = '\n';
+	}
+	out[n] = 0;
+	vwin_clip_set(win, out);
+	free(out);
+}
+
+static void paste(void)
+{
+	if (!ntabs) return;
+	char *p = vwin_clip_get(win);
+	if (!p) return;
+	struct tab *tb = tabs[cur];
+	/* Line ends go in as Enter (CR). In bracketed-paste mode (bash) the text is marked as pasted, so it is not run line by
+	   line, and escape characters are left out so pasted text cannot end that mode early and type keys of its own. */
+	size_t n = 0;
+	for (char *q = p; *q; q++) {
+		if (*q == '\r' && q[1] == '\n') continue;
+		if (*q == '\n') *q = '\r';
+		if (*q == 033 && tb->t.bracketed_paste) continue;
+		p[n++] = *q;
+	}
+	if (tb->t.view) { tb->t.view = 0; term_mark_all(&tb->t); }
+	if (tb->t.bracketed_paste) send(tb, "\033[200~", 6);
+	send(tb, p, n);
+	if (tb->t.bracketed_paste) send(tb, "\033[201~", 6);
+	free(p);
+}
+
+/* ---- keys ------------------------------------------------------------------------------------------------------------------ */
+
+static void sends(struct tab *tb, const char *s) { send(tb, s, strlen(s)); }
+
+static void on_key(struct vwin *w, unsigned code, uint32_t ch, int m)
+{
+	(void)w;
+	if (!ntabs) return;
+	struct tab *tb = tabs[cur];
+	int shift = m & VW_SHIFT, ctrl = m & VW_CTRL, alt = m & VW_ALT;
+	if (ctrl && shift && code == KEY_C) { copy_selection(); return; }
+	if (ctrl && shift && code == KEY_V) { paste(); return; }
+	if (shift && (code == KEY_PAGEUP || code == KEY_PAGEDOWN)) {
+		term_scroll_view(&tb->t, code == KEY_PAGEUP ? rows / 2 : -rows / 2);
+		sel = 0;
+		vwin_redraw(win);
+		return;
+	}
+	if (tb->t.view) { tb->t.view = 0; term_mark_all(&tb->t); }
+	sel = 0;
+	char b[32];
+	int mc = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+	const char *arrow = NULL;
+	switch (code) {
+	case KEY_UP: arrow = "A"; break;
+	case KEY_DOWN: arrow = "B"; break;
+	case KEY_RIGHT: arrow = "C"; break;
+	case KEY_LEFT: arrow = "D"; break;
+	case KEY_HOME: arrow = "H"; break;
+	case KEY_END: arrow = "F"; break;
+	}
+	if (arrow) {
+		if (mc > 1) snprintf(b, sizeof b, "\033[1;%d%s", mc, arrow);
+		else snprintf(b, sizeof b, "\033%c%s", tb->t.app_cursor ? 'O' : '[', arrow);
+		sends(tb, b);
+		return;
+	}
+	int tilde = 0;
+	switch (code) {
+	case KEY_INSERT: tilde = 2; break;
+	case KEY_DELETE: tilde = 3; break;
+	case KEY_PAGEUP: tilde = 5; break;
+	case KEY_PAGEDOWN: tilde = 6; break;
+	case KEY_F5: tilde = 15; break;
+	case KEY_F6: tilde = 17; break;
+	case KEY_F7: tilde = 18; break;
+	case KEY_F8: tilde = 19; break;
+	case KEY_F9: tilde = 20; break;
+	case KEY_F10: tilde = 21; break;
+	case KEY_F11: tilde = 23; break;
+	case KEY_F12: tilde = 24; break;
+	}
+	if (tilde) {
+		if (mc > 1) snprintf(b, sizeof b, "\033[%d;%d~", tilde, mc); else snprintf(b, sizeof b, "\033[%d~", tilde);
+		sends(tb, b);
+		return;
+	}
+	if (code >= KEY_F1 && code <= KEY_F4) {
+		char f = "PQRS"[code - KEY_F1];
+		if (mc > 1) snprintf(b, sizeof b, "\033[1;%d%c", mc, f); else snprintf(b, sizeof b, "\033O%c", f);
+		sends(tb, b);
+		return;
+	}
+	switch (code) {
+	case KEY_ENTER: case KEY_KPENTER: sends(tb, alt ? "\033\r" : "\r"); return;
+	case KEY_BACKSPACE: sends(tb, ctrl ? "\b" : alt ? "\033\177" : "\177"); return;
+	case KEY_TAB: sends(tb, shift ? "\033[Z" : "\t"); return;
+	case KEY_ESC: sends(tb, "\033"); return;
+	}
+	uint32_t c = ch;
+	if (!c && (ctrl || alt)) c = vk_key_char(code, !!shift, !!(m & VW_CAPS), !!(m & VW_ALTGR));   /* vwin gives none with Ctrl/Alt */
+	if (!c) return;
+	if (ctrl) {
+		if (c >= 'a' && c <= 'z') c -= 96;
+		else if (c >= 'A' && c <= 'Z') c -= 64;
+		else if (c == ' ' || c == '@' || c == '2') c = 0;
+		else if (c == '[' || c == '3') c = 27;
+		else if (c == '\\' || c == '4') c = 28;
+		else if (c == ']' || c == '5') c = 29;
+		else if (c == '^' || c == '6') c = 30;
+		else if (c == '_' || c == '-' || c == '7' || c == '/') c = 31;
+		else if (c == '?' || c == '8') c = 127;
+	}
+	int n = 0;
+	if (alt && !(m & VW_ALTGR)) b[n++] = 033;
+	if (ctrl && c == 0) { b[n++] = 0; send(tb, b, (size_t)n); return; }
+	n += vk_utf8(c, b + n, sizeof b - (size_t)n);
+	send(tb, b, (size_t)n);
+}
+
+/* ---- the pointer ------------------------------------------------------------------------------------------------------------ */
+
+static void hit(int x, int y, int *kind, int *arg)
+{
+	*kind = -1; *arg = -1;
+	if (y >= S(ROW_H)) return;
+	for (int i = 0; i < 3; i++) if (in(btn_rect(i), x, y)) { *kind = P_BTN; *arg = i; return; }
+	for (int i = 0; i < ntabs; i++) {
+		if (in(tab_close_rect(i), x, y)) { *kind = P_CLOSE; *arg = i; return; }
+		if (in(tab_rect(i), x, y)) { *kind = P_TAB; *arg = i; return; }
+	}
+	if (in(plus_rect(), x, y)) { *kind = P_PLUS; return; }
+}
+
+static unsigned edges_at(int x, int y)
+{
+	if (win->maximized) return 0;
+	unsigned e = 0;
+	int d = S(EDGE);
+	if (y < d) e |= 1;
+	if (y >= win->h - d) e |= 2;
+	if (x < d) e |= 4;
+	if (x >= win->w - d) e |= 8;
+	return e;
+}
+
+static void cell_at(int x, int y, int *cx, int *cy)
+{
+	struct rect r = text_rect();
+	*cx = (x - r.x) / FONT_W; *cy = (y - r.y) / FONT_H;
+	if (*cx < 0) *cx = 0;
+	if (*cx >= cols) *cx = cols - 1;
+	if (*cy < 0) *cy = 0;
+	if (*cy >= rows) *cy = rows - 1;
+}
+
+static void on_pointer(struct vwin *w, int what, int x, int y, int button)
+{
+	(void)w;
+	int k, a;
+	if (what == VW_PTR_LEAVE) { hover_kind = hover_arg = -1; vwin_redraw(win); return; }
+	if (what == VW_PTR_MOVE) {
+		hit(x, y, &k, &a);
+		if (k != hover_kind || a != hover_arg) { hover_kind = k; hover_arg = a; vwin_redraw(win); }
+		if (pjob == P_SELECT) {
+			int cx, cy;
+			cell_at(x, y, &cx, &cy);
+			if (cx != sx1 || cy != sy1 || !sel) { sx1 = cx; sy1 = cy; sel = sx1 != sx0 || sy1 != sy0; vwin_redraw(win); }
+		}
+		return;
+	}
+	if (what == VW_PTR_DOWN && button == BTN_RIGHT) { if (y >= S(ROW_H)) paste(); return; }
+	if (button != BTN_LEFT) return;
+	if (what == VW_PTR_DOWN) {
+		unsigned e = edges_at(x, y);
+		if (e) { vwin_resize(win, e); return; }
+		hit(x, y, &k, &a);
+		pjob = P_NONE;
+		if (k == P_BTN || k == P_CLOSE || k == P_PLUS) { pjob = k; pjob_arg = a; vwin_redraw(win); return; }
+		if (k == P_TAB) { if (cur != a) { cur = a; sel = 0; } vwin_redraw(win); return; }
+		if (y < S(ROW_H)) {                       /* the free part of the tab row: move; a double click maximises */
+			long long now = vwin_now_ms();
+			if (now - last_row_click < 400) { last_row_click = 0; vwin_toggle_maximize(win); return; }
+			last_row_click = now;
+			vwin_move(win);
+			return;
+		}
+		pjob = P_SELECT;
+		sel = 0;
+		cell_at(x, y, &sx0, &sy0);
+		sx1 = sx0; sy1 = sy0;
+		vwin_redraw(win);
+		return;
+	}
+	/* released */
+	int job = pjob, arg = pjob_arg;
+	pjob = P_NONE;
+	hit(x, y, &k, &a);
+	if (job == P_BTN && k == P_BTN && a == arg) {
+		if (arg == 0) vwin_minimize(win);
+		else if (arg == 1) vwin_toggle_maximize(win);
+		else vwin_quit(win);                      /* the window: every tab ends at once */
+	} else if (job == P_CLOSE && k == P_CLOSE && a == arg) close_tab(arg);
+	else if (job == P_PLUS && k == P_PLUS) { new_tab(NULL); vwin_redraw(win); }
+	vwin_redraw(win);
+}
+
+static void on_scroll(struct vwin *w, int x, int y, int dy)
+{
+	(void)w; (void)x;
+	if (!ntabs || y < S(ROW_H)) return;
+	struct tab *tb = tabs[cur];
+	static int acc;
+	acc += dy;
+	int lines = acc / (FONT_H > 0 ? FONT_H : 1);
+	if (!lines) return;
+	acc -= lines * FONT_H;
+	if (tb->t.using_alt) {                        /* full-screen programs (less, nano): the wheel is arrow keys */
+		for (int i = 0; i < (lines > 0 ? lines : -lines); i++) sends(tb, lines > 0 ? (tb->t.app_cursor ? "\033OB" : "\033[B") : (tb->t.app_cursor ? "\033OA" : "\033[A"));
+		return;
+	}
+	term_scroll_view(&tb->t, -lines * 3);
+	sel = 0;
+	vwin_redraw(win);
+}
+
+/* ---- the window ---------------------------------------------------------------------------------------------------------- */
+
+static void on_resized(struct vwin *w) { win = w; fit(); }     /* (also called inside vwin_create, before it returns) */
+static void on_focus(struct vwin *w, int has) { (void)w; (void)has; vwin_redraw(win); }
+static void on_timer(struct vwin *w)
+{
+	(void)w;
+	for (int i = ntabs - 1; i >= 0; i--) if (tabs[i]->gone) close_tab(i);
+	if (draw_due && vwin_now_ms() >= draw_due) { draw_due = 0; last_draw = vwin_now_ms(); vwin_redraw(win); }
+	else if (draw_due) vwin_wake_sooner(win, draw_due);
+}
+static int on_close(struct vwin *w) { (void)w; return 1; }   /* every tab ends with the window, at once */
+
+static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+	.resized = on_resized, .focus = on_focus, .close = on_close };
+
+int main(int argc, char **argv)
+{
+	signal(SIGPIPE, SIG_IGN);
+	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--cmd") && i + 1 < argc) first_cmd = argv[++i];
+	win = vwin_create("Terminal", "terminal", 900, 560, 360, 200, &ops, NULL);
+	if (!win) return 1;
+	fit();
+	if (new_tab(first_cmd)) { fprintf(stderr, "terminal: cannot start a shell\n"); return 1; }
+	vwin_redraw(win);
+	vwin_run(win);
+	while (ntabs) close_tab(ntabs - 1);           /* the window closed: everything in every tab ends */
+	vwin_destroy(win);
+	return 0;
+}

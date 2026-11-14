@@ -38,6 +38,7 @@ struct vwin {
 	int pointer_in;
 	int active;                    /* the window is the active one */
 	int kbd;                       /* the keys come to this window now (not while a menu of the shell has them) */
+	int maximized;                 /* the compositor has it maximised */
 	struct vk_font *font;          /* Inter */
 	void *priv;
 };
@@ -55,6 +56,13 @@ void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a tim
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */
 void vwin_unwatch_fd(struct vwin *w, int fd);
 void vwin_set_title(struct vwin *w, const char *title);
+/* Apps that draw their own top row with the window buttons ("titlebar = app" in the .app file; the Terminal app): start a
+   move or a resize (edges: xdg_toplevel's, top 1, bottom 2, left 4, right 8) while the left button is held, minimise,
+   maximise or restore. */
+void vwin_move(struct vwin *w);
+void vwin_resize(struct vwin *w, unsigned edges);
+void vwin_minimize(struct vwin *w);
+void vwin_toggle_maximize(struct vwin *w);
 void vwin_clip_set(struct vwin *w, const char *utf8);
 char *vwin_clip_get(struct vwin *w);               /* the clipboard's text, malloc'd, or NULL */
 void vwin_destroy(struct vwin *w);

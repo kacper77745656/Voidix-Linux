@@ -64,5 +64,6 @@ void term_write(struct term *t, const char *buf, size_t n);
 const struct cell *term_row(const struct term *t, int y);
 void term_scroll_view(struct term *t, int lines);    /* + = back in history */
 void term_mark_all(struct term *t);
+int term_resize(struct term *t, int cols, int rows);   /* the terminal app's window changed size; 0, or -1: out of memory */
 
 #endif

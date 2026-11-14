@@ -13,11 +13,13 @@ CFLAGS  ?= -O2
 DEPS    ?= /usr
 # The Spleen font and the UK key table come from core/lib (in the source archive: ./lib).
 CORELIB := $(firstword $(wildcard ../core/lib lib))
+# The Terminal app uses the rescue terminal's screen model (core/vterm/term.c; in the source archive: ./lib/term.c).
+TERMDIR := $(firstword $(patsubst %/term.c,%,$(wildcard ../core/vterm/term.c lib/term.c)))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity
+PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
 all: $(PROGS)
@@ -162,6 +164,12 @@ vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+vapps/terminal.o: vapps/terminal.c $(VAPPS_GEN) $(wildcard vapps/*.h vkit/*.h) $(TERMDIR)/term.h
+	$(CC) $(CPPFLAGS) -Ivapps -I$(TERMDIR) $(CFLAGS) $(WARN) -c -o $@ $<
+vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
+	$(CC) $(CPPFLAGS) -I$(TERMDIR) $(CFLAGS) $(WARN) -c -o $@ $<
+vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
@@ -176,6 +184,8 @@ install: all
 	install -Dm644 apps/snipping.app $(DESTDIR)/usr/share/apps/snipping.app
 	install -Dm755 vapps/vactivity $(DESTDIR)/usr/bin/vactivity
 	install -Dm644 apps/activity.app $(DESTDIR)/usr/share/apps/activity.app
+	install -Dm755 vapps/vterminal $(DESTDIR)/usr/bin/vterminal
+	install -Dm644 apps/terminal.app $(DESTDIR)/usr/share/apps/terminal.app
 	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
 	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
 	install -Dm644 services/xwayland $(DESTDIR)/usr/lib/voidix/services/xwayland
@@ -189,12 +199,12 @@ install: all
 clean:
 	rm -f $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.33
+VERSION = 0.34
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
-		--transform 's,^core/lib,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
+		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
+		-cf - Makefile vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all test-progs install clean dist

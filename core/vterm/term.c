@@ -505,6 +505,68 @@ const struct cell *term_row(const struct term *t, int y)
 	return &t->grid[(size_t)y * t->cols];
 }
 
+/* A new size (the terminal app's window was resized, 2026-11-14). The text stays at the top left; when the screen gets lower
+   than the cursor, the lines above it move up (on the main screen into the scroll-back), so the cursor's line stays in
+   view, as in xterm. The scroll-back keeps its lines (cut or padded to the new width). -1 (and nothing changed) when out of
+   memory. */
+int term_resize(struct term *t, int cols, int rows)
+{
+	if (cols < 1 || rows < 1) return -1;
+	if (cols == t->cols && rows == t->rows) return 0;
+	struct cell b = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
+	struct cell *nm = malloc((size_t)cols * rows * sizeof *nm), *na = malloc((size_t)cols * rows * sizeof *na);
+	uint8_t *ntabs = calloc((size_t)cols, 1), *ndirty = calloc((size_t)rows, 1);
+	struct cell *nsb = t->sb_max ? malloc((size_t)t->sb_max * cols * sizeof *nsb) : NULL;
+	if (!nm || !na || !ntabs || !ndirty || (t->sb_max && !nsb)) { free(nm); free(na); free(ntabs); free(ndirty); free(nsb); return -1; }
+	for (size_t i = 0; i < (size_t)cols * rows; i++) nm[i] = na[i] = b;
+	int w = cols < t->cols ? cols : t->cols;
+	/* lines that leave the top of the main screen: those above the cursor's line when it would fall off (only on the main
+	   screen does the cursor count: on the other one the program redraws anyway) */
+	int cy_main = t->using_alt ? t->saved[0].y : t->y;
+	int shift = cy_main - (rows - 1);
+	if (shift < 0) shift = 0;
+	if (shift > t->rows) shift = t->rows;
+	/* the scroll-back, oldest first, into the new width; then the lines that move up */
+	int count = t->sb_count, head = 0;
+	for (int i = 0; i < count; i++) {
+		int src = (t->sb_head - count + i + t->sb_max) % t->sb_max;
+		struct cell *d = &nsb[(size_t)i * cols];
+		for (int x = 0; x < cols; x++) d[x] = x < w ? t->sb[(size_t)src * t->cols + x] : b;
+	}
+	head = count % (t->sb_max ? t->sb_max : 1);
+	for (int y = 0; y < shift && t->sb_max; y++) {
+		struct cell *d = &nsb[(size_t)head * cols];
+		for (int x = 0; x < cols; x++) d[x] = x < w ? t->main[(size_t)y * t->cols + x] : b;
+		head = (head + 1) % t->sb_max;
+		if (count < t->sb_max) count++;
+	}
+	for (int y = 0; y < rows; y++) {
+		int sy = y + shift;
+		if (sy < t->rows) for (int x = 0; x < w; x++) nm[(size_t)y * cols + x] = t->main[(size_t)sy * t->cols + x];
+		if (y < t->rows) for (int x = 0; x < w; x++) na[(size_t)y * cols + x] = t->alt[(size_t)y * t->cols + x];
+	}
+	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb);
+	t->main = nm; t->alt = na; t->tabs = ntabs; t->dirty = ndirty; t->sb = nsb;
+	t->sb_count = count; t->sb_head = head;
+	t->grid = t->using_alt ? t->alt : t->main;
+	t->cols = cols; t->rows = rows;
+	if (!t->using_alt) t->y -= shift; else t->saved[0].y -= shift;
+	t->top = 0; t->bot = rows - 1;
+	if (t->x >= cols) t->x = cols - 1;
+	if (t->y >= rows) t->y = rows - 1;
+	if (t->y < 0) t->y = 0;
+	t->wrapnext = 0;
+	for (int i = 0; i < 2; i++) {
+		if (t->saved[i].x >= cols) t->saved[i].x = cols - 1;
+		if (t->saved[i].y >= rows) t->saved[i].y = rows - 1;
+		if (t->saved[i].y < 0) t->saved[i].y = 0;
+	}
+	reset_tabs(t);
+	t->view = 0;
+	term_mark_all(t);
+	return 0;
+}
+
 void term_scroll_view(struct term *t, int lines)
 {
 	if (t->using_alt) return;
