@@ -417,11 +417,11 @@ int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
 		surface_logical_size(sf, &w, &hh);
 		if (lx < p->x || ly < p->y || lx >= p->x + w || ly >= p->y + hh) continue;
 		double sx = lx - p->x, sy = ly - p->y;
-		if (sf->has_alpha && sf->pix) {
+		if (sf->has_alpha) {
 			long bx = (long)(sx * sf->scale), by = (long)(sy * sf->scale);
 			if (bx >= sf->bw) bx = sf->bw - 1;
 			if (by >= sf->bh) by = sf->bh - 1;
-			if (!(sf->pix[(size_t)by * sf->bw + bx] >> 24)) continue;   /* a transparent pixel: the pointer goes through */
+			if (surface_clear_at(sf, bx, by)) continue;   /* a transparent pixel: the pointer goes through */
 		}
 		h->zone = Z_CONTENT;
 		h->surf = p->surf;

@@ -72,8 +72,10 @@ int gpu_read_picture(struct gpu *g, int w, int h, uint32_t *out);
 
 /* Pictures made by apps in GPU memory (linux-dmabuf). A format with the layout (modifier) the GPU takes for it. */
 struct gpu_dmabuf_fmt { uint32_t fourcc; uint64_t modifier; };
-/* The GPU's device number (st_rdev of the DRM device vcomp draws with): apps' Mesa needs it to find the same GPU. 0 on success. */
+/* The device number apps are told to draw with (their Mesa needs it to find the same GPU): the render node of the GPU vcomp
+   draws with, which is the only GPU node a sandboxed app has (the screen node when there is no render node). 0 on success. */
 int gpu_device_id(struct gpu *g, unsigned long long *dev);
+int gpu_render_node_of(const char *sys, unsigned ma, unsigned mi, unsigned long long *dev);   /* (devnode.c; tested by tests/vcomp/rendernode.sh) */
 /* The formats and layouts the GPU can take (at most `max`); 0 if importing does not work. */
 int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max);
 /* Import a picture (the file descriptors stay the caller's). Returns a texture (0: failed) and the EGLImage behind it. */

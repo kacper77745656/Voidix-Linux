@@ -662,6 +662,38 @@ static int abuse(struct app *a, const char *what)
 		wl_surface_damage_buffer(a->surf, 0, 0, w, h);
 		wl_surface_commit(a->surf);
 		expect_code = -2;
+	} else if (!strcmp(what, "wide-stride")) {
+		/* (2026-11-14) rows with padding after them (stride > 4 x width), with alpha, then a few rows changed: vcomp sends the
+		   rows to its texture through a small buffer then (OpenGL ES 2 cannot skip bytes between rows). The picture stays up
+		   for 3 s so a screenshot can compare the GPU path with the CPU one (tests/vcomp-headless/gpu-path.sh). */
+		abuse_map(a);
+		int w = 200, h = 150, stride = w * 4 + 36;
+		size_t sz = (size_t)stride * h;
+		int fd = memfd_create("wide", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, sz)) return 3;
+		uint8_t *m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (m == MAP_FAILED) return 3;
+		for (int y = 0; y < h; y++) {
+			uint32_t *row = (uint32_t *)(m + (size_t)y * stride);
+			for (int x = 0; x < w; x++) row[x] = x < 20 ? 0 : 0xff000000u | (uint32_t)(x & 255) << 16 | (uint32_t)(y & 255) << 8 | 0x40;
+			memset(m + (size_t)y * stride + w * 4, 0xee, (size_t)stride - w * 4);   /* padding: must never be shown */
+		}
+		struct wl_shm_pool *pool = wl_shm_create_pool(a->shm, fd, sz);
+		struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+		wl_surface_attach(a->surf, b, 0, 0);
+		wl_surface_damage_buffer(a->surf, 0, 0, w, h);
+		wl_surface_commit(a->surf);
+		wl_display_roundtrip(a->dpy);
+		for (int y = 40; y < 90; y++) {
+			uint32_t *row = (uint32_t *)(m + (size_t)y * stride);
+			for (int x = 60; x < 120; x++) row[x] = 0xffffffffu;
+		}
+		wl_surface_attach(a->surf, b, 0, 0);
+		wl_surface_damage_buffer(a->surf, 60, 40, 60, 50);
+		wl_surface_commit(a->surf);
+		long until = ms_now() + 3000;
+		while (ms_now() < until && wl_display_roundtrip(a->dpy) >= 0) usleep(50000);
+		fine_if_alive = 1;
 	} else if (!strcmp(what, "popup-orphan")) {
 		/* a popup whose parent is destroyed under it, and which is then asked to move (the server used to look at the freed parent) */
 		abuse_map(a);

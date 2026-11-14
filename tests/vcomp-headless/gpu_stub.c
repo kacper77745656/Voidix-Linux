@@ -27,8 +27,36 @@ unsigned gpu_picture_new(struct gpu *g, int w, int h) { (void)g; (void)w; (void)
 int gpu_target_picture(struct gpu *g, unsigned t, struct rect a) { (void)g; (void)t; (void)a; return 0; }
 void gpu_target_screen(struct gpu *g) { (void)g; }
 unsigned gpu_scratch(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
-unsigned gpu_texture_new(int w, int h, const uint32_t *p) { (void)w; (void)h; (void)p; return 0; }
-void gpu_texture_update_rows(unsigned t, int w, int y, int r, const uint32_t *p) { (void)t; (void)w; (void)y; (void)r; (void)p; }
-void gpu_texture_free(unsigned t) { (void)t; }
+/* HH_GPU_TEX=1: textures are kept here in plain memory, so the server's GPU path for shared-memory pictures (sent straight to
+   the texture at the commit, no copy of vcomp's own) can be drawn by hh and compared with the CPU path (hh_tex). */
+#include <string.h>
+enum { MAXTEX = 4096 };
+static uint32_t *tex_pix[MAXTEX];
+static int tex_w[MAXTEX], tex_h[MAXTEX];
+unsigned gpu_texture_new(int w, int h, const uint32_t *p)
+{
+	if (!getenv("HH_GPU_TEX")) { (void)w; (void)h; (void)p; return 0; }
+	for (unsigned i = 1; i < MAXTEX; i++)
+		if (!tex_pix[i]) {
+			if (!(tex_pix[i] = calloc((size_t)w * h, 4))) return 0;
+			tex_w[i] = w; tex_h[i] = h;
+			if (p) memcpy(tex_pix[i], p, (size_t)w * h * 4);
+			return i;
+		}
+	return 0;
+}
+void gpu_texture_update_rows(unsigned t, int w, int y, int r, const uint32_t *p)
+{
+	if (!t || t >= MAXTEX || !tex_pix[t]) return;
+	if (w != tex_w[t] || y < 0 || r < 0 || y + r > tex_h[t]) { fprintf(stderr, "hh: texture %u: bad row update %d+%d (w %d)\n", t, y, r, w); abort(); }
+	memcpy(tex_pix[t] + (size_t)y * w, p, (size_t)w * r * 4);
+}
+void gpu_texture_free(unsigned t) { if (t && t < MAXTEX) { free(tex_pix[t]); tex_pix[t] = NULL; } }
+const uint32_t *hh_tex(unsigned t, int *w, int *h)
+{
+	if (!t || t >= MAXTEX || !tex_pix[t]) return NULL;
+	*w = tex_w[t]; *h = tex_h[t];
+	return tex_pix[t];
+}
 int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const char *utf8, uint32_t rgb, float alpha, struct rect clip, int maxw)
 { (void)g; (void)t; (void)weight; (void)px; (void)x; (void)baseline; (void)utf8; (void)rgb; (void)alpha; (void)clip; (void)maxw; return 0; }

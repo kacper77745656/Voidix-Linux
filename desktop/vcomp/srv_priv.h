@@ -141,12 +141,17 @@ struct surface {
 	struct subsurf self;                    /* this surface's own place in `stack` */
 	struct wl_list stack;                   /* subsurf entries, bottom first: the subsurfaces below it, itself, those above it */
 
-	uint32_t *pix;                          /* our copy of the last committed picture (shared memory), 0xAARRGGBB */
-	struct dbuf *dbuf;                      /* or the last committed picture in GPU memory (then pix is NULL) */
+	int shm;                                /* the surface shows a shared-memory picture: in `tex` (with a GPU) or in `pix` */
+	uint32_t *pix;                          /* our copy of it, 0xAARRGGBB: only without a GPU (the headless tests). With a GPU
+	                                           the app's picture goes straight into `tex` at the commit and no copy is kept
+	                                           (maintainer, 2026-11-14: a full-screen copy was 21 MB for nothing) */
+	uint8_t *amask;                         /* with a GPU and a picture with alpha: one bit per pixel, 1 = not see-through
+	                                           (for clicks through clear parts of the shell's panels), rows of (bw+7)/8 bytes */
+	struct dbuf *dbuf;                      /* or the last committed picture in GPU memory (then shm is 0) */
 	int bw, bh;                             /* its size in buffer pixels */
 	unsigned tex;                           /* the same picture in GPU memory (made when it is first drawn), tex_w x tex_h */
 	int tex_w, tex_h;
-	int dirty_y0, dirty_y1;                 /* rows of `pix` the GPU copy lacks (none when y1 <= y0) */
+	int dirty_y0, dirty_y1;                 /* rows of `pix` the GPU copy lacks (none when y1 <= y0; only with `pix`) */
 	int scale;                              /* buffer scale */
 	struct vport vp;                        /* cropping and scaling that is in force */
 	struct wl_resource *viewport;           /* its wp_viewport, if any (viewport.c) */
@@ -161,7 +166,8 @@ struct surface {
 	struct popup *pop;
 	struct panel *panel;                    /* a surface of the desktop shell (panel.c) */
 	int entered;                            /* wl_surface.enter was sent */
-	long pix_bytes;                         /* the size of `pix`, as counted against the app's allowance (srv.c) */
+	long pix_bytes;                         /* the size of the shared-memory picture vcomp keeps (`pix`, or `tex` with a GPU),
+	                                           as counted against the app's allowance (srv.c) */
 	/* X11 (xwayland.c): a surface of Xwayland. Its coordinates are the X server's, which are physical pixels: `units` of them
 	   make one logical pixel (the screen scale; 1 for every other surface), and its pictures always have the screen's scale. */
 	int units;
@@ -173,7 +179,10 @@ struct surface {
 /* Surface coordinates of a surface's client per logical pixel (2 for Xwayland's on a 2x screen, see `units`). */
 static inline int surface_units(const struct surface *sf) { return sf->units > 0 ? sf->units : 1; }
 
-static inline int surface_has_picture(const struct surface *sf) { return sf->pix || sf->dbuf; }
+static inline int surface_has_picture(const struct surface *sf) { return sf->shm || sf->dbuf; }
+
+/* 1 if the surface's picture is see-through (alpha 0) at buffer pixel bx, by (srv.c). */
+int surface_clear_at(const struct surface *sf, long bx, long by);
 
 /* The size the surface has on the screen, in surface units (not pixels): the viewport's size if it has one, else the picture's. */
 static inline void surface_logical_size(const struct surface *sf, int *w, int *h)

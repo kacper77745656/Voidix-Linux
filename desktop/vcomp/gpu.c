@@ -11,6 +11,7 @@
 #include <drm/drm_mode.h>
 #include <errno.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <gbm.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -716,10 +717,16 @@ void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image)
 	if (image && p_destroy_image) p_destroy_image(EGLDPY(g), (EGLImageKHR)image);
 }
 
+/* The device number apps are told to draw with (linux-dmabuf feedback): the GPU's RENDER node (renderD128), not the screen
+   node vcomp itself has open (card0). Sandboxed apps only have the render node in their /dev, and Mesa looks the number up
+   among the nodes it can see: told card0, it found nothing in a sandbox, EGL failed and LibreWolf drew on the CPU (found
+   2026-11-14 from maintainer about:support: GLXTEST_FAILED). The render node of the same GPU is found through sysfs
+   (/sys/dev/char/MAJ:MIN/device/drm/renderDNNN/dev); without one the screen node is used, as before. */
 int gpu_device_id(struct gpu *g, unsigned long long *dev)
 {
 	struct stat st;
 	if (!g || !g->gbm || fstat(gbm_device_get_fd(g->gbm), &st) || !S_ISCHR(st.st_mode)) return -1;
 	*dev = (unsigned long long)st.st_rdev;
+	if (gpu_render_node_of("/sys", major(st.st_rdev), minor(st.st_rdev), dev)) gpu_log("gpu: no render node found for %u:%u: apps are told the screen node", major(st.st_rdev), minor(st.st_rdev));
 	return 0;
 }

@@ -21,7 +21,7 @@
  *
  *   vactivity --print   two samples 2 s apart, printed as text (for the terminal and the tests); no window.
  * For tests: VACTIVITY_APPS_CGROUP (default /sys/fs/cgroup/apps), VACTIVITY_STATUS (/run/vinit/status), VACTIVITY_APPDIR
- * (/usr/share/apps).
+ * (/usr/share/apps), VACTIVITY_MEMINFO (/proc/meminfo).
  */
 #define _GNU_SOURCE
 #include "vui.h"
@@ -43,6 +43,7 @@
 #define MAX_ROWS 160
 
 static const char *apps_cg = "/sys/fs/cgroup/apps", *status_file = "/run/vinit/status", *app_dir = "/usr/share/apps";
+static const char *meminfo_file = "/proc/meminfo";
 
 /* ---- small readers ------------------------------------------------------------------------------------------------------ */
 
@@ -384,14 +385,17 @@ static double gpu_busy(double dt)
 
 /* The memory no app or service owns (maintainer, 2026-11-14: the lines did not add up to the total; "split into a few"):
      Graphics memory  on this laptop the GPU uses normal RAM; the pictures of the windows, the screen's buffers and the apps' GPU
-                      data are the graphics driver's, not any process's. = what the driver's clients report (xe fdinfo
-                      drm-resident-*, a buffer shared by two clients counted once) + shared memory that no process has mapped
-                      (Shmem - files in memory folders - the Pss_Shmem of all processes; i915's buffers are there)
+                      data are the graphics driver's, not any process's. = the kernel's own count of the memory the GPU
+                      drivers hold (/proc/meminfo GPUActive + GPUReclaim, kernel 7.x; exact, since 2026-11-14: the estimate
+                      below said 128 MB where the kernel counted 196 MB) or, on a kernel without it, what the driver's
+                      clients report (xe fdinfo drm-resident-*, a buffer shared by two clients counted once); + shared memory
+                      that no process has mapped (Shmem - files in memory folders - the Pss_Shmem of all processes; i915's
+                      buffers are there)
      Kernel           SUnreclaim + KernelStack + PageTables + SecPageTables (the kernel's own memory that cannot be given back)
      Other            what is left of "used" (MemTotal - MemAvailable): memory folders (/run, /tmp), processes on no line
                       (process 1, ...), caches that cannot be given back at once
    The three are estimates from /proc/meminfo; together with the lines above them they add up to the total. */
-static long long mi_shmem, mi_kernel;
+static long long mi_shmem, mi_kernel, mi_gpu = -1;    /* mi_gpu: GPUActive + GPUReclaim, -1 when the kernel has no such line */
 static long long sys_graphics_kb, sys_kernel_kb, sys_other_kb;
 
 static long long tmpfs_used_kb(void)
@@ -413,10 +417,13 @@ static void system_lines(long long rows_kb, long long pss_shmem_kb)
 {
 	long long g = mi_shmem - tmpfs_used_kb() - pss_shmem_kb;
 	if (g < 0) g = 0;
-	/* xe (this laptop) keeps GPU buffers outside shared memory: what its clients report. A buffer shared between two clients
-	   (an app's picture that the compositor shows) is in both: counted once. */
-	double x = gpu_res_kb - gpu_shr_kb / 2;
-	if (x > 0) g += (long long)x;
+	/* xe (this laptop) keeps GPU buffers outside shared memory: the kernel's count, or else what its clients report (a buffer
+	   shared between two clients, an app's picture that the compositor shows, is in both: counted once). */
+	if (mi_gpu >= 0) g += mi_gpu;
+	else {
+		double x = gpu_res_kb - gpu_shr_kb / 2;
+		if (x > 0) g += (long long)x;
+	}
 	sys_graphics_kb = g;
 	sys_kernel_kb = mi_kernel;
 	long long o = tot.mem_used_kb - rows_kb - sys_graphics_kb - sys_kernel_kb;
@@ -433,10 +440,11 @@ static void sample_totals(double dt, int first)
 		if (!first && all > prev_cpu_all) tot.cpu = 100.0 * (double)((all - prev_cpu_all) - (idle - prev_cpu_idle)) / (double)(all - prev_cpu_all);
 		prev_cpu_all = all; prev_cpu_idle = idle;
 	}
-	if (read_file("/proc/meminfo", text, sizeof text) > 0) {
+	if (read_file(meminfo_file, text, sizeof text) > 0) {
 		tot.mem_total_kb = (long long)field_ull(text, "MemTotal");
 		tot.mem_used_kb = tot.mem_total_kb - (long long)field_ull(text, "MemAvailable");
 		mi_shmem = (long long)field_ull(text, "Shmem");
+		mi_gpu = strstr(text, "\nGPUActive:") ? (long long)(field_ull(text, "GPUActive") + field_ull(text, "GPUReclaim")) : -1;
 		mi_kernel = (long long)(field_ull(text, "SUnreclaim") + field_ull(text, "KernelStack") + field_ull(text, "PageTables") +
 		                        field_ull(text, "SecPageTables"));
 	}
@@ -873,6 +881,7 @@ int main(int argc, char **argv)
 	if (getenv("VACTIVITY_APPS_CGROUP")) apps_cg = getenv("VACTIVITY_APPS_CGROUP");
 	if (getenv("VACTIVITY_STATUS")) status_file = getenv("VACTIVITY_STATUS");
 	if (getenv("VACTIVITY_APPDIR")) app_dir = getenv("VACTIVITY_APPDIR");
+	if (getenv("VACTIVITY_MEMINFO")) meminfo_file = getenv("VACTIVITY_MEMINFO");
 	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
 	if (ncpu < 1) ncpu = 1;
 	hz = sysconf(_SC_CLK_TCK);

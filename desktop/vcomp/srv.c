@@ -113,7 +113,8 @@ void srv_set_gpu(struct srv *s, struct gpu *g)
 unsigned surface_texture(struct srv *s, struct surface *sf)
 {
 	if (sf->dbuf) return s->gpu ? sf->dbuf->tex : 0;
-	if (!sf->pix || !s->gpu || sf->bw < 1 || sf->bh < 1) return 0;
+	if (!sf->shm || !s->gpu || sf->bw < 1 || sf->bh < 1) return 0;
+	if (!sf->pix) return sf->tex;                   /* sent at the commit (take_picture) */
 	if (!sf->tex || sf->tex_w != sf->bw || sf->tex_h != sf->bh) {
 		if (sf->tex) gpu_texture_free(sf->tex);
 		sf->tex = gpu_texture_new(sf->bw, sf->bh, sf->pix);
@@ -288,12 +289,52 @@ static int pix_account(struct surface *s, long bytes)
 	return 0;
 }
 
+/* Forget the shared-memory picture: our copy and the see-through map (the texture is freed by surface_free_texture). */
 static void surface_free_pix(struct surface *s)
 {
-	if (!s->pix) return;
 	free(s->pix);
 	s->pix = NULL;
-	pix_account(s, 0);
+	free(s->amask);
+	s->amask = NULL;
+	s->shm = 0;
+	if (s->pix_bytes) pix_account(s, 0);
+}
+
+int surface_clear_at(const struct surface *sf, long bx, long by)
+{
+	if (!sf->shm || !sf->has_alpha || bx < 0 || by < 0 || bx >= sf->bw || by >= sf->bh) return 0;
+	if (sf->pix) return !(sf->pix[(size_t)by * sf->bw + bx] >> 24);
+	if (sf->amask) return !(sf->amask[(size_t)by * ((sf->bw + 7) / 8) + bx / 8] >> (bx & 7) & 1);
+	return 0;
+}
+
+/* Rows y0..y1 of an app's shared-memory picture (rows `stride` bytes apart) into the surface's texture and, for a picture
+   with alpha, into its see-through map. Rows that are not packed (stride > 4 x width) go through a small buffer, as
+   OpenGL ES 2 cannot skip bytes between rows. */
+static void send_rows(struct surface *s, const uint8_t *data, int stride, int y0, int y1)
+{
+	int w = s->bw;
+	if (stride == w * 4) gpu_texture_update_rows(s->tex, w, y0, y1 - y0, (const uint32_t *)(data + (size_t)y0 * stride));
+	else {
+		enum { CHUNK = 32 };
+		uint32_t *tmp = malloc((size_t)w * 4 * CHUNK);
+		if (tmp)
+			for (int y = y0; y < y1; y += CHUNK) {
+				int n = y1 - y < CHUNK ? y1 - y : CHUNK;
+				for (int r = 0; r < n; r++) memcpy(tmp + (size_t)r * w, data + (size_t)(y + r) * stride, (size_t)w * 4);
+				gpu_texture_update_rows(s->tex, w, y, n, tmp);
+			}
+		free(tmp);
+	}
+	if (s->amask) {
+		size_t rb = (size_t)(w + 7) / 8;
+		for (int y = y0; y < y1; y++) {
+			const uint32_t *row = (const uint32_t *)(data + (size_t)y * stride);
+			uint8_t *m = s->amask + (size_t)y * rb;
+			memset(m, 0, rb);
+			for (int x = 0; x < w; x++) if (row[x] >> 24) m[x >> 3] |= (uint8_t)(1u << (x & 7));
+		}
+	}
 }
 
 /* ---- frame callbacks ------------------------------------------------------ */
@@ -584,7 +625,7 @@ void surface_release_picture(struct surface *s)
 	surface_free_texture(s);
 }
 
-/* Copy what changed of a shared-memory picture into our own copy. 0: done;
+/* Take what changed of a shared-memory picture: straight into the texture (with a GPU), or into our own copy (without). 0: done;
    -1: the app was sent an error (or we ran out of memory) and the commit stops. */
 static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, int *nout, int *full)
 {
@@ -612,22 +653,31 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		wl_resource_post_error(ps->buffer, WL_SHM_ERROR_INVALID_STRIDE, "the picture's rows are too short: stride %d for a width of %d", stride, w);
 		return -1;
 	}
-	int resized = !s->pix || s->bw != w || s->bh != h;
-	uint32_t *np = s->pix;
+	int resized = !s->shm || s->bw != w || s->bh != h;
+	int gpu = s->srv->gpu != NULL;
 	if (resized) {
-		/* (while both copies exist the old one is still counted; the new size is checked against the allowance first) */
+		/* (while both pictures exist the old one is still counted; the new size is checked against the allowance first) */
 		struct climit *lim = climit_of(s->client);
 		if (lim && lim->pix_bytes - s->pix_bytes + (long)w * h * 4 > CLIENT_MAX_PICTURE_BYTES) {
 			if (log_allowed()) fprintf(stderr, "vcomp: an app wants more than %ld MB of pictures kept: disconnected\n", CLIENT_MAX_PICTURE_BYTES >> 20);
 			wl_client_post_no_memory(s->client);
 			return -1;
 		}
+	}
+	uint32_t *np = s->pix;
+	uint8_t *nm = NULL;
+	int alpha = fmt == WL_SHM_FORMAT_ARGB8888;
+	if (resized && !gpu) {
 		np = malloc((size_t)w * h * 4);
 		if (!np) { wl_client_post_no_memory(s->client); return -1; }
 	}
+	if (gpu && alpha && (resized || !s->amask)) {
+		nm = calloc((size_t)(w + 7) / 8, (size_t)h);
+		if (!nm) { wl_client_post_no_memory(s->client); return -1; }
+	}
 	/* The damage, in buffer pixels. */
 	struct rect list[SRV_MAX_DMG];
-	int n = 0, all = resized || ps->dmg_full;
+	int n = 0, all = resized || ps->dmg_full || (gpu && alpha && !s->amask);
 	for (int i = 0; i < ps->ndmg && !all; i++) {
 		struct rect r = ps->dmg[i].r;
 		long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
@@ -638,10 +688,31 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		if (y1 > h) y1 = h;
 		if (x1 > x0 && y1 > y0) list[n++] = (struct rect){ (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
 	}
-	if (!n && !all && ps->ndmg == 0 && !s->pix) all = 1;
+	if (!n && !all && ps->ndmg == 0 && !s->shm) all = 1;
+	/* The rows that changed. */
+	int ry0 = 0, ry1 = h;
+	if (!all) {
+		ry0 = h; ry1 = 0;
+		for (int i = 0; i < n; i++) {
+			if (list[i].y < ry0) ry0 = list[i].y;
+			if (list[i].y + list[i].h > ry1) ry1 = list[i].y + list[i].h;
+		}
+	}
 	wl_shm_buffer_begin_access(sb);
 	const uint8_t *data = wl_shm_buffer_get_data(sb);
-	if (all) {
+	if (gpu) {
+		/* Straight into the GPU's copy: the attached picture is always the whole picture, the damage only says which rows
+		   changed, so whole rows are sent from it. No copy of our own is kept. */
+		if (resized) {
+			surface_free_texture(s);
+			s->tex = gpu_texture_new(w, h, NULL);
+			s->tex_w = w; s->tex_h = h;
+		}
+		if (nm) { free(s->amask); s->amask = nm; }
+		if (!alpha) { free(s->amask); s->amask = NULL; }
+		s->bw = w; s->bh = h;
+		if (ry1 > ry0 && s->tex) send_rows(s, data, stride, ry0, ry1);
+	} else if (all) {
 		for (int y = 0; y < h; y++) memcpy(np + (size_t)y * w, data + (size_t)y * stride, (size_t)w * 4);
 	} else {
 		for (int i = 0; i < n; i++)
@@ -649,27 +720,17 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 				memcpy(np + (size_t)y * w + list[i].x, data + (size_t)y * stride + (size_t)list[i].x * 4, (size_t)list[i].w * 4);
 	}
 	wl_shm_buffer_end_access(sb);   /* if the app cut its memory short, this tells it off (and the picture holds zeros) */
-	/* The rows the GPU's copy lacks now (added to what was not sent yet). */
-	{
-		int y0 = 0, y1 = h;
-		if (!all) {
-			y0 = h; y1 = 0;
-			for (int i = 0; i < n; i++) {
-				if (list[i].y < y0) y0 = list[i].y;
-				if (list[i].y + list[i].h > y1) y1 = list[i].y + list[i].h;
-			}
-		}
-		if (y1 > y0) {
-			if (s->dirty_y1 <= s->dirty_y0) { s->dirty_y0 = y0; s->dirty_y1 = y1; }
-			else { if (y0 < s->dirty_y0) s->dirty_y0 = y0; if (y1 > s->dirty_y1) s->dirty_y1 = y1; }
-		}
+	/* Without a GPU: the rows the GPU's copy lacks now (added to what was not sent yet). */
+	if (!gpu && ry1 > ry0) {
+		if (s->dirty_y1 <= s->dirty_y0) { s->dirty_y0 = ry0; s->dirty_y1 = ry1; }
+		else { if (ry0 < s->dirty_y0) s->dirty_y0 = ry0; if (ry1 > s->dirty_y1) s->dirty_y1 = ry1; }
 	}
 	if (resized) {
-		free(s->pix);
-		s->pix = np;
+		if (!gpu) { free(s->pix); s->pix = np; }
 		s->bw = w; s->bh = h;
 		pix_account(s, (long)w * h * 4);
 	}
+	s->shm = 1;
 	s->has_alpha = fmt == WL_SHM_FORMAT_ARGB8888;
 	if (all) { *full = 1; *nout = 0; }
 	else { *full = 0; memcpy(out, list, (size_t)n * sizeof *list); *nout = n; }

@@ -35,9 +35,17 @@ static long now_ms(void)
 
 static uint32_t *canvas;
 
+const uint32_t *hh_tex(unsigned t, int *w, int *h);   /* gpu_stub.c, HH_GPU_TEX */
+
 static void blit(const struct surface *sf, int ox, int oy)
 {
-	if (!sf->pix) return;                       /* GPU buffers cannot be blitted here */
+	const uint32_t *pix = sf->pix;
+	if (!pix && sf->shm && sf->tex) {           /* HH_GPU_TEX: the server's texture, kept in memory by the stub */
+		int tw, th;
+		pix = hh_tex(sf->tex, &tw, &th);
+		if (pix && (tw != sf->bw || th != sf->bh)) { fprintf(stderr, "hh: texture %dx%d for a %dx%d picture\n", tw, th, sf->bw, sf->bh); abort(); }
+	}
+	if (!pix) return;                           /* GPU buffers cannot be blitted here */
 	int w, h;
 	surface_logical_size(sf, &w, &h);
 	double vx = 0, vy = 0, vw = (double)sf->bw / sf->scale, vh = (double)sf->bh / sf->scale;   /* the part of the picture shown (surface units) */
@@ -51,7 +59,7 @@ static void blit(const struct surface *sf, int ox, int oy)
 			int bx = (int)(vx + x * vw / w) * sf->scale, by = (int)(vy + y * vh / h) * sf->scale;
 			if (bx >= sf->bw) bx = sf->bw - 1;
 			if (by >= sf->bh) by = sf->bh - 1;
-			uint32_t s = sf->pix[(size_t)by * sf->bw + (size_t)bx];
+			uint32_t s = pix[(size_t)by * sf->bw + (size_t)bx];
 			uint32_t *d = &canvas[(size_t)cy * W + cx];
 			if (!sf->has_alpha) { *d = s | 0xff000000u; continue; }
 			unsigned a = s >> 24;
@@ -231,7 +239,7 @@ static void dump_tree(struct surface *sf, int depth)
 			surface_logical_size(sf, &lw, &lh);
 			fprintf(stderr, "hh:   %*ssurface %p at %d,%d buffer %dx%d scale %d shown as %dx%d%s %s%s%s\n", depth * 2, "", (void *)sf, ox, oy, sf->bw, sf->bh, sf->scale, lw, lh,
 			        sf->vp.has_src || sf->vp.has_dst ? " (viewport)" : "",
-			        sf->pix ? "shm" : sf->dbuf ? "dmabuf" : "empty", sf->input ? " input-region" : "", sf->sub && sf->sub->sync ? " sync" : "");
+			        sf->shm ? "shm" : sf->dbuf ? "dmabuf" : "empty", sf->input ? " input-region" : "", sf->sub && sf->sub->sync ? " sync" : "");
 		} else if (e->surf) dump_tree(e->surf, depth + 1);
 	}
 }
@@ -246,6 +254,26 @@ static void info(void)
 		if (w->surf) dump_tree(w->surf, 0);
 	}
 	fprintf(stderr, "hh: %d windows, %d clients, kb focus %p\n", n, srv_client_count(srv), (void *)srv->seat.kb_focus);
+}
+
+/* Where the shell's panels take the pointer, every 2 logical pixels: one line per row, '1' where a panel's visible pixel is
+   (see-through pixels let the pointer through). Compared between the CPU path and HH_GPU_TEX (tests/vcomp-headless/gpu-path.sh). */
+static void panelgrid(const char *file)
+{
+	FILE *f = fopen(file, "w");
+	if (!f) return;
+	int lw = W / (srv->out.scale > 0 ? srv->out.scale : 1), lh = H / (srv->out.scale > 0 ? srv->out.scale : 1), n = 0;
+	for (int y = 0; y < lh; y += 2) {
+		for (int x = 0; x < lw; x += 2) {
+			struct hit h = { 0 };
+			int on = panel_hit(srv, x + 0.25, y + 0.25, &h);
+			n += on;
+			fputc(on ? '1' : '0', f);
+		}
+		fputc('\n', f);
+	}
+	fclose(f);
+	fprintf(stderr, "hh: panelgrid %s: %d points on panels\n", file, n);
 }
 
 static const struct { char c; int code; int shift; } keys[] = {
@@ -272,6 +300,7 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
+	else if (!strcmp(st->cmd, "panelgrid")) panelgrid(st->arg);
 	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {
 		srv_pointer_motion(srv, x, y, (uint32_t)t);
@@ -341,7 +370,7 @@ int main(int argc, char **argv)
 	srv_set_debug(!getenv("HH_NO_DEBUG"));      /* the debug log and the "wm" lines the benches read (off by default in the real compositor) */
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
-	if (getenv("HH_FAKE_DMABUF")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf only */
+	if (getenv("HH_FAKE_DMABUF") || getenv("HH_GPU_TEX")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf; GPU path for shm pictures */
 	srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);
 	if (!getenv("HH_CAPTURE_POLICY_DEFAULT")) srv_set_capture_policy(srv, hh_allow);     /* (normally only app "snipping" in its control group) */
 	if (!getenv("HH_NO_GRAB")) srv_set_grabber(srv, hh_grab, NULL);
