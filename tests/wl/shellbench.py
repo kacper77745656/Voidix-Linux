@@ -175,7 +175,9 @@ say('ungrab menu')
 time.sleep(1)
 mc.cmd('sendkey b')
 time.sleep(1)
-result(said('kb leave menu', p9, 6) is not None and 'CLIENT B: keyboard enter' in serial()[p9:], 'letting go of the grab gives the keyboard back to the window that was active')
+# since 2026-11-15 the grab ends with `dismissed` itself (the stuck-grab fault, tests/shell/click-outside.sh): the keyboard is
+# back with the active window from p8 on, and the `ungrab` after it changes nothing
+result('kb leave menu' in serial()[p8:] and 'CLIENT B: keyboard enter' in serial()[p8:], 'the dismissal ends the grab: the keyboard is back with the window that was active')
 result('CLIENT B: key 48 down' in serial()[p9:], 'and keys go to that window again')
 p10 = mark()
 click(xa, ya)

@@ -433,12 +433,17 @@ int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
 }
 
 /* A button was pressed on `target` (NULL: nothing of an app). If a panel has the grab and the click is not
-   on a surface of the shell, the panel is told and the click is consumed. */
+   on a surface of the shell, the grab ends (the keyboard goes back to the active window), the panel is told and the click is
+   consumed. The grab ends HERE, not when the shell answers (2026-11-15, maintainer: "clicking or typing does nothing and I have to
+   go into the emergency terminal and back"): the shell notes "not grabbed any more" when it is told `dismissed` and so never
+   sent `ungrab`; the hidden panel kept the grab, every later click was eaten here and the keys went to the hidden panel, until
+   something else moved the focus (the rescue terminal and back, a window opening or closing). tests/shell/click-outside.sh. */
 int panel_click_outside(struct srv *s, const struct surface *target)
 {
 	struct panel *g = s->shell.grab;
 	if (!g) return 0;
 	if (target && s->shell.client && target->client == s->shell.client) return 0;
+	ungrab(s, g);
 	if (g->res) voidix_panel_send_dismissed(g->res);
 	wl_display_flush_clients(s->display);
 	return 1;

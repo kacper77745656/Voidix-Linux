@@ -168,7 +168,9 @@
     <request name="ungrab"/>
 
     <event name="dismissed">
-      <description summary="the user clicked outside the shell's surfaces while this panel was grabbed"/>
+      <description summary="the user clicked outside the shell's surfaces while this panel was grabbed">
+        The grab is over when this is sent (the keyboard is back with the active window): no `ungrab` is needed.
+      </description>
     </event>
   </interface>
 
