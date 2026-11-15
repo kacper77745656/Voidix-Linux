@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "icu is built in normal mode only"; exit 1; }
+cd source
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-tests --disable-samples --disable-extras --with-data-packaging=library
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

@@ -1,7 +1,7 @@
 name        = ffmpeg
 version     = 8.1.2
-release     = 1
-description = FFmpeg, only what LibreWolf needs: the libavcodec and libavutil libraries with the H.264 and AAC decoders (mp4 videos) and GPU decoding of H.264 through VA-API; no programs, no other codecs (LibreWolf has its own for VP8, VP9, AV1, MP3, Opus and Vorbis)
+release     = 2
+description = FFmpeg, decoders only: H.264, HEVC, VP8, VP9 video and AAC, MP3, Opus, Vorbis, FLAC sound (libavcodec, libavutil, and the libavformat and libavfilter libraries GStreamer's FFmpeg plugin links, with nothing inside them), GPU decoding of H.264 through VA-API; no programs, no encoders
 license     = LGPL-2.1-or-later
 url         = https://ffmpeg.org/
 # Source from the Debian pool (ffmpeg.org can't be reached from the build workspace). 8.1.2 and not 9.0.2: both work with

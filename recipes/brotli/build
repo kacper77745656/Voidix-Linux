@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "brotli is built in normal mode only"; exit 1; }
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DBUILD_SHARED_LIBS=ON -DBROTLI_DISABLE_TESTS=ON -DBUILD_TESTING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build

@@ -1,0 +1,10 @@
+[ -n "$VX_HOST" ] && { echo "gnutls is built in normal mode only"; exit 1; }
+# GnuTLS, not OpenSSL, under glib-networking: its default and best-tested backend. No smart cards (p11-kit), no TPM, no IDN
+# library (libsoup and WebKit handle international names), no C++ part, no documentation.
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-doc --disable-manpages --disable-cxx --disable-guile --disable-tests --disable-nls \
+	--without-p11-kit --without-tpm --without-tpm2 --without-idn --with-included-unistring --without-brotli --without-zstd \
+	--with-default-trust-store-file=/usr/share/ca-certificates/cacert.pem
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete
+rm -rf "$DEST/usr/share/info" "$DEST/usr/share/man" "$DEST/usr/share/doc"

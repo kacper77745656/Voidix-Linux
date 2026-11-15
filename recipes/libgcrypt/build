@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "libgcrypt is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-doc --with-libgpg-error-prefix=/usr
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete
+rm -rf "$DEST/usr/share/man" "$DEST/usr/share/info"

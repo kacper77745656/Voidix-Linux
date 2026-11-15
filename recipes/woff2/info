@@ -1,0 +1,11 @@
+name        = woff2
+version     = 1.0.2
+release     = 1
+description = WOFF2: unpacks the compressed web fonts nearly every site uses; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+license     = MIT
+url         = https://github.com/google/woff2
+# Source from the Debian pool (the same tarball the upstream project released).
+source      = https://deb.debian.org/debian/pool/main/w/woff2/woff2_1.0.2.orig.tar.gz
+sha256      = add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594
+build-needs = brotli python zlib bzip2-libs xz-libs
+build-tools = cmake ninja

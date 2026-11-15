@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "ruby is built in normal mode only"; exit 1; }
+# Only the interpreter for WebKit's code generators: no documentation, no shared library, no gems beyond the bundled ones.
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-install-doc --disable-install-rdoc --disable-install-capi --disable-shared --without-gmp
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

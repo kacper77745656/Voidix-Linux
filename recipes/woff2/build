@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "woff2 is built in normal mode only"; exit 1; }
+# Its CMakeLists.txt asks for CMake 2.8.6; CMake 4 refuses anything older than 3.5 unless told.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_SHARED_LIBS=ON -DNOISY_LOGGING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
+rm -f "$DEST"/usr/bin/woff2_*

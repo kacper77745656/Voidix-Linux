@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "sqlite is built in normal mode only"; exit 1; }
+# --soname=legacy: the library is libsqlite3.so.0, the name every program expects.
+CONFIG_SITE= ./configure --prefix=/usr --disable-static --soname=legacy --disable-readline
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/share/man"

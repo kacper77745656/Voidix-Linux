@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "gstreamer is built in normal mode only"; exit 1; }
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dintrospection=disabled -Dnls=disabled -Ddoc=disabled -Dtests=disabled -Dexamples=disabled -Dbenchmarks=disabled -Dlibunwind=disabled -Dlibdw=disabled -Dbash-completion=disabled -Dptp-helper=disabled -Dtools=enabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

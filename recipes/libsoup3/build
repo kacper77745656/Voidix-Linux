@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "libsoup3 is built in normal mode only"; exit 1; }
+# No Kerberos or NTLM sign-in, no tests; HTTPS comes from glib-networking at run time (so it is not checked here).
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dgssapi=disabled -Dntlm=disabled -Dbrotli=enabled -Dzstd=enabled -Dtls_check=false \
+	-Dintrospection=disabled -Dvapi=disabled -Ddocs=disabled -Dtests=false -Dautobahn=disabled -Dsysprof=disabled -Dpkcs11_tests=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

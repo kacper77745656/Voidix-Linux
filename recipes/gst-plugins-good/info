@@ -1,0 +1,9 @@
+name        = gst-plugins-good
+version     = 1.28.9
+release     = 1
+description = GStreamer good plugins, only the containers and helpers web video needs (MP4, WebM/Matroska, WAV, audio parsers, interleave for Web Audio); for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+license     = LGPL-2.1-or-later
+url         = https://gstreamer.freedesktop.org/
+source      = https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.9.tar.xz
+sha256      = e518cd97483706a252e95e60312a22d23dec6f5e7673af6f5bde719c3a9ca7f4
+build-needs = meson ninja python zlib bzip2-libs xz-libs glib pcre2 libffi gstreamer gst-plugins-base pkgconf

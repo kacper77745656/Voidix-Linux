@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "libwebp is built in normal mode only"; exit 1; }
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --enable-libwebpdemux --enable-libwebpmux --disable-gl --disable-sdl --disable-png --disable-jpeg --disable-tiff --disable-gif --disable-wic
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+find "$DEST" -name '*.la' -delete

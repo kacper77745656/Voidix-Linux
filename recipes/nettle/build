@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "nettle is built in normal mode only"; exit 1; }
+# 3.10 rather than 4.0: GnuTLS 3.8 asks for nettle >= 3.10 and 4.0 changed its interfaces.
+CONFIG_SITE= ./configure --prefix=/usr --libdir=/usr/lib --disable-static --disable-documentation
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/share/info"

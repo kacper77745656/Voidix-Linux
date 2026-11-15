@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Mistral's first choices and the WPE WebKit facts
+Recipes for WPE WebKit 2.54.2 and its libraries (Mistral's engine); harfbuzz with ICU, ffmpeg with the open decoders; kit m12a

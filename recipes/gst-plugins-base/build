@@ -1,0 +1,11 @@
+[ -n "$VX_HOST" ] && { echo "gst-plugins-base is built in normal mode only"; exit 1; }
+# Every optional part off, then only what WebKit's playback uses: playbin/decodebin, appsrc/appsink, typefinding, audio and video
+# conversion and resampling, volume, the ALSA sink, raw parsing, and the GL library (OpenGL ES through EGL on Wayland).
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload -Dauto_features=disabled \
+	-Dintrospection=disabled -Dnls=disabled -Ddoc=disabled -Dtests=disabled -Dexamples=disabled -Dtools=enabled -Dorc=disabled \
+	-Dapp=enabled -Dplayback=enabled -Dtypefind=enabled -Daudioconvert=enabled -Daudioresample=enabled -Daudiorate=enabled \
+	-Dvideoconvertscale=enabled -Dvideorate=enabled -Dvolume=enabled -Drawparse=enabled -Dpbtypes=enabled -Dgio=enabled -Dgio-typefinder=enabled \
+	-Dalsa=enabled -Ddrm=enabled -Dgl=enabled -Dgl_api=gles2 -Dgl_platform=egl -Dgl_winsys=wayland,egl \
+	-Dgl-graphene=disabled -Dgl-jpeg=disabled -Dgl-png=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

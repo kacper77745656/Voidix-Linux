@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "glib-networking is built in normal mode only"; exit 1; }
+# No proxy support (Voidix sets no proxies), TLS through GnuTLS.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dgnutls=enabled -Dopenssl=disabled -Dlibproxy=disabled -Dgnome_proxy=disabled -Denvironment_proxy=disabled \
+	-Dtests=false -Dinstalled_tests=false
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

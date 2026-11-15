@@ -1,0 +1,9 @@
+name        = libpsl
+version     = 0.21.0
+release     = 1
+description = libpsl: the public suffix list (which part of a web address is the site, for cookies); built-in list, international names through ICU; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+license     = MIT
+url         = https://github.com/rockdaboot/libpsl
+source      = https://github.com/rockdaboot/libpsl/releases/download/libpsl-0.21.0/libpsl-0.21.0.tar.gz
+sha256      = 41bd1c75a375b85c337b59783f5deb93dbb443fb0a52d257f403df7bd653ee12
+build-needs = icu python zlib bzip2-libs xz-libs
