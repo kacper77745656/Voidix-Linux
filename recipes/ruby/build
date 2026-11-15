@@ -1,6 +1,10 @@
 [ -n "$VX_HOST" ] && { echo "ruby is built in normal mode only"; exit 1; }
 # Only the interpreter for WebKit's code generators: no documentation, no shared library, no gems beyond the bundled ones.
+# Release 2 (2026-11-15): with libyaml, so the psych extension is built; WebKit's GeneratePreferences.rb does `require "yaml"`
+# (release 1 left psych out silently and WebKit stopped with "cannot load such file -- psych").
 CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --disable-install-doc --disable-install-rdoc --disable-install-capi --disable-shared --without-gmp
 make -j"$JOBS"
 make DESTDIR="$DEST" install
 find "$DEST" -name '*.la' -delete
+# Missing extensions are only warnings in Ruby's build; this one must be there.
+find "$DEST" -name psych.so | grep -q . || { echo "ruby: the psych extension (YAML) was not built"; exit 1; }

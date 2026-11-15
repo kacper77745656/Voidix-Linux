@@ -8,6 +8,7 @@ url         = https://wpewebkit.org/
 source      = https://wpewebkit.org/releases/wpewebkit-2.54.2.tar.xz
 sha256      = f3284e19e47fcb5ac8c63c2e1c113dbd65b2423eb8a545f5b345707829004f56
 build-needs = python perl gperf zlib bzip2-libs xz-libs zstd zstd-libs glib pcre2 libffi harfbuzz icu freetype fontconfig expat libpng libjpeg-turbo libwebp libepoxy libgcrypt libgpg-error libtasn1 libsoup3 nghttp2 libpsl brotli woff2 sqlite libxkbcommon libxml2 libwayland wayland-protocols mesa libdrm libpciaccess xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXext libXfixes libxshmfence libXxf86vm gstreamer gst-plugins-base gst-plugins-bad alsa-lib libva pkgconf
-build-tools = cmake ninja ruby
+# libyaml: Ruby's psych extension loads it (in case vx does not bring in a build tool's own needs)
+build-tools = cmake ninja ruby libyaml
 # Not linked, loaded at run time: HTTPS (glib-networking), the media plugins, the GPU video decoder, the certificate list.
 needs       = glib-networking gst-plugins-good gst-libav intel-media-driver ca-certificates inter-font
