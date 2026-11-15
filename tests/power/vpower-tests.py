@@ -55,6 +55,7 @@ w(f"{ROOT}/sys/class/power_supply/AC/online", "1\n")
 for c in range(2):
     w(f"{ROOT}/sys/devices/system/cpu/cpu{c}/cpufreq/energy_performance_preference", "performance\n")
 w(f"{ROOT}/sys/devices/system/cpu/intel_pstate/no_turbo", "0\n")
+w(f"{ROOT}/sys/devices/system/cpu/intel_pstate/max_perf_pct", "100\n")
 w(f"{ROOT}/sys/module/pcie_aspm/parameters/policy", "[default] performance powersave powersupersave\n")
 w(f"{ROOT}/sys/bus/pci/devices/0000:00:02.0/power/control", "on\n")
 w(f"{ROOT}/sys/bus/pci/devices/0000:00:1f.0/power/control", "on\n")
@@ -471,7 +472,7 @@ def ps_files():
     g = lambda rel: r(f"{ROOT}/sys/{rel}")
     return dict(epp0=g("devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
                 epp1=g("devices/system/cpu/cpu1/cpufreq/energy_performance_preference"),
-                turbo=g("devices/system/cpu/intel_pstate/no_turbo"), aspm=g("module/pcie_aspm/parameters/policy"),
+                turbo=g("devices/system/cpu/intel_pstate/no_turbo"), maxp=g("devices/system/cpu/intel_pstate/max_perf_pct"), aspm=g("module/pcie_aspm/parameters/policy"),
                 gpu=g("bus/pci/devices/0000:00:02.0/power/control"), isa=g("bus/pci/devices/0000:00:1f.0/power/control"),
                 usb=g("bus/pci/devices/0000:00:14.0/power/control"),
                 alpha=g("fs/cgroup/apps/alpha/cpu.max"), beta=g("fs/cgroup/apps/beta/cpu.max"),
@@ -482,7 +483,7 @@ flag = f"{ROOT}/run/vpower/saver"
 note = f"{ROOT}/run/vpower/saver-before"
 f0 = ps_files()
 ok("normal mode: the processor is balanced (not touched otherwise), no flag, no note",
-   f0["epp0"] == "balance_performance" and f0["epp1"] == "balance_performance" and f0["turbo"] == "0" and f0["alpha"] == "400000 100000"
+   f0["epp0"] == "balance_performance" and f0["epp1"] == "balance_performance" and f0["turbo"] == "0" and f0["maxp"] == "85" and f0["alpha"] == "400000 100000"
    and not os.path.exists(flag) and not os.path.exists(note), f0)
 sh = shell_connect()
 lines(sh, 0.6)
@@ -490,7 +491,7 @@ sh.sendall(b"powersaver 1\n")
 o = lines(sh, 0.8)
 f1 = ps_files()
 ok("Power Saver on: confirmed to the shell", o == ["powersaver 1"], o)
-ok("Power Saver on: processor preference 'power' on every core and turbo off", f1["epp0"] == "power" and f1["epp1"] == "power" and f1["turbo"] == "1", f1)
+ok("Power Saver on: processor preference 'power' on every core and turbo off", f1["epp0"] == "power" and f1["epp1"] == "power" and f1["turbo"] == "1" and f1["maxp"] == "85", f1)
 ok("Power Saver on: every app's processor budget halved", f1["alpha"] == "200000 100000" and f1["beta"] == "200000 100000", f1)
 ok("Power Saver on: the Terminal (cpu = all, a root app) keeps the whole processor; an app only claiming it is halved",
    f1["term"] == "max 100000" and f1["cheat"] == "200000 100000", f1)
@@ -525,7 +526,7 @@ sh.sendall(b"powersaver 0\n")
 o = lines(sh, 0.8)
 f3 = ps_files()
 ok("Power Saver off: confirmed to the shell", o == ["powersaver 0"], o)
-ok("Power Saver off: the processor is balanced again, turbo on, budgets normal", f3["epp0"] == "balance_performance" and f3["epp1"] == "balance_performance"
+ok("Power Saver off: the processor is balanced again, turbo on, budgets normal", f3["epp0"] == "balance_performance" and f3["maxp"] == "85" and f3["epp1"] == "balance_performance"
    and f3["turbo"] == "0" and f3["alpha"] == "400000 100000" and f3["beta"] == "400000 100000", f3)
 ok("Power Saver off: the Terminal still has no budget (not given the normal one)", f3["term"] == "max 100000", f3)
 ok("Power Saver off: the ASPM policy and the devices are exactly as before (the 'auto' one untouched)",

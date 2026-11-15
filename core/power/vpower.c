@@ -717,12 +717,22 @@ static void bright_key(int key)
 /* The same on battery and on the charger, like Apple (maintainer, 2026-11-08): "balance_performance" (Intel's balanced
    setting: boosts when something is done, settles when idle). Battery saving comes later with a Power Saver mode. */
 static void cpu_epp(const char *value, int *done, int *failed);
+static int sys_put(const char *rel, const char *value);
+
+/* The processor's top speed in normal mode: 85 % (maintainer, 2026-11-15, after testing in a browser game: full speed ran at about
+   85 °C, turbo off and a 70 % cap were cool but laggy, 85 % was "cool enough" and felt fine). Turbo boost stays on, it only
+   stops short of the hottest part. Power Saver does not touch this (it switches turbo off on top). */
+#define NORMAL_MAX_PERF "85"
 
 static void cpu_energy(void)
 {
 	int done, failed;
 	cpu_epp("balance_performance", &done, &failed);
 	if (done || failed) say("processor energy preference: balanced on %d cores%s", done, failed ? " (some refused)" : "");
+	if (!sys_put("devices/system/cpu/intel_pstate/max_perf_pct", NORMAL_MAX_PERF))
+		say("processor top speed: %s %%", NORMAL_MAX_PERF);
+	else
+		say("processor top speed: could not be set (no intel_pstate max_perf_pct)");
 }
 
 /* ---- Power Saver ----------------------------------------------------------------------------------------------- */

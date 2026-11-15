@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: laptop test 5 passed, all five tests of kit m11g done
+vpower: normal mode caps the processor's top speed at 85 % (cooler in games)
