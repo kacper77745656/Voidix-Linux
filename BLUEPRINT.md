@@ -1,3 +1,3 @@
 # Development notes
 
-vcomp: the background as a small picture stretched by the GPU, no full-size copies (about 42 MB)
+vwin: apps report only the rows that changed (row numbers compared), unchanged pictures are not sent; test app-damage.sh

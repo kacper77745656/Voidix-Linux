@@ -23,6 +23,8 @@ struct buf {
 	size_t size;
 	int w, h;
 	int busy;
+	uint64_t *rows;                 /* one number per row of the picture last given to the compositor (see changed_rows) */
+	int rows_known;
 };
 
 struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; };
@@ -91,6 +93,7 @@ static const struct wl_buffer_listener buf_listener = { buf_release };
 static void buf_free(struct buf *b)
 {
 	if (b->b) { wl_buffer_destroy(b->b); munmap(b->map, b->size); }
+	free(b->rows);
 	memset(b, 0, sizeof *b);
 }
 
@@ -110,6 +113,42 @@ static int buf_make(struct priv *p, struct buf *b, int w, int h)
 	return 0;
 }
 
+/* Which rows of the picture changed since the last one given to the compositor (maintainer, 2026-11-15: the GPU went to 28 %
+   while the pointer moved over Activity: every change, even one line's highlight, was reported as "the whole window", so
+   the compositor sent the whole picture to the GPU and drew all of it again). The apps draw their whole picture each time;
+   here a number is worked out for every row and compared with the row's number from last time. The runs of changed rows are
+   returned in run[] (y, height pairs; at most max of them, the rest joined into the last one). Returns the number of runs:
+   0 = nothing changed; -1 = not known (the first picture, or no memory): everything. */
+static uint64_t row_number(const uint32_t *px, int w)
+{
+	uint64_t h = 0x9e3779b97f4a7c15ull;
+	int i = 0;
+	for (; i + 1 < w; i += 2) {
+		uint64_t v = (uint64_t)px[i] | (uint64_t)px[i + 1] << 32;
+		h = (h ^ v) * 0xff51afd7ed558ccdull;
+		h ^= h >> 29;
+	}
+	if (i < w) { h = (h ^ px[i]) * 0xff51afd7ed558ccdull; h ^= h >> 29; }
+	return h;
+}
+
+static int changed_rows(struct buf *b, int run[][2], int max)
+{
+	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
+	if (!b->rows) return -1;
+	int n = 0, known = b->rows_known;
+	for (int y = 0; y < b->h; y++) {
+		uint64_t v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
+		if (known && v == b->rows[y]) continue;
+		b->rows[y] = v;
+		if (n && run[n - 1][0] + run[n - 1][1] == y) run[n - 1][1]++;            /* the run goes on */
+		else if (n < max) { run[n][0] = y; run[n][1] = 1; n++; }
+		else run[n - 1][1] = y + 1 - run[n - 1][0];                              /* too many runs: the last one takes the rest */
+	}
+	b->rows_known = 1;
+	return known ? n : -1;
+}
+
 static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
@@ -127,9 +166,12 @@ static void do_draw(struct priv *p)
 	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
 	p->dirty = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
+	int run[16][2], n = changed_rows(b, run, 16);
+	if (n == 0) return;                              /* the same picture as last time: nothing to tell the compositor */
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
-	wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
+	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
+	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, 0, run[i][0], w->w, run[i][1]);
 	wl_surface_commit(p->surf);
 	b->busy = 1;
 }
