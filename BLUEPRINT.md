@@ -1,3 +1,3 @@
 # Development notes
 
-vwin: apps report only the rows that changed (row numbers compared), unchanged pictures are not sent; test app-damage.sh
+voidix-core 0.22, voidix-desktop 0.35, kit m11g; BLUEPRINT
