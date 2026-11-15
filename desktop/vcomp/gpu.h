@@ -62,6 +62,8 @@ void gpu_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* A picture in GPU memory. `pix` is 0xAARRGGBB (or 0x00RRGGBB for GPU_OPAQUE), w * h pixels. 0 if it failed. */
 unsigned gpu_texture_new(int w, int h, const uint32_t *pix);
+/* The same, but stretched smoothly when drawn larger than it is (the background: a small picture over the whole screen). */
+unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix);
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
 /* Replace `rows` rows of the picture, from row `y0` on (`pix` points at the first of them; the rows are `w` pixels wide). */
 void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);

@@ -553,12 +553,14 @@ int main(int argc, char **argv)
 		kms_close(&v->kms);
 		return 1;
 	}
-	{                                                /* the background: worked out once, kept in GPU memory */
+	{   /* the background: worked out once as a small picture (an eighth of the screen each way) that the GPU stretches smoothly;
+	       a full-size one was 21 MB of GPU memory and left a 21 MB copy behind in this program (2026-11-15) */
 		double tb = mono_us();
-		struct canvas bc = { v->kms.width, v->kms.height, calloc((size_t)v->kms.width * v->kms.height, 4) };
+		struct canvas bc = { (v->kms.width + 7) / 8, (v->kms.height + 7) / 8, NULL };
+		bc.pix = calloc((size_t)bc.w * bc.h, 4);
 		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
-		draw_background(&bc, (struct rect){ 0, 0, bc.w, bc.h });
-		v->bg_tex = gpu_texture_new(bc.w, bc.h, bc.pix);
+		draw_background_small(&bc, v->kms.width, v->kms.height);
+		v->bg_tex = gpu_texture_new_smooth(bc.w, bc.h, bc.pix);
 		free(bc.pix);
 		fprintf(stderr, "vcomp: background worked out in %.0f ms\n", (mono_us() - tb) / 1000);
 	}
@@ -566,7 +568,7 @@ int main(int argc, char **argv)
 		sprite_cursor(&v->cursors[k], v->scale, k);
 		v->cur_tex[k] = gpu_texture_new(v->cursors[k].w, v->cursors[k].h, v->cursors[k].argb);
 	}
-	gpu_log("gpu: pictures uploaded (background %dx%d, %d pointer shapes)", v->kms.width, v->kms.height, CUR_COUNT);
+	gpu_log("gpu: pictures uploaded (background %dx%d stretched over %dx%d, %d pointer shapes)", (v->kms.width + 7) / 8, (v->kms.height + 7) / 8, v->kms.width, v->kms.height, CUR_COUNT);
 	v->px = v->lw / 2.0; v->py = v->lh / 2.0;
 	v->cursor_rect = cursor_box(v);
 	v->hwcur = kms_cursor_init(&v->kms, v->cursors, CUR_COUNT) == 0;

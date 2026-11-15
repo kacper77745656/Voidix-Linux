@@ -14,6 +14,8 @@ struct sprite { int w, h; uint32_t *argb; int hot_x, hot_y; };
 void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
 /* The desktop background (the mock-up's dark blue-to-black slant) inside r. */
 void draw_background(struct canvas *c, struct rect r);
+/* The background sampled coarsely into a small picture, for the GPU to stretch over a screen of full_w x full_h. */
+void draw_background_small(struct canvas *c, int full_w, int full_h);
 /* Put a sprite with its hot spot at (x, y), only inside `clip`. */
 void draw_sprite(struct canvas *c, const struct sprite *s, int x, int y, struct rect clip);
 /* Put `rgb` over what is there with `alpha` (0 to 255). */

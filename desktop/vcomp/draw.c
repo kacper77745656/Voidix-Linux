@@ -156,6 +156,26 @@ void draw_background(struct canvas *c, struct rect r)
 		memcpy(c->pix + (size_t)y * c->w + r.x, bg_pix + (size_t)y * c->w + r.x, (size_t)r.w * 4);
 }
 
+/* The same slant, sampled coarsely for a screen of full_w x full_h: c is a small picture whose pixel centres stand for points
+   spread evenly over the screen. The GPU stretches it smoothly over the screen, which gives the same slow slant without a
+   picture the size of the screen (21 MB in GPU memory at 2880 x 1800, and as much again here; maintainer, 2026-11-15: "is there
+   anything we can lower any more?"). Nothing is kept. */
+void draw_background_small(struct canvas *c, int full_w, int full_h)
+{
+	bg_init(full_w, full_h);
+	for (int y = 0; y < c->h; y++) {
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		float fy = (y + 0.5f) * full_h / c->h;
+		for (int x = 0; x < c->w; x++) {
+			float fx = (x + 0.5f) * full_w / c->w;
+			float t = ((fx - full_w / 2.0f) * bg_dx + (fy - full_h / 2.0f) * bg_dy) / bg_len + 0.5f;
+			if (t < 0) t = 0;
+			if (t > 1) t = 1;
+			row[x] = bg_lut[(int)(t * (LUT - 1) + 0.5f)];
+		}
+	}
+}
+
 void draw_sprite(struct canvas *c, const struct sprite *s, int x, int y, struct rect clip)
 {
 	clip = rect_clip(clip, c->w, c->h);

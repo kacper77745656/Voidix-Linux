@@ -1,3 +1,3 @@
 # Development notes
 
-Power Saver: vcomp shows at most 60 frames a second (vpower tells it); vpower tests 156/156
+vcomp: the background as a small picture stretched by the GPU, no full-size copies (about 42 MB)

@@ -371,6 +371,14 @@ unsigned gpu_texture_new(int w, int h, const uint32_t *pix)
 	return new_texture(w, h, pix);
 }
 
+unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix)
+{
+	unsigned t = new_texture(w, h, pix);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	return t;
+}
+
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix)
 {
 	glBindTexture(GL_TEXTURE_2D, tex);
