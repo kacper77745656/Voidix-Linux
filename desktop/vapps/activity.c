@@ -405,7 +405,7 @@ static double gpu_busy(double dt)
 /* The memory no app or service owns (maintainer, 2026-11-14: the lines did not add up to the total; "split into a few"):
      Graphics memory  on this laptop the GPU uses normal RAM; the pictures of the windows, the screen's buffers and the apps' GPU
                       data are the graphics driver's, not any process's. = the kernel's own count of the memory the GPU
-                      drivers hold (/proc/meminfo GPUActive + GPUReclaim, kernel 7.x; exact, since 2026-11-14: the estimate
+                      drivers hold (/proc/meminfo GPUActive, kernel 7.x; exact, since 2026-11-14: the estimate
                       below said 128 MB where the kernel counted 196 MB) or, on a kernel without it, what the driver's
                       clients report (xe fdinfo drm-resident-*, a buffer shared by two clients counted once); + shared memory
                       that no process has mapped (Shmem - files in memory folders - the Pss_Shmem of all processes; i915's
@@ -414,8 +414,9 @@ static double gpu_busy(double dt)
      Other            what is left of "used" (MemTotal - MemAvailable): memory folders (/run, /tmp), processes on no line
                       (process 1, ...), caches that cannot be given back at once
    The three are estimates from /proc/meminfo; together with the lines above them they add up to the total. */
-static long long mi_shmem, mi_kernel, mi_gpu = -1;    /* mi_gpu: GPUActive + GPUReclaim, -1 when the kernel has no such line */
-static long long sys_graphics_kb, sys_kernel_kb, sys_other_kb;
+static long long mi_shmem, mi_kernel, mi_gpu = -1;    /* mi_gpu: GPUActive, -1 when the kernel has no such line */
+static long long mi_gpu_cache;                        /* GPUReclaim: graphics memory the driver keeps to reuse and gives back when RAM runs low */
+static long long sys_graphics_kb, sys_kernel_kb, sys_other_kb, sys_gcache_kb;
 
 static long long tmpfs_used_kb(void)
 {
@@ -444,6 +445,7 @@ static void system_lines(long long rows_kb, long long pss_shmem_kb)
 		if (x > 0) g += (long long)x;
 	}
 	sys_graphics_kb = g;
+	sys_gcache_kb = mi_gpu >= 0 ? mi_gpu_cache : 0;
 	sys_kernel_kb = mi_kernel;
 	long long o = tot.mem_used_kb - rows_kb - sys_graphics_kb - sys_kernel_kb;
 	sys_other_kb = o > 0 ? o : 0;
@@ -463,7 +465,15 @@ static void sample_totals(double dt, int first)
 		tot.mem_total_kb = (long long)field_ull(text, "MemTotal");
 		tot.mem_used_kb = tot.mem_total_kb - (long long)field_ull(text, "MemAvailable");
 		mi_shmem = (long long)field_ull(text, "Shmem");
-		mi_gpu = strstr(text, "\nGPUActive:") ? (long long)(field_ull(text, "GPUActive") + field_ull(text, "GPUReclaim")) : -1;
+		/* GPUReclaim is a cache (the kernel's TTM page pool) the kernel empties when RAM runs low, but MemAvailable does not
+		   count it as available: left out of "used" and shown on a line of its own (maintainer 2026-11-15: drop_caches took the total
+		   from 894 to 493 MB). */
+		if (strstr(text, "\nGPUActive:")) {
+			mi_gpu = (long long)field_ull(text, "GPUActive");
+			mi_gpu_cache = (long long)field_ull(text, "GPUReclaim");
+			tot.mem_used_kb -= mi_gpu_cache;
+			if (tot.mem_used_kb < 0) tot.mem_used_kb = 0;
+		} else mi_gpu = -1, mi_gpu_cache = 0;
 		mi_kernel = (long long)(field_ull(text, "SUnreclaim") + field_ull(text, "KernelStack") + field_ull(text, "PageTables") +
 		                        field_ull(text, "SecPageTables"));
 	}
@@ -888,20 +898,20 @@ static void draw(struct vwin *wv, struct vk_canvas *cv)
 	ly += S(&ui, 14);
 	vui_text(&ui, c.name, ly, S(&ui, 24), "SYSTEM (MEMORY NO APP OR SERVICE OWNS)", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
-	const char *sn[3] = { "Graphics memory", "Kernel", "Other (caches, small programs)" };
-	long long sv[3] = { sys_graphics_kb, sys_kernel_kb, sys_other_kb };
-	int rh = S(&ui, 40);
-	for (int i = 0; i < 3; i++) {
-		int ry = ly + i * rh;
+	const char *sn[4] = { "Graphics memory", "Kernel", "Other (caches, small programs)", "Graphics cache (given back when needed)" };
+	long long sv[4] = { sys_graphics_kb, sys_kernel_kb, sys_other_kb, sys_gcache_kb };
+	int rh = S(&ui, 40), nsys = sys_gcache_kb > 0 ? 4 : 3;
+	for (int i = 0; i < nsys; i++) {
+		int ry = ly + i * rh, dim = i == 3;   /* the cache is not part of the total above: shown in the quiet colour */
 		if (i) vui_divider(&ui, c.name, ry, c.right - c.name);
-		vui_text(&ui, c.name, ry, rh, sn[i], S(&ui, 14), C_TEXT, VK_REGULAR, c.cpu - c.name - S(&ui, 8));
+		vui_text(&ui, c.name, ry, rh, sn[i], S(&ui, 14), dim ? C_TEXT2 : C_TEXT, VK_REGULAR, c.cpu - c.name - S(&ui, 8));
 		vui_text(&ui, c.cpu, ry, rh, "-", S(&ui, 14), C_TEXT2, VK_REGULAR, c.mem - c.cpu);
 		char b[48];
 		fmt_bytes(b, sizeof b, (double)sv[i] * 1024);
-		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), C_TEXT, VK_REGULAR, c.disk - c.mem);
-		vui_text(&ui, c.disk, ry, rh, "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.disk);
+		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), dim ? C_TEXT2 : C_TEXT, VK_REGULAR, c.disk - c.mem);
+		vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.disk);
 	}
-	ly += 3 * rh;
+	ly += nsys * rh;
 	list_h = ly - area.y + S(&ui, 12);
 	vui_scroll_end(&ui);
 	if (list_h > area.h) {
@@ -981,6 +991,7 @@ static void print_table(int details)
 	fmt_bytes(a, sizeof a, (double)sys_graphics_kb * 1024); printf("  %-20s %9s\n", "Graphics memory", a);
 	fmt_bytes(a, sizeof a, (double)sys_kernel_kb * 1024); printf("  %-20s %9s\n", "Kernel", a);
 	fmt_bytes(a, sizeof a, (double)sys_other_kb * 1024); printf("  %-20s %9s\n", "Other", a);
+	if (sys_gcache_kb > 0) { fmt_bytes(a, sizeof a, (double)sys_gcache_kb * 1024); printf("  %-20s %9s  (not counted above: given back when needed)\n", "Graphics cache", a); }
 }
 
 int main(int argc, char **argv)
