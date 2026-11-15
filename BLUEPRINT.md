@@ -1,3 +1,3 @@
 # Development notes
 
-voidix-core 0.23, voidix-desktop 0.36; kit m11h
+BLUEPRINT: laptop results of kit m11h
