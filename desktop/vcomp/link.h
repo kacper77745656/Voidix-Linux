@@ -11,11 +11,13 @@
                        idle?                              how long has the user done nothing? (vpower asks when its lock or
                                                           sleep timer is due: it only watches the keyboards itself, the
                                                           mouse and touchpad are seen here)
+                       saver 1|0                          Power Saver on or off: at most 60 frames a second while on
+                                                          (sent after hello and on every change; 2026-11-15)
    Without vpower (the tests, or a system where it is not running) the desktop simply takes the screen at once. */
 #ifndef VCOMP_LINK_H
 #define VCOMP_LINK_H
 
-enum { LINK_NONE, LINK_TAKE, LINK_RELEASE, LINK_GONE, LINK_IDLE };
+enum { LINK_NONE, LINK_TAKE, LINK_RELEASE, LINK_GONE, LINK_IDLE, LINK_SAVER_ON, LINK_SAVER_OFF };
 
 struct link {
 	int fd;                    /* -1: not connected */

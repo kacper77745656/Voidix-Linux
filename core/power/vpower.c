@@ -265,6 +265,7 @@ static void shell_brightness(void) { if (bright_step) shell_send("brightness %d 
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
 static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_s); }
 static void shell_saver(void) { shell_send("powersaver %d", saver); }
+static void desk_saver(void);            /* Power Saver to the compositor (below, with the other messages to the desktop) */
 static void shell_mic(void) { shell_send("mic %d", mic_on); }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
@@ -994,6 +995,7 @@ static void handle_shell_line(char *line)
 			saver = v != 0;
 			if (saver) saver_enter(); else saver_leave();
 			shell_saver();
+			desk_saver();
 			save_soon();
 		}
 	} else if (sscanf(line, "idle lock %d", &v) == 1 || sscanf(line, "idle sleep %d", &v) == 1) {
@@ -1194,6 +1196,10 @@ static void desktop_gone(int clean, const char *why)
 static void kill_desktop(const char *why);
 static void idle_answer(long long ms);
 
+/* Power Saver to the desktop (maintainer, 2026-11-15): the compositor then draws at most 60 frames a second (the panel offers
+   only its 120 Hz mode). Sent when the desktop says hello and whenever Power Saver changes. */
+static void desk_saver(void) { desk_send(saver ? "saver 1" : "saver 0"); }
+
 static void handle_desk_line(char *line)
 {
 	if (!strncmp(line, "hello ", 6)) {
@@ -1205,6 +1211,7 @@ static void handle_desk_line(char *line)
 			if (owner != OWN_DESK) { owner = OWN_DESK; vterm_send("hide"); }   /* (vterm refuses if its lock screen is up, and says so) */
 		} else owner = OWN_TERM;
 		say("desktop says hello (%s)", line + 6);
+		desk_saver();
 		want_settle = 1;
 	} else if (!strcmp(line, "taken")) {
 		ack_taken = 1;

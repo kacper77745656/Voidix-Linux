@@ -89,6 +89,8 @@ struct vcomp {
 	int changed, dirty_box;
 	long last_trace_ms, fps_ms, last_cb_ms;
 	long last_shown_ms;            /* the last picture that reached the screen (the frame watch reports it) */
+	int saver;                     /* Power Saver (vpower says): at most 60 frames a second (maintainer, 2026-11-15) */
+	long flip_landed_ms;           /* when the last page flip landed (a screen refresh): the 60-a-second pace counts from it */
 	int present_busy;              /* gpu_present said "not now" for the last frame (a page flip still pending) */
 	long last_input_ms;                 /* when the user last moved, clicked, scrolled or typed (vpower asks: "idle?") */
 	unsigned long fps_frames;
@@ -334,6 +336,11 @@ static void link_events(struct vcomp *v, long now)
 			snprintf(b, sizeof b, "idle %ld", now > v->last_input_ms ? now - v->last_input_ms : 0L);
 			link_send(&v->link, b);
 		}
+		else if (c == LINK_SAVER_ON || c == LINK_SAVER_OFF) {
+			int on = c == LINK_SAVER_ON;
+			if (on != v->saver) fprintf(stderr, "vcomp: Power Saver %s: %s\n", on ? "on" : "off", on ? "at most 60 frames a second" : "every refresh");
+			v->saver = on;
+		}
 		else if (c == LINK_GONE) fprintf(stderr, "vcomp: vpower went away\n");
 	}
 	/* vpower may restart: connect again and say what we have. */
@@ -415,9 +422,30 @@ static void frame_clip(struct vcomp *v)
 	if (v->nhist < 4) v->nhist++;
 }
 
+/* Power Saver (maintainer, 2026-11-15: "limit the display's refresh rate to 60 in low power mode"; the panel offers only its
+   120 Hz mode, so the screen keeps refreshing at 120 Hz and the compositor shows a new picture at most every second refresh,
+   which makes the apps draw half as often too). A new picture may go out 1.5 refreshes after the last flip landed: it then
+   lands on the second refresh after it. 0: may draw now; else the ms to wait. */
+static long pace_wait(struct vcomp *v, long now)
+{
+	if (!v->saver || v->kms.mode.vrefresh <= 75 || !v->flip_landed_ms) return 0;
+	long gap = 1500 / (long)v->kms.mode.vrefresh;            /* 12 ms at 120 Hz */
+	long since = now - v->flip_landed_ms;
+	return since >= gap || since < 0 ? 0 : gap - since;
+}
+
+/* The pace for frame callbacks to apps with nothing new to show: one refresh, or two in Power Saver. */
+static int frame_period_ms(struct vcomp *v)
+{
+	int hz = v->kms.mode.vrefresh ? (int)v->kms.mode.vrefresh : 60;
+	if (v->saver && hz > 75) hz = (hz + 1) / 2;
+	return 1000 / hz;
+}
+
 static void frame(struct vcomp *v, long now)
 {
 	if (v->kms.flip_pending) return;
+	if (pace_wait(v, now)) return;
 	if (v->stress) {
 		v->stress_x = (v->stress_x + 40) % (v->kms.width - 200);
 		region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
@@ -575,18 +603,18 @@ int main(int argc, char **argv)
 		struct pollfd p[6] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
 				       { v->link.fd, POLLIN } };
 		/* No wake-ups when nothing is going on (maintainer, 2026-11-08): only what is pending sets a time limit. */
-		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? 0 : v->kms.flip_pending ? 100 : -1;
+		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? (int)pace_wait(v, now) : v->kms.flip_pending ? 100 : -1;
 		if (!v->active) timeout = -1;
 		long sn = srv_next_ms(v->srv);
 		if (sn >= 0 && (timeout < 0 || sn < timeout)) timeout = (int)sn;
 		if (v->link.fd < 0 && v->link.path[0] && link_expected(&v->link) && (timeout < 0 || timeout > 2000)) timeout = 2000;   /* vpower back? */
 		if (v->test && (timeout < 0 || timeout > 500)) timeout = 500;                       /* the test box shows a clock */
-		int frame_ms = v->kms.mode.vrefresh ? 1000 / (int)v->kms.mode.vrefresh : 16;
+		int frame_ms = frame_period_ms(v);
 		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
 		poll(p, 6, timeout);
 		now = mono_ms();
 		link_events(v, now);
-		if (p[0].revents && kms_events(&v->kms)) gpu_flip_landed(&v->gpu);
+		if (p[0].revents && kms_events(&v->kms)) { gpu_flip_landed(&v->gpu); v->flip_landed_ms = now; }
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
 		if (p[4].revents) srv_dispatch(v->srv);
