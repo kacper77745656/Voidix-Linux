@@ -1,7 +1,7 @@
 name        = librewolf
 version     = 159.0
-release     = 6
-description = LibreWolf 159.0-1: the Firefox-based web browser with privacy settings on by default. Taken from the project's official AppImage (the program files only; its GTK, Mesa and other libraries are Voidix packages). Runs on the Wayland desktop through GTK 3. Since release 6 it also plays mp4 (H.264 and AAC through the ffmpeg package) and decodes VP9, AV1 and H.264 on the GPU (libva and intel-media-driver). Started by the home menu entry "LibreWolf" (/usr/bin/librewolf is a small script that sets the environment for Voidix).
+release     = 7
+description = LibreWolf 159.0-1: the Firefox-based web browser with privacy settings on by default. Taken from the project's official AppImage (the program files only; its GTK, Mesa and other libraries are Voidix packages). Runs on the Wayland desktop through GTK 3. Since release 7 it keeps no spare tab processes and no preloaded new tab (memory). Since release 6 it also plays mp4 (H.264 and AAC through the ffmpeg package) and decodes VP9, AV1 and H.264 on the GPU (libva and intel-media-driver). Started by the home menu entry "LibreWolf" (/usr/bin/librewolf is a small script that sets the environment for Voidix).
 license     = MPL-2.0
 url         = https://librewolf.net/
 # The official release file, not a Voidix build. The checksum below is of the file downloaded on 2026-11-08 from the project's download server.

@@ -37,6 +37,12 @@ lockPref("browser.sessionstore.max_resumed_crashes", 0);
 lockPref("browser.toolbars.bookmarks.visibility", "never");              // no bookmarks
 lockPref("browser.cache.disk.enable", false);                            // web cache in memory only
 lockPref("browser.cache.memory.enable", true);
+// Memory (maintainer, 2026-11-15: "turn both off", about 70 to 100 MB): no spare tab processes kept ready ("prealloc" in
+// about:memory, 3 of them) and no new-tab page loaded in advance; a new tab opens a little slower. defaultPref: about:config
+// can still turn them back on.
+defaultPref("dom.ipc.processPrelaunch.enabled", false);
+defaultPref("dom.ipc.processPrelaunch.fission.number", 0);
+defaultPref("browser.newtab.preload", false);
 CFG
 
 # The start script: what the browser needs to know about this desktop. The environment an app gets from the desktop is
