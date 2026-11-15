@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: library memory measured; our own browser on WPE WebKit decided
+BLUEPRINT: Mistral's first choices and the WPE WebKit facts
