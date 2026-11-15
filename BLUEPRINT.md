@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: laptop results of kit m11h
+BLUEPRINT: library memory measured; our own browser on WPE WebKit decided
