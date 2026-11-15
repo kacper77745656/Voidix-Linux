@@ -424,12 +424,14 @@ static void frame_clip(struct vcomp *v)
 
 /* Power Saver (maintainer, 2026-11-15: "limit the display's refresh rate to 60 in low power mode"; the panel offers only its
    120 Hz mode, so the screen keeps refreshing at 120 Hz and the compositor shows a new picture at most every second refresh,
-   which makes the apps draw half as often too). A new picture may go out 1.5 refreshes after the last flip landed: it then
-   lands on the second refresh after it. 0: may draw now; else the ms to wait. */
+   which makes the apps draw half as often too). A new picture may go out 1.2 refreshes after the last flip landed (10 ms at
+   120 Hz): just after the refresh in between has passed, so it lands on the second refresh after the last one and the picture
+   has most of a refresh (about 5 ms) to be drawn by the graphics chip. (First try, 1.5 refreshes = 12 ms: the laptop showed
+   39.8 frames a second, every third refresh, 2026-11-15: too little time left to draw.) 0: may draw now; else the ms to wait. */
 static long pace_wait(struct vcomp *v, long now)
 {
 	if (!v->saver || v->kms.mode.vrefresh <= 75 || !v->flip_landed_ms) return 0;
-	long gap = 1500 / (long)v->kms.mode.vrefresh;            /* 12 ms at 120 Hz */
+	long gap = 1200 / (long)v->kms.mode.vrefresh;            /* 10 ms at 120 Hz */
 	long since = now - v->flip_landed_ms;
 	return since >= gap || since < 0 ? 0 : gap - since;
 }

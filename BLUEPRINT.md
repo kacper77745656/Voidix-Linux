@@ -1,3 +1,3 @@
 # Development notes
 
-voidix-core 0.22, voidix-desktop 0.35, kit m11g; BLUEPRINT
+vcomp: Power Saver waits 1.2 refreshes (10 ms) not 1.5; laptop results for kit m11g
