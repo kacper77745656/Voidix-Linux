@@ -1,3 +1,3 @@
 # Development notes
 
-Activity: graphics cache (GPUReclaim) out of used memory, own dimmed System line; BLUEPRINT: m11f on the laptop
+vcomp: freeze apps only when minimised (or the screen is away), not when covered; test freeze-rule.sh

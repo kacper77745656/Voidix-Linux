@@ -5,7 +5,7 @@
      - runs as its own user (one user number per app, kept in /var/lib/voidix/apps/uids), never as root;
      - runs in its own control group /sys/fs/cgroup/apps/ID: at most half the processor (cpu.max 4 of 8 cores; none for one of
        Voidix's own root apps whose .app file says `cpu = all`: the Terminal app, 2026-11-14); the
-       compositor freezes the group while the app is not visible and ends the whole group 5 s after its last window closed;
+       compositor freezes the group while all its windows are minimised (or the screen is away) and ends the whole group 5 s after its last window closed;
      - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
    but without the sandbox, and (maintainer, 2026-11-09) with the user's home folder as its own: its mount namespace shows the

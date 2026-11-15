@@ -4,7 +4,7 @@ built in it as /work/hh, and vapp as /work/vapp or installed). Each runs in its 
 
 run-test.sh    LibreWolf through vapp: own user, own namespaces, empty network when denied, its own sandbox (seccomp on
                its content processes), a page loaded from its private folder.
-run-test2.sh   two apps: LibreWolf (sandboxed) and the test window (trusted); maximising the test window freezes LibreWolf,
+run-test2.sh   two apps: LibreWolf (sandboxed) and the test window (trusted); maximising the test window froze LibreWolf (until 2026-11-15; now only minimising freezes: tests/vcomp-headless/freeze-rule.sh),
                closing it thaws LibreWolf; a second LibreWolf start ends the first copy and starts a fresh one.
 run-test4.sh   (review fixes) LibreWolf closed with Alt+F4 and started again at once: the new copy stays; Voidix's
                LibreWolf settings load without a configuration error.

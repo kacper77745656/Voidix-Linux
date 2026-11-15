@@ -5,9 +5,10 @@
    reads the group of the process that connected (/proc/PID/cgroup). Before the review of 2026-11 only the process was
    looked at: an app that let a short-lived child process make the connection counted as "not an app", and was then
    never frozen and never ended.
-     - Freezing: an app none of whose windows can be seen (all minimised, or fully covered by other windows, or the screen
-       is away: lock screen, rescue terminal) is frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment
-       one of its windows can be seen again. Not frozen: an app that is playing sound, and apps listed in
+     - Freezing: an app whose windows are all minimised, or while the screen is away (lock screen, rescue terminal), is
+       frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment one of its windows is restored (or the
+       screen comes back). A window that is only covered by other windows does not freeze its app (maintainer, 2026-11-15:
+       "frozen when minimised", fewer mistakes and bugs; before, a fully covered window froze its app too). Not frozen: an app that is playing sound, and apps listed in
        /etc/voidix/background ("may run in background", set in the Settings app later; one app id per line).
      - Ending: when an app's last window closes, it gets 5 seconds; then its whole group is ended (cgroup.kill), so every
        process it started ends with it, helpers included.
@@ -404,37 +405,6 @@ static void check_ended(void)
 	}
 }
 
-/* ---- visibility ------------------------------------------------------------------------------------------------------ */
-
-#define MAX_RECTS 256
-
-/* What is left of rectangle r after taking away every rectangle in `cover` (true: something is left). */
-static int something_left(struct rect r, const struct rect *cover, int ncover)
-{
-	struct rect left[MAX_RECTS];
-	int n = 1;
-	left[0] = r;
-	for (int c = 0; c < ncover && n > 0; c++) {
-		struct rect k = cover[c];
-		struct rect next[MAX_RECTS];
-		int m = 0;
-		for (int i = 0; i < n; i++) {
-			struct rect a = left[i];
-			int ax2 = a.x + a.w, ay2 = a.y + a.h, kx2 = k.x + k.w, ky2 = k.y + k.h;
-			if (k.x >= ax2 || kx2 <= a.x || k.y >= ay2 || ky2 <= a.y) { if (m < MAX_RECTS) next[m++] = a; continue; }
-			if (k.y > a.y && m < MAX_RECTS) next[m++] = (struct rect){ a.x, a.y, a.w, k.y - a.y };                   /* above */
-			if (ky2 < ay2 && m < MAX_RECTS) next[m++] = (struct rect){ a.x, ky2, a.w, ay2 - ky2 };                   /* below */
-			int y0 = k.y > a.y ? k.y : a.y, y1 = ky2 < ay2 ? ky2 : ay2;
-			if (k.x > a.x && m < MAX_RECTS) next[m++] = (struct rect){ a.x, y0, k.x - a.x, y1 - y0 };                /* left */
-			if (kx2 < ax2 && m < MAX_RECTS) next[m++] = (struct rect){ kx2, y0, ax2 - kx2, y1 - y0 };                /* right */
-		}
-		if (m >= MAX_RECTS) return 1;           /* too complicated to tell: count it as visible */
-		memcpy(left, next, sizeof next[0] * (size_t)m);
-		n = m;
-	}
-	return n > 0;
-}
-
 /* Nothing here runs on a timer when nothing is going on (maintainer, 2026-11-08: no needless wake-ups): the compositor calls this
    after every event, and apps_next_ms says when it must be called again without one (a hidden app's 400 ms, the 5 s after
    a last window, once a second while an app is kept awake only by its sound or has just ended). */
@@ -461,9 +431,7 @@ void apps_tick(struct srv *s)
 		for (int a = 0; a < MAX_APPS; a++) if (apps[a].used && !app_has_client(a)) want_wake(slow_at);
 	}
 
-	int windows[MAX_APPS] = { 0 }, visible[MAX_APPS] = { 0 };
-	struct rect above[MAX_RECTS];
-	int nabove = 0;
+	int windows[MAX_APPS] = { 0 }, visible[MAX_APPS] = { 0 };   /* visible: a window that is not minimised (covered or not) */
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {                       /* top first */
 		if (!w->mapped || (!w->res && !w->xw)) continue;
@@ -473,13 +441,9 @@ void apps_tick(struct srv *s)
 			char id[64];
 			if (xwl_app_id(w, id, sizeof id) == 0) a = find_app(id, 1);
 		}
-		if (w->minimized) { if (a >= 0) windows[a]++; continue; }
-		struct rect f = window_frame_rect(w);
-		if (a >= 0) {
-			windows[a]++;
-			if (!s->screen_away && something_left(f, above, nabove)) visible[a] = 1;
-		}
-		if (nabove < MAX_RECTS) above[nabove++] = f;
+		if (a < 0) continue;
+		windows[a]++;
+		if (!w->minimized && !s->screen_away) visible[a] = 1;
 	}
 	/* An app that has just become hidden: look at sound and the background list now, before deciding (once a second after
 	   that while it is kept awake by them). */
@@ -520,7 +484,7 @@ void apps_tick(struct srv *s)
 		} else {
 			p->awake_hidden = 0;
 			if (!p->hidden_since) p->hidden_since = now;
-			if (now - p->hidden_since >= HIDE_MS) freeze(a, 1, s->screen_away ? "screen away" : "not visible");
+			if (now - p->hidden_since >= HIDE_MS) freeze(a, 1, s->screen_away ? "screen away" : "minimised");
 			else want_wake(p->hidden_since + HIDE_MS);
 		}
 	}
