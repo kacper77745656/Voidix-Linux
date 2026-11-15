@@ -1,3 +1,3 @@
 # Development notes
 
-Recipes for WPE WebKit 2.54.2 and its libraries (Mistral's engine); harfbuzz with ICU, ffmpeg with the open decoders; kit m12a
+GStreamer plugins: the build needs gst-plugins-base's .pc files ask for; kit m12b
