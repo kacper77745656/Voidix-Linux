@@ -136,12 +136,14 @@ static uint64_t row_number(const uint32_t *px, int w)
 	return h;
 }
 
+static int p_only_top;                 /* the window's only_top for this picture (do_draw) */
 static int changed_rows(struct buf *b, int run[][2], int max)
 {
 	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
 	if (!b->rows) return -1;
 	int n = 0, known = b->rows_known;
-	for (int y = 0; y < b->h; y++) {
+	int last = known && p_only_top > 0 && p_only_top < b->h ? p_only_top : b->h;
+	for (int y = 0; y < last; y++) {
 		uint64_t v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
 		if (known && v == b->rows[y]) continue;
 		b->rows[y] = v;
@@ -170,6 +172,7 @@ static void do_draw(struct priv *p)
 	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
 	p->dirty = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
+	p_only_top = w->only_top;
 	int run[16][2], n = changed_rows(b, run, 16);
 	if (n == 0) return;                              /* the same picture as last time: nothing to tell the compositor */
 	wl_surface_set_buffer_scale(p->surf, w->scale);
@@ -708,6 +711,17 @@ int vwin_loop_prepare(struct vwin *w, int *timeout)
 	if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
 	*timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
 	return 1;
+}
+
+/* After a wait that found nothing to read: is there anything for vwin_loop_dispatch to do (the timer or key repeat is due, a
+   picture is owed, the window is to end)? An app's loop must not dispatch the window when not (Mistral, 2026-11-20: a
+   GLib source that is always "ready" at a high priority keeps every lower one, WebKit's, from ever running). */
+int vwin_loop_due(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (p->quit || p->broken || (p->dirty && !p->draw_tried)) return 1;
+	long long now = vwin_now_ms();
+	return (p->wake_at && now >= p->wake_at) || (p->rep_code && p->rep_rate && now >= p->rep_next);
 }
 
 void vwin_loop_read(struct vwin *w, int readable)

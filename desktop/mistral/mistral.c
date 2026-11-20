@@ -223,7 +223,11 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	fill(c, 0, 0, c->w, PX(ROW_H), G_ROW);
 	fill(c, 0, PX(ROW_H), c->w, PX(BAR_H), G_BAR);
 	fill(c, 0, PX(ROW_H) + PX(BAR_H), c->w, PX(1), G_LINE);
-	fill(c, 0, pr.y, c->w, pr.h, G_PAGE);         /* under the page: seen only until its first picture arrives */
+	/* Under the page: seen only until its first picture arrives. Filled once per buffer size; after that only the rows above
+	   the page change (only_top), so vwin does not look at the rows the page covers at every caret blink. */
+	static int filled_w, filled_h;
+	if (c->w != filled_w || c->h != filled_h) { fill(c, 0, pr.y, c->w, pr.h, G_PAGE); filled_w = c->w; filled_h = c->h; }
+	win->only_top = pr.y;
 
 	/* the one tab (kit 1): the page's title */
 	struct rect t = tab_rect();
@@ -433,12 +437,15 @@ static gboolean src_prepare(GSource *s, gint *timeout)
 	reading = vwin_loop_prepare(win, timeout);
 	return !reading;
 }
+/* check: ready only if the compositor sent something or the window has work due. (Always TRUE was the bug found before kit
+   m13a was installed: GLib then dispatches only the highest priority that is ready, so WebKit's sources never ran.) */
 static gboolean src_check(GSource *s)
 {
 	struct win_source *ws = (struct win_source *)s;
-	end_read(ws->pfd.revents & (G_IO_IN | G_IO_ERR | G_IO_HUP));
+	int got = (ws->pfd.revents & (G_IO_IN | G_IO_ERR | G_IO_HUP)) != 0;
+	end_read(got);
 	ws->pfd.revents = 0;
-	return TRUE;
+	return got || vwin_loop_due(win);
 }
 static gboolean src_dispatch(GSource *s, GSourceFunc cb, gpointer ud)
 {

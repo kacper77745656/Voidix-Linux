@@ -41,6 +41,8 @@ struct vwin {
 	int maximized;                 /* the compositor has it maximised */
 	uint32_t ev_time;              /* the compositor's time stamp (ms) of the newest mouse or key event */
 	int scroll_wheel;              /* the newest scrolling came from a mouse wheel (else a touchpad) */
+	int only_top;                  /* >0: the app changes only the rows above this (physical px) once its first picture is out;
+	                                  the rest is under something else (Mistral: the page). Saves looking at every row. */
 	struct vk_font *font;          /* Inter */
 	void *priv;
 };
@@ -96,6 +98,7 @@ void vwin_set_raw(const struct vwin_raw *raw);
 int vwin_fd(struct vwin *w);
 int vwin_loop_prepare(struct vwin *w, int *timeout);
 void vwin_loop_read(struct vwin *w, int readable);
+int vwin_loop_due(struct vwin *w);
 int vwin_loop_dispatch(struct vwin *w);
 struct wl_surface *vwin_surface(struct vwin *w);
 int vwin_clip_owned(struct vwin *w);

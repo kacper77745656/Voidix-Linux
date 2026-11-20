@@ -3,6 +3,7 @@
    stderr, so a test can see that mistral.c passes the right things on. Uses the real page surface (pagesurf.c). */
 #include "engine.h"
 #include "pagesurf.h"
+#include <glib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,7 @@ struct engine {
 	int focus;
 };
 static struct vwin *win;
+static gboolean glib_timer(gpointer ud) { (void)ud; static int n; if (++n <= 3) fprintf(stderr, "fake: glib timer ran\n"); return G_SOURCE_CONTINUE; }
 static int g_scale = 1, inited;
 
 int engine_init(struct vwin *w, const char *data_dir)
@@ -29,6 +31,7 @@ int engine_init(struct vwin *w, const char *data_dir)
 	int n; ps_formats(&n);
 	fprintf(stderr, "fake: %d gpu formats, device %lu\n", n, (unsigned long)ps_device());
 	inited = 1;
+	g_timeout_add(400, glib_timer, NULL);       /* (the tests check that GLib's ordinary sources run, as WebKit's must) */
 	return 0;
 }
 void engine_exit(void) { if (inited) ps_exit(); inited = 0; }

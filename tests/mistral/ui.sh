@@ -49,6 +49,7 @@ grep -q "^fake: scroll " $L && ok "the wheel scrolls the page" || bad "no scroll
 grep -q "^fake: back" $L && ok "Alt+Left goes back" || bad "Alt+Left did not go back"
 grep -q "^fake: reload" $L && ok "F5 reloads" || bad "F5 did not reload"
 [ -z "$(ls -A $T/home/.mistral 2>/dev/null)" ] && ok "nothing written to the data folder by Mistral itself" || bad "files in the data folder: $(ls -A $T/home/.mistral)"
+[ "$(grep -c '^fake: glib timer ran$' $L)" = 3 ] && ok "GLib's ordinary sources run next to the window (WebKit's work)" || bad "GLib's own timer ran $(grep -c '^fake: glib timer ran$' $L) times (wanted 3): the window's source starves the others"
 grep -aq "ERROR: AddressSanitizer\|runtime error" $T/hh.log $L && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "mistral ui: $pass passed, $fail failed"
 [ $fail = 0 ]
