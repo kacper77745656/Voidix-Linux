@@ -55,8 +55,9 @@ static void paint(struct engine *e)
 	ps_buffer_free(old);
 }
 
-struct engine *engine_new(const struct engine_events *ev, void *ud)
+struct engine *engine_new(const struct engine_events *ev, void *ud, struct engine *related)
 {
+	if (related) fprintf(stderr, "fake: new page opened by another\n");
 	struct engine *e = calloc(1, sizeof *e);
 	e->ev = ev; e->ud = ud; e->cur = -1; e->scale = g_scale;
 	e->ps = ps_new(NULL, NULL);
@@ -65,6 +66,7 @@ struct engine *engine_new(const struct engine_events *ev, void *ud)
 void engine_free(struct engine *e)
 {
 	if (!e) return;
+	fprintf(stderr, "fake: page closed %s\n", e->cur >= 0 ? e->hist[e->cur] : "(empty)");
 	ps_buffer_free(e->buf);
 	ps_free(e->ps);
 	for (int i = 0; i < e->nhist; i++) free(e->hist[i]);
@@ -77,10 +79,27 @@ void engine_place(struct engine *e, int x, int y, int w, int h)
 	ps_place(e->ps, x, y, w, h, g_scale);
 	if (w != e->w || h != e->h) { e->w = w; e->h = h; paint(e); }
 }
-void engine_show(struct engine *e, int on) { if (e) { ps_show(e->ps, on); if (on) paint(e); } }
+void engine_show(struct engine *e, int on)
+{
+	if (!e) return;
+	if (on) fprintf(stderr, "fake: show %s\n", e->cur >= 0 ? e->hist[e->cur] : "(empty)");
+	ps_show(e->ps, on);
+	if (on) paint(e);
+}
 void engine_load(struct engine *e, const char *uri)
 {
 	if (!e) return;
+	/* A page that opens another (as a link to a new window does): https://fake.open/ADDRESS (it opens https://ADDRESS);
+	   one that closes itself: https://fake.close. (Typed into the bar as fake.open/two.org and fake.close.) */
+	if (!strncmp(uri, "https://fake.open/", 18)) {
+		struct engine *n = e->ev->open ? e->ev->open(e->ud) : NULL;
+		fprintf(stderr, "fake: page asks for a new page: %s\n", n ? "given" : "refused, loads here");
+		char *u = g_strconcat("https://", uri + 18, NULL);
+		engine_load(n ? n : e, u);
+		g_free(u);
+		return;
+	}
+	if (!strcmp(uri, "https://fake.close")) { fprintf(stderr, "fake: page closes itself\n"); if (e->ev->closed) e->ev->closed(e->ud); return; }
 	fprintf(stderr, "fake: load %s\n", uri);
 	for (int i = e->cur + 1; i < e->nhist; i++) free(e->hist[i]);
 	if (e->cur + 1 >= 32) { free(e->hist[0]); memmove(e->hist, e->hist + 1, 31 * sizeof e->hist[0]); e->cur--; }

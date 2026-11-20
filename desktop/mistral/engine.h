@@ -15,6 +15,10 @@ struct engine;                         /* one page (a tab) */
 
 struct engine_events {
 	void (*changed)(void *ud);         /* the address, the title, the progress or back/forward changed */
+	/* The page opens a new one (a link to a new window, window.open, a middle click on a link): the app makes a tab with
+	   engine_new(..., related = this page) and returns it, and the engine loads it there; NULL: it loads in this page. */
+	struct engine *(*open)(void *ud);
+	void (*closed)(void *ud);          /* the page closed itself (window.close(), e.g. a sign-in window when it is done) */
 };
 
 /* Once, after the window exists: the compositor's parts a page needs. 0, or -1 with the reason printed. `data_dir`: where
@@ -22,7 +26,9 @@ struct engine_events {
 int engine_init(struct vwin *w, const char *data_dir);
 void engine_exit(void);
 
-struct engine *engine_new(const struct engine_events *ev, void *ud);
+/* related: the page that asked for this one (its `open`), or NULL; a related page shares its process and can talk to its
+   opener (sign-in windows need that). */
+struct engine *engine_new(const struct engine_events *ev, void *ud, struct engine *related);
 void engine_free(struct engine *e);
 /* Where the page is in the window; shown or hidden (a tab that is not the current one). */
 void engine_place(struct engine *e, int x, int y, int w, int h);

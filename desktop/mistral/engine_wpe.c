@@ -17,8 +17,12 @@
  *   - every permission request is refused: no location, camera, microphone or notifications;
  *   - no history: WebKit keeps back/forward in memory only; WPE WebKit has no form or password saving.
  *
- * Not yet (kit 1): the mouse pointer's shape (WebKit asks for "text", "pointer"...; vwin has no way to set it yet, so it
- * stays an arrow), links that open a new window load in the same page (tabs come with kit 2), downloads (kit 3).
+ * Tabs (kit 2): a page that opens a new one (a link to a new window, window.open) gets a tab of its own, related to it (a
+ * sign-in window can talk to the page that opened it, and closes its tab with window.close()); a middle click or Ctrl+click
+ * on a link opens it in a new tab. Every tab but the one shown is unmapped: WebKit stops drawing it.
+ *
+ * Not yet: the mouse pointer's shape (WebKit asks for "text", "pointer"...; vwin has no way to set it yet, so it stays an
+ * arrow), downloads (kit 3).
  */
 #define _GNU_SOURCE
 #include "engine.h"
@@ -372,10 +376,12 @@ static gboolean refuse(WebKitWebView *v, WebKitPermissionRequest *r, gpointer ud
 	webkit_permission_request_deny(r);
 	return TRUE;
 }
-static WebKitWebView *new_window(WebKitWebView *v, WebKitNavigationAction *a, gpointer ud)   /* (no tabs before kit 2) */
+static WebKitWebView *new_window(WebKitWebView *v, WebKitNavigationAction *a, gpointer ud)
 {
-	(void)ud;
-	WebKitURIRequest *rq = webkit_navigation_action_get_request(a);
+	struct engine *e = ud;
+	struct engine *n = e->ev->open ? e->ev->open(e->ud) : NULL;
+	if (n) return n->web;                                 /* (WebKit loads the page in it; the tab keeps the reference) */
+	WebKitURIRequest *rq = webkit_navigation_action_get_request(a);   /* no room for a tab: here */
 	const char *u = rq ? webkit_uri_request_get_uri(rq) : NULL;
 	if (u && *u) webkit_web_view_load_uri(v, u);
 	return NULL;
@@ -389,13 +395,39 @@ static void crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, gpo
 	(void)v;
 }
 
-struct engine *engine_new(const struct engine_events *ev, void *ud)
+/* A middle click or a Ctrl+click on a link: the page in a new tab (as other browsers do), not here. */
+static gboolean decide(WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer ud)
+{
+	(void)v;
+	struct engine *e = ud;
+	if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION || !e->ev->open) return FALSE;
+	WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
+	if (webkit_navigation_action_get_navigation_type(a) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED) return FALSE;
+	int middle = webkit_navigation_action_get_mouse_button(a) == 2;
+	int ctrl = (webkit_navigation_action_get_modifiers(a) & WPE_MODIFIER_KEYBOARD_CONTROL) != 0;
+	if (!middle && !ctrl) return FALSE;
+	WebKitURIRequest *rq = webkit_navigation_action_get_request(a);
+	char *u = rq && webkit_uri_request_get_uri(rq) ? g_strdup(webkit_uri_request_get_uri(rq)) : NULL;
+	if (!u) return FALSE;
+	webkit_policy_decision_ignore(d);
+	struct engine *n = e->ev->open(e->ud);
+	webkit_web_view_load_uri(n ? n->web : e->web, u);
+	g_free(u);
+	return TRUE;
+}
+
+static void close_asked(WebKitWebView *v, gpointer ud) { (void)v; struct engine *e = ud; if (e->ev->closed) e->ev->closed(e->ud); }
+
+struct engine *engine_new(const struct engine_events *ev, void *ud, struct engine *related)
 {
 	struct engine *e = g_new0(struct engine, 1);
 	e->ev = ev; e->ud = ud;
 	e->ps = ps_new(presented, e);
 	if (!e->ps) { g_free(e); return NULL; }
-	e->web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session, "settings", settings, NULL);
+	if (related)                                          /* (a related view takes its session and settings from it) */
+		e->web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "related-view", related->web, NULL);
+	else
+		e->web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session, "settings", settings, NULL);
 	e->view = webkit_web_view_get_wpe_view(e->web);
 	if (!e->view) { g_object_unref(e->web); ps_free(e->ps); g_free(e); return NULL; }
 	g_object_set_data(G_OBJECT(e->view), "mistral", e);
@@ -408,6 +440,8 @@ struct engine *engine_new(const struct engine_events *ev, void *ud)
 	g_signal_connect(e->web, "permission-request", G_CALLBACK(refuse), e);
 	g_signal_connect(e->web, "create", G_CALLBACK(new_window), e);
 	g_signal_connect(e->web, "web-process-terminated", G_CALLBACK(crashed), e);
+	g_signal_connect(e->web, "close", G_CALLBACK(close_asked), e);
+	g_signal_connect(e->web, "decide-policy", G_CALLBACK(decide), e);
 	return e;
 }
 
