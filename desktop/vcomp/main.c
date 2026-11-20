@@ -526,7 +526,10 @@ static void frame(struct vcomp *v, long now)
 	if (v->show_ms > v->show_worst_ms) v->show_worst_ms = v->show_ms;
 	if (!v->frames) fprintf(stderr, "vcomp: first frame: draw %.1f ms, show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
 	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
-	if (v->kms.ext.on) gpu_ext_present(&v->gpu, &v->kms);      /* the copy (or as soon as its last flip landed) */
+	if (v->kms.ext.on && gpu_ext_present(&v->gpu, &v->kms) < 0) {   /* the copy (or as soon as its last flip landed) */
+		fprintf(stderr, "vcomp: the external screen stopped taking pictures: switched off until it is plugged in again\n");
+		ext_stop(v);
+	}
 	region_clear(&v->dmg);
 	v->last_shown_ms = now;
 	v->frames++;

@@ -176,7 +176,8 @@ int main(void)
 		for (int j = 0; j < sp[i].w * sp[i].h; j++) sp[i].argb[j] = 0xffffffff;
 	}
 	check(kms_cursor_init(&k, sp, 2) == 0, "the laptop's hardware pointer");
-	check(kms_ext_cursor_init(&k, sp, 2) == 0 && k.ext.cur.ok, "the external screen's own hardware pointer (%dx%d)", k.ext.cur.size, k.ext.cur.size);
+	int ci = kms_ext_cursor_init(&k, sp, 2);
+	check(ci == 0 && k.ext.cur.ok, "the external screen's own hardware pointer (%dx%d)", k.ext.cur.size, k.ext.cur.size);
 	kms_ext_cursor_move(&k, 500, 300);
 	kms_ext_cursor_shape(&k, 1);
 	kms_ext_cursor_show(&k, 0);
