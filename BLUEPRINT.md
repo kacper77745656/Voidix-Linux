@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: round m13b, bubblewrap build root, kit m13c
+BLUEPRINT: Mistral's first laptop run, the two bugs, kit m13d
