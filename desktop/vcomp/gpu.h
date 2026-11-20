@@ -47,6 +47,16 @@ struct gpu {
 	int have_age;                    /* EGL_EXT_buffer_age: how old the buffer being drawn into is can be asked */
 	int clip_on;                     /* drawing on the screen only changes this rectangle (the rest of the buffer is kept) */
 	int clip_x, clip_y, clip_w, clip_h;
+	void *cfg;                       /* the EGLConfig (the external screen's surface uses it too) */
+	/* The external screen (mirror, 2026-11-20): buffers and an EGL surface of its own at its size; each laptop picture is
+	   drawn into them, scaled to ext_dst (the rest black). */
+	struct gbm_surface *ext_gs;
+	void *ext_surf;
+	int ext_w, ext_h;
+	struct gbm_bo *ext_shown, *ext_queued;
+	struct rect ext_dst;             /* where the laptop's picture goes on the external screen */
+	int ext_pending;                 /* a newer laptop picture waits for the external screen's flip */
+	unsigned long ext_frames;
 };
 
 /* How the pixels of a picture are meant (all pictures are 32 bits, one pixel in memory as B, G, R, A). */
@@ -130,6 +140,16 @@ int gpu_present(struct gpu *g, struct kms *k);
 void gpu_flip_landed(struct gpu *g);
 /* The screen was handed over and has come back (kms_take): forget what was on its way. */
 void gpu_reset(struct gpu *g);
+
+/* The external screen (kms_ext): gpu_ext_open makes its buffers at k->ext's size (0 on success; it shows nothing yet);
+   gpu_ext_present draws the latest laptop picture into the next one, scaled to fit with black bars, and queues it (0 done,
+   1 its flip is still pending: gpu_ext_flip_landed then shows the newest picture, -1 failed); gpu_ext_close frees them. */
+int gpu_ext_open(struct gpu *g, struct kms *k);
+int gpu_ext_present(struct gpu *g, struct kms *k);
+void gpu_ext_flip_landed(struct gpu *g, struct kms *k);
+void gpu_ext_close(struct gpu *g);
+/* Where the laptop's picture goes on a screen of w x h for a laptop picture of lw x lh: as large as fits, same shape, centred. */
+struct rect gpu_fit(int lw, int lh, int w, int h);
 
 /* Used by gpu_text.c: use the program and give it the settings of the current target. */
 void gpu_use(struct gpu *g, const struct gprog *p);

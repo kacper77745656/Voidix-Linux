@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <drm/drm.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <linux/netlink.h>
 #include "draw.h"
 
 static void cursor_apply(struct kms *k);
@@ -192,7 +194,7 @@ void kms_release(struct kms *k)
 {
 	if (k->fd <= 0) return;
 	k->flip_pending = 0;                         /* a flip still on its way is of no interest any more */
-	if (k->cur_ok && !k->cur_hidden) {           /* the pointer must not stay on the terminal's screen */
+	if (k->cur.ok && !k->cur.hidden) {           /* the pointer must not stay on the terminal's screen */
 		struct drm_mode_cursor2 c = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = k->crtc_id };
 		xioctl(k->fd, DRM_IOCTL_MODE_CURSOR2, &c);
 	}
@@ -220,10 +222,15 @@ int kms_events(struct kms *k)
 		for (ssize_t off = 0; off + (ssize_t)sizeof(struct drm_event) <= n;) {
 			struct drm_event *e = (struct drm_event *)(buf + off);
 			if (e->length < sizeof *e) break;
-			if (e->type == DRM_EVENT_FLIP_COMPLETE && k->flip_pending) {
-				k->flip_pending = 0;
-				k->flips++;
-				landed = 1;
+			if (e->type == DRM_EVENT_FLIP_COMPLETE && e->length >= sizeof(struct drm_event_vblank)) {
+				const struct drm_event_vblank *vb = (const struct drm_event_vblank *)e;
+				if (vb->user_data == 2) {                        /* the external screen's (kms_ext_present_fb) */
+					if (k->ext.flip_pending) { k->ext.flip_pending = 0; k->ext.flips++; k->ext.landed = 1; }
+				} else if (k->flip_pending) {
+					k->flip_pending = 0;
+					k->flips++;
+					landed = 1;
+				}
 			}
 			off += e->length;
 		}
@@ -240,40 +247,59 @@ int kms_watchdog(struct kms *k, long now_ms)
 	return 1;
 }
 
-/* ---- the hardware pointer (cursor_apply is declared at the top) ---------------------------------------------------------------------------------------- */
+/* ---- the hardware pointer ------------------------------------------------------------------------------------------------ */
 
-static void cursor_apply(struct kms *k)
+static void cur_apply(int fd, uint32_t crtc, struct kcur *c)
 {
-	if (!k->cur_ok) return;
-	int i = k->cur_kind;
-	struct drm_mode_cursor2 c = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = k->crtc_id,
-		.width = k->cur_hidden ? 0 : (uint32_t)k->cur_size, .height = k->cur_hidden ? 0 : (uint32_t)k->cur_size,
-		.handle = k->cur_hidden ? 0 : k->cur_handle[i], .hot_x = k->cur_hot_x[i], .hot_y = k->cur_hot_y[i] };
-	if (xioctl(k->fd, DRM_IOCTL_MODE_CURSOR2, &c)) fprintf(stderr, "vcomp: the hardware pointer: %s\n", strerror(errno));
-	if (!k->cur_hidden) kms_cursor_move(k, k->cur_x, k->cur_y);
+	if (!c->ok || !crtc) return;
+	int i = c->kind;
+	struct drm_mode_cursor2 a = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = crtc,
+		.width = c->hidden ? 0 : (uint32_t)c->size, .height = c->hidden ? 0 : (uint32_t)c->size,
+		.handle = c->hidden ? 0 : c->handle[i], .hot_x = c->hot_x[i], .hot_y = c->hot_y[i] };
+	if (xioctl(fd, DRM_IOCTL_MODE_CURSOR2, &a)) fprintf(stderr, "vcomp: the hardware pointer: %s\n", strerror(errno));
+	if (!c->hidden) {
+		struct drm_mode_cursor m = { .flags = DRM_MODE_CURSOR_MOVE, .crtc_id = crtc, .x = c->x - c->hot_x[i], .y = c->y - c->hot_y[i] };
+		xioctl(fd, DRM_IOCTL_MODE_CURSOR, &m);
+	}
 }
 
-int kms_cursor_init(struct kms *k, const struct sprite *shapes, int n)
+static void cur_free(int fd, uint32_t crtc, struct kcur *c)
 {
-	k->cur_ok = 0;
+	if (fd > 0 && c->n && crtc) {
+		struct drm_mode_cursor2 a = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = crtc };
+		xioctl(fd, DRM_IOCTL_MODE_CURSOR2, &a);
+	}
+	for (int i = 0; i < c->n; i++) {
+		struct drm_mode_destroy_dumb dd = { .handle = c->handle[i] };
+		if (c->handle[i]) xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
+		c->handle[i] = 0;
+	}
+	c->n = 0;
+	c->ok = 0;
+}
+
+/* One buffer per shape, then the first shape on `crtc`. 0 if the display shows it. */
+static int cur_make(int fd, uint32_t crtc, struct kcur *c, const struct sprite *shapes, int n, const char *where)
+{
+	c->ok = 0;
 	if (n < 1 || n > 8 || access("/etc/voidix/vcomp-no-hwcursor", F_OK) == 0) return -1;
 	int need = 0;
 	for (int i = 0; i < n; i++) { if (shapes[i].w > need) need = shapes[i].w; if (shapes[i].h > need) need = shapes[i].h; }
 	struct drm_get_cap cw = { .capability = DRM_CAP_CURSOR_WIDTH }, ch = { .capability = DRM_CAP_CURSOR_HEIGHT };
-	uint64_t maxw = xioctl(k->fd, DRM_IOCTL_GET_CAP, &cw) ? 64 : cw.value, maxh = xioctl(k->fd, DRM_IOCTL_GET_CAP, &ch) ? 64 : ch.value;
+	uint64_t maxw = xioctl(fd, DRM_IOCTL_GET_CAP, &cw) ? 64 : cw.value, maxh = xioctl(fd, DRM_IOCTL_GET_CAP, &ch) ? 64 : ch.value;
 	int size = 0;
 	for (int s = 64; s <= 256; s *= 2) if (s >= need && (uint64_t)s <= maxw && (uint64_t)s <= maxh) { size = s; break; }
-	if (!size) { fprintf(stderr, "vcomp: the hardware pointer cannot be %dx%d here (largest %llux%llu): drawn instead\n", need, need,
+	if (!size) { fprintf(stderr, "vcomp: the hardware pointer cannot be %dx%d on %s (largest %llux%llu): drawn instead\n", need, need, where,
 	                     (unsigned long long)maxw, (unsigned long long)maxh); return -1; }
-	k->cur_size = size;
+	c->size = size;
 	for (int i = 0; i < n; i++) {
 		struct drm_mode_create_dumb cd = { .width = (uint32_t)size, .height = (uint32_t)size, .bpp = 32 };
-		if (xioctl(k->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd)) goto fail;
-		k->cur_handle[i] = cd.handle;
-		k->cur_n = i + 1;
+		if (xioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd)) goto fail;
+		c->handle[i] = cd.handle;
+		c->n = i + 1;
 		struct drm_mode_map_dumb md = { .handle = cd.handle };
-		if (xioctl(k->fd, DRM_IOCTL_MODE_MAP_DUMB, &md)) goto fail;
-		uint8_t *map = mmap(NULL, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, k->fd, md.offset);
+		if (xioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &md)) goto fail;
+		uint8_t *map = mmap(NULL, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, md.offset);
 		if (map == MAP_FAILED) goto fail;
 		memset(map, 0, cd.size);
 		const struct sprite *sp = &shapes[i];
@@ -286,58 +312,254 @@ int kms_cursor_init(struct kms *k, const struct sprite *shapes, int n)
 			}
 		}
 		munmap(map, cd.size);
-		k->cur_hot_x[i] = sp->hot_x;
-		k->cur_hot_y[i] = sp->hot_y;
+		c->hot_x[i] = sp->hot_x;
+		c->hot_y[i] = sp->hot_y;
 	}
-	k->cur_ok = 1;
-	k->cur_kind = 0;
-	k->cur_hidden = 0;
-	struct drm_mode_cursor2 c = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = k->crtc_id, .width = (uint32_t)size, .height = (uint32_t)size,
-		.handle = k->cur_handle[0], .hot_x = k->cur_hot_x[0], .hot_y = k->cur_hot_y[0] };
-	if (xioctl(k->fd, DRM_IOCTL_MODE_CURSOR2, &c)) { fprintf(stderr, "vcomp: the display refuses a hardware pointer (%s): drawn instead\n", strerror(errno)); goto fail; }
-	fprintf(stderr, "vcomp: hardware pointer on (%dx%d, %d shapes)\n", size, size, n);
+	c->ok = 1;
+	c->kind = 0;
+	c->hidden = 0;
+	struct drm_mode_cursor2 a = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = crtc, .width = (uint32_t)size, .height = (uint32_t)size,
+		.handle = c->handle[0], .hot_x = c->hot_x[0], .hot_y = c->hot_y[0] };
+	if (xioctl(fd, DRM_IOCTL_MODE_CURSOR2, &a)) { fprintf(stderr, "vcomp: %s refuses a hardware pointer (%s): drawn instead\n", where, strerror(errno)); goto fail; }
+	fprintf(stderr, "vcomp: hardware pointer on %s (%dx%d, %d shapes)\n", where, size, size, n);
 	return 0;
 fail:
-	k->cur_ok = 0;
-	kms_cursor_free(k);
+	c->ok = 0;
+	cur_free(fd, crtc, c);
 	return -1;
 }
 
-void kms_cursor_move(struct kms *k, int x, int y)
+static void cur_move(int fd, uint32_t crtc, struct kcur *c, int x, int y)
 {
-	k->cur_x = x;
-	k->cur_y = y;
-	if (!k->cur_ok || k->cur_hidden) return;
-	int i = k->cur_kind;
-	struct drm_mode_cursor c = { .flags = DRM_MODE_CURSOR_MOVE, .crtc_id = k->crtc_id, .x = x - k->cur_hot_x[i], .y = y - k->cur_hot_y[i] };
-	xioctl(k->fd, DRM_IOCTL_MODE_CURSOR, &c);
+	c->x = x;
+	c->y = y;
+	if (!c->ok || c->hidden || !crtc) return;
+	int i = c->kind;
+	struct drm_mode_cursor m = { .flags = DRM_MODE_CURSOR_MOVE, .crtc_id = crtc, .x = x - c->hot_x[i], .y = y - c->hot_y[i] };
+	xioctl(fd, DRM_IOCTL_MODE_CURSOR, &m);
 }
 
+static void cursor_apply(struct kms *k) { cur_apply(k->fd, k->crtc_id, &k->cur); }
+int kms_cursor_init(struct kms *k, const struct sprite *shapes, int n) { return cur_make(k->fd, k->crtc_id, &k->cur, shapes, n, k->conn_name); }
+void kms_cursor_move(struct kms *k, int x, int y) { cur_move(k->fd, k->crtc_id, &k->cur, x, y); }
 void kms_cursor_shape(struct kms *k, int kind)
 {
-	if (kind < 0 || kind >= k->cur_n || kind == k->cur_kind) return;
-	k->cur_kind = kind;
+	if (kind < 0 || kind >= k->cur.n || kind == k->cur.kind) return;
+	k->cur.kind = kind;
 	cursor_apply(k);
 }
-
 void kms_cursor_show(struct kms *k, int on)
 {
-	if (!k->cur_ok || k->cur_hidden == !on) return;
-	k->cur_hidden = !on;
+	if (!k->cur.ok || k->cur.hidden == !on) return;
+	k->cur.hidden = !on;
 	cursor_apply(k);
 }
+void kms_cursor_free(struct kms *k) { cur_free(k->fd, k->crtc_id, &k->cur); }
 
-void kms_cursor_free(struct kms *k)
+/* ---- the external screen (mirrored) --------------------------------------------------------------------------------------- */
+
+static int is_internal(uint32_t type)
 {
-	if (k->fd > 0 && k->cur_n) {
-		struct drm_mode_cursor2 c = { .flags = DRM_MODE_CURSOR_BO, .crtc_id = k->crtc_id };
-		xioctl(k->fd, DRM_IOCTL_MODE_CURSOR2, &c);
+	return type == DRM_MODE_CONNECTOR_eDP || type == DRM_MODE_CONNECTOR_LVDS || type == DRM_MODE_CONNECTOR_DSI;
+}
+
+static void conn_name(char *out, size_t n, uint32_t type, uint32_t type_id)
+{
+	static const char *const names[] = { "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
+		"Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB" };
+	snprintf(out, n, "%s-%u", type < sizeof names / sizeof *names ? names[type] : "Unknown", type_id);
+}
+
+/* What a probe found: the first connected screen that is not the laptop's own (its connector), its best mode and a CRTC
+   other than the laptop's. */
+struct found { uint32_t conn, crtc; struct drm_mode_modeinfo mode; int mm_w, mm_h; char name[32]; };
+
+static int find_external(struct kms *k, struct found *f)
+{
+	struct drm_mode_card_res res = { 0 };
+	if (xioctl(k->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) || !res.count_connectors || !res.count_crtcs) return -1;
+	uint32_t *conns = calloc(res.count_connectors, 4), *crtcs = calloc(res.count_crtcs, 4);
+	uint32_t *encs = calloc(res.count_encoders ? res.count_encoders : 1, 4), *fbs = calloc(res.count_fbs ? res.count_fbs : 1, 4);
+	res.connector_id_ptr = (uintptr_t)conns;
+	res.crtc_id_ptr = (uintptr_t)crtcs;
+	res.encoder_id_ptr = (uintptr_t)encs;
+	res.fb_id_ptr = (uintptr_t)fbs;
+	int ok = -1;
+	if (!conns || !crtcs || !encs || !fbs || xioctl(k->fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) goto out;
+	for (uint32_t i = 0; i < res.count_connectors && ok; i++) {
+		if (conns[i] == k->conn_id) continue;
+		struct drm_mode_get_connector c = { .connector_id = conns[i] };
+		if (xioctl(k->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c)) continue;      /* (this call also makes the kernel look again) */
+		if (c.connection != 1 || !c.count_modes || is_internal(c.connector_type)) continue;
+		struct drm_mode_modeinfo *modes = calloc(c.count_modes, sizeof *modes);
+		uint32_t *cencs = calloc(c.count_encoders ? c.count_encoders : 1, 4);
+		uint32_t nm = c.count_modes, ne = c.count_encoders;
+		c.modes_ptr = (uintptr_t)modes;
+		c.encoders_ptr = (uintptr_t)cencs;
+		c.count_props = 0;
+		c.props_ptr = c.prop_values_ptr = 0;
+		if (!modes || !cencs || xioctl(k->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.count_modes > nm || c.count_encoders > ne || !c.count_modes) {
+			free(modes); free(cencs); continue;
+		}
+		struct drm_mode_modeinfo *m = &modes[0];                   /* the screen's own best mode (maintainer: "the TV's best") */
+		for (uint32_t j = 0; j < c.count_modes; j++)
+			if (modes[j].type & DRM_MODE_TYPE_PREFERRED) { m = &modes[j]; break; }
+		uint32_t crtc = 0;
+		if (c.encoder_id) {                                         /* the CRTC the firmware or the last user wired it to */
+			struct drm_mode_get_encoder e = { .encoder_id = c.encoder_id };
+			if (!xioctl(k->fd, DRM_IOCTL_MODE_GETENCODER, &e) && e.crtc_id != k->crtc_id) crtc = e.crtc_id;
+		}
+		for (uint32_t j = 0; !crtc && j < c.count_encoders; j++) {
+			struct drm_mode_get_encoder e = { .encoder_id = cencs[j] };
+			if (xioctl(k->fd, DRM_IOCTL_MODE_GETENCODER, &e)) continue;
+			for (uint32_t q = 0; q < res.count_crtcs; q++)
+				if ((e.possible_crtcs & (1u << q)) && crtcs[q] != k->crtc_id) { crtc = crtcs[q]; break; }
+		}
+		if (crtc) {
+			f->conn = c.connector_id;
+			f->crtc = crtc;
+			f->mode = *m;
+			f->mm_w = c.mm_width;
+			f->mm_h = c.mm_height;
+			conn_name(f->name, sizeof f->name, c.connector_type, c.connector_type_id);
+			ok = 0;
+		}
+		free(modes); free(cencs);
 	}
-	for (int i = 0; i < k->cur_n; i++) {
-		struct drm_mode_destroy_dumb dd = { .handle = k->cur_handle[i] };
-		if (k->cur_handle[i]) xioctl(k->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
-		k->cur_handle[i] = 0;
+out:
+	free(conns); free(crtcs); free(encs); free(fbs);
+	return ok;
+}
+
+static void ext_disable(struct kms *k)
+{
+	struct kms_ext *x = &k->ext;
+	if (!x->crtc_id) return;
+	cur_free(k->fd, x->crtc_id, &x->cur);
+	struct drm_mode_crtc sc = { .crtc_id = x->crtc_id };          /* no framebuffer, no connectors: the output is off */
+	if (xioctl(k->fd, DRM_IOCTL_MODE_SETCRTC, &sc)) fprintf(stderr, "vcomp: switching %s off failed: %s\n", x->conn_name, strerror(errno));
+}
+
+int kms_ext_probe(struct kms *k)
+{
+	struct kms_ext *x = &k->ext;
+	struct found f;
+	memset(&f, 0, sizeof f);
+	int have = find_external(k, &f) == 0;
+	if (x->on && have && f.conn == x->conn_id && f.crtc == x->crtc_id && !memcmp(&f.mode, &x->mode, sizeof f.mode)) return 0;
+	int was = x->on;
+	if (was) {
+		fprintf(stderr, "vcomp: external screen %s %s\n", x->conn_name, have ? "changed" : "unplugged");
+		ext_disable(k);
+		memset(x, 0, sizeof *x);
 	}
-	k->cur_n = 0;
-	k->cur_ok = 0;
+	if (!have) return was ? -1 : 0;
+	x->on = 1;
+	x->conn_id = f.conn;
+	x->crtc_id = f.crtc;
+	x->mode = f.mode;
+	x->width = f.mode.hdisplay;
+	x->height = f.mode.vdisplay;
+	x->mm_w = f.mm_w;
+	x->mm_h = f.mm_h;
+	snprintf(x->conn_name, sizeof x->conn_name, "%s", f.name);
+	fprintf(stderr, "vcomp: external screen %s: %dx%d at %u Hz (%s), mirrored\n", x->conn_name, x->width, x->height, f.mode.vrefresh, f.mode.name);
+	return 1;
+}
+
+int kms_ext_present_fb(struct kms *k, uint32_t fb_id)
+{
+	struct kms_ext *x = &k->ext;
+	if (!x->on) return -1;
+	if (x->flip_pending) return 1;
+	if (!x->modeset_done) {
+		struct drm_mode_crtc sc = { .crtc_id = x->crtc_id, .fb_id = fb_id, .set_connectors_ptr = (uintptr_t)&x->conn_id,
+			.count_connectors = 1, .mode = x->mode, .mode_valid = 1 };
+		if (xioctl(k->fd, DRM_IOCTL_MODE_SETCRTC, &sc)) {
+			fprintf(stderr, "vcomp: setting %s's video mode failed: %s\n", x->conn_name, strerror(errno));
+			return -1;
+		}
+		x->modeset_done = 1;
+		cur_apply(k->fd, x->crtc_id, &x->cur);
+		x->flips++;
+		return 0;
+	}
+	struct drm_mode_crtc_page_flip pf = { .crtc_id = x->crtc_id, .fb_id = fb_id, .flags = DRM_MODE_PAGE_FLIP_EVENT, .user_data = 2 };
+	if (xioctl(k->fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) {
+		x->flip_pending = 1;
+		x->flip_sent_ms = mono_ms();
+		return 0;
+	}
+	if (errno == ENODEV) return -1;
+	x->modeset_done = 0;                                           /* (a mode set needs no flip: try that next time) */
+	return -1;
+}
+
+void kms_ext_off(struct kms *k)
+{
+	struct kms_ext *x = &k->ext;
+	if (!x->on) return;
+	ext_disable(k);
+	fprintf(stderr, "vcomp: external screen %s switched off\n", x->conn_name);
+	memset(x, 0, sizeof *x);
+}
+
+int kms_ext_watchdog(struct kms *k, long now_ms)
+{
+	struct kms_ext *x = &k->ext;
+	if (!x->on || !x->flip_pending || now_ms - x->flip_sent_ms < 1000) return 0;
+	fprintf(stderr, "vcomp: a page flip on %s did not complete within a second; setting its video mode again\n", x->conn_name);
+	x->flip_pending = 0;
+	x->modeset_done = 0;
+	return 1;
+}
+
+int kms_ext_cursor_init(struct kms *k, const struct sprite *shapes, int n)
+{
+	if (!k->ext.on) return -1;
+	return cur_make(k->fd, k->ext.crtc_id, &k->ext.cur, shapes, n, k->ext.conn_name);
+}
+void kms_ext_cursor_move(struct kms *k, int x, int y) { if (k->ext.on) cur_move(k->fd, k->ext.crtc_id, &k->ext.cur, x, y); }
+void kms_ext_cursor_shape(struct kms *k, int kind)
+{
+	struct kcur *c = &k->ext.cur;
+	if (!k->ext.on || kind < 0 || kind >= c->n || kind == c->kind) return;
+	c->kind = kind;
+	if (k->ext.modeset_done) cur_apply(k->fd, k->ext.crtc_id, c);
+}
+void kms_ext_cursor_show(struct kms *k, int on)
+{
+	struct kcur *c = &k->ext.cur;
+	if (!k->ext.on || !c->ok || c->hidden == !on) return;
+	c->hidden = !on;
+	if (k->ext.modeset_done) cur_apply(k->fd, k->ext.crtc_id, c);
+}
+void kms_ext_cursor_free(struct kms *k) { if (k->ext.on) cur_free(k->fd, k->ext.crtc_id, &k->ext.cur); }
+
+/* ---- device messages ------------------------------------------------------------------------------------------------------- */
+
+int kms_uevent_open(void)
+{
+	int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
+	if (fd < 0) return -1;
+	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = 1 };   /* group 1: the kernel's own messages */
+	if (bind(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
+	return fd;
+}
+
+int kms_uevent_drm(int fd)
+{
+	int drm = 0;
+	char buf[4096];
+	for (;;) {
+		struct sockaddr_nl from;
+		socklen_t fl = sizeof from;
+		ssize_t n = recvfrom(fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &fl);
+		if (n <= 0) break;
+		if (from.nl_pid != 0) continue;                             /* only the kernel's own (not a program pretending) */
+		buf[n] = 0;
+		for (ssize_t i = 0; i < n; i += (ssize_t)strlen(buf + i) + 1)   /* "ACTION@path\0KEY=value\0..." */
+			if (!strcmp(buf + i, "SUBSYSTEM=drm")) drm = 1;
+	}
+	return drm;
 }

@@ -10,6 +10,11 @@
      second after the last one stopped (writing silence meanwhile, so a pause between two sounds does not click).
    - One period (20 ms) at a time: every playing app's next 960 frames are added together, clipped, written out.
    - An app whose ring runs dry is marked `xrun` and stopped (like a real sound card that was not fed in time).
+   - A TV or monitor with sound on HDMI or DisplayPort (also over USB-C) takes over from the speakers while it is connected
+     (maintainer, 2026-11-20: "Switch to the TV automatically"): the card's "HDMI/DP,pcm=N Jack" says a screen with sound is
+     there, and hw:C,N is opened instead of hw:C,0; while sound plays this is looked at twice a second, and a change moves
+     the sound at once (unplugged: back to the speakers). If the TV's output cannot be opened, the speakers are used until
+     it is plugged in again.
    - /run/vaudio/playing lists the apps that are playing (the compositor does not freeze those).
    - It runs as root but gives up every capability at the start; a client can write all of its ring and all of that is
      checked before use.
@@ -97,6 +102,9 @@ static int sink_fd = -1;
 static long long sink_next_ns;
 static unsigned hw_period = PERIOD;
 static long long reopen_at, last_open_fail_log;
+static char cur_dev[64];                 /* the device open now */
+static long long jack_checked;           /* when the HDMI/DP jacks were last looked at */
+static int hdmi_bad = -1;                /* an HDMI/DP output that could not be opened (not tried again until unplugged) */
 static int idle_periods;
 static char playing_now[512], recording_now[512];
 
@@ -137,7 +145,45 @@ static void say(const char *fmt, ...)
 
 static int be_is_open(void) { return sink_path ? sink_fd >= 0 : pcm != NULL; }
 
-/* The first sound card that has a playback device 0. */
+/* The HDMI/DisplayPort output of `card` that has a screen with sound connected (its jack control is on), -1 if none. */
+static int hdmi_pcm(int card)
+{
+	char name[16];
+	snprintf(name, sizeof name, "hw:%d", card);
+	snd_ctl_t *ctl;
+	if (snd_ctl_open(&ctl, name, SND_CTL_NONBLOCK) < 0) return -1;
+	int found = -1;
+	snd_ctl_elem_list_t *list;
+	if (snd_ctl_elem_list_malloc(&list) == 0) {
+		if (snd_ctl_elem_list(ctl, list) == 0) {
+			unsigned n = snd_ctl_elem_list_get_count(list);
+			if (n && snd_ctl_elem_list_alloc_space(list, n) == 0) {
+				if (snd_ctl_elem_list(ctl, list) == 0) {
+					unsigned got = snd_ctl_elem_list_get_used(list);
+					for (unsigned i = 0; i < got && found < 0; i++) {
+						const char *nm = snd_ctl_elem_list_get_name(list, i);
+						int dev;
+						size_t len = nm ? strlen(nm) : 0;
+						if (snd_ctl_elem_list_get_interface(list, i) != SND_CTL_ELEM_IFACE_CARD || len < 6 || strcmp(nm + len - 5, " Jack") ||
+						    sscanf(nm, "HDMI/DP,pcm=%d", &dev) != 1 || dev < 1 || dev == hdmi_bad) continue;
+						snd_ctl_elem_value_t *v;
+						if (snd_ctl_elem_value_malloc(&v)) continue;
+						snd_ctl_elem_value_set_numid(v, snd_ctl_elem_list_get_numid(list, i));
+						if (snd_ctl_elem_read(ctl, v) == 0 && snd_ctl_elem_value_get_boolean(v, 0)) found = dev;
+						snd_ctl_elem_value_free(v);
+					}
+				}
+				snd_ctl_elem_list_free_space(list);
+			}
+		}
+		snd_ctl_elem_list_free(list);
+	}
+	snd_ctl_close(ctl);
+	return found;
+}
+
+/* The first sound card that has a playback device 0: its HDMI/DP output while a TV or monitor with sound is connected,
+   else device 0 (the speakers and the headphone jack). */
 static int find_device(char *out, size_t n)
 {
 	if (dev_override) { snprintf(out, n, "%s", dev_override); return 0; }
@@ -151,15 +197,35 @@ static int find_device(char *out, size_t n)
 	}
 	if (d) closedir(d);
 	if (best < 0) return -ENODEV;
-	snprintf(out, n, "hw:%d,0", best);
+	int h = hdmi_pcm(best);
+	char p[64];
+	snprintf(p, sizeof p, "/dev/snd/pcmC%dD%dp", best, h);
+	if (h > 0 && access(p, F_OK) == 0) snprintf(out, n, "hw:%d,%d", best, h);
+	else snprintf(out, n, "hw:%d,0", best);
 	return 0;
 }
 
+static int hw_open_name(const char *name);
 static int hw_open(void)
 {
 	char name[64];
 	int e = find_device(name, sizeof name);
 	if (e < 0) return e;
+	e = hw_open_name(name);
+	int c, d;
+	if (e < 0 && sscanf(name, "hw:%d,%d", &c, &d) == 2 && d != 0 && !dev_override) {   /* the TV's output refused: the speakers */
+		say("vaudio: the screen's sound output %s cannot be opened (%s): the speakers instead\n", name, snd_strerror(e));
+		hdmi_bad = d;
+		snprintf(name, sizeof name, "hw:%d,0", c);
+		e = hw_open_name(name);
+	}
+	if (e == 0) snprintf(cur_dev, sizeof cur_dev, "%s", name);
+	return e;
+}
+
+static int hw_open_name(const char *name)
+{
+	int e;
 	snd_pcm_t *p;
 	if ((e = snd_pcm_open(&p, name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK)) < 0) return e;
 	snd_pcm_hw_params_t *hw;
@@ -785,12 +851,30 @@ static void cycle(long long now)
 	if (!be_is_open()) {
 		if (!any_running() || now < reopen_at) return;
 		int e = be_open();
+		jack_checked = now;
 		if (e < 0) {
 			if (now - last_open_fail_log > 30000) { say("vaudio: cannot open the speakers: %s\n", snd_strerror(e)); last_open_fail_log = now; }
 			reopen_at = now + 1000;
 			return;
 		}
 		idle_periods = 0;
+	}
+	if (!sink_path && !dev_override && now - jack_checked >= 500) {   /* a screen with sound plugged in or out? */
+		jack_checked = now;
+		char want[64];
+		int c, d;
+		if (hdmi_bad >= 0 && sscanf(cur_dev, "hw:%d,%d", &c, &d) == 2) {
+			int saved = hdmi_bad;
+			hdmi_bad = -1;
+			if (hdmi_pcm(c) != saved) saved = -1;              /* the screen that refused is gone: it may be tried again */
+			hdmi_bad = saved;
+		}
+		if (find_device(want, sizeof want) == 0 && strcmp(want, cur_dev)) {
+			say("vaudio: sound moves from %s to %s (a screen with sound was %s)\n", cur_dev, want, strcmp(want + strlen(want) - 2, ",0") ? "plugged in" : "unplugged");
+			be_close();
+			reopen_at = now;
+			return;
+		}
 	}
 	static int16_t buf[MAX_PERIOD * 2];
 	for (int guard = 0; guard < 16; guard++) {

@@ -45,7 +45,9 @@ void gpu_log(const char *fmt, ...)
 
 /* ---- framebuffers for GBM buffers ---------------------------------------- */
 
-struct fbinfo { int fd; uint32_t fb_id; int keep; };
+/* (img, tex: the buffer as a texture, for the external screen's copy; made once per buffer) */
+struct fbinfo { int fd; uint32_t fb_id; int keep; void *dpy, *img; unsigned tex; int tried; };
+static PFNEGLDESTROYIMAGEKHRPROC p_destroy_image;
 
 static int xioctl(int fd, unsigned long req, void *arg)
 {
@@ -58,6 +60,8 @@ static void fb_destroy(struct gbm_bo *bo, void *data)
 {
 	struct fbinfo *f = data;
 	(void)bo;
+	if (f->tex) { GLuint t = f->tex; glDeleteTextures(1, &t); }          /* (the context is current while buffers are freed) */
+	if (f->img && p_destroy_image) p_destroy_image((EGLDisplay)f->dpy, (EGLImageKHR)f->img);
 	if (f->fb_id) {
 		if (f->keep) {                       /* leave the picture on screen for the next program */
 			struct drm_mode_closefb cf = { .fb_id = f->fb_id };
@@ -263,6 +267,7 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	}
 	free(cfgs);
 	if (!cfg) { snprintf(err, errn, "no EGL configuration for XRGB8888 with OpenGL ES 2 (%d configurations exist)", count); goto fail; }
+	g->cfg = cfg;
 
 	static const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
 	g->ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
@@ -325,6 +330,7 @@ fail:
 void gpu_close(struct gpu *g, struct kms *k, int keep_image)
 {
 	(void)k;
+	gpu_ext_close(g);
 	if (g->dpy) {
 		if (g->surf) eglMakeCurrent(EGLDPY(g), (EGLSurface)g->surf, (EGLSurface)g->surf, (EGLContext)g->ctx);
 		if (g->surf && g->ctx) {
@@ -620,7 +626,6 @@ void gpu_reset(struct gpu *g)
 /* ---- pictures from apps in GPU memory (linux-dmabuf) ---------------------------------------------------------------------- */
 
 static PFNEGLCREATEIMAGEKHRPROC p_create_image;
-static PFNEGLDESTROYIMAGEKHRPROC p_destroy_image;
 static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_image_target;
 static PFNEGLQUERYDMABUFFORMATSEXTPROC p_query_formats;
 static PFNEGLQUERYDMABUFMODIFIERSEXTPROC p_query_modifiers;
@@ -737,4 +742,190 @@ int gpu_device_id(struct gpu *g, unsigned long long *dev)
 	*dev = (unsigned long long)st.st_rdev;
 	if (gpu_render_node_of("/sys", major(st.st_rdev), minor(st.st_rdev), dev)) gpu_log("gpu: no render node found for %u:%u: apps are told the screen node", major(st.st_rdev), minor(st.st_rdev));
 	return 0;
+}
+
+/* ---- the external screen (mirror) ------------------------------------------------------------------------------------------ */
+
+struct rect gpu_fit(int lw, int lh, int w, int h)
+{
+	if (lw < 1 || lh < 1 || w < 1 || h < 1) return (struct rect){ 0, 0, w, h };
+	/* as wide as the screen, unless that is too tall: then as tall (whole pixels, centred) */
+	long dw = w, dh = (long)lh * w / lw;
+	if (dh > h) { dh = h; dw = (long)lw * h / lh; }
+	return (struct rect){ (int)((w - dw) / 2), (int)((h - dh) / 2), (int)dw, (int)dh };
+}
+
+/* The laptop buffer `bo` as a texture (made once per buffer and kept with it; 0 if it cannot be read). */
+static unsigned bo_texture(struct gpu *g, struct gbm_bo *bo, int fd)
+{
+	if (!bo_fb(bo, fd)) return 0;                     /* (makes the fbinfo the texture is kept in) */
+	struct fbinfo *f = gbm_bo_get_user_data(bo);
+	if (!f) return 0;
+	if (f->tex || f->tried) return f->tex;
+	f->tried = 1;
+	if (!dmabuf_check(g)) return 0;
+	int np = gbm_bo_get_plane_count(bo);
+	if (np < 1 || np > 4) return 0;
+	uint64_t mod = gbm_bo_get_modifier(bo);
+	int fds[4] = { -1, -1, -1, -1 };
+	EGLint a[64];
+	int n = 0;
+	a[n++] = EGL_WIDTH; a[n++] = (EGLint)gbm_bo_get_width(bo);
+	a[n++] = EGL_HEIGHT; a[n++] = (EGLint)gbm_bo_get_height(bo);
+	a[n++] = EGL_LINUX_DRM_FOURCC_EXT; a[n++] = (EGLint)gbm_bo_get_format(bo);
+	static const EGLint keys[4][5] = {
+		{ EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE3_FD_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT } };
+	for (int i = 0; i < np; i++) {
+		fds[i] = gbm_bo_get_fd_for_plane(bo, i);
+		if (fds[i] < 0) goto out;
+		a[n++] = keys[i][0]; a[n++] = fds[i];
+		a[n++] = keys[i][1]; a[n++] = (EGLint)gbm_bo_get_offset(bo, i);
+		a[n++] = keys[i][2]; a[n++] = (EGLint)gbm_bo_get_stride_for_plane(bo, i);
+		if (mod != DRM_FORMAT_MOD_INVALID) {
+			a[n++] = keys[i][3]; a[n++] = (EGLint)(mod & 0xffffffffu);
+			a[n++] = keys[i][4]; a[n++] = (EGLint)(mod >> 32);
+		}
+	}
+	a[n++] = EGL_NONE;
+	EGLImageKHR img = p_create_image(EGLDPY(g), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, a);
+	if (img == EGL_NO_IMAGE_KHR) { gpu_log("gpu: the laptop picture cannot be read for the external screen (EGL 0x%x)", eglGetError()); goto out; }
+	GLuint t = 0;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);   /* (smooth: the copy is scaled) */
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	while (glGetError() != GL_NO_ERROR) {}
+	p_image_target(GL_TEXTURE_2D, (GLeglImageOES)img);
+	if (glGetError() != GL_NO_ERROR) {
+		gpu_log("gpu: the laptop picture cannot be used as a texture for the external screen");
+		glDeleteTextures(1, &t);
+		p_destroy_image(EGLDPY(g), img);
+		goto out;
+	}
+	f->dpy = g->dpy;
+	f->img = img;
+	f->tex = t;
+out:
+	for (int i = 0; i < 4; i++) if (fds[i] >= 0) close(fds[i]);
+	return f->tex;
+}
+
+static void ext_destroy_surface(struct gpu *g)
+{
+	if (g->ext_gs) {
+		if (g->ext_queued) gbm_surface_release_buffer(g->ext_gs, g->ext_queued);
+		if (g->ext_shown) gbm_surface_release_buffer(g->ext_gs, g->ext_shown);
+	}
+	g->ext_queued = g->ext_shown = NULL;
+	if (g->ext_surf) {
+		eglMakeCurrent(EGLDPY(g), g->surf ? (EGLSurface)g->surf : EGL_NO_SURFACE, g->surf ? (EGLSurface)g->surf : EGL_NO_SURFACE,
+		               (EGLContext)g->ctx);
+		eglDestroySurface(EGLDPY(g), (EGLSurface)g->ext_surf);
+		g->ext_surf = NULL;
+	}
+	if (g->ext_gs) { gbm_surface_destroy(g->ext_gs); g->ext_gs = NULL; }
+	g->ext_pending = 0;
+}
+
+void gpu_ext_close(struct gpu *g)
+{
+	if (!g->dpy || (!g->ext_gs && !g->ext_surf)) return;
+	ext_destroy_surface(g);
+	if (g->surf) gpu_target_screen(g);
+}
+
+/* Back to drawing on the laptop's screen. */
+static void ext_back(struct gpu *g)
+{
+	eglMakeCurrent(EGLDPY(g), (EGLSurface)g->surf, (EGLSurface)g->surf, (EGLContext)g->ctx);
+	gpu_target_screen(g);
+}
+
+int gpu_ext_open(struct gpu *g, struct kms *k)
+{
+	gpu_ext_close(g);
+	if (!g->dpy || !g->ctx || !g->cfg || !k->ext.on) return -1;
+	g->ext_w = k->ext.width;
+	g->ext_h = k->ext.height;
+	g->ext_dst = gpu_fit(g->w, g->h, g->ext_w, g->ext_h);
+	for (int linear = 0; linear < 2; linear++) {
+		uint32_t flags = GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | (linear ? GBM_BO_USE_LINEAR : 0);
+		g->ext_gs = gbm_surface_create(g->gbm, g->ext_w, g->ext_h, GBM_FORMAT_XRGB8888, flags);
+		if (!g->ext_gs) continue;
+		g->ext_surf = eglCreateWindowSurface(EGLDPY(g), (EGLConfig)g->cfg, (EGLNativeWindowType)g->ext_gs, NULL);
+		if (g->ext_surf == EGL_NO_SURFACE) { g->ext_surf = NULL; ext_destroy_surface(g); continue; }
+		if (!eglMakeCurrent(EGLDPY(g), (EGLSurface)g->ext_surf, (EGLSurface)g->ext_surf, (EGLContext)g->ctx)) { ext_destroy_surface(g); continue; }
+		eglSwapInterval(EGLDPY(g), 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glDisable(GL_SCISSOR_TEST);
+		glViewport(0, 0, g->ext_w, g->ext_h);
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		struct gbm_bo *bo = eglSwapBuffers(EGLDPY(g), (EGLSurface)g->ext_surf) ? gbm_surface_lock_front_buffer(g->ext_gs) : NULL;
+		uint32_t fb = bo ? bo_fb(bo, k->fd) : 0;
+		if (bo) gbm_surface_release_buffer(g->ext_gs, bo);
+		gpu_log("gpu: external screen %s %dx%d: %s layout, framebuffer %s; the laptop picture goes to %d,%d %dx%d", k->ext.conn_name, g->ext_w,
+		        g->ext_h, linear ? "linear" : "default", fb ? "ok" : "REFUSED", g->ext_dst.x, g->ext_dst.y, g->ext_dst.w, g->ext_dst.h);
+		if (fb) { ext_back(g); return 0; }
+		ext_destroy_surface(g);
+	}
+	ext_back(g);
+	gpu_log("gpu: the external screen %s cannot be used", k->ext.conn_name);
+	return -1;
+}
+
+int gpu_ext_present(struct gpu *g, struct kms *k)
+{
+	if (!g->ext_surf || !k->ext.on) return -1;
+	if (k->ext.flip_pending) { g->ext_pending = 1; return 1; }
+	struct gbm_bo *src = g->queued ? g->queued : g->shown;      /* the newest laptop picture */
+	if (!src) return 0;
+	g->ext_pending = 0;
+	unsigned tex = bo_texture(g, src, k->fd);
+	if (!eglMakeCurrent(EGLDPY(g), (EGLSurface)g->ext_surf, (EGLSurface)g->ext_surf, (EGLContext)g->ctx)) { ext_back(g); return -1; }
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDisable(GL_SCISSOR_TEST);
+	glViewport(0, 0, g->ext_w, g->ext_h);
+	glClearColor(0, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	if (tex) {
+		g->tw = (float)g->ext_w; g->th = (float)g->ext_h;
+		g->ox = g->oy = 0;
+		g->flip = 1;
+		struct gpu_tex_draw d = { .tex = tex, .dst = g->ext_dst, .u0 = 0, .v0 = 0, .u1 = 1, .v1 = 1, .mode = GPU_OPAQUE, .alpha = 1, .rgba = 1 };
+		gpu_draw_tex(g, &d);
+	}
+	int r = -1;
+	if (eglSwapBuffers(EGLDPY(g), (EGLSurface)g->ext_surf)) {
+		struct gbm_bo *bo = gbm_surface_lock_front_buffer(g->ext_gs);
+		uint32_t fb = bo ? bo_fb(bo, k->fd) : 0;
+		r = fb ? kms_ext_present_fb(k, fb) : -1;
+		if (r != 0) { if (bo) gbm_surface_release_buffer(g->ext_gs, bo); }
+		else if (!k->ext.flip_pending) {                          /* the mode was set with this buffer: on screen now */
+			if (g->ext_queued) { gbm_surface_release_buffer(g->ext_gs, g->ext_queued); g->ext_queued = NULL; }
+			if (g->ext_shown) gbm_surface_release_buffer(g->ext_gs, g->ext_shown);
+			g->ext_shown = bo;
+		} else {
+			if (g->ext_queued) gbm_surface_release_buffer(g->ext_gs, g->ext_queued);
+			g->ext_queued = bo;
+		}
+		if (r == 0) g->ext_frames++;
+	}
+	ext_back(g);
+	return r < 0 ? -1 : r;
+}
+
+void gpu_ext_flip_landed(struct gpu *g, struct kms *k)
+{
+	if (g->ext_queued) {
+		if (g->ext_shown) gbm_surface_release_buffer(g->ext_gs, g->ext_shown);
+		g->ext_shown = g->ext_queued;
+		g->ext_queued = NULL;
+	}
+	if (g->ext_pending) gpu_ext_present(g, k);            /* a newer laptop picture came while this flip was on its way */
 }

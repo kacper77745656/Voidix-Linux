@@ -7,6 +7,33 @@
 #include <stdint.h>
 #include <drm/drm_mode.h>
 
+/* A hardware pointer on one display output (its cursor plane). */
+struct kcur {
+	int ok;                /* set up and in use */
+	int size;              /* the buffers' side (64, 128 or 256) */
+	int n, kind;           /* shapes made, shape shown */
+	uint32_t handle[8];
+	int hot_x[8], hot_y[8];
+	int x, y;              /* where the hot spot is (pixels of this output) */
+	int hidden;
+};
+
+/* The external screen: a TV or monitor on HDMI or USB-C, showing a copy of the laptop's picture (maintainer, 2026-11-20:
+   mirror only; the laptop picture stays as it is and the copy is scaled to fit, with bars where the shapes differ; the
+   screen runs at its own best mode). The copy is drawn by the GPU path (gpu_ext_*); this part finds the screen, sets its
+   mode and queues its page flips. */
+struct kms_ext {
+	int on;                /* a screen is connected and set up */
+	uint32_t crtc_id, conn_id;
+	struct drm_mode_modeinfo mode;
+	int width, height, mm_w, mm_h;
+	char conn_name[32];
+	int modeset_done, flip_pending, landed;
+	long flip_sent_ms;
+	unsigned long flips;
+	struct kcur cur;
+};
+
 struct kms {
 	int fd;
 	char driver[32], path[32];
@@ -22,13 +49,8 @@ struct kms {
 	unsigned long flips;   /* completed flips (or mode sets) */
 	/* The hardware pointer (the display's cursor plane): the pointer is shown and moved by the display itself, so moving it
 	   needs no new picture (code review 2026-11-08). */
-	int cur_ok;            /* set up and in use */
-	int cur_size;          /* the buffers' side (64, 128 or 256) */
-	int cur_n, cur_kind;   /* shapes made, shape shown */
-	uint32_t cur_handle[8];
-	int cur_hot_x[8], cur_hot_y[8];
-	int cur_x, cur_y;      /* where the hot spot is (pixels) */
-	int cur_hidden;
+	struct kcur cur;
+	struct kms_ext ext;    /* the mirrored external screen */
 };
 
 /* Open the best display: a real GPU driver if one is ready, else the
@@ -46,8 +68,8 @@ int kms_take(struct kms *k);
    is on screen when it returns), later calls queue a page flip. 0: done or flip queued; 1: a flip is still pending, try
    again when kms_events() says it landed; -1: display lost. */
 int kms_present_fb(struct kms *k, uint32_t fb_id);
-/* Call when the display's file descriptor is readable. Returns 1 if a
-   pending flip completed. */
+/* Call when the display's file descriptor is readable. Returns 1 if a pending flip of the laptop's screen completed (one of
+   the external screen sets k->ext.landed instead). */
 int kms_events(struct kms *k);
 /* Call now and then: gives up on a flip that never completes (the next frame sets the video mode again, which needs no
    flip event). Returns 1 if it did. */
@@ -60,5 +82,27 @@ void kms_cursor_move(struct kms *k, int x, int y);            /* the hot spot's 
 void kms_cursor_shape(struct kms *k, int kind);
 void kms_cursor_show(struct kms *k, int on);                  /* off while the screen is someone else's */
 void kms_cursor_free(struct kms *k);
+
+/* The external screen. kms_ext_probe looks at the connectors again (at start, after a "drm" uevent, when the screen comes
+   back): returns 1 if a screen was found or changed (k->ext describes it; nothing is shown until kms_ext_present_fb), -1
+   if the one in use went away (its output is switched off), 0 if nothing changed. */
+int kms_ext_probe(struct kms *k);
+/* Like kms_present_fb, for the external screen. */
+int kms_ext_present_fb(struct kms *k, uint32_t fb_id);
+/* Switch the external screen's output off (before the screen is handed over: nothing may stay on the TV while the lock
+   screen or the terminal has the laptop's screen) and forget it (on = 0). */
+void kms_ext_off(struct kms *k);
+/* Gives up on an external flip that never completes, like kms_watchdog. */
+int kms_ext_watchdog(struct kms *k, long now_ms);
+/* The external screen's own hardware pointer (the shapes drawn at its size by the caller), moved in its pixels. */
+int kms_ext_cursor_init(struct kms *k, const struct sprite *shapes, int n);
+void kms_ext_cursor_move(struct kms *k, int x, int y);
+void kms_ext_cursor_shape(struct kms *k, int kind);
+void kms_ext_cursor_show(struct kms *k, int on);
+void kms_ext_cursor_free(struct kms *k);
+/* A socket for the kernel's device messages (uevents): readable when a screen may have been plugged in or out. -1 if it
+   cannot be opened. kms_uevent_drm reads what arrived and returns 1 if any of it was about the display (subsystem drm). */
+int kms_uevent_open(void);
+int kms_uevent_drm(int fd);
 
 #endif

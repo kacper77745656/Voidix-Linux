@@ -31,7 +31,13 @@
    --ping-ms EVERY STUCK  how often apps are pinged and how long without an answer is "not responding" (default 5000 5000)
    --shell-uid N  only a program running as this user may be the desktop shell (default 0; -1: anyone, for the tests)
    --trace    print a STATE line when something changed (for the tests)
-   SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program. */
+   SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program.
+
+   An external screen (a TV or monitor on HDMI or USB-C; maintainer, 2026-11-20: "Mirror only") shows a copy of the laptop's
+   picture: found at start and whenever the kernel says something about the display changed (a uevent of subsystem drm),
+   set to its own best mode, and given every new laptop picture scaled to fit (the laptop stays as it is; bars where the
+   shapes differ), with its own hardware pointer drawn at its size. It is switched off before the screen is handed to the
+   lock screen or the rescue terminal (nothing may stay on the TV then) and looked for again when the screen comes back. */
 #define _GNU_SOURCE
 #include "draw.h"
 #include "gpu.h"
@@ -56,6 +62,9 @@
 struct vcomp {
 	struct kms kms;
 	struct gpu gpu;                /* everything is drawn with this */
+	int uev_fd;                    /* the kernel's device messages (a screen plugged in or out), -1 if not available */
+	struct sprite ext_cursors[CUR_COUNT];   /* the pointer shapes at the external screen's size (made with it) */
+	int ext_hwcur;                 /* the external screen shows its own hardware pointer */
 	unsigned bg_tex, box_tex, cur_tex[CUR_COUNT];
 	int box_tex_dirty;
 	struct input input;
@@ -98,6 +107,8 @@ struct vcomp {
 	int quit;
 };
 
+static void ext_cursor_place(struct vcomp *v);
+
 static long mono_ms(void)
 {
 	struct timespec t;
@@ -127,7 +138,7 @@ static void sync_cursor(struct vcomp *v)
 	int k = v->srv ? srv_cursor_kind(v->srv) : CUR_ARROW;
 	if (k < 0 || k >= CUR_COUNT) k = CUR_ARROW;
 	if (k == v->cur_kind) return;
-	if (v->hwcur) { v->cur_kind = k; kms_cursor_shape(&v->kms, k); v->cursor_rect = cursor_box(v); return; }
+	if (v->hwcur) { v->cur_kind = k; kms_cursor_shape(&v->kms, k); kms_ext_cursor_shape(&v->kms, k); v->cursor_rect = cursor_box(v); return; }
 	region_add(&v->dmg, v->cursor_rect);
 	v->cur_kind = k;
 	v->cursor_rect = cursor_box(v);
@@ -194,6 +205,7 @@ static void move_to(struct vcomp *v, double x, double y)
 	if (v->hwcur) {                       /* the display moves it: nothing to draw */
 		v->cursor_rect = cursor_box(v);
 		kms_cursor_move(&v->kms, (int)(v->px * v->scale), (int)(v->py * v->scale));
+		ext_cursor_place(v);
 	} else {
 		region_add(&v->dmg, v->cursor_rect);
 		v->cursor_rect = cursor_box(v);
@@ -290,6 +302,50 @@ static void drop_everything(void)
 	fprintf(stderr, "vcomp: all special rights given up\n");
 }
 
+/* ---- the external screen (mirror) ------------------------------------------------------------------------------------------ */
+
+/* The pointer's place on the external screen: the laptop's pixel scaled into where its picture goes there. */
+static void ext_cursor_place(struct vcomp *v)
+{
+	if (!v->ext_hwcur) return;
+	struct rect d = v->gpu.ext_dst;
+	double s = v->kms.width > 0 ? (double)d.w / v->kms.width : 1;
+	kms_ext_cursor_move(&v->kms, d.x + (int)(v->px * v->scale * s), d.y + (int)(v->py * v->scale * s));
+}
+
+static void ext_stop(struct vcomp *v)
+{
+	if (!v->kms.ext.on && !v->gpu.ext_surf) return;
+	kms_ext_cursor_free(&v->kms);
+	gpu_ext_close(&v->gpu);
+	kms_ext_off(&v->kms);
+	for (int k = 0; k < CUR_COUNT; k++) sprite_free(&v->ext_cursors[k]);
+	v->ext_hwcur = 0;
+}
+
+/* Look at the connectors again: start, stop or change the copy. */
+static void ext_check(struct vcomp *v)
+{
+	if (!v->active) return;                       /* (looked at again when the screen comes back) */
+	int r = kms_ext_probe(&v->kms);
+	if (r == 0) return;
+	if (r < 0) { ext_stop(v); return; }
+	gpu_ext_close(&v->gpu);                       /* (a changed screen: its old buffers go) */
+	for (int k = 0; k < CUR_COUNT; k++) sprite_free(&v->ext_cursors[k]);
+	v->ext_hwcur = 0;
+	if (gpu_ext_open(&v->gpu, &v->kms)) { kms_ext_off(&v->kms); return; }
+	if (gpu_ext_present(&v->gpu, &v->kms) < 0) { fprintf(stderr, "vcomp: the external screen cannot be shown\n"); ext_stop(v); return; }
+	if (v->hwcur) {                               /* the laptop's pointer is not in the picture: the TV needs its own */
+		/* (after the first picture: a pointer cannot be put on an output that is not running yet) */
+		double s = v->kms.width > 0 ? (double)v->gpu.ext_dst.w / v->kms.width : 1;
+		int es = (int)(v->scale * s + 0.5);
+		if (es < 1) es = 1;
+		for (int k = 0; k < CUR_COUNT; k++) sprite_cursor(&v->ext_cursors[k], es, k);
+		v->ext_hwcur = kms_ext_cursor_init(&v->kms, v->ext_cursors, CUR_COUNT) == 0;
+		if (v->ext_hwcur) { kms_ext_cursor_shape(&v->kms, v->cur_kind); ext_cursor_place(v); }
+	}
+}
+
 static void give_up_screen(struct vcomp *v)
 {
 	if (v->active) {
@@ -298,6 +354,7 @@ static void give_up_screen(struct vcomp *v)
 			if (v->buttons & b) srv_pointer_button(v->srv, b == 1 ? BTN_LEFT : b == 2 ? BTN_RIGHT : BTN_MIDDLE, 0, (uint32_t)mono_ms());
 		v->buttons = 0;
 		srv_set_active(v->srv, 0);
+		ext_stop(v);                          /* the TV goes dark before the lock screen or terminal shows */
 		kms_release(&v->kms);
 		v->active = 0;
 		fprintf(stderr, "vcomp: the screen is handed over\n");
@@ -321,6 +378,7 @@ static void take_screen(struct vcomp *v)
 		v->changed = 1;
 		v->dirty_box = v->test;
 		fprintf(stderr, "vcomp: the screen is back\n");
+		ext_check(v);                         /* (shows the old picture until the new one is drawn) */
 	}
 	link_send(&v->link, "taken");
 }
@@ -468,6 +526,7 @@ static void frame(struct vcomp *v, long now)
 	if (v->show_ms > v->show_worst_ms) v->show_worst_ms = v->show_ms;
 	if (!v->frames) fprintf(stderr, "vcomp: first frame: draw %.1f ms, show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
 	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
+	if (v->kms.ext.on) gpu_ext_present(&v->gpu, &v->kms);      /* the copy (or as soon as its last flip landed) */
 	region_clear(&v->dmg);
 	v->last_shown_ms = now;
 	v->frames++;
@@ -494,6 +553,7 @@ int main(int argc, char **argv)
 {
 	struct vcomp *v = calloc(1, sizeof *v);
 	v->scale = 2;
+	v->uev_fd = -1;
 	int seconds = 300;
 	const char *socket_dir = NULL, *font_dir = NULL;
 	int anim_ms = -1;
@@ -594,6 +654,9 @@ int main(int argc, char **argv)
 	if (v->test && !v->nobox) refresh_box(v, mono_ms());
 	frame(v, mono_ms());
 	fprintf(stderr, "vcomp: first picture shown (%s)\n", mode_name(v));
+	v->uev_fd = kms_uevent_open();                /* (before the special rights go) */
+	if (v->uev_fd < 0) fprintf(stderr, "vcomp: no device messages (%s): a TV plugged in later is not noticed\n", strerror(errno));
+	ext_check(v);
 
 	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_key, on_devices };
 	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; srv_destroy(v->srv); gpu_close(&v->gpu, &v->kms, 1); kms_close(&v->kms); return 1; }
@@ -604,8 +667,8 @@ int main(int argc, char **argv)
 
 	while (!v->quit) {
 		long now = mono_ms();
-		struct pollfd p[6] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
-				       { v->link.fd, POLLIN } };
+		struct pollfd p[7] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
+				       { v->link.fd, POLLIN }, { v->uev_fd, POLLIN } };
 		/* No wake-ups when nothing is going on (maintainer, 2026-11-08): only what is pending sets a time limit. */
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? (int)pace_wait(v, now) : v->kms.flip_pending ? 100 : -1;
 		if (!v->active) timeout = -1;
@@ -615,10 +678,13 @@ int main(int argc, char **argv)
 		if (v->test && (timeout < 0 || timeout > 500)) timeout = 500;                       /* the test box shows a clock */
 		int frame_ms = frame_period_ms(v);
 		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
-		poll(p, 6, timeout);
+		if (v->kms.ext.flip_pending && (timeout < 0 || timeout > 100)) timeout = 100;   /* (its watchdog) */
+		poll(p, 7, timeout);
 		now = mono_ms();
 		link_events(v, now);
 		if (p[0].revents && kms_events(&v->kms)) { gpu_flip_landed(&v->gpu); v->flip_landed_ms = now; }
+		if (v->kms.ext.landed) { v->kms.ext.landed = 0; gpu_ext_flip_landed(&v->gpu, &v->kms); }
+		if (p[6].revents && kms_uevent_drm(v->uev_fd)) ext_check(v);
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
 		if (p[4].revents) srv_dispatch(v->srv);
@@ -630,6 +696,7 @@ int main(int argc, char **argv)
 			}
 		}
 		if (kms_watchdog(&v->kms, now)) v->dirty_box = v->test;
+		if (kms_ext_watchdog(&v->kms, now) && v->active) gpu_ext_present(&v->gpu, &v->kms);
 		if (v->test && now >= v->deadline_ms) { fprintf(stderr, "vcomp: test time is over\n"); v->quit = 1; }
 		if (now - v->fps_ms >= 1000) {
 			v->fps = v->fps_frames * 1000.0 / (now - v->fps_ms);
@@ -660,6 +727,8 @@ int main(int argc, char **argv)
 	if (!v->failed) link_send(&v->link, "bye");                 /* an ending on purpose, not a crash */
 	srv_destroy(v->srv);
 	input_close(&v->input);
+	ext_stop(v);                                     /* the TV goes dark (the laptop keeps its last picture) */
+	if (v->uev_fd >= 0) close(v->uev_fd);
 	gpu_close(&v->gpu, &v->kms, v->active);          /* the picture stays on screen for the next program (only if we had the screen) */
 	kms_close(&v->kms);
 	return v->failed ? 1 : 0;
