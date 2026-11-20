@@ -1,3 +1,3 @@
 # Development notes
 
-Mistral 0.4: tests for the pages that crash (MISTRAL_TEST, crash.so); kit m13e; BLUEPRINT
+Kernel: Linux 7.3.5 (7.2 is end of life); the source stamp includes the version; BLUEPRINT

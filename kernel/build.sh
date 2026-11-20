@@ -17,7 +17,7 @@ set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/home/claude/build}
-LINUX=linux-7.2.10
+LINUX=linux-7.3.5
 DEVICE=$1 LIST=$2 EXTRA=$3 OUT=$4
 FW=$WORK/firmware/$DEVICE
 KSRC=$WORK/kernel-src/$LINUX
@@ -31,7 +31,9 @@ export KBUILD_BUILD_TIMESTAMP="@1760400000" KBUILD_BUILD_USER=voidix KBUILD_BUIL
 
 # Patched source tree, re-made only when the tarball or patches change
 # (so small changes rebuild incrementally instead of from scratch).
-STAMP=$(cat "$WORK/sources/$LINUX.tar.xz.sig" "$REPO"/kernel/patches/*.patch 2>/dev/null | sha256sum | cut -c1-16)
+# (The version is part of the stamp: a new kernel with the same patches must be unpacked and patched afresh. Until 7.3.5
+# (2026-11-20) the stamp read a .tar.xz.sig file that never existed, so only the patches counted.)
+STAMP=$( (echo "$LINUX"; cat "$REPO"/kernel/patches/*.patch) 2>/dev/null | sha256sum | cut -c1-16)
 if [ "$(cat "$WORK/kernel-src/.stamp" 2>/dev/null)" != "$STAMP" ]; then
 	rm -rf "$WORK/kernel-src" "$WORK"/kernel-obj/"$DEVICE"*
 	mkdir -p "$WORK/kernel-src"
