@@ -16,6 +16,7 @@
  * Alt+Right back / forward. Everything else goes to the page while it has the keys.
  */
 #include <glib.h>
+#include <glib-unix.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -447,6 +448,7 @@ static gboolean src_dispatch(GSource *s, GSourceFunc cb, gpointer ud)
 	return G_SOURCE_CONTINUE;
 }
 static GSourceFuncs src_funcs = { src_prepare, src_check, src_dispatch, NULL, NULL, NULL };
+static gboolean on_usr1(gpointer ud) { (void)ud; engine_report(); return G_SOURCE_CONTINUE; }
 
 int main(int argc, char **argv)
 {
@@ -477,6 +479,8 @@ int main(int argc, char **argv)
 	vwin_redraw(win);
 
 	loop = g_main_loop_new(NULL, FALSE);
+	/* `pkill -USR1 mistral`: one line in /run/vapp/mistral.log about what the page has drawn since the last time. */
+	g_unix_signal_add(SIGUSR1, on_usr1, NULL);
 	struct win_source *ws = (struct win_source *)g_source_new(&src_funcs, sizeof *ws);
 	ws->pfd.fd = vwin_fd(win);
 	ws->pfd.events = G_IO_IN | G_IO_ERR | G_IO_HUP;

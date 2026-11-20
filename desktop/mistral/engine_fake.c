@@ -114,6 +114,7 @@ void engine_key(struct engine *e, unsigned code, int pressed) { if (e) fprintf(s
 void engine_focus(struct engine *e, int has) { if (e && e->focus != has) { e->focus = has; fprintf(stderr, "fake: focus %d\n", has); } }
 void engine_window_active(int active) { fprintf(stderr, "fake: active %d\n", active); }
 void engine_scale(int scale) { g_scale = scale; }
+void engine_report(void) { fprintf(stderr, "fake: report\n"); }
 void engine_keymap(int fd, uint32_t size) { fprintf(stderr, "fake: keymap %u bytes\n", size); close(fd); }
 void engine_mods(uint32_t d, uint32_t la, uint32_t lo, uint32_t g) { (void)d; (void)la; (void)lo; (void)g; }
 void engine_selection(int has_text, int ours) { fprintf(stderr, "fake: selection text=%d ours=%d\n", has_text, ours); }

@@ -47,6 +47,8 @@ void engine_key(struct engine *e, unsigned code, int pressed);
 void engine_focus(struct engine *e, int has);      /* the keys go to the page / do not */
 void engine_window_active(int active);             /* our window is the active one / is not */
 void engine_scale(int scale);
+/* What the pages have drawn since the last report (for `pkill -USR1 mistral`): one line on stderr (/run/vapp/mistral.log). */
+void engine_report(void);
 
 /* From vwin's raw callbacks (the same for every page). */
 void engine_keymap(int fd, uint32_t size);

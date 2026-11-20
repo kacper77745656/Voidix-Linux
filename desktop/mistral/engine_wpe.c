@@ -58,6 +58,9 @@ static WebKitNetworkSession *session;
 static WebKitSettings *settings;
 static WPEModifiers kbd_mods, ptr_mods;
 static char *cache_dir;
+/* For engine_report (2026-11-20, the "8 % GPU on a still page" question): how many pictures the pages hand over, how they come
+   (GPU memory or a CPU copy) and how much of the page each one changes. */
+static struct { long pictures, dmabuf, shm, full; double changed; gint64 since; int told; } st;
 
 /* ---- the page's buffers ------------------------------------------------------------------------------------------------ */
 
@@ -159,6 +162,24 @@ static gboolean view_render_buffer(WPEView *view, WPEBuffer *buffer, const WPERe
 		e->pending = NULL;
 		wpe_view_buffer_rendered(view, old);
 		g_object_unref(old);
+	}
+	st.pictures++;
+	if (copied) st.shm++; else st.dmabuf++;
+	if (nd == 0 || w <= 0 || h <= 0) { st.full++; st.changed += 1; }
+	else {
+		double a = 0;
+		for (int i = 0; i < nd; i++) a += (double)dmg[4 * i + 2] * dmg[4 * i + 3];
+		st.changed += a / ((double)w * h) > 1 ? 1 : a / ((double)w * h);
+	}
+	if (!st.told && !copied) {                              /* once: how WebKit draws (GPU memory, its format) */
+		WPEBufferDMABuf *d = WPE_BUFFER_DMA_BUF(buffer);
+		guint32 f = wpe_buffer_dma_buf_get_format(d);
+		fprintf(stderr, "mistral: WebKit draws with the GPU: %dx%d, format %c%c%c%c, modifier 0x%llx\n", w, h, f & 0xff, (f >> 8) & 0xff,
+		        (f >> 16) & 0xff, (f >> 24) & 0xff, (unsigned long long)wpe_buffer_dma_buf_get_modifier(d));
+		st.told = 1;
+	} else if (!st.told) {
+		fprintf(stderr, "mistral: WebKit draws WITHOUT the GPU (pictures in plain memory, copied: slow, more CPU)\n");
+		st.told = 1;
 	}
 	e->pending = g_object_ref(buffer);
 	ps_present(e->ps, wl, dmg, nd);                         /* (calls presented() at once when the page is hidden) */
@@ -530,6 +551,20 @@ void engine_focus(struct engine *e, int has)
 void engine_window_active(int active)
 {
 	if (toplevel) wpe_toplevel_state_changed(toplevel, active ? WPE_TOPLEVEL_STATE_ACTIVE : WPE_TOPLEVEL_STATE_NONE);
+}
+
+void engine_report(void)
+{
+	gint64 now = g_get_monotonic_time();
+	double secs = st.since ? (double)(now - st.since) / 1e6 : 0;
+	if (secs <= 0) fprintf(stderr, "mistral: report: counting starts now\n");
+	else fprintf(stderr, "mistral: in the last %.0f s the page handed over %ld pictures (%.1f a second; %ld in GPU memory, %ld copied); "
+	             "each changed %.0f %% of the page on average (%ld whole pictures)\n", secs, st.pictures, st.pictures / secs, st.dmabuf,
+	             st.shm, st.pictures ? 100 * st.changed / st.pictures : 0, st.full);
+	int told = st.told;
+	memset(&st, 0, sizeof st);
+	st.told = told;
+	st.since = now;
 }
 
 void engine_scale(int scale)
