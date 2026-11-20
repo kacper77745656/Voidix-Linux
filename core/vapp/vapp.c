@@ -491,7 +491,9 @@ static void make_dev(const char *R)
 	char d[600], s[400];
 	snprintf(d, sizeof d, "%s/dev", R);
 	must_mount("tmpfs", d, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=0755,size=64k");
-	static const char *plain[] = { "null", "zero", "full", "random", "urandom" };
+	/* tty too (2026-11-20): bubblewrap, which WebKit runs around every web page (Mistral), passes these six into its own
+	   sandbox and stops when one is missing. An app has no terminal of its own, so opening it only fails (ENXIO). */
+	static const char *plain[] = { "null", "zero", "full", "random", "urandom", "tty" };
 	for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
 		snprintf(s, sizeof s, "/dev/%s", plain[i]);
 		snprintf(d, sizeof d, "%s/dev/%s", R, plain[i]);

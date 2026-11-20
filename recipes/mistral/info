@@ -1,10 +1,10 @@
 name        = mistral
-version     = 0.2
+version     = 0.3
 release     = 1
-description = Mistral, Voidix's own web browser (maintainer, 2026-11-15): our window, tabs row and address bar drawn like every Voidix app, WebKit (WPE WebKit) draws the pages straight into it as GPU pictures; nothing typed is saved, no location, no bookmarks, only cookies and staying signed in are kept, Brave Search, Charcoal grey; every web page process in WebKit's own sandbox inside Voidix's app sandbox. 0.2 = kit 1: one page (0.1, never installed, kept WebKit from ever running: its main-loop source was always ready at a high priority; 0.2 also has the drawing report, pkill -USR1 mistral) (tabs come with kit 2, downloads and ad and tracker blocking with kit 3). Built from the voidix-desktop source
+description = Mistral, Voidix's own web browser (maintainer, 2026-11-15): our window, tabs row and address bar drawn like every Voidix app, WebKit (WPE WebKit) draws the pages straight into it as GPU pictures; nothing typed is saved, no location, no bookmarks, only cookies and staying signed in are kept, Brave Search, Charcoal grey; every web page process in WebKit's own sandbox inside Voidix's app sandbox. 0.3 (2026-11-20) = 0.2 plus the GPU found from inside the app sandbox (0.2 drew on the CPU there: the screen device's name is read from /sys); 0.2 = kit 1: one page (0.1, never installed, kept WebKit from ever running: its main-loop source was always ready at a high priority; 0.2 also has the drawing report, pkill -USR1 mistral) (tabs come with kit 2, downloads and ad and tracker blocking with kit 3). Built from the voidix-desktop source (0.39 = 0.38 (commit 75dabca) plus only that fix; main's tabs are not in it)
 license     = TBD (Voidix)
-source      = voidix-desktop-0.38.tar.gz
-sha256      = 41bd66f05e11f0fcd9684dbe32868b6c6529ea4aec19bc23b014c7b9a2fa8256
+source      = voidix-desktop-0.39.tar.gz
+sha256      = 494173478906acd2d31d945f9d6de4ef8d1962ebb98c8911d9d9f1594ffaa592
 # Every package WebKit was built with is in the build root, so that its pkg-config files find all they ask for.
 build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm python perl gperf xz-libs zstd-libs glib pcre2 icu fontconfig libpng libjpeg-turbo libwebp libepoxy libgcrypt libgpg-error libtasn1 libsoup3 nghttp2 libpsl brotli woff2 sqlite libxkbcommon libxml2 wayland-protocols xorgproto xtrans xcb-proto gstreamer gst-plugins-base gst-plugins-bad alsa-lib libva pkgconf libseccomp libcap bubblewrap wpewebkit
 needs       = wpewebkit inter-font

@@ -28,6 +28,9 @@ run-test11.sh  (review 2026-11-10) vapp's hardening: links in the app's folder, 
 run-test12.sh  (XWayland, 2026-11-12) who may reach the X server: vinit's socket-group, socket-link and groups (with a new
                user made when it starts listening), and vapp's x11 = yes (sandboxed and trusted apps, with and without it).
                The whole path with the real Xwayland is tests/xwayland/service.sh.
+run-test13.sh  (2026-11-20) WebKit's page sandbox inside the app sandbox: a sandboxed app runs bubblewrap with WebKit 2.54's
+               arguments for a web page; it starts with the new vapp (/dev/tty in the sandbox) and fails as on the laptop with
+               the old one. Needs bwrap in the test root (the workspace's: apt install bubblewrap).
 run-shell.sh   the shell's "Allow internet?" card (home menu -> LibreWolf -> card -> Allow -> /etc/voidix/network).
 run-full.sh    the whole path: shell, card, vinit's launch socket (tests/vinit/launchd.c), vapp, sandboxed LibreWolf,
                freezing on minimise.

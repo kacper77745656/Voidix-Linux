@@ -34,6 +34,9 @@
 #include <drm_fourcc.h>
 #include <linux/input-event-codes.h>
 #include <ftw.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -285,6 +288,27 @@ static void mistral_display_class_init(MistralDisplayClass *c)
 }
 static void mistral_display_init(MistralDisplay *d) { (void)d; }
 
+/* In an app's sandbox only the GPU's drawing device (renderD*) is there, never its screen device (card*), so libdrm cannot name
+   the screen device. WebKit wants both names (wpe_drm_device_new refuses a missing one) but uses the screen device's only as
+   a label: it always opens the drawing device. /sys (read-only in the sandbox) still names it. (2026-11-20: without this,
+   Mistral's first run on the laptop drew without the GPU.) */
+static void screen_node_name(const char *rend, char *out, size_t len)
+{
+	struct stat st;
+	if (stat(rend, &st) || !S_ISCHR(st.st_mode)) return;
+	char p[96];
+	snprintf(p, sizeof p, "/sys/dev/char/%u:%u/device/drm", major(st.st_rdev), minor(st.st_rdev));
+	DIR *d = opendir(p);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d)))
+		if (!strncmp(e->d_name, "card", 4) && e->d_name[4] >= '0' && e->d_name[4] <= '9' && !strchr(e->d_name, '-')) {
+			snprintf(out, len, "/dev/dri/%s", e->d_name);
+			break;
+		}
+	closedir(d);
+}
+
 /* The GPU WebKit draws with: the compositor's (from its dma-buf feedback), else the first one with a render node. */
 static WPEDRMDevice *find_drm_device(void)
 {
@@ -308,7 +332,9 @@ static WPEDRMDevice *find_drm_device(void)
 		if (n > 0) drmFreeDevices(list, n);
 	}
 	if (!*rend && !*prim) return NULL;
-	return wpe_drm_device_new(*prim ? prim : NULL, *rend ? rend : NULL);
+	if (!*prim) screen_node_name(rend, prim, sizeof prim);
+	if (!*prim) g_strlcpy(prim, rend, sizeof prim);      /* (only a label: see screen_node_name) */
+	return wpe_drm_device_new(prim, *rend ? rend : NULL);
 }
 
 /* ---- the cache, thrown away ------------------------------------------------------------------------------------------- */
