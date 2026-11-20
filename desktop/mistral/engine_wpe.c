@@ -69,6 +69,21 @@ static char *cache_dir;
    (GPU memory or a CPU copy) and how much of the page each one changes. */
 static struct { long pictures, dmabuf, shm, full; double changed; gint64 since; int told; } st;
 
+/* ---- tests (2026-11-20) -------------------------------------------------------------------------------------------------
+   Pages on Amazon and claude.ai end WebKit's page process in Mistral, but not in WebKit's own test browser (same WebKit,
+   same sandbox), and nothing says why. Started from Terminal with MISTRAL_TEST set, Mistral writes what pages ask for to
+   stderr ("mistral-test: ..."), and each letter in the value changes one thing where our platform differs from the test
+   browser's, to find which one the crash comes from:
+     x  a crash report from every WebKit process (LD_PRELOAD /usr/lib/mistral/crash.so; lines "crash: ...")
+     f  no preferred GPU formats (WebKit picks its own)        g  no GPU device (WebKit draws without the GPU)
+     s  one screen (our display has none)                       m  the test browser's settings (WebGL, WebRTC, media...)
+     n  WebKit's default data folders, no cookie file           c  no handler for new windows
+     p  no handler for permission requests
+   Without MISTRAL_TEST nothing changes. */
+static const char *test;
+static int T(char c) { return test && c && strchr(test, c); }
+#define TLOG(...) do { if (test) { fprintf(stderr, "mistral-test: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
+
 /* ---- the page's buffers ------------------------------------------------------------------------------------------------ */
 
 struct bufref {                          /* a WebKit buffer's wl_buffer (dma-bufs: made once, reused with the buffer) */
@@ -188,6 +203,10 @@ static gboolean view_render_buffer(WPEView *view, WPEBuffer *buffer, const WPERe
 		fprintf(stderr, "mistral: WebKit draws WITHOUT the GPU (pictures in plain memory, copied: slow, more CPU)\n");
 		st.told = 1;
 	}
+	if (test) {
+		static int lw, lh;
+		if (w != lw || h != lh) { TLOG("picture %dx%d (%s)", w, h, copied ? "copy" : "GPU"); lw = w; lh = h; }
+	}
 	e->pending = g_object_ref(buffer);
 	ps_present(e->ps, wl, dmg, nd);                         /* (calls presented() at once when the page is hidden) */
 	if (copied) wpe_view_buffer_released(view, buffer);     /* our copy is on its way; WebKit may draw into it again */
@@ -263,6 +282,7 @@ static WPEDRMDevice *disp_get_drm_device(WPEDisplay *d) { (void)d; return drm_de
 static WPEBufferFormats *disp_get_formats(WPEDisplay *d)
 {
 	(void)d;
+	if (T('f')) { TLOG("no preferred formats (f)"); return NULL; }
 	int n = 0;
 	const struct ps_format *f = ps_formats(&n);
 	static const uint32_t want[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
@@ -276,6 +296,15 @@ static WPEBufferFormats *disp_get_formats(WPEDisplay *d)
 	return wpe_buffer_formats_builder_end(b);           /* (it frees the builder) */
 }
 
+typedef struct { WPEScreen parent; } MistralScreen;
+typedef struct { WPEScreenClass parent_class; } MistralScreenClass;
+G_DEFINE_TYPE(MistralScreen, mistral_screen, WPE_TYPE_SCREEN)
+static void mistral_screen_class_init(MistralScreenClass *c) { (void)c; }
+static void mistral_screen_init(MistralScreen *s) { (void)s; }
+static WPEScreen *screen;
+static guint disp_n_screens(WPEDisplay *d) { (void)d; return screen ? 1 : 0; }
+static WPEScreen *disp_get_screen(WPEDisplay *d, guint i) { (void)d; return i == 0 ? screen : NULL; }
+
 static void mistral_display_class_init(MistralDisplayClass *c)
 {
 	WPEDisplayClass *dc = WPE_DISPLAY_CLASS(c);
@@ -285,6 +314,8 @@ static void mistral_display_class_init(MistralDisplayClass *c)
 	dc->get_clipboard = disp_get_clipboard;
 	dc->get_drm_device = disp_get_drm_device;
 	dc->get_preferred_buffer_formats = disp_get_formats;
+	dc->get_n_screens = disp_n_screens;
+	dc->get_screen = disp_get_screen;
 }
 static void mistral_display_init(MistralDisplay *d) { (void)d; }
 
@@ -353,8 +384,21 @@ int engine_init(struct vwin *w, const char *data_dir)
 {
 	win = w;
 	g_scale = w->scale > 0 ? w->scale : 1;
+	test = getenv("MISTRAL_TEST");
+	if (test) {
+		fprintf(stderr, "mistral-test: MISTRAL_TEST=%s\n", test);
+		if (T('x')) {                                      /* before WebKit starts any process: they inherit it */
+			const char *old = getenv("LD_PRELOAD");
+			char *v = g_strdup_printf("/usr/lib/mistral/crash.so%s%s", old && *old ? ":" : "", old && *old ? old : "");
+			setenv("LD_PRELOAD", v, 1);
+			g_free(v);
+			TLOG("crash reports on (x)");
+		}
+	}
 	if (ps_init(w)) return -1;
-	drm_dev = find_drm_device();
+	drm_dev = T('g') ? NULL : find_drm_device();
+	if (T('g')) TLOG("no GPU device (g)");
+	else if (drm_dev) TLOG("GPU device %s / %s", wpe_drm_device_get_primary_node(drm_dev), wpe_drm_device_get_render_node(drm_dev));
 	if (!drm_dev) fprintf(stderr, "mistral: no GPU device found; WebKit draws without the GPU\n");
 	display = g_object_new(mistral_display_get_type(), NULL);
 	keymap = wpe_keymap_xkb_new();
@@ -367,19 +411,44 @@ int engine_init(struct vwin *w, const char *data_dir)
 		g_clear_error(&err);
 		return -1;
 	}
+	if (T('s')) {                                          /* (before set_primary: WebKit reads the screens then) */
+		screen = g_object_new(mistral_screen_get_type(), "id", 1, NULL);
+		wpe_screen_set_position(screen, 0, 0);
+		wpe_screen_set_size(screen, 1440, 900);
+		wpe_screen_set_physical_size(screen, 302, 189);
+		wpe_screen_set_scale(screen, g_scale);
+		wpe_screen_set_refresh_rate(screen, 60000);
+		TLOG("one screen (s)");
+	}
 	wpe_display_set_primary(display);
 	/* (pages ask whether there is a mouse: hover menus and the like) */
 	wpe_display_set_available_input_devices(display, WPE_AVAILABLE_INPUT_DEVICE_MOUSE | WPE_AVAILABLE_INPUT_DEVICE_KEYBOARD);
 
 	cache_dir = g_build_filename(data_dir, "cache", NULL);
 	drop_cache();
-	session = webkit_network_session_new(data_dir, cache_dir);
-	char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
-	webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies,
-	                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-	g_free(cookies);
+	if (T('n')) {
+		session = webkit_network_session_new(NULL, NULL);
+		TLOG("WebKit's default data folders, no cookie file (n)");
+	} else {
+		session = webkit_network_session_new(data_dir, cache_dir);
+		char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
+		webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies,
+		                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+		g_free(cookies);
+	}
 	settings = webkit_settings_new();
 	webkit_settings_set_enable_developer_extras(settings, FALSE);
+	if (test)
+		TLOG("settings: webgl %d, webrtc %d, media-stream %d, encrypted-media %d, media %d, mediasource %d, js %d",
+		     webkit_settings_get_enable_webgl(settings), webkit_settings_get_enable_webrtc(settings),
+		     webkit_settings_get_enable_media_stream(settings), webkit_settings_get_enable_encrypted_media(settings),
+		     webkit_settings_get_enable_media(settings), webkit_settings_get_enable_mediasource(settings),
+		     webkit_settings_get_enable_javascript(settings));
+	if (T('m')) {
+		g_object_set(settings, "enable-developer-extras", TRUE, "enable-webgl", TRUE, "enable-media-stream", TRUE, "enable-webrtc", TRUE,
+		             "enable-encrypted-media", TRUE, NULL);
+		TLOG("the test browser's settings (m)");
+	}
 	return 0;
 }
 
@@ -395,10 +464,56 @@ void engine_exit(void)
 /* ---- a page ------------------------------------------------------------------------------------------------------------- */
 
 static void notify(GObject *o, GParamSpec *ps, gpointer ud) { (void)o; (void)ps; struct engine *e = ud; if (e->ev->changed) e->ev->changed(e->ud); }
-static void load_changed(WebKitWebView *v, WebKitLoadEvent ev, gpointer ud) { (void)v; (void)ev; notify(NULL, NULL, ud); }
+static void load_changed(WebKitWebView *v, WebKitLoadEvent ev, gpointer ud)
+{
+	static const char *names[] = { "started", "redirected", "committed", "finished" };
+	TLOG("load %s %s", ev <= WEBKIT_LOAD_FINISHED ? names[ev] : "?", webkit_web_view_get_uri(v));
+	notify(NULL, NULL, ud);
+}
+static gboolean t_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, GError *err, gpointer ud)
+{
+	(void)v; (void)ev; (void)ud;
+	TLOG("load failed %s: %s", uri, err ? err->message : "?");
+	return FALSE;
+}
+static gboolean t_policy(WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer ud)
+{
+	(void)v; (void)ud;
+	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+		WebKitURIResponse *r = webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(d));
+		TLOG("policy response %s %s (%s)", webkit_uri_response_get_mime_type(r), webkit_uri_response_get_uri(r),
+		     webkit_response_policy_decision_is_mime_type_supported(WEBKIT_RESPONSE_POLICY_DECISION(d)) ? "shown" : "NOT shown");
+	} else {
+		WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
+		WebKitURIRequest *rq = webkit_navigation_action_get_request(a);
+		TLOG("policy %s %s", type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION ? "navigation" : "new window",
+		     rq ? webkit_uri_request_get_uri(rq) : "?");
+	}
+	return FALSE;
+}
+static gboolean t_dialog(WebKitWebView *v, WebKitScriptDialog *dl, gpointer ud)
+{
+	(void)v; (void)ud;
+	TLOG("script dialog type %d", (int)webkit_script_dialog_get_dialog_type(dl));
+	return FALSE;
+}
+static gboolean t_query(WebKitWebView *v, WebKitPermissionStateQuery *q, gpointer ud)
+{
+	(void)v; (void)ud;
+	TLOG("permission state query %s", webkit_permission_state_query_get_name(q));
+	return FALSE;
+}
+static gboolean t_bool(WebKitWebView *v, gpointer ud) { (void)v; TLOG("%s", (const char *)ud); return FALSE; }
+static void t_void(WebKitWebView *v, gpointer ud) { (void)v; TLOG("%s", (const char *)ud); }
+static void t_responsive(GObject *o, GParamSpec *ps, gpointer ud)
+{
+	(void)ps; (void)ud;
+	TLOG("page process responsive: %d", webkit_web_view_get_is_web_process_responsive(WEBKIT_WEB_VIEW(o)));
+}
 static gboolean refuse(WebKitWebView *v, WebKitPermissionRequest *r, gpointer ud)    /* location, camera, notifications... */
 {
 	(void)v; (void)ud;
+	TLOG("permission request %s: refused", G_OBJECT_TYPE_NAME(r));
 	webkit_permission_request_deny(r);
 	return TRUE;
 }
@@ -406,9 +521,10 @@ static WebKitWebView *new_window(WebKitWebView *v, WebKitNavigationAction *a, gp
 {
 	struct engine *e = ud;
 	struct engine *n = e->ev->open ? e->ev->open(e->ud) : NULL;
-	if (n) return n->web;                                 /* (WebKit loads the page in it; the tab keeps the reference) */
+	if (n) { TLOG("new window: a new tab"); return n->web; }   /* (WebKit loads the page in it; the tab keeps the reference) */
 	WebKitURIRequest *rq = webkit_navigation_action_get_request(a);   /* no room for a tab: here */
 	const char *u = rq ? webkit_uri_request_get_uri(rq) : NULL;
+	TLOG("new window %s: loaded in this page", u ? u : "(none)");
 	if (u && *u) webkit_web_view_load_uri(v, u);
 	return NULL;
 }
@@ -463,10 +579,25 @@ struct engine *engine_new(const struct engine_events *ev, void *ud, struct engin
 	static const char *props[] = { "notify::uri", "notify::title", "notify::estimated-load-progress", "notify::is-loading" };
 	for (unsigned i = 0; i < G_N_ELEMENTS(props); i++) g_signal_connect(e->web, props[i], G_CALLBACK(notify), e);
 	g_signal_connect(e->web, "load-changed", G_CALLBACK(load_changed), e);
-	g_signal_connect(e->web, "permission-request", G_CALLBACK(refuse), e);
-	g_signal_connect(e->web, "create", G_CALLBACK(new_window), e);
+	if (!T('p')) g_signal_connect(e->web, "permission-request", G_CALLBACK(refuse), e);
+	else TLOG("no permission handler (p)");
+	if (!T('c')) g_signal_connect(e->web, "create", G_CALLBACK(new_window), e);
+	else TLOG("no new-window handler (c)");
 	g_signal_connect(e->web, "web-process-terminated", G_CALLBACK(crashed), e);
 	g_signal_connect(e->web, "close", G_CALLBACK(close_asked), e);
+	if (test) {                                    /* (before decide: a handled decision stops the signal) */
+		g_signal_connect(e->web, "load-failed", G_CALLBACK(t_load_failed), e);
+		g_signal_connect(e->web, "decide-policy", G_CALLBACK(t_policy), e);
+		g_signal_connect(e->web, "script-dialog", G_CALLBACK(t_dialog), e);
+		g_signal_connect(e->web, "query-permission-state", G_CALLBACK(t_query), e);
+		g_signal_connect(e->web, "enter-fullscreen", G_CALLBACK(t_bool), (gpointer)"enter fullscreen");
+		g_signal_connect(e->web, "show-notification", G_CALLBACK(t_bool), (gpointer)"show notification");
+		g_signal_connect(e->web, "run-file-chooser", G_CALLBACK(t_bool), (gpointer)"file chooser");
+		g_signal_connect(e->web, "authenticate", G_CALLBACK(t_bool), (gpointer)"authenticate");
+		g_signal_connect(e->web, "close", G_CALLBACK(t_void), (gpointer)"window.close()");
+		g_signal_connect(e->web, "insecure-content-detected", G_CALLBACK(t_void), (gpointer)"insecure content");
+		g_signal_connect(e->web, "notify::is-web-process-responsive", G_CALLBACK(t_responsive), e);
+	}
 	g_signal_connect(e->web, "decide-policy", G_CALLBACK(decide), e);
 	return e;
 }

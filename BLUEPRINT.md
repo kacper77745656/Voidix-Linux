@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Mistral's first laptop run, the two bugs, kit m13d
+Mistral 0.4: tests for the pages that crash (MISTRAL_TEST, crash.so); kit m13e; BLUEPRINT

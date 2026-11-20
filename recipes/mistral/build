@@ -1,4 +1,4 @@
 [ -n "$VX_HOST" ] && { echo "mistral is built in normal mode only"; exit 1; }
 # Only Mistral from the desktop source (voidix-desktop builds the rest); it links WPE WebKit and its platform library.
-make DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS" mistral/mistral
+make DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS" mistral/mistral mistral/crash.so
 make DESTDIR="$DEST" install-mistral

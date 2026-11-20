@@ -197,8 +197,12 @@ mistral/mistral: mistral/engine_wpe.o $(MISTRAL_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs wpe-webkit-2.0 wpe-platform-2.0 xkbcommon libdrm) -lwayland-client -lharfbuzz -lfreetype -lz -lm
 mistral/mistral-fake: mistral/engine_fake.o $(MISTRAL_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs glib-2.0) -lwayland-client -lharfbuzz -lfreetype -lz -lm
-install-mistral: mistral/mistral
+# crash.so: a crash report from WebKit's processes, only when Mistral runs with MISTRAL_TEST containing x (engine_wpe.c).
+mistral/crash.so: mistral/crash.c
+	$(CC) $(CFLAGS) -shared -fPIC -Wall -Wextra -o $@ $<
+install-mistral: mistral/mistral mistral/crash.so
 	install -Dm755 mistral/mistral $(DESTDIR)/usr/bin/mistral
+	install -Dm755 mistral/crash.so $(DESTDIR)/usr/lib/mistral/crash.so
 	install -Dm644 mistral/mistral.app $(DESTDIR)/usr/share/apps/mistral.app
 
 install: all
@@ -227,14 +231,14 @@ install: all
 	install -Dm644 apps/trusted $(DESTDIR)/usr/share/voidix/trusted.d/voidix-desktop
 
 clean:
-	rm -f $(PROGS) $(TEST_PROGS) mistral/mistral mistral/mistral-fake mistral/*-protocol.c mistral/*-client-protocol.h */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
+	rm -f $(PROGS) $(TEST_PROGS) mistral/mistral mistral/mistral-fake mistral/crash.so mistral/*-protocol.c mistral/*-client-protocol.h */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
 # 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
 # Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
 VERSION = 0.40
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude=mistral/crash.so --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile vcomp vkit vshell vapps mistral protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
