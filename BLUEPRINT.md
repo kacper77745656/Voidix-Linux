@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Mistral kit 1, WebKit's page sandbox, kit m13a
+BLUEPRINT: idle GPU findings, the m13a bug and kit m13b, tabs
