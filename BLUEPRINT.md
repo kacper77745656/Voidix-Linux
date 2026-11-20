@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m12c built WebKit; first WebKit vs LibreWolf numbers
+BLUEPRINT: Mistral kit 1, WebKit's page sandbox, kit m13a
