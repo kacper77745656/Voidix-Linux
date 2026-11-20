@@ -39,6 +39,8 @@ struct vwin {
 	int active;                    /* the window is the active one */
 	int kbd;                       /* the keys come to this window now (not while a menu of the shell has them) */
 	int maximized;                 /* the compositor has it maximised */
+	uint32_t ev_time;              /* the compositor's time stamp (ms) of the newest mouse or key event */
+	int scroll_wheel;              /* the newest scrolling came from a mouse wheel (else a touchpad) */
 	struct vk_font *font;          /* Inter */
 	void *priv;
 };
@@ -75,5 +77,27 @@ void vwin_set_prepare(int (*cb)(struct wl_display *dpy, void *ud), void *ud);
 void vwin_set_fullscreen(struct vwin *w, int on);
 struct wl_display *vwin_display(struct vwin *w);
 unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n);
+
+/* For Mistral, the browser (2026-11-15): WebKit draws the page into a part of our window (a subsurface) and needs things the
+   other apps do not: a main loop of its own (GLib's), the keyboard as it arrives (the key map, every key down and up, the
+   modifier state) and the clipboard's changes.
+   vwin_set_raw is called before vwin_create (the key map arrives while the window is being made). vwin_fd and
+   vwin_loop_...: the loop in pieces, see vwin.c. vwin_surface: the window's surface (the parent of the page's).
+   vwin_clip_owned: the clipboard's text is ours (set with vwin_clip_set). */
+struct wl_surface;
+struct vwin_raw {
+	void (*keymap)(struct vwin *w, int fd, uint32_t size);                   /* the XKB key map; the callee closes fd */
+	void (*key)(struct vwin *w, unsigned code, int pressed);                 /* every key, also the modifier keys, no repeats */
+	void (*mods)(struct vwin *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+	void (*scroll_x)(struct vwin *w, int x, int y, int dx);                  /* sideways scrolling */
+	void (*selection)(struct vwin *w, int has_text, int ours);               /* the clipboard has other content now */
+};
+void vwin_set_raw(const struct vwin_raw *raw);
+int vwin_fd(struct vwin *w);
+int vwin_loop_prepare(struct vwin *w, int *timeout);
+void vwin_loop_read(struct vwin *w, int readable);
+int vwin_loop_dispatch(struct vwin *w);
+struct wl_surface *vwin_surface(struct vwin *w);
+int vwin_clip_owned(struct vwin *w);
 
 #endif

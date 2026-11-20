@@ -494,6 +494,7 @@ void apps_end_id(const char *id);                                               
 uint32_t seat_now(void);
 void apps_tick(struct srv *s);                                                          /* apps.c: freezing and ending apps */
 int apps_client_frozen(struct wl_client *c);
+uint32_t apps_client_thawed_at(struct wl_client *c);  /* 0 if never frozen */
 int srv_launch_app(struct srv *s, const char *id);   /* "launch ID" on vinit's socket (capture.c) */   /* the app id of a connection, or "" */
 long apps_next_ms(void);                                                                /* -1: no timer needed */
 void dbg_init(struct srv *s);                                                           /* dbg.c: /run/vcomp-debug.log */

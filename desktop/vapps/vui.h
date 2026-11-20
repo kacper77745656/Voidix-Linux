@@ -9,19 +9,23 @@
 #define VAPPS_VUI_H
 #include "vwin.h"
 
-#define C_BG        VK_RGB(0x181a20)
-#define C_PANEL     VK_RGB(0x12141a)
-#define C_LINE      VK_RGB(0x262a34)
-#define C_BORDER    VK_RGB(0x323642)
-#define C_HOVER     VK_RGB(0x1f3a5f)
-#define C_ACCENT    VK_RGB(0x4a7ac4)
-#define C_LIGHT     VK_RGB(0x8fb4ee)
-#define C_TEXT      VK_RGB(0xe8eaf0)
-#define C_TEXT2     VK_RGB(0x8c93a3)
-#define C_OFF       VK_RGB(0x5f6677)
-#define C_TILE      VK_RGB(0x22252d)
-#define C_FIELD     VK_RGB(0x0d0e12)
-#define C_DANGER    VK_RGB(0xc4524a)
+/* The colours live in a table (2026-11-15), so that an app can have a palette of its own: Mistral is dark grey (maintainer;
+   the rest of the desktop is to follow later). vui_theme_grey switches this program's table to it. */
+extern uint32_t vui_theme[13];
+#define C_BG        vui_theme[0]
+#define C_PANEL     vui_theme[1]
+#define C_LINE      vui_theme[2]
+#define C_BORDER    vui_theme[3]
+#define C_HOVER     vui_theme[4]
+#define C_ACCENT    vui_theme[5]
+#define C_LIGHT     vui_theme[6]
+#define C_TEXT      vui_theme[7]
+#define C_TEXT2     vui_theme[8]
+#define C_OFF       vui_theme[9]
+#define C_TILE      vui_theme[10]
+#define C_FIELD     vui_theme[11]
+#define C_DANGER    vui_theme[12]
+void vui_theme_grey(void);
 
 #define VUI_MAX_HITS 256
 #define VUI_MAX_KEYS 16

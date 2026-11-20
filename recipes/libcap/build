@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "libcap is built in normal mode only"; exit 1; }
+# No Go parts, no PAM module, no file capabilities set at install time.
+make prefix=/usr lib=lib GOLANG=no PAM_CAP=no -j"$JOBS"
+make prefix=/usr lib=lib GOLANG=no PAM_CAP=no RAISE_SETFCAP=no DESTDIR="$DEST" install
+rm -f "$DEST"/usr/lib/*.a
+rm -rf "$DEST/usr/share/man"

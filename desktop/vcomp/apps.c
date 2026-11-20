@@ -36,6 +36,7 @@ struct app {
 	char id[64];
 	int used;
 	int frozen;
+	uint32_t thawed_at;          /* seat_now when it was last thawed (the frame watch counts from there) */
 	int had_windows;
 	long long hidden_since;     /* 0 = not hidden */
 	long long nowin_since;      /* 0 = has windows */
@@ -285,6 +286,11 @@ int apps_client_frozen(struct wl_client *wc)
 	int a = app_of_client(wc);
 	return a >= 0 && apps[a].frozen;
 }
+uint32_t apps_client_thawed_at(struct wl_client *wc)
+{
+	int a = app_of_client(wc);
+	return a >= 0 ? apps[a].thawed_at : 0;
+}
 
 static void freeze(int a, int on, const char *why)
 {
@@ -293,6 +299,7 @@ static void freeze(int a, int on, const char *why)
 		if (on) return;                          /* cannot freeze (no such group): leave it running */
 	}
 	apps[a].frozen = on;
+	if (!on) apps[a].thawed_at = seat_now();
 	dbg("app %s %s (%s)", apps[a].id, on ? "frozen" : "thawed", why);
 }
 

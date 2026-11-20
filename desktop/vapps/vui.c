@@ -6,6 +6,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+uint32_t vui_theme[13] = {
+	VK_RGB(0x181a20), VK_RGB(0x12141a), VK_RGB(0x262a34), VK_RGB(0x323642), VK_RGB(0x1f3a5f), VK_RGB(0x4a7ac4), VK_RGB(0x8fb4ee),
+	VK_RGB(0xe8eaf0), VK_RGB(0x8c93a3), VK_RGB(0x5f6677), VK_RGB(0x22252d), VK_RGB(0x0d0e12), VK_RGB(0xc4524a),
+};
+
+/* "Charcoal" (maintainer chose it from three greys, 2026-11-15): no blue anywhere; what was the accent is a lighter grey. */
+void vui_theme_grey(void)
+{
+	static const uint32_t grey[13] = {
+		VK_RGB(0x1c1c1e), VK_RGB(0x161617), VK_RGB(0x2c2c2e), VK_RGB(0x343437), VK_RGB(0x3a3a3e), VK_RGB(0x6a6a70), VK_RGB(0xb4b4b8),
+		VK_RGB(0xe6e6e8), VK_RGB(0x8e8e93), VK_RGB(0x636366), VK_RGB(0x2a2a2c), VK_RGB(0x161617), VK_RGB(0xc4524a),
+	};
+	memcpy(vui_theme, grey, sizeof grey);
+}
+
 void vui_init(struct vui *ui, struct vwin *w)
 {
 	memset(ui, 0, sizeof *ui);
@@ -249,7 +264,7 @@ static int width_upto(struct vui *ui, const char *buf, size_t n, int password, i
 		for (size_t i = 0; i < n && i < upto; i = next_char(buf, i, n)) cc++;
 		return (int)cc * vk_text_width(ui->font, VK_REGULAR, px, "\xe2\x80\xa2");
 	}
-	char tmp[256];
+	char tmp[2048];
 	size_t cl = upto < sizeof tmp - 1 ? upto : sizeof tmp - 1;
 	memcpy(tmp, buf, cl);
 	tmp[cl] = 0;
@@ -407,7 +422,7 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		(void)ci;
 		caret_x = (int)cc * dot; sel_a = (int)ac * dot; sel_b = caret_x;
 	} else {
-		char tmp[256];
+		char tmp[2048];
 		size_t cl = (size_t)ui->cursor < sizeof tmp - 1 ? (size_t)ui->cursor : sizeof tmp - 1;
 		memcpy(tmp, buf, cl); tmp[cl] = 0;
 		caret_x = vk_text_width(ui->font, VK_REGULAR, px, tmp);

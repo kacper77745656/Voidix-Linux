@@ -68,8 +68,12 @@ struct priv {
 	const char *title, *app_id;
 	int have_output_scale;
 	int fullscreen, pre_lw, pre_lh;   /* fullscreen now; the window's size before */
+	const struct vwin_raw *raw;       /* Mistral: the keyboard and clipboard as they arrive (vwin_set_raw) */
+	int broken;                       /* the connection to the compositor is gone */
+	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
 };
 
+static const struct vwin_raw *raw_ops;          /* vwin_set_raw (Mistral) */
 static int (*prepare_cb)(struct wl_display *, void *);
 static void *prepare_ud;
 void vwin_set_prepare(int (*cb)(struct wl_display *dpy, void *ud), void *ud) { prepare_cb = cb; prepare_ud = ud; }
@@ -176,7 +180,7 @@ static void do_draw(struct priv *p)
 	b->busy = 1;
 }
 
-void vwin_redraw(struct vwin *w) { ((struct priv *)w->priv)->dirty = 1; }
+void vwin_redraw(struct vwin *w) { struct priv *p = w->priv; p->dirty = 1; p->draw_tried = 0; }
 
 /* ---- xdg-shell --------------------------------------------------------------------------------------------------------- */
 
@@ -277,7 +281,8 @@ static void p_leave(void *data, struct wl_pointer *ptr, uint32_t serial, struct 
 static void p_motion(void *data, struct wl_pointer *ptr, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 {
 	struct priv *p = data;
-	(void)ptr; (void)t;
+	(void)ptr;
+	p->pub->ev_time = t;
 	p->pub->px = (int)(wl_fixed_to_double(x) * p->pub->scale);
 	p->pub->py = (int)(wl_fixed_to_double(y) * p->pub->scale);
 	send_ptr(p, VW_PTR_MOVE, 0);
@@ -285,7 +290,8 @@ static void p_motion(void *data, struct wl_pointer *ptr, uint32_t t, wl_fixed_t 
 static void p_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32_t t, uint32_t b, uint32_t st)
 {
 	struct priv *p = data;
-	(void)ptr; (void)t;
+	(void)ptr;
+	p->pub->ev_time = t;
 	p->serial = serial;
 	send_ptr(p, st == WL_POINTER_BUTTON_STATE_PRESSED ? VW_PTR_DOWN : VW_PTR_UP, (int)b);
 	p->dirty = 1;                        /* (see deliver_key) */
@@ -294,12 +300,17 @@ static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis
 {
 	struct priv *p = data;
 	struct vwin *w = p->pub;
-	(void)ptr; (void)t;
+	(void)ptr;
+	w->ev_time = t;
+	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL && p->raw && p->raw->scroll_x) {
+		p->raw->scroll_x(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
+		return;
+	}
 	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !w->ops->scroll) return;
 	w->ops->scroll(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
 }
 static void p_frame(void *d, struct wl_pointer *ptr) { (void)d; (void)ptr; }
-static void p_axis_source(void *d, struct wl_pointer *ptr, uint32_t s) { (void)d; (void)ptr; (void)s; }
+static void p_axis_source(void *d, struct wl_pointer *ptr, uint32_t s) { struct priv *p = d; (void)ptr; p->pub->scroll_wheel = s == WL_POINTER_AXIS_SOURCE_WHEEL; }
 static void p_axis_stop(void *d, struct wl_pointer *ptr, uint32_t t, uint32_t a) { (void)d; (void)ptr; (void)t; (void)a; }
 static void p_axis_discrete(void *d, struct wl_pointer *ptr, uint32_t a, int32_t v) { (void)d; (void)ptr; (void)a; (void)v; }
 static const struct wl_pointer_listener ptr_listener = { p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source,
@@ -307,7 +318,13 @@ static const struct wl_pointer_listener ptr_listener = { p_enter, p_leave, p_mot
 
 /* ---- the keyboard ------------------------------------------------------------------------------------------------------ */
 
-static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size) { (void)d; (void)k; (void)fmt; (void)size; close(fd); }
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size)
+{
+	struct priv *p = d;
+	(void)k;
+	if (p->raw && p->raw->keymap && fmt == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) p->raw->keymap(p->pub, fd, size);   /* it closes fd */
+	else close(fd);
+}
 static void k_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
 {
 	struct priv *p = data;
@@ -352,8 +369,10 @@ static int is_modifier(unsigned code)
 static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t st)
 {
 	struct priv *p = data;
-	(void)k; (void)t;
+	(void)k;
+	p->pub->ev_time = t;
 	p->serial = serial;
+	if (p->raw && p->raw->key) p->raw->key(p->pub, key, st == WL_KEYBOARD_KEY_STATE_PRESSED);
 	if (st == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (is_modifier(key)) return;
 		deliver_key(p, key);
@@ -364,8 +383,9 @@ static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t
 static void k_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp)
 {
 	struct priv *p = data;
-	(void)k; (void)serial; (void)lat; (void)grp;
+	(void)k; (void)serial;
 	p->pub->mods = (int)((dep & (VW_SHIFT | VW_CTRL | VW_ALT | VW_ALTGR)) | (lock & VW_CAPS));
+	if (p->raw && p->raw->mods) p->raw->mods(p->pub, dep, lat, lock, grp);
 }
 static void k_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
 {
@@ -459,6 +479,7 @@ static void dd_selection(void *data, struct wl_data_device *d, struct wl_data_of
 	if (p->offer) wl_data_offer_destroy(p->offer);
 	p->offer = o;
 	if (!o) p->offer_text = p->offer_png = 0;
+	if (p->raw && p->raw->selection) p->raw->selection(p->pub, o && p->offer_text, p->src != NULL);
 }
 static const struct wl_data_device_listener dd_listener = { dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
@@ -538,6 +559,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	p->pub = w; p->lw = lw; p->lh = lh; p->min_w = min_w; p->min_h = min_h;
 	p->rep_delay = 400; p->rep_rate = 30;
 	p->title = title; p->app_id = app_id;
+	p->raw = raw_ops;
 	w->font = vk_font_open(getenv("VWIN_FONTS") ? getenv("VWIN_FONTS") : "/usr/share/fonts/inter");
 	if (!w->font) { fprintf(stderr, "%s: cannot open the Inter fonts\n", app_id); return NULL; }
 	p->dpy = wl_display_connect(NULL);
@@ -665,45 +687,85 @@ void vwin_unwatch_fd(struct vwin *w, int fd)
 		if (p->watches[i].fd == fd) { p->watches[i] = p->watches[--p->nwatch]; return; }
 }
 
+/* The loop in pieces, so that an app with a main loop of its own (Mistral: WebKit needs GLib's) can run the window from it:
+     vwin_loop_prepare: 1 = wait until vwin_fd is readable, at most *timeout ms (-1: no limit), then call vwin_loop_read;
+                        0 = there is something to do already: call vwin_loop_dispatch now;
+     vwin_loop_read:    after the wait (only after a prepare that said 1);
+     vwin_loop_dispatch: handles the events, the timer and the key repeat, makes the picture; 0 when the window is to end.
+   The app's callbacks run only in vwin_loop_dispatch. */
+int vwin_fd(struct vwin *w) { return wl_display_get_fd(((struct priv *)w->priv)->dpy); }
+
+int vwin_loop_prepare(struct vwin *w, int *timeout)
+{
+	struct priv *p = w->priv;
+	*timeout = 0;
+	if (p->quit || p->broken) return 0;
+	if (p->dirty && !p->draw_tried) return 0;
+	if (wl_display_prepare_read(p->dpy) != 0) return 0;      /* events are waiting to be handled */
+	if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) { p->broken = 1; wl_display_cancel_read(p->dpy); return 0; }
+	long long now = vwin_now_ms(), due = -1;
+	if (p->wake_at && (due < 0 || p->wake_at < due)) due = p->wake_at;
+	if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
+	*timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
+	return 1;
+}
+
+void vwin_loop_read(struct vwin *w, int readable)
+{
+	struct priv *p = w->priv;
+	if (readable) {
+		if (wl_display_read_events(p->dpy) < 0) p->broken = 1;
+	} else wl_display_cancel_read(p->dpy);
+}
+
+int vwin_loop_dispatch(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (!p->broken && wl_display_dispatch_pending(p->dpy) < 0) p->broken = 1;
+	long long now = vwin_now_ms();
+	if (p->wake_at && now >= p->wake_at) {
+		p->wake_at = 0;
+		if (w->ops->timer) w->ops->timer(w);
+	}
+	if (p->rep_code && p->rep_rate && now >= p->rep_next) {
+		p->rep_next = now + 1000 / p->rep_rate;
+		deliver_key(p, p->rep_code);
+	}
+	/* The picture, once per turn. A picture we could not make because the buffer was busy is retried when its release
+	   arrives (that is an event); one asked for while drawing is made at the next event, as it always was. */
+	if (p->dirty && !p->quit && !p->broken) { do_draw(p); p->draw_tried = p->dirty; }
+	if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) p->broken = 1;
+	return !p->quit && !p->broken;
+}
+
 void vwin_run(struct vwin *w)
 {
 	struct priv *p = w->priv;
-	while (!p->quit) {
-		if (p->dirty) do_draw(p);
-		while (wl_display_prepare_read(p->dpy) != 0) wl_display_dispatch_pending(p->dpy);
-		if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) { wl_display_cancel_read(p->dpy); break; }
+	for (;;) {
 		struct pollfd pf[1 + MAX_FDS];
-		pf[0] = (struct pollfd){ wl_display_get_fd(p->dpy), POLLIN, 0 };
-		for (int i = 0; i < p->nwatch; i++) pf[1 + i] = (struct pollfd){ p->watches[i].fd, POLLIN, 0 };
-		long long now = vwin_now_ms(), due = -1;
-		if (p->wake_at && (due < 0 || p->wake_at < due)) due = p->wake_at;
-		if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
-		int timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
-		/* A picture we could not make because the buffer was busy is retried when its release arrives (that is an event). */
-		int nready = poll(pf, (nfds_t)(1 + p->nwatch), timeout);
-		if (nready > 0 && (pf[0].revents & (POLLIN | POLLERR | POLLHUP))) {
-			if (wl_display_read_events(p->dpy) < 0) break;
-		} else wl_display_cancel_read(p->dpy);
-		if (wl_display_dispatch_pending(p->dpy) < 0) break;
+		int nwatch = 0, nready = 0, timeout;
+		if (vwin_loop_prepare(w, &timeout)) {
+			pf[0] = (struct pollfd){ wl_display_get_fd(p->dpy), POLLIN, 0 };
+			for (int i = 0; i < p->nwatch; i++) pf[1 + i] = (struct pollfd){ p->watches[i].fd, POLLIN, 0 };
+			nwatch = p->nwatch;
+			nready = poll(pf, (nfds_t)(1 + nwatch), timeout);
+			vwin_loop_read(w, nready > 0 && (pf[0].revents & (POLLIN | POLLERR | POLLHUP)));
+		}
+		if (!vwin_loop_dispatch(w)) break;
 		if (nready > 0) {
 			/* a callback may remove watches: look at a copy of the list */
 			struct watch copy[MAX_FDS];
-			int n = p->nwatch;
 			memcpy(copy, p->watches, sizeof copy);
-			for (int i = 0; i < n; i++)
+			for (int i = 0; i < nwatch; i++)
 				if (pf[1 + i].revents & (POLLIN | POLLHUP | POLLERR)) copy[i].cb(w, copy[i].fd, copy[i].ud);
-		}
-		now = vwin_now_ms();
-		if (p->wake_at && now >= p->wake_at) {
-			p->wake_at = 0;
-			if (w->ops->timer) w->ops->timer(w);
-		}
-		if (p->rep_code && p->rep_rate && now >= p->rep_next) {
-			p->rep_next = now + 1000 / p->rep_rate;
-			deliver_key(p, p->rep_code);
+			if (p->dirty) p->draw_tried = 0;
 		}
 	}
 }
+
+void vwin_set_raw(const struct vwin_raw *raw) { raw_ops = raw; }
+struct wl_surface *vwin_surface(struct vwin *w) { return ((struct priv *)w->priv)->surf; }
+int vwin_clip_owned(struct vwin *w) { return ((struct priv *)w->priv)->src != NULL; }
 
 void vwin_destroy(struct vwin *w)
 {

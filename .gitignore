@@ -20,6 +20,7 @@ core/net/vtime
 core/sound/vsound
 core/power/vpower
 recipes/voidix-desktop/voidix-desktop-*.tar.gz
+recipes/mistral/voidix-desktop-*.tar.gz
 desktop/vcomp/vcomp
 __pycache__/
 desktop/vcomp/xdg-shell-*

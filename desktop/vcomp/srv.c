@@ -374,13 +374,22 @@ static int frames_owed(const struct surface *sf)
 	return shown && !apps_client_frozen(sf->client);
 }
 
+/* When the wait began: the oldest request, or the app's thaw if that is later (2026-11-20: a minimised, frozen app owes
+   nothing; counted from the request, its whole frozen time showed as a wait after the thaw, the "LibreWolf waited
+   7527 ms" line of 2026-11-15). */
+static uint32_t wait_start(const struct surface *sf)
+{
+	uint32_t t = sf->frames_since, th = apps_client_thawed_at(sf->client);
+	return th && (int32_t)(th - t) > 0 ? th : t;
+}
+
 long srv_frame_watch_next_ms(struct srv *s, uint32_t now)
 {
 	long best = -1;
 	struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link) {
 		if (wl_list_empty(&sf->frames) || sf->frames_warned || !frames_owed(sf)) continue;
-		int32_t since = (int32_t)(now - sf->frames_since);        /* signed: see srv_frame_watch */
+		int32_t since = (int32_t)(now - wait_start(sf));           /* signed: see srv_frame_watch */
 		long d = (long)FRAME_WATCH_MS - (since > 0 ? since : 0);
 		if (d < 0) d = 0;
 		if (best < 0 || d < best) best = d;
@@ -397,7 +406,7 @@ int srv_frame_watch(struct srv *s, uint32_t now, const char *state)
 		/* Signed (2026-11-15): `now` is taken at the top of the loop, and a callback asked for while this turn's requests were
 		   read can be a few ms newer. Unsigned, that tiny negative wait was 4294967295 ms: a false alarm dozens of times in
 		   30 s on the laptop, which hid any real line behind the one-line-in-30-s limit and answered callbacks too early. */
-		int32_t waited = (int32_t)(now - sf->frames_since);
+		int32_t waited = (int32_t)(now - wait_start(sf));
 		if (waited < (int32_t)FRAME_WATCH_MS) continue;
 		static uint32_t logged_at;             /* at most one line in 30 s (a lasting fault would fill the log) */
 		static int unlogged;

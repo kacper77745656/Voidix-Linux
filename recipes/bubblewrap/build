@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "bubblewrap is built in normal mode only"; exit 1; }
+# Not setuid (0755): it works with user namespaces, as everywhere else on Voidix.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dman=disabled -Dselinux=disabled -Dtests=false -Dbash_completion=disabled -Dzsh_completion=disabled
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

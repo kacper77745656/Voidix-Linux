@@ -171,6 +171,36 @@ vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
 vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 
+# Mistral, the web browser (maintainer, 2026-11-15): our window, tabs row and address bar (vapps, vkit); WebKit draws the page
+# (WPE WebKit through its WPEPlatform API, engine_wpe.c). Not part of `all`, because it needs WebKit and voidix-desktop does
+# not: recipes/mistral builds it from this same source with `make mistral/mistral` and installs it with
+# `make install-mistral`. mistral/mistral-fake has a stand-in engine without WebKit, for the tests in the workspace only.
+PKG_CONFIG ?= pkg-config
+MISTRAL_CFLAGS = $(shell $(PKG_CONFIG) --cflags glib-2.0) $(shell $(PKG_CONFIG) --cflags wpe-webkit-2.0 wpe-platform-2.0 xkbcommon libdrm 2>/dev/null)
+MISTRAL_GEN = mistral/linux-dmabuf-v1-client-protocol.h mistral/viewporter-client-protocol.h
+mistral/linux-dmabuf-v1-client-protocol.h: protocol/linux-dmabuf-v1.xml
+	$(SCANNER) client-header $< $@
+mistral/linux-dmabuf-v1-protocol.c: protocol/linux-dmabuf-v1.xml
+	$(SCANNER) private-code $< $@
+mistral/viewporter-client-protocol.h: protocol/viewporter.xml
+	$(SCANNER) client-header $< $@
+mistral/viewporter-protocol.c: protocol/viewporter.xml
+	$(SCANNER) private-code $< $@
+mistral/%.o: mistral/%.c $(MISTRAL_GEN) $(VAPPS_GEN) $(wildcard mistral/*.h vapps/*.h vkit/*.h)
+	$(CC) $(CPPFLAGS) -Ivapps -Imistral $(MISTRAL_CFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
+mistral/linux-dmabuf-v1-protocol.o: mistral/linux-dmabuf-v1-protocol.c $(MISTRAL_GEN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+mistral/viewporter-protocol.o: mistral/viewporter-protocol.c $(MISTRAL_GEN)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
+MISTRAL_OBJS = mistral/mistral.o mistral/pagesurf.o mistral/linux-dmabuf-v1-protocol.o mistral/viewporter-protocol.o $(VAPPS_LIB)
+mistral/mistral: mistral/engine_wpe.o $(MISTRAL_OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs wpe-webkit-2.0 wpe-platform-2.0 xkbcommon libdrm) -lwayland-client -lharfbuzz -lfreetype -lz -lm
+mistral/mistral-fake: mistral/engine_fake.o $(MISTRAL_OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs glib-2.0) -lwayland-client -lharfbuzz -lfreetype -lz -lm
+install-mistral: mistral/mistral
+	install -Dm755 mistral/mistral $(DESTDIR)/usr/bin/mistral
+	install -Dm644 mistral/mistral.app $(DESTDIR)/usr/share/apps/mistral.app
+
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
@@ -197,14 +227,14 @@ install: all
 	install -Dm644 apps/trusted $(DESTDIR)/usr/share/voidix/trusted.d/voidix-desktop
 
 clean:
-	rm -f $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
+	rm -f $(PROGS) $(TEST_PROGS) mistral/mistral mistral/mistral-fake mistral/*-protocol.c mistral/*-client-protocol.h */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.36
+VERSION = 0.37
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
+		-cf - Makefile vcomp vkit vshell vapps mistral protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
-.PHONY: all test-progs install clean dist
+.PHONY: all test-progs install install-mistral clean dist
