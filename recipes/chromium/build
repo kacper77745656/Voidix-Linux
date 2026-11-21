@@ -1,6 +1,8 @@
 [ -n "$VX_HOST" ] && { echo "chromium is built in normal mode only"; exit 1; }
 # Arch's package is unpacked into /src (usr/ next to its .PKGINFO), the uBlock Origin Lite zip lies next to it.
 SRC=${SRC:-/src}
+# (Said once if the recipe ends in an error that printed nothing: vx's log would then show no reason at all.)
+trap 'rc=$?; [ $rc = 0 ] || echo "chromium recipe: stopped with status $rc"' EXIT
 P=$SRC/usr
 [ -x "$P/lib/chromium/chromium" ] || { echo "the Chromium package did not unpack"; exit 1; }
 L="$DEST/usr/lib/chromium"
@@ -60,9 +62,12 @@ find "$L/ubol" -type f -exec chmod 644 {} +
 # Every library Chromium (and its own GL libraries and crash helper) needs must be on Voidix with every symbol it uses.
 fail=0
 for f in "$L/chromium" "$L/libEGL.so" "$L/libGLESv2.so" "$L/libvk_swiftshader.so" "$L/libvulkan.so.1"; do
-	out=$(LD_LIBRARY_PATH="$L/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd -r "$f" 2>&1)
+	# (ldd -r ends with a status other than 0 when it finds a problem; "set -e" must not stop the recipe before it can say which)
+	rc=0
+	out=$(LD_LIBRARY_PATH="$L/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd -r "$f" 2>&1) || rc=$?
 	bad=$(printf '%s\n' "$out" | grep -E 'not found|undefined symbol|version .* not found' | grep -v 'libEGL.so\|libGLESv2.so' || true)
-	if [ -n "$bad" ]; then echo "== ${f#$DEST}:"; printf '%s\n' "$bad" | head -40; fail=1; fi
+	if [ -n "$bad" ]; then echo "== ${f#$DEST}:"; printf '%s\n' "$bad" | head -40; fail=1;
+	elif [ $rc != 0 ]; then echo "== ${f#$DEST}: ldd -r ended with status $rc:"; printf '%s\n' "$out" | head -20; fail=1; fi
 done
 [ $fail = 0 ] || { echo "Chromium needs libraries or symbols that are not here (above)"; exit 1; }
 
