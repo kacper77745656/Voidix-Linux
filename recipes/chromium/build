@@ -60,14 +60,19 @@ find "$L/ubol" -type d -exec chmod 755 {} +
 find "$L/ubol" -type f -exec chmod 644 {} +
 
 # Every library Chromium (and its own GL libraries and crash helper) needs must be on Voidix with every symbol it uses.
+# The dynamic loader is run directly, as ldd -r does (LD_TRACE_LOADED_OBJECTS, LD_WARN, LD_BIND_NOW): Voidix's ldd script looks
+# for the loader in /usr/lib64, which does not exist here, and says "not a dynamic executable" for every file (kit m15d).
+RTLD=
+for r in /usr/lib/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2 /usr/lib64/ld-linux-x86-64.so.2; do [ -x "$r" ] && { RTLD=$r; break; }; done
+[ -n "$RTLD" ] || { echo "no dynamic loader (ld-linux-x86-64.so.2) found to check Chromium's libraries with"; exit 1; }
 fail=0
 for f in "$L/chromium" "$L/libEGL.so" "$L/libGLESv2.so" "$L/libvk_swiftshader.so" "$L/libvulkan.so.1"; do
-	# (ldd -r ends with a status other than 0 when it finds a problem; "set -e" must not stop the recipe before it can say which)
+	# (the loader ends with a status other than 0 when it finds a problem; "set -e" must not stop the recipe before it can say which)
 	rc=0
-	out=$(LD_LIBRARY_PATH="$L/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd -r "$f" 2>&1) || rc=$?
+	out=$(LD_LIBRARY_PATH="$L/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes "$RTLD" "$f" 2>&1) || rc=$?
 	bad=$(printf '%s\n' "$out" | grep -E 'not found|undefined symbol|version .* not found' | grep -v 'libEGL.so\|libGLESv2.so' || true)
 	if [ -n "$bad" ]; then echo "== ${f#$DEST}:"; printf '%s\n' "$bad" | head -40; fail=1;
-	elif [ $rc != 0 ]; then echo "== ${f#$DEST}: ldd -r ended with status $rc:"; printf '%s\n' "$out" | head -20; fail=1; fi
+	elif [ $rc != 0 ]; then echo "== ${f#$DEST}: loader ended with status $rc:"; printf '%s\n' "$out" | head -20; fail=1; fi
 done
 [ $fail = 0 ] || { echo "Chromium needs libraries or symbols that are not here (above)"; exit 1; }
 
