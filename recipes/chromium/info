@@ -7,7 +7,11 @@ url         = https://www.chromium.org/
 # Arch Linux's package from its permanent archive (the mirrors drop old versions). Checked 2026-11-21: the signature
 # (.sig next to it) is good, from DeepChirp's key CB5F 6914 0E78 1CBE E262 C4E2 1AB1 6E76 811A 0002, certified by five of
 # Arch's master keys in archlinux-keyring 20260909; the sha256 below is of that file.
-source      = https://archive.archlinux.org/packages/c/chromium/chromium-158.0.8127.36-1-x86_64.pkg.tar.zst
+# The file itself travels inside the kit, next to this recipe (like the three git-archive tarballs; gitignored): on 2026-11-21
+# maintainer network could not reach archive.archlinux.org (and the server was not answering for the workspace either). The same
+# file, same sha256, was also on Arch's mirror https://geo.mirror.pkgbuild.com/extra/os/x86_64/ that day; mirrors drop it when
+# the next release comes, the archive keeps it: https://archive.archlinux.org/packages/c/chromium/chromium-158.0.8127.36-1-x86_64.pkg.tar.zst
+source      = chromium-158.0.8127.36-1-x86_64.pkg.tar.zst
 sha256      = 1c68f16da8341608b883a58551d04b6d37f286b190ce934e25c9abbdfcae4567
 # uBlock Origin Lite (Raymond Hill), the Chromium edition from the project's GitHub release, not Google's store (maintainer:
 # "Ship it ourselves (no Google)"); sha256 of the file downloaded on 2026-11-21. New versions come with Voidix's kits.

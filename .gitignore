@@ -24,6 +24,7 @@ recipes/mistral/voidix-desktop-*.tar.gz
 recipes/openh264/openh264-*.tar.gz
 recipes/simdutf/simdutf-*.tar.gz
 recipes/highway/highway-*.tar.gz
+recipes/chromium/chromium-*.pkg.tar.zst
 desktop/vcomp/vcomp
 __pycache__/
 desktop/vcomp/xdg-shell-*
