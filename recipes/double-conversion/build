@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "double-conversion is built in normal mode only"; exit 1; }
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
+[ -e "$DEST/usr/lib/libdouble-conversion.so.3" ] || { echo "libdouble-conversion.so.3 missing"; exit 1; }

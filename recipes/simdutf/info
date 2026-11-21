@@ -1,0 +1,12 @@
+name        = simdutf
+version     = 9.2.2
+release     = 1
+description = simdutf: fast Unicode text conversion with the processor's vector instructions; for Chromium (maintainer, 2026-11-21)
+license     = Apache-2.0 OR MIT
+url         = https://simdutf.github.io/simdutf/
+# The archive is made with `git archive` from upstream tag v9.2.2 (commit 05a52e11e94a5773596a1d6abebf54f90199a6db) by
+# fetch.sh, because GitHub's archive downloads are blocked in Claude's workspace. The kit carries it.
+source      = simdutf-9.2.2.tar.gz
+sha256      = cfc2f745e637a2093e4b1fbc8d4bf9d2befd4be388b7b102d74e37444ac1c682
+build-needs = python zlib bzip2-libs xz-libs
+build-tools = cmake ninja

@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "opus is built in normal mode only"; exit 1; }
+# The plain codec: none of the optional machine-learning parts (deep PLC, DRED, OSCE: several MB of model data).
+CONFIG_SITE= ./configure --prefix=/usr --disable-static --disable-doc --disable-extra-programs
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/share/aclocal" "$DEST/usr/share/doc"
+find "$DEST" -name '*.la' -delete

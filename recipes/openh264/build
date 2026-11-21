@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "openh264 is built in normal mode only"; exit 1; }
+# Upstream's plain Makefile: the shared library only (libopenh264.so.8), with its assembly (nasm). Voidix's CFLAGS and
+# LDFLAGS come from the environment (the Makefile adds its own to them); -O2 instead of its -O3.
+make PREFIX=/usr ARCH=x86_64 USE_ASM=Yes BUILDTYPE=Release CFLAGS_OPT=-O2 -j"$JOBS" libraries
+make PREFIX=/usr ARCH=x86_64 USE_ASM=Yes BUILDTYPE=Release CFLAGS_OPT=-O2 DESTDIR="$DEST" install-shared
+rm -f "$DEST"/usr/lib/*.a
+[ -e "$DEST/usr/lib/libopenh264.so.8" ] || { echo "libopenh264.so.8 missing"; exit 1; }

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: external screen mirrored (decisions, vcomp, vaudio, kernel, VKMS test), boot file and kit m14b
+Chromium replaces Mistral: 12 new libraries, zlib 1.4, harfbuzz/libxml2 rebuilds, vapp app-etc (core 0.26), vcomp client-side frames for titlebar=app (desktop 0.41), workspace tests

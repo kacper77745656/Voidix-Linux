@@ -240,6 +240,7 @@ struct window {
 	int rx, ry, restore_set;
 	struct rect shown;                      /* the frame as last drawn (physical), so a move or resize repaints the old place too */
 	struct wl_resource *deco;               /* zxdg_toplevel_decoration_v1, if the app asked for one */
+	int deco_csd;                           /* it asked to draw its own frame (client side); granted only with own_top */
 	struct window *parent;
 	uint32_t id;                            /* the number the shell knows it by (never used twice) */
 	uint32_t sent_flags; int sent_valid;    /* what the shell was last told about it */

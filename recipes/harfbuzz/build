@@ -1,10 +1,13 @@
 [ -n "$VX_HOST" ] && { echo "harfbuzz is built in normal mode only"; exit 1; }
-# Shaping with FreeType, plus the small ICU part (libharfbuzz-icu, which WebKit needs; release 2, 2026-11-15, for Mistral):
-# every other optional extra is off, including the new raster/vector/gpu/subset libraries and the command-line utilities.
+# Shaping with FreeType and the subset library (libharfbuzz-subset: fonts cut down to the characters a page uses), which
+# Chromium is built against (release 3, 2026-11-21); every other optional extra is off, including the new raster/vector/gpu
+# libraries and the command-line utilities. Release 2 (2026-11-15) had the ICU part (libharfbuzz-icu) for WebKit, which
+# went with Mistral (maintainer, 2026-11-21: "Remove it and WebKit"); without it ICU is no longer needed on Voidix.
 meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
 	-Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
-	-Dpng=disabled -Dzlib=disabled -Dicu=enabled -Dgraphite=disabled \
-	-Draster=disabled -Dvector=disabled -Dgpu=disabled -Dgpu_demo=disabled -Dsubset=disabled \
+	-Dpng=disabled -Dzlib=disabled -Dicu=disabled -Dgraphite=disabled \
+	-Draster=disabled -Dvector=disabled -Dgpu=disabled -Dgpu_demo=disabled -Dsubset=enabled \
 	-Dtests=disabled -Dintrospection=disabled -Ddocs=disabled -Dutilities=disabled -Dbenchmark=disabled
 meson compile -C build -j "$JOBS"
 DESTDIR="$DEST" meson install -C build --no-rebuild
+[ -e "$DEST/usr/lib/libharfbuzz-subset.so.0" ] || { echo "libharfbuzz-subset.so.0 missing"; exit 1; }

@@ -1,0 +1,11 @@
+name        = openh264
+version     = 2.7.0
+release     = 1
+description = OpenH264: Cisco's H.264 video encoder and decoder, built from source (Chromium uses it to send video in web calls); for Chromium (maintainer, 2026-11-21)
+license     = BSD-2-Clause
+url         = https://www.openh264.org/
+# The archive is made with `git archive` from upstream tag v2.7.0 (commit 1bca62311e447fd9c39fc93de2c4b96cd5ce971c) by
+# fetch.sh, without the test videos, because GitHub's archive downloads are blocked in Claude's workspace. The kit carries it.
+source      = openh264-2.7.0.tar.gz
+sha256      = 82a9d6f12eceec2ed88efec664c927a63f2e67bf0e1c095c2b26a7474bffcc7e
+build-tools = nasm

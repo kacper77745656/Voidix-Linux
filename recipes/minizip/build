@@ -1,0 +1,26 @@
+[ -n "$VX_HOST" ] && { echo "minizip is built in normal mode only"; exit 1; }
+# The four files of the library, compiled directly (its own builds need autotools or zlib's CMake files, which Voidix has
+# not got), with the soname of the usual build (libtool -version-info 1:0:0: libminizip.so.1), against the system's zlib.
+cd contrib/minizip
+F="-fPIC -DHAVE_UNISTD_H=1 -D_LARGEFILE64_SOURCE=1"
+CC=${CC:-gcc}
+for c in ioapi mztools unzip zip; do $CC $CFLAGS $F -c $c.c -o $c.o; done
+$CC $CFLAGS $LDFLAGS -shared -Wl,-soname,libminizip.so.1 -o libminizip.so.1.0.0 ioapi.o mztools.o unzip.o zip.o -lz
+mkdir -p "$DEST/usr/lib/pkgconfig" "$DEST/usr/include/minizip"
+install -m 755 libminizip.so.1.0.0 "$DEST/usr/lib/"
+ln -s libminizip.so.1.0.0 "$DEST/usr/lib/libminizip.so.1"
+ln -s libminizip.so.1 "$DEST/usr/lib/libminizip.so"
+install -m 644 crypt.h ints.h ioapi.h mztools.h unzip.h zip.h skipset.h "$DEST/usr/include/minizip/"
+cat > "$DEST/usr/lib/pkgconfig/minizip.pc" <<PC
+prefix=/usr
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib
+includedir=\${prefix}/include
+
+Name: minizip
+Description: Minizip zip file manipulation library
+Version: $VERSION
+Requires: zlib
+Libs: -L\${libdir} -lminizip
+Cflags: -I\${includedir}/minizip
+PC

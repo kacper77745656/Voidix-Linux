@@ -10,7 +10,7 @@
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
    but without the sandbox, and (maintainer, 2026-11-09) with the user's home folder as its own: its mount namespace shows the
    files that are root's as the app's (an idmapped mount, see home_view), except the private folders of other apps. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
-   root holding only /usr (read-only), a few /etc files written for it, the devices it needs (the GPU's render node; no
+   root holding only /usr (read-only), a few /etc files written for it (plus the app's own from /usr/share/voidix/app-etc/ID), the devices it needs (the GPU's render node; no
    sound card at all: its sound goes through the one socket of the mixer vaudio, and there is no microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
@@ -523,6 +523,30 @@ static void make_dev(const char *R)
 	}
 }
 
+/* Copy a folder's sub-folders and plain files into dst (which exists); links and anything else are skipped, and at most
+   8 levels deep. A missing source is no error (most apps have no files of their own for /etc). */
+static void copy_tree(const char *src, const char *dst, int depth)
+{
+	if (depth > 8) return;
+	DIR *dir = opendir(src);
+	if (!dir) return;
+	struct dirent *e;
+	while ((e = readdir(dir))) {
+		if (e->d_name[0] == '.') continue;
+		char s[600], d[600];
+		if (snprintf(s, sizeof s, "%s/%s", src, e->d_name) >= (int)sizeof s) continue;
+		if (snprintf(d, sizeof d, "%s/%s", dst, e->d_name) >= (int)sizeof d) continue;
+		struct stat st;
+		if (lstat(s, &st)) continue;
+		if (S_ISDIR(st.st_mode)) {
+			if (mkdir(d, 0755) && errno != EEXIST) continue;
+			copy_tree(s, d, depth + 1);
+		} else if (S_ISREG(st.st_mode) && copy_file(s, d))
+			fprintf(stderr, "vapp: cannot copy %s into the sandbox's /etc: %s\n", s, strerror(errno));
+	}
+	closedir(dir);
+}
+
 static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 {
 	char d[600], t[600];
@@ -560,7 +584,13 @@ static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 			}
 		closedir(dir);
 	}
+	/* An app's own files for /etc (2026-11-21, Chromium: it reads its locked settings only from
+	   /etc/chromium/policies/managed, and packages never write /etc): the package puts them in
+	   /usr/share/voidix/app-etc/ID, and they are copied into this /etc (folders and plain files only). */
+	char s[600];
+	snprintf(s, sizeof s, "/usr/share/voidix/app-etc/%s", id);
 	snprintf(d, sizeof d, "%s/etc", R);
+	copy_tree(s, d, 0);
 	must_mount(NULL, d, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 }
 

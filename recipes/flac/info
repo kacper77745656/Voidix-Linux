@@ -1,0 +1,9 @@
+name        = flac
+version     = 1.5.0
+release     = 1
+description = libFLAC: the free lossless audio format (the library only); for Chromium (maintainer, 2026-11-21)
+license     = BSD-3-Clause
+url         = https://xiph.org/flac/
+# sha512 of this file = Fedora's "sources" record (34c9193b...); sha256 below of the same file (2026-11-21)
+source      = https://downloads.xiph.org/releases/flac/flac-1.5.0.tar.xz
+sha256      = f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920

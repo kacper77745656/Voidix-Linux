@@ -1,0 +1,9 @@
+[ -n "$VX_HOST" ] && { echo "flac is built in normal mode only"; exit 1; }
+# Only libFLAC: no programs, no C++ library, no Ogg wrapping (Chromium reads and writes plain FLAC streams).
+CONFIG_SITE= ./configure --prefix=/usr --disable-static --disable-doxygen-docs --disable-cpplibs --disable-ogg \
+	--disable-programs --disable-examples --disable-version-from-git
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/share" "$DEST/usr/bin"
+find "$DEST" -name '*.la' -delete
+[ -e "$DEST/usr/lib/libFLAC.so.14" ] || { echo "libFLAC.so.14 missing"; exit 1; }

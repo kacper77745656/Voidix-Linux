@@ -1,7 +1,7 @@
 name        = libxml2
 version     = 2.15.4
-release     = 1
-description = libxml2: XML parser library (at-spi2-core reads its D-Bus descriptions with it; no Python, ICU, zlib or LZMA support)
+release     = 2
+description = libxml2: XML parser library (at-spi2-core reads its D-Bus descriptions with it, Chromium uses it too; no Python, ICU, zlib or LZMA support)
 license     = MIT
 url         = https://gitlab.gnome.org/GNOME/libxml2
 # Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).

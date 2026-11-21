@@ -1,0 +1,11 @@
+name        = dav1d
+version     = 1.5.5
+release     = 1
+description = dav1d: the AV1 video decoder (YouTube's newest format), with the processor's vector instructions; for Chromium (maintainer, 2026-11-21)
+license     = BSD-2-Clause
+url         = https://code.videolan.org/videolan/dav1d
+# sha256 = the .sha256 file next to the release on VideoLAN's server (2026-11-21)
+source      = https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+sha256      = ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+build-needs = meson ninja python zlib bzip2-libs xz-libs
+build-tools = nasm

@@ -1,0 +1,12 @@
+name        = double-conversion
+version     = 3.4.0
+release     = 1
+description = double-conversion: Google's exact number-to-text conversion (from V8); for Chromium (maintainer, 2026-11-21)
+license     = BSD-3-Clause
+url         = https://github.com/google/double-conversion
+# Debian's copy of the upstream release archive (GitHub's archive downloads are blocked in Claude's workspace); the sha256
+# matches Debian's double-conversion_3.4.0-1.dsc (2026-11-21)
+source      = https://deb.debian.org/debian/pool/main/d/double-conversion/double-conversion_3.4.0.orig.tar.gz
+sha256      = 42fd4d980ea86426e457b24bdfa835a6f5ad9517ddb01cdb42b99ab9c8dd5dc9
+build-needs = python zlib bzip2-libs xz-libs
+build-tools = cmake ninja

@@ -1,0 +1,11 @@
+name        = libjpeg8
+version     = 3.2.1
+release     = 1
+description = libjpeg-turbo built with the libjpeg 8 interface (libjpeg.so.8, the one Chromium is built against); the library file only, next to libjpeg-turbo's own libjpeg.so.62; for Chromium (maintainer, 2026-11-21)
+license     = IJG AND BSD-3-Clause AND Zlib
+url         = https://libjpeg-turbo.org/
+# the same release file as the libjpeg-turbo package
+source      = https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz
+sha256      = c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f
+build-needs = python zlib bzip2-libs xz-libs
+build-tools = cmake ninja nasm

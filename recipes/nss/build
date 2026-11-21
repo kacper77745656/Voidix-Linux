@@ -1,0 +1,36 @@
+[ -n "$VX_HOST" ] && { echo "nss is built in normal mode only"; exit 1; }
+# NSS's own make build (as Fedora builds it), against the system's NSPR, SQLite and zlib. No test programs, no support
+# for the old Berkeley DB certificate files (Chromium uses the SQLite ones).
+export BUILD_OPT=1 USE_64=1 NSS_ENABLE_WERROR=0 NSS_DISABLE_GTESTS=1 NSS_DISABLE_DBM=1 NSS_USE_SYSTEM_SQLITE=1 USE_SYSTEM_ZLIB=1 ZLIB_LIBS=-lz
+export NSPR_INCLUDE_DIR=$(pkg-config --variable=includedir nspr) NSPR_LIB_DIR=$(pkg-config --variable=libdir nspr)
+export XCFLAGS="$CFLAGS" OPT_FLAGS="-O2" NSS_SEED_ONLY_DEV_URANDOM=1
+# One job at a time: NSS's makefiles ask sub-makes for their object lists with $(shell $(MAKE) ...), which breaks under
+# parallel make ("multiple target patterns", seen in Claude's workspace with MAKEFLAGS=-j8). Two minutes on two cores.
+unset MAKEFLAGS
+make -j1 -C nss all
+make -j1 -C nss latest
+D=$(echo dist/Linux*_OPT.OBJ)
+[ -d "$D/lib" ] || { echo "no NSS build output in dist/"; exit 1; }
+mkdir -p "$DEST/usr/lib/pkgconfig" "$DEST/usr/include/nss"
+# the libraries (Chromium links nss3, nssutil3, smime3 and ssl3; NSS itself loads softokn3, freeblpriv3 and nssckbi, the
+# built-in list of trusted authorities, when a certificate database is opened)
+for l in libnss3 libnssutil3 libsmime3 libssl3 libsoftokn3 libfreebl3 libfreeblpriv3 libnssckbi; do
+	[ -f "$D/lib/$l.so" ] && install -m 755 "$D/lib/$l.so" "$DEST/usr/lib/"
+done
+for l in libnss3 libnssutil3 libsmime3 libssl3 libsoftokn3 libfreeblpriv3 libnssckbi; do
+	[ -f "$DEST/usr/lib/$l.so" ] || { echo "missing $l.so"; exit 1; }
+done
+install -m 644 dist/public/nss/*.h "$DEST/usr/include/nss/"
+cat > "$DEST/usr/lib/pkgconfig/nss.pc" <<PC
+prefix=/usr
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib
+includedir=\${prefix}/include/nss
+
+Name: NSS
+Description: Network Security Services
+Version: $VERSION
+Requires: nspr >= 4.40
+Libs: -L\${libdir} -lssl3 -lsmime3 -lnss3 -lnssutil3
+Cflags: -I\${includedir}
+PC

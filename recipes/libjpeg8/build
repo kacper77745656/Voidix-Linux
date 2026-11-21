@@ -1,0 +1,8 @@
+[ -n "$VX_HOST" ] && { echo "libjpeg8 is built in normal mode only"; exit 1; }
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_JPEG8=ON
+cmake --build build -j "$JOBS"
+# only libjpeg.so.8 and its versioned file: headers, tools and the libjpeg.so link stay libjpeg-turbo's
+mkdir -p "$DEST/usr/lib"
+cp -P build/libjpeg.so.8* "$DEST/usr/lib/"
+[ -e "$DEST/usr/lib/libjpeg.so.8" ] || { echo "libjpeg.so.8 missing"; exit 1; }

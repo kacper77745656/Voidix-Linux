@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "highway is built in normal mode only"; exit 1; }
+# libhwy only: no contrib library (sorting, image helpers), tests or examples.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DBUILD_SHARED_LIBS=ON -DHWY_ENABLE_CONTRIB=OFF -DHWY_ENABLE_EXAMPLES=OFF -DHWY_ENABLE_TESTS=OFF -DBUILD_TESTING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
+[ -e "$DEST/usr/lib/libhwy.so.1" ] || { echo "libhwy.so.1 missing"; exit 1; }

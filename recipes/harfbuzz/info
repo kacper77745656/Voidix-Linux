@@ -1,9 +1,9 @@
 name        = harfbuzz
 version     = 14.3.0
-release     = 2
+release     = 3
 description = HarfBuzz: text shaping (picks and places the glyphs for a line of text)
 license     = MIT
 url         = https://harfbuzz.github.io/
 source      = https://github.com/harfbuzz/harfbuzz/releases/download/14.3.0/harfbuzz-14.3.0.tar.xz
 sha256      = 16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae
-build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf freetype icu
+build-needs = meson ninja python zlib bzip2-libs xz-libs pkgconf freetype

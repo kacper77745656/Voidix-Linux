@@ -1,0 +1,220 @@
+[ -n "$VX_HOST" ] && { echo "chromium is built in normal mode only"; exit 1; }
+# Arch's package is unpacked into /src (usr/ next to its .PKGINFO), the uBlock Origin Lite zip lies next to it.
+SRC=${SRC:-/src}
+P=$SRC/usr
+[ -x "$P/lib/chromium/chromium" ] || { echo "the Chromium package did not unpack"; exit 1; }
+L="$DEST/usr/lib/chromium"
+mkdir -p "$L" "$DEST/usr/bin" "$DEST/usr/share/apps" "$DEST/usr/share/chromium"
+
+# The program and its data. Left out: chromedriver (for test robots), libqt6_shim.so (Qt is not on Voidix), chrome-sandbox
+# (the old setuid helper: Chromium's sandbox uses user namespaces, which the app sandbox allows), chrome_crashpad_handler
+# (a process that only collects crash files, which nothing ever sends; without it Chromium notes once at start that it
+# could not start it, and runs one process fewer: its switch --disable-crashpad-for-testing made the other processes crash
+# in Claude's workspace), and every language file except English (US, the one Chromium falls back to, and UK): 218 files,
+# about 50 MB.
+cp -a "$P/lib/chromium/." "$L/"
+rm -f "$L/libqt6_shim.so" "$L/chrome-sandbox" "$L/chrome_crashpad_handler"
+find "$L/locales" -type f ! -name 'en-US.pak' ! -name 'en-GB.pak' -delete
+[ -f "$L/locales/en-US.pak" ] && [ -f "$L/locales/en-GB.pak" ] || { echo "the English language files are missing"; exit 1; }
+cp "$P/share/icons/hicolor/256x256/apps/chromium.png" "$DEST/usr/share/chromium/chromium.png"
+mkdir -p "$DEST/usr/share/licenses/chromium"
+cp -a "$P/share/licenses/chromium/." "$DEST/usr/share/licenses/chromium/" 2>/dev/null || true
+
+# An empty PulseAudio library (Voidix has no PulseAudio; Arch's Chromium is linked to libpulse). Its first call,
+# pa_threaded_mainloop_new, says "no", and Chromium then plays through ALSA (media/audio/linux/audio_manager_linux.cc),
+# which on Voidix is vaudio's ALSA plug-in. Only Chromium finds it: the start script puts its folder on LD_LIBRARY_PATH.
+mkdir -p "$L/stubs" "$SRC/pulse"
+cd "$SRC/pulse"
+names="channel_map_init channel_map_init_mono context_connect context_disconnect context_errno context_get_server_info
+context_get_sink_info_by_name context_get_sink_info_list context_get_source_info_by_index context_get_source_info_by_name
+context_get_source_info_list context_get_state context_new context_set_sink_mute_by_index context_set_source_volume_by_index
+context_set_state_callback context_set_subscribe_callback context_subscribe context_unref cvolume_set operation_cancel
+operation_get_state operation_unref proplist_contains proplist_free proplist_gets proplist_new proplist_sets stream_begin_write
+stream_connect_playback stream_connect_record stream_cork stream_disconnect stream_drop stream_flush stream_get_device_index
+stream_get_latency stream_get_state stream_new_with_proplist stream_peek stream_readable_size stream_set_read_callback
+stream_set_state_callback stream_set_write_callback stream_unref stream_write strerror threaded_mainloop_free
+threaded_mainloop_get_api threaded_mainloop_in_thread threaded_mainloop_lock threaded_mainloop_new threaded_mainloop_signal
+threaded_mainloop_start threaded_mainloop_stop threaded_mainloop_unlock threaded_mainloop_wait"
+{
+	echo '/* An empty libpulse for Chromium on Voidix (recipes/chromium/build): every call fails or does nothing. */'
+	echo '#include <stddef.h>'
+	for n in $names; do
+		case $n in
+		strerror) echo 'const char *pa_strerror(int e) { (void)e; return "PulseAudio is not on this system"; }' ;;
+		*) echo "void *pa_$n(void) { return NULL; }" ;;
+		esac
+	done
+} > pulse.c
+{ echo 'PULSE_0 {'; echo '  global:'; for n in $names; do echo "    pa_$n;"; done; echo '  local: *;'; echo '};'; } > pulse.map
+${CC:-gcc} $CFLAGS -fPIC -shared -Wl,-soname,libpulse.so.0 -Wl,--version-script=pulse.map $LDFLAGS -o "$L/stubs/libpulse.so.0" pulse.c
+[ "$(nm -D --defined-only "$L/stubs/libpulse.so.0" | grep -c ' T pa_')" = 57 ] || { echo "the PulseAudio stand-in does not have the 57 functions"; exit 1; }
+cd "$SRC"
+
+# uBlock Origin Lite, unpacked (the start script copies it into the app's folder and loads it from there).
+mkdir -p "$L/ubol"
+python3 -m zipfile -e "$SRC"/uBOLite_2026.1116.1650.chromium.zip "$L/ubol"
+[ -f "$L/ubol/manifest.json" ] || { echo "uBlock Origin Lite did not unpack"; exit 1; }
+find "$L/ubol" -type d -exec chmod 755 {} +
+find "$L/ubol" -type f -exec chmod 644 {} +
+
+# Every library Chromium (and its own GL libraries and crash helper) needs must be on Voidix with every symbol it uses.
+fail=0
+for f in "$L/chromium" "$L/libEGL.so" "$L/libGLESv2.so" "$L/libvk_swiftshader.so" "$L/libvulkan.so.1"; do
+	out=$(LD_LIBRARY_PATH="$L/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd -r "$f" 2>&1)
+	bad=$(printf '%s\n' "$out" | grep -E 'not found|undefined symbol|version .* not found' | grep -v 'libEGL.so\|libGLESv2.so' || true)
+	if [ -n "$bad" ]; then echo "== ${f#$DEST}:"; printf '%s\n' "$bad" | head -40; fail=1; fi
+done
+[ $fail = 0 ] || { echo "Chromium needs libraries or symbols that are not here (above)"; exit 1; }
+
+# Voidix's settings for Chromium, as policies (locked: the settings page shows them as set by the system). Location and
+# notifications are refused to every site without asking (maintainer, 2026-11-21: notifications "Block all": they come through
+# Google's push servers); third-party cookies stay allowed (maintainer: "Allow them", Chromium's normal setting). Chromium reads
+# them from /etc/chromium/policies/managed; packages do not write /etc, so they live here and vapp copies the folder
+# /usr/share/voidix/app-etc/chromium into the /etc of Chromium's sandbox (voidix-core 0.26).
+E="$DEST/usr/share/voidix/app-etc/chromium/chromium/policies/managed"
+mkdir -p "$E"
+cat > "$E/voidix.json" <<'JSON'
+{
+  "MetricsReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false,
+  "FeedbackSurveysEnabled": false,
+  "UserFeedbackAllowed": false,
+  "WebRtcEventLogCollectionAllowed": false,
+  "WebRtcTextLogCollectionAllowed": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "SafeBrowsingProtectionLevel": 0,
+  "PasswordLeakDetectionEnabled": false,
+  "TranslateEnabled": false,
+  "SpellcheckEnabled": false,
+  "SpellCheckServiceEnabled": false,
+  "SearchSuggestEnabled": false,
+  "AlternateErrorPagesEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "ComponentUpdatesEnabled": false,
+  "AccessibilityImageLabelsEnabled": false,
+  "EnableMediaRouter": false,
+  "PromotionsEnabled": false,
+  "BrowserLabsEnabled": false,
+  "DnsOverHttpsMode": "off",
+  "WebRtcIPHandling": "default_public_interface_only",
+
+  "DefaultGeolocationSetting": 2,
+  "DefaultNotificationsSetting": 2,
+
+  "SavingBrowserHistoryDisabled": true,
+  "ClearBrowsingDataOnExitList": ["browsing_history", "download_history", "cached_images_and_files", "autofill"],
+  "AutofillSettings": [{"url_pattern": "*", "blocked_types": ["all"]}],
+  "PaymentMethodQueryEnabled": false,
+  "EditBookmarksEnabled": false,
+  "BookmarkBarEnabled": false,
+  "PasswordManagerEnabled": true,
+  "BackgroundModeEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "RestoreOnStartup": 5,
+
+  "DefaultSearchProviderEnabled": true,
+  "DefaultSearchProviderName": "DuckDuckGo (no JavaScript)",
+  "DefaultSearchProviderKeyword": "ddg",
+  "DefaultSearchProviderSearchURL": "https://html.duckduckgo.com/html/?q={searchTerms}",
+  "DefaultSearchProviderEncodings": ["UTF-8"],
+
+  "BrowserThemeColor": "#1C1C1E"
+}
+JSON
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d), "policies")' "$E/voidix.json"
+# Recommended, not locked (maintainer can turn it off in the settings): Memory Saver, which unloads tabs not looked at for a
+# while and reloads them when he comes back (maintainer, 2026-11-21: "On").
+mkdir -p "$E/../recommended"
+cat > "$E/../recommended/voidix.json" <<'JSON'
+{
+  "HighEfficiencyModeEnabled": true
+}
+JSON
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E/../recommended/voidix.json"
+
+# Chromium's first start in a new profile: no welcome pages or questions, and the dark mode (Appearance: Dark; the
+# flag --force-dark-mode only darkens Chromium itself, pages kept seeing a light system). Read once, when the profile is
+# made; maintainer can change the mode in the settings afterwards.
+cat > "$L/initial_preferences" <<'JSON'
+{
+  "distribution": {
+    "skip_first_run_ui": true,
+    "suppress_first_run_default_browser_prompt": true,
+    "suppress_first_run_bubble": true,
+    "make_chrome_default": false,
+    "import_bookmarks": false,
+    "import_history": false,
+    "import_home_page": false,
+    "import_search_engine": false
+  },
+  "browser": { "theme": { "color_scheme2": 2 } }
+}
+JSON
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$L/initial_preferences"
+
+# GTK (which Chromium uses for its file dialog and the window buttons' order) reads its settings from this folder: the
+# window buttons minimise, maximise and close on the right, as for LibreWolf (maintainer, 2026-11-08).
+mkdir -p "$DEST/usr/share/chromium/xdg/gtk-3.0"
+printf '[Settings]\ngtk-decoration-layout=:minimize,maximize,close\ngtk-application-prefer-dark-theme=1\n' > "$DEST/usr/share/chromium/xdg/gtk-3.0/settings.ini"
+
+# The start script.
+cat > "$DEST/usr/bin/chromium" <<'SH'
+#!/bin/sh
+# Chromium on the Voidix desktop (recipes/chromium/build).
+C="$HOME/.config/chromium"
+# Only cookies (with what sites keep to stay signed in), saved passwords and settings are kept (maintainer, 2026-11-21). The
+# policies stop history from being written and clear it when Chromium closes; whatever a session still left (open tabs,
+# visited links, typed addresses, site icons) is removed here before every start.
+for p in "$C"/Default "$C"/Profile*; do
+	[ -d "$p" ] || continue
+	rm -rf "$p/Sessions" "$p/Session Storage" "$p/Current Session" "$p/Current Tabs" "$p/Last Session" "$p/Last Tabs" \
+		"$p/History" "$p/History-journal" "$p/Visited Links" "$p/Top Sites" "$p/Top Sites-journal" \
+		"$p/Favicons" "$p/Favicons-journal" "$p/Shortcuts" "$p/Shortcuts-journal" \
+		"$p/Network Action Predictor" "$p/Network Action Predictor-journal" "$p/Bookmarks" "$p/Bookmarks.bak"
+done
+# uBlock Origin Lite runs from a copy in the app's own folder: Chromium writes its prepared filter lists next to an
+# unpacked extension (_metadata), and /usr is read-only ("Internal error while parsing rules" otherwise). The copy is
+# made again only when the package brings another version.
+U="$HOME/.config/chromium-ubol"
+mkdir -p "$HOME/.config"
+if ! cmp -s /usr/lib/chromium/ubol/manifest.json "$U/manifest.json"; then
+	rm -rf "$U.new" && cp -r /usr/lib/chromium/ubol "$U.new" && rm -rf "$U" && mv "$U.new" "$U"
+fi
+export LD_LIBRARY_PATH=/usr/lib/chromium/stubs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}   # the empty PulseAudio library: sound through ALSA to vaudio
+export LIBVA_DRIVERS_PATH=/usr/lib/dri             # video on the GPU: the Intel driver, named so that nothing is guessed
+export LIBVA_DRIVER_NAME=iHD
+export XDG_CONFIG_DIRS=/usr/share/chromium/xdg     # GTK's settings (window buttons, dark)
+export GTK_A11Y=none NO_AT_BRIDGE=1                # no accessibility bus runs
+export GSETTINGS_BACKEND=memory                    # no dconf service runs
+# --disable-background-networking, --disable-component-update: no requests Chromium makes on its own (update and time
+# checks, prefetching; the policy leaves the "security" components updating: update.googleapis.com at every start);
+# --gaia-url pointed at a closed local port: Chromium's own Google-account code asked accounts.google.com which Google
+# accounts are signed in (ListAccounts, with the Google cookies) at every start and again and again (seen in Claude's
+# workspace); signing in to Google on web pages is not affected;
+# the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 64 MB;
+# the audio service inside the browser process (one process less; ALSA's plug-in reaches vaudio from there);
+# off: Google's form-type lookups for password filling, the page-hint and model downloads, network time queries, casting.
+exec /usr/lib/chromium/chromium \
+	--ozone-platform=wayland \
+	--password-store=basic \
+	--no-default-browser-check \
+	--disable-background-networking --disable-component-update \
+	--gaia-url=https://127.0.0.1:9 \
+	--disk-cache-dir=/tmp/chromium-cache --disk-cache-size=67108864 \
+	--force-dark-mode \
+	--load-extension="$U" \
+	--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder \
+	--disable-features=AudioServiceOutOfProcess,AutofillServerCommunication,OptimizationHints,OptimizationHintsFetching,OptimizationTargetPrediction,NetworkTimeServiceQuerying,MediaRouter,DialMediaRouteProvider \
+	"$@"
+SH
+chmod 755 "$DEST/usr/bin/chromium"
+
+cat > "$DEST/usr/share/apps/chromium.app" <<'APP'
+# Chromium, the web browser (package chromium).
+name    = Chromium
+command = /usr/bin/chromium
+icon    = /usr/share/chromium/chromium.png
+windows = many
+titlebar = app
+APP

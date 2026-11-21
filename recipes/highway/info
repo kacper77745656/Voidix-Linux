@@ -1,0 +1,12 @@
+name        = highway
+version     = 1.4.0
+release     = 1
+description = Highway: Google's library for the processor's vector instructions (Chromium uses it for pictures and audio); the base library only; for Chromium (maintainer, 2026-11-21)
+license     = Apache-2.0 OR BSD-3-Clause
+url         = https://google.github.io/highway/
+# The archive is made with `git archive` from upstream tag 1.4.0 (commit 2607d3b5b0113992fe84d3848859eae13b3b52c1) by
+# fetch.sh, because GitHub's archive downloads are blocked in Claude's workspace. The kit carries it.
+source      = highway-1.4.0.tar.gz
+sha256      = ca8787b682e01345b89032d9ccfe3dde8db3fc905b62ac2473dfe77bfdaf3b7b
+build-needs = python zlib bzip2-libs xz-libs
+build-tools = cmake ninja

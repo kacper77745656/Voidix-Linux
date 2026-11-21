@@ -1,0 +1,19 @@
+[ -n "$VX_HOST" ] && { echo "libcups is built in normal mode only"; exit 1; }
+# Only the library (cups/libcups.so.2) and its headers: no server, filters, backends, PAM, D-Bus, Avahi, Kerberos or USB.
+# Encrypted printer connections through GnuTLS (Voidix's TLS library).
+CONFIG_SITE= ./configure --prefix=/usr --libdir=/usr/lib --sysconfdir=/etc --localstatedir=/var \
+	--with-tls=gnutls --disable-gssapi --disable-dbus --disable-pam --disable-acl --disable-libusb \
+	--with-dnssd=no --without-systemd
+# CUPS 2.4.20 does not compile without DNS-SD: cups_enum_dests() uses two members (the local print queues) that only the
+# DNS-SD variant of its data has. They are added to the other variant too (the same meaning: filled and freed there).
+sed -i '/^typedef struct _cups_getdata_s/,/^} _cups_getdata_t;/ s|^} _cups_getdata_t;|  int num_local;\n  cups_dest_t *local_dests;\n} _cups_getdata_t;|' cups/dest.c
+grep -q 'cups_dest_t \*local_dests;' cups/dest.c || { echo "the dest.c fix did not apply"; exit 1; }
+make -C cups -j"$JOBS" libcups.so.2
+mkdir -p "$DEST/usr/lib/pkgconfig" "$DEST/usr/include/cups"
+install -m 755 cups/libcups.so.2 "$DEST/usr/lib/libcups.so.2"
+ln -s libcups.so.2 "$DEST/usr/lib/libcups.so"
+for h in adminutil array cups dir file http ipp language pwg raster sidechannel transcode versioning ppd backend; do
+	[ -f "cups/$h.h" ] && install -m 644 "cups/$h.h" "$DEST/usr/include/cups/"
+done
+[ -f cups.pc ] && install -m 644 cups.pc "$DEST/usr/lib/pkgconfig/cups.pc"
+true

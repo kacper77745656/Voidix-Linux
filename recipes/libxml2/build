@@ -1,5 +1,7 @@
 [ -n "$VX_HOST" ] && { echo "libxml2 is built in normal mode only"; exit 1; }
-CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --without-python --without-icu --without-lzma --without-zlib --without-readline --without-history --without-docbook --without-debug
+# Release 2 (2026-11-21): with the debugging module (configure's default): Chromium uses one of its functions
+# (xmlXPathDebugDumpObject; found by the recipe's library check in Claude's workspace).
+CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static --without-python --without-icu --without-lzma --without-zlib --without-readline --without-history --without-docbook
 make -j"$JOBS"
 make DESTDIR="$DEST" install
 find "$DEST" -name '*.la' -delete

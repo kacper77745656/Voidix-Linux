@@ -1,0 +1,10 @@
+name        = libcups
+version     = 2.4.20
+release     = 1
+description = libcups: the CUPS printing library only (no print server, no drivers); Chromium is built against it. Without a print server it finds no printers; "Save as PDF" works without it. For Chromium (maintainer, 2026-11-21)
+license     = Apache-2.0 WITH LLVM-exception
+url         = https://openprinting.github.io/cups/
+# OpenPrinting's release file; the sha256 matches Debian's cups_2.4.20-3.dsc (2026-11-21)
+source      = https://github.com/OpenPrinting/cups/releases/download/v2.4.20/cups-2.4.20-source.tar.gz
+sha256      = ab4d9cd7f3e58060091d2b24972223d6401675f11c49b65abf4f6ef31dea22ff
+build-needs = zlib gnutls nettle gmp libtasn1

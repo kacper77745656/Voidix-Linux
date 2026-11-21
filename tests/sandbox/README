@@ -39,3 +39,6 @@ In Claude's workspace the test root is a stand-in (the host's /usr and /etc boun
 the tests bind it recursively (--rbind) so that its /usr comes along.
 Not checkable here: the CPU budget (the workspace's CPU controller is in cgroup v1), the real GPU and sound devices,
 LibreWolf's user namespaces (the test root is itself a chroot, where the kernel refuses them).
+run-test14.sh  (2026-11-21) an app's own /etc files (voidix-core 0.26, for Chromium's locked settings): the folder
+               /usr/share/voidix/app-etc/ID is copied into the sandbox's /etc, read-only, folders and plain files only (a link is
+               neither copied nor followed); another app does not get it; control: the old vapp.

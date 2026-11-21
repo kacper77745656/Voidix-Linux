@@ -224,6 +224,8 @@ static int app_draws_top_row(const char *id)
 	return own;
 }
 
+static void deco_answer(struct wl_resource *d);
+
 static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, const char *id)
 {
 	(void)c;
@@ -234,6 +236,7 @@ static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, cons
 		if (w->mapped) srv_damage_window(w->srv, w);
 		w->own_top = own;
 		if (w->mapped) { window_layout(w, 1); srv_damage_window(w->srv, w); }
+		if (w->deco && w->deco_csd) deco_answer(w->deco);   /* who draws the frame may change with it */
 	}
 }
 
@@ -977,15 +980,19 @@ static void wm_bind(struct wl_client *client, void *data, uint32_t version, uint
 }
 
 /* ---- xdg-decoration ------------------------------------------------------------------------
-   An app may ask who draws its title bar. We always do: whatever it asks for, the answer is
-   "server side", and the app is expected to draw only its own contents. */
+   An app may ask who draws its title bar. We do ("server side"), except for an app whose .app file says it draws its own
+   top row (titlebar = app, own_top) and that asks to draw its frame itself: then the answer is "client side" (2026-11-21,
+   Chromium: told "server side", it leaves out its window buttons, and with titlebar = app we draw none either). GTK 3
+   apps (LibreWolf) do not use this protocol; Voidix's own apps ask for server side. */
 
 static void deco_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
 
 static void deco_answer(struct wl_resource *d)
 {
 	struct window *w = wl_resource_get_user_data(d);
-	zxdg_toplevel_decoration_v1_send_configure(d, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	int csd = w && w->own_top && w->deco_csd;
+	zxdg_toplevel_decoration_v1_send_configure(d, csd ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+	                                               : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	if (w && w->xs && w->xs->sent_first_configure) window_configure(w, w->cfg_w, w->cfg_h);   /* the answer travels in a configure */
 }
 
@@ -996,10 +1003,18 @@ static void deco_set_mode(struct wl_client *c, struct wl_resource *r, uint32_t m
 		wl_resource_post_error(r, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE, "unknown decoration mode %u", mode);
 		return;
 	}
+	struct window *w = wl_resource_get_user_data(r);
+	if (w) w->deco_csd = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
 	deco_answer(r);
 }
 
-static void deco_unset_mode(struct wl_client *c, struct wl_resource *r) { (void)c; deco_answer(r); }
+static void deco_unset_mode(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	struct window *w = wl_resource_get_user_data(r);
+	if (w) w->deco_csd = 0;                   /* no wish: ours */
+	deco_answer(r);
+}
 
 static const struct zxdg_toplevel_decoration_v1_interface deco_impl = { deco_destroy_req, deco_set_mode, deco_unset_mode };
 

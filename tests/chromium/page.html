@@ -1,0 +1,16 @@
+<!doctype html>
+<title>voidix chromium test</title>
+<p id="out">waiting</p>
+<!-- an ad script and a tracker: uBlock Origin Lite must stop both before they leave the browser -->
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+<img src="https://www.google-analytics.com/collect?v=1&t=pageview" width="1" height="1" alt="">
+<script>
+const r = {};
+try { const a = new AudioContext(); r.audio = a.state; } catch (e) { r.audio = 'error ' + e; }
+r.dark = matchMedia('(prefers-color-scheme: dark)').matches;
+r.notif = Notification.permission;
+navigator.geolocation.getCurrentPosition(
+  () => { r.geo = 'allowed'; done(); },
+  (e) => { r.geo = 'denied ' + e.code; done(); }, { timeout: 5000 });
+function done() { document.getElementById('out').textContent = JSON.stringify(r); }
+</script>

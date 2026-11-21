@@ -1,0 +1,18 @@
+Workspace checks of Chromium as recipes/chromium packages it (2026-11-21). run.sh builds the package with the recipe in a
+test root and runs it twice in a window on a virtual X screen (Xvfb), as user 20001, behind proxy-log.py (a proxy that
+lets nothing through and writes down every host asked for), and looks at it through its debugging port (cdp-check.js,
+Playwright): once with Voidix's start script and policies, once plain (the control). 22 checks: the recipe's library
+check, uBlock Origin Lite installed and stopping an ad script and a tracker on page.html, every policy accepted (status OK),
+DuckDuckGo, dark pages, location and notifications refused, Memory Saver on, ALSA instead of PulseAudio, no audio or crash
+helper process, Chromium's own sandbox (namespaces and seccomp), no history, and nothing contacted by itself in 45 s
+(the plain run contacts Google's servers 8 times in that time).
+What it needs in Claude's workspace (not in the repository):
+  - glibc 2.44 (Arch built Chromium against it; the workspace has 2.39): taken from the toolchain sysroot
+    (/home/claude/build/sysroot/usr/lib) and put first on the library path in the test root (a pivot_root'ed copy of the
+    workspace's /usr, where user namespaces work, unlike in a chroot);
+  - the new libraries trial-built with /home/claude/build/rb.sh into /home/claude/build/xstage (nspr, nss, opus, flac,
+    dav1d, openh264, simdutf, double-conversion, highway, libcups, minizip, libjpeg8, harfbuzz, libxml2);
+  - Arch's package and the uBlock Origin Lite zip (the recipe's sources), Xvfb, node with Playwright;
+  - empty folders /usr/lib/chromium and /usr/share/chromium on the workspace (mount points).
+Not checkable here: Wayland (vcomp), the GPU and VA-API video, sound through vaudio, vapp's own sandbox around Chromium
+(tests/sandbox/run-test14.sh checks the copying of the policies into its /etc).

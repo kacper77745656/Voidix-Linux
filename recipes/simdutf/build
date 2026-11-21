@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "simdutf is built in normal mode only"; exit 1; }
+# C++20 (as Arch builds it): only then does the library have the atomic base64 functions, which Chromium uses.
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DBUILD_SHARED_LIBS=ON -DSIMDUTF_CXX_STANDARD=20 -DSIMDUTF_TESTS=OFF -DSIMDUTF_BENCHMARKS=OFF -DSIMDUTF_TOOLS=OFF -DSIMDUTF_ICONV=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
+[ -e "$DEST/usr/lib/libsimdutf.so.36" ] || { echo "libsimdutf.so.36 missing"; exit 1; }

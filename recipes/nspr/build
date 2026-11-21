@@ -1,0 +1,7 @@
+[ -n "$VX_HOST" ] && { echo "nspr is built in normal mode only"; exit 1; }
+cd nspr
+./configure --prefix=/usr --libdir=/usr/lib --includedir=/usr/include/nspr --enable-64bit --enable-optimize --disable-debug
+make
+make DESTDIR="$DEST" install
+# only the three shared libraries, the headers and nspr.pc (no static libraries, no error-table tools)
+rm -f "$DEST"/usr/lib/*.a "$DEST/usr/bin/compile-et.pl" "$DEST/usr/bin/prerr.properties"
