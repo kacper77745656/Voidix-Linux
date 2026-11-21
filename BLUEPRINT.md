@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: Linux 7.3.5 boot file, QEMU unlock check, kit m14a
+BLUEPRINT: external screen mirrored (decisions, vcomp, vaudio, kernel, VKMS test), boot file and kit m14b
