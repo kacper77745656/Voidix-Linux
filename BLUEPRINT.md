@@ -1,3 +1,3 @@
 # Development notes
 
-Chromium file travels inside kit m15c; BLUEPRINT notes
+vx finds the running generation from the /usr mount (cleanup deleted the running version in kit m15e); test; BLUEPRINT

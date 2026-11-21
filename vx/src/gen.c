@@ -163,11 +163,24 @@ static void remove_tree(const char *p)
 	free(parent);
 }
 
-/* The generation this system is running (from vinit), 0 if unknown. */
+/* The generation this system is running, 0 if unknown. vinit tells its services (VOIDIX_GENERATION), but a shell started
+ * from the terminal does not get that variable: so, failing that, find the folder that is mounted at /usr (the same
+ * device and inode as one of the generation folders). Without this, two vx runs in one boot (kit m15: install, then
+ * remove) deleted the generation that was running, and the running system lost /usr until the restart (2026-11-21). */
 static int running(const char *root)
 {
+	if (*root) return 0;
 	const char *g = getenv("VOIDIX_GENERATION");
-	return (!*root && g) ? atoi(g) : 0;
+	if (g && atoi(g) > 0) return atoi(g);
+	struct stat u, s;
+	if (stat("/usr", &u)) return 0;
+	for (int n = highest(root); n > 0; n--) {
+		char *p = xasprintf("%s/" GENS "/%d", root, n);
+		int same = stat(p, &s) == 0 && s.st_dev == u.st_dev && s.st_ino == u.st_ino;
+		free(p);
+		if (same) return n;
+	}
+	return 0;
 }
 
 /* Start an update: returns the staging root to install into. */
