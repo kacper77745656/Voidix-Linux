@@ -615,6 +615,18 @@ static int abuse(struct app *a, const char *what)
 		wl_surface_commit(a->surf);
 		/* needs the configure acknowledged first, so the error may be the earlier one */
 		expect_code = -2;
+	} else if (!strcmp(what, "cursor-odd-size")) {
+		/* (2026-11-21) What Chromium does for its pointer: a surface with no role, buffer scale 2 and a 9x16 picture. Nothing
+		   shows it (vcomp draws its own arrow), so there is nothing to refuse: the server must simply go on. */
+		wl_surface_commit(a->surf);
+		wl_display_roundtrip(a->dpy);
+		struct wl_surface *cs = wl_compositor_create_surface(a->comp);
+		void *m; size_t sz;
+		struct wl_buffer *b = make_buffer(a, 9, 16, WL_SHM_FORMAT_ARGB8888, &m, &sz);
+		wl_surface_set_buffer_scale(cs, 2);
+		wl_surface_attach(cs, b, 0, 0);
+		wl_surface_commit(cs);
+		fine_if_alive = 1;
 	} else if (!strcmp(what, "huge-buffer")) {
 		wl_surface_commit(a->surf);
 		wl_display_roundtrip(a->dpy);

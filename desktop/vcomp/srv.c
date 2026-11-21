@@ -638,6 +638,16 @@ void surface_release_picture(struct surface *s)
 	surface_free_texture(s);
 }
 
+/* Is the size of this surface's picture checked against its scale? Only for a surface that is shown (a window, a popup, a
+   subsurface, a panel of the shell). A surface with no role at all is never drawn here (the pointer picture an app sets
+   with wl_pointer.set_cursor, which this desktop ignores in favour of its own arrow, or a drag icon), so the error would end
+   the app for nothing: Chromium sets a 9x16 pointer picture at scale 2 and was cut off every time (2026-11-21).
+   (Xwayland's X11 windows have any size in physical pixels.) */
+static int size_must_fit_scale(const struct surface *s)
+{
+	return s->units <= 1 && (s->role != ROLE_NONE || s->sub || s->xs || s->panel);
+}
+
 /* Take what changed of a shared-memory picture: straight into the texture (with a GPU), or into our own copy (without). 0: done;
    -1: the app was sent an error (or we ran out of memory) and the commit stops. */
 static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, int *nout, int *full)
@@ -651,7 +661,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		wl_client_post_no_memory(s->client);
 		return -1;
 	}
-	if (s->units <= 1 && (w % scale || h % scale)) {      /* (Xwayland's X11 windows have any size in physical pixels) */
+	if (size_must_fit_scale(s) && (w % scale || h % scale)) {
 		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size %dx%d is not a multiple of the scale %d", w, h, scale);
 		return -1;
 	}
@@ -753,7 +763,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 /* A new GPU picture: it replaces whatever the surface showed (the old buffer goes back to the app). */
 static int take_dmabuf(struct surface *s, struct pstate *ps, struct dbuf *d)
 {
-	if (s->units <= 1 && (d->w % ps->scale || d->h % ps->scale)) {
+	if (size_must_fit_scale(s) && (d->w % ps->scale || d->h % ps->scale)) {
 		wl_resource_post_error(s->res, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size %dx%d is not a multiple of the scale %d", d->w, d->h, ps->scale);
 		return -1;
 	}

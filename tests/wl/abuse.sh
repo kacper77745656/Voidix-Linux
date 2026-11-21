@@ -8,13 +8,14 @@
 #   deep-subsurfaces(-up) 200 subsurfaces nested (drawing them overran the stack; past 64 a ring could be made)
 #   many-objects          60000 objects (nothing stopped an app from filling the compositor's memory)
 #   many-pictures         ten 128 MB pictures (the compositor keeps a copy of each)
+#   cursor-odd-size      (2026-11-21) a surface with no role, scale 2, a 9x16 picture (Chromium's pointer): must be left alone
 # and the older ones: buffer-before-configure, bad-serial, wrong-scale, huge-buffer, role-twice, destroy-order, shrink-memory.
 # Needs the test root with hh and vtestwin in /work (tests/snip/build-hh.sh). Best run with hh built with -fsanitize=address:
 # a wrong read then stops hh at once and shows in hh.log.
 V=${VROOT:-/home/claude/build/vroot}
 OUT=/tmp/claude-0/abuse; mkdir -p $OUT; rm -f $OUT/*
 printf '120000 quit\n' > $V/work/abuse.txt
-CASES="buffer-before-configure bad-serial wrong-scale huge-buffer role-twice destroy-order shrink-memory short-stride popup-orphan wm-base-gone deep-subsurfaces deep-subsurfaces-up many-objects many-pictures"
+CASES="buffer-before-configure bad-serial wrong-scale cursor-odd-size huge-buffer role-twice destroy-order shrink-memory short-stride popup-orphan wm-base-gone deep-subsurfaces deep-subsurfaces-up many-objects many-pictures"
 unshare -m sh -c "
 mount --make-rprivate /
 mount --bind /dev $V/dev
