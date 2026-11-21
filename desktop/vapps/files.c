@@ -6,7 +6,7 @@
  *             everything below it)
  *   Trash     restore, delete for good, empty
  *   Opening   a built-in table decides the app by the file's ending (.txt, .vxd: word processor; pictures, PDF, web files:
- *             LibreWolf); anything else asks which app. A trusted app opens the file where it is. A sandboxed app cannot see the
+ *             Chromium); anything else asks which app. A trusted app opens the file where it is. A sandboxed app cannot see the
  *             home folder, so the file is copied into ~/Downloads first and the app opens that copy; the apps asked for through
  *             /run/vinit/apps ("launch ID FILE").
  *
@@ -217,12 +217,12 @@ static int find_app(const char *id)
 	return -1;
 }
 
-/* What opens a file by its ending. Pictures, PDFs and web files go to LibreWolf until Voidix has its own viewers. */
+/* What opens a file by its ending. Pictures, PDFs and web files go to Chromium until Voidix has its own viewers. */
 static const struct { const char *ext, *app; } openers[] = {
 	{ "txt", "writer" }, { "vxd", "writer" },
-	{ "png", "librewolf" }, { "jpg", "librewolf" }, { "jpeg", "librewolf" }, { "gif", "librewolf" }, { "webp", "librewolf" },
-	{ "bmp", "librewolf" }, { "svg", "librewolf" }, { "avif", "librewolf" }, { "ico", "librewolf" },
-	{ "pdf", "librewolf" }, { "html", "librewolf" }, { "htm", "librewolf" }, { "xhtml", "librewolf" },
+	{ "png", "chromium" }, { "jpg", "chromium" }, { "jpeg", "chromium" }, { "gif", "chromium" }, { "webp", "chromium" },
+	{ "bmp", "chromium" }, { "svg", "chromium" }, { "avif", "chromium" }, { "ico", "chromium" },
+	{ "pdf", "chromium" }, { "html", "chromium" }, { "htm", "chromium" }, { "xhtml", "chromium" },
 };
 
 static const char *opener_for(const char *name)
@@ -1234,7 +1234,7 @@ static int icon_for(const struct row *r)
 {
 	if (r->type == FT_DIR) return VK_ICON_FILES;
 	const char *o = opener_for(r->name);
-	if (o && !strcmp(o, "librewolf")) {
+	if (o && !strcmp(o, "chromium")) {
 		const char *dot = strrchr(r->name, '.');
 		if (dot && strcasecmp(dot, ".pdf") && strcasecmp(dot, ".html") && strcasecmp(dot, ".htm") && strcasecmp(dot, ".xhtml")) return VK_ICON_IMAGE;
 	}

@@ -297,6 +297,10 @@ void srv_pointer_axis(struct srv *s, double h, double v, int wheel, int stop, ui
 	static uint32_t last_ms;
 	struct surface *t = st->ptr_focus;
 	struct wl_client *to = t ? t->client : NULL;
+	if (!wheel && t) {                                       /* two fingers: this app may want less of it (its .app file: scroll = F) */
+		struct window *sw = surface_window(t);
+		if (sw && sw->scroll_touchpad > 0 && sw->scroll_touchpad < 1.0) { h *= sw->scroll_touchpad; v *= sw->scroll_touchpad; }
+	}
 	int moving = h != 0 || v != 0;
 
 	if (moving && (!seq_on || time_ms - last_ms > 1000)) {   /* a new scroll starts */

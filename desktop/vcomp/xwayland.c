@@ -394,6 +394,7 @@ static void try_show(struct xwl *x, struct xwin *xw)
 	w->srv = s;
 	w->xw = xw;
 	w->surf = sf;
+	w->scroll_touchpad = 1.0;
 	w->x11_or = xw->override_redirect;
 	w->own_top = xw->override_redirect || xw->no_decor;
 	snprintf(w->title, sizeof w->title, "%s", xw->title);

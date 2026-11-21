@@ -23,7 +23,7 @@ def handle(c):
     with open(log, "a") as f:
         f.write(line + "\n")
     if line.startswith("launch busy"):
-        c.sendall(b"error LibreWolf is already open (or still closing): open the file from inside it, or try again in a few seconds\n")
+        c.sendall(b"error Chromium is already open (or still closing): open the file from inside it, or try again in a few seconds\n")
     else:
         c.sendall(b"ok\n")
     c.close()

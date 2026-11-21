@@ -198,30 +198,38 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 	window_title_changed(w);
 }
 
-/* Does the app's description file (/usr/share/apps/ID.app, written by its package) say it draws its own top row with the
-   window buttons ("titlebar = app")? Then vcomp draws no title strip for its windows (maintainer, 2026-11-08: buttons in the
-   app's own top row, like Apple; a thin dark grey strip only for apps without one). The app id is untrusted text: only a
-   plain file name is looked up. */
-static int app_draws_top_row(const char *id)
+/* What the app's description file (/usr/share/apps/ID.app, written by its package) says that the compositor needs:
+   - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no title strip for its windows
+     (maintainer, 2026-11-08: buttons in the app's own top row, like Apple; a thin dark grey strip only for apps without one);
+   - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app (maintainer, 2026-11-21: half speed
+     in Chromium only; a mouse wheel is not changed). Anything else (missing, not a number, out of range) is 1.
+   The app id is untrusted text: only a plain file name is looked up. */
+static void app_file_settings(const char *id, int *own_top, double *scroll)
 {
+	*own_top = 0;
+	*scroll = 1.0;
 	size_t n = strlen(id);
-	if (n == 0 || n > 64 || id[0] == '.') return 0;
+	if (n == 0 || n > 64 || id[0] == '.') return;
 	for (size_t i = 0; i < n; i++) {
 		unsigned char ch = (unsigned char)id[i];
-		if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return 0;
+		if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return;
 	}
 	char path[128];
 	snprintf(path, sizeof path, "/usr/share/apps/%s.app", id);
 	FILE *f = fopen(path, "r");
-	if (!f) return 0;
+	if (!f) return;
 	char line[256];
-	int own = 0;
 	while (fgets(line, sizeof line, f)) {
 		char k[32], v[32];
-		if (sscanf(line, " %31[a-z] = %31s", k, v) == 2 && !strcmp(k, "titlebar")) own = !strcmp(v, "app");
+		if (sscanf(line, " %31[a-z] = %31s", k, v) != 2) continue;
+		if (!strcmp(k, "titlebar")) *own_top = !strcmp(v, "app");
+		else if (!strcmp(k, "scroll")) {
+			char *end;
+			double d = strtod(v, &end);
+			if (end != v && *end == 0 && d >= 0.1 && d <= 1.0) *scroll = d;
+		}
 	}
 	fclose(f);
-	return own;
 }
 
 static void deco_answer(struct wl_resource *d);
@@ -231,7 +239,8 @@ static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, cons
 	(void)c;
 	struct window *w = wl_resource_get_user_data(r);
 	snprintf(w->app_id, sizeof w->app_id, "%s", id);
-	int own = app_draws_top_row(w->app_id);
+	int own;
+	app_file_settings(w->app_id, &own, &w->scroll_touchpad);
 	if (own != w->own_top) {
 		if (w->mapped) srv_damage_window(w->srv, w);
 		w->own_top = own;
@@ -621,6 +630,7 @@ static void xdgs_get_toplevel(struct wl_client *client, struct wl_resource *res,
 	w->srv = xs->srv;
 	w->xs = xs;
 	w->surf = sf;
+	w->scroll_touchpad = 1.0;
 	wl_resource_set_implementation(w->res, &toplevel_impl, w, toplevel_resource_destroy);
 	xs->win = w;
 	sf->win = w;

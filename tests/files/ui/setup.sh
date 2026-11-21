@@ -4,7 +4,7 @@
 V=${1:-/home/claude/build/vroot}
 W=$V/work
 rm -rf $W/fhome $W/froot
-mkdir -p $W/fhome/Documents/Letters $W/fhome/Downloads $W/fhome/Gallery $W/fhome/.apps/librewolf $W/fhome/Projects
+mkdir -p $W/fhome/Documents/Letters $W/fhome/Downloads $W/fhome/Gallery $W/fhome/.apps/chromium $W/fhome/Projects
 echo "Dear Sam, ..." > $W/fhome/Documents/Letters/to-sam.txt
 echo "report" > $W/fhome/Documents/report.pdf
 echo "hello" > $W/fhome/Documents/notes.txt
@@ -14,7 +14,7 @@ echo "png" > $W/fhome/Gallery/holiday.png
 echo "png" > $W/fhome/Gallery/Beach.JPG
 echo "vid" > $W/fhome/Gallery/clip.mp4
 echo "x" > $W/fhome/Downloads/setup.sh
-echo "secret" > $W/fhome/.apps/librewolf/profile
+echo "secret" > $W/fhome/.apps/chromium/profile
 mkdir -p $W/fhome/Projects/vx/src
 echo "int main(){}" > $W/fhome/Projects/vx/src/main.c
 echo "all:" > $W/fhome/Projects/vx/Makefile
@@ -27,9 +27,9 @@ name = Files
 command = /usr/bin/vfiles
 user = root
 APP
-cat > $W/froot/usr/share/apps/librewolf.app <<'APP'
-name = LibreWolf
-command = /usr/bin/librewolf
+cat > $W/froot/usr/share/apps/chromium.app <<'APP'
+name = Chromium
+command = /usr/bin/chromium
 APP
 cat > $W/froot/usr/share/apps/writer.app <<'APP'
 name = Writer

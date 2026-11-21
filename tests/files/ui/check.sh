@@ -27,7 +27,7 @@ wantnot fi4 "Trash/clip.mp4" "nothing left in the Trash"
 
 run fi6 16
 want fi6 "launch writer /work/fhome/Documents/notes.txt" "a root app opens the file where it is"
-want fi6 "launch librewolf /home/app/Downloads/report.pdf" "a sandboxed app gets a copy in Downloads (path as the sandbox sees it)"
+want fi6 "launch chromium /home/app/Downloads/report.pdf" "a sandboxed app gets a copy in Downloads (path as the sandbox sees it)"
 want fi6 "launch notes /work/fhome/Documents/archive.bin" "an app the user trusts opens the file where it is (since 2026-11-09 it sees the home folder)"
 want fi6 "launch busy /home/app/Downloads/archive.bin" "another sandboxed app gets its copy too"
 want fi6 "Downloads/archive.bin f root:20000 664 307200" "the copies are shared with the apps' group"

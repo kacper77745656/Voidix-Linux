@@ -1,3 +1,3 @@
 # Development notes
 
-Chromium: join = yes (New window, files to the running copy), start script leaves a running profile alone; release 3; second-start test; vbus parked
+LibreWolf removed (kit m15i), Files opens with Chromium; per-app touchpad scroll factor (scroll = F in the .app file, desktop 0.43); Chromium: Google/AI policies off, release 4; tests; BLUEPRINT

@@ -33,7 +33,7 @@ mount --bind $0/dest/usr/lib/chromium $0/usr/lib/chromium
 mount --bind $0/dest/usr/share/chromium $0/usr/share/chromium
 cd $0 && mkdir -p .old && export LD_LIBRARY_PATH=/g244:/xs && pivot_root . .old && umount -l /.old
 cd /
-exec env -i PATH=/usr/bin:/bin HOME=/home/app TMPDIR=/tmp LANG=C.UTF-8 XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 LD_LIBRARY_PATH=/g244:/xs '"$*"' setpriv --reuid 20001 --regid 20001 --clear-groups /dest/usr/bin/chromium --disable-gpu --proxy-server=http://127.0.0.1:1 --enable-logging=stderr --v=0 about:blank' $T > $OUT/chromium.log 2>&1 &
+exec env -i PATH=/usr/bin:/bin HOME=/home/app TMPDIR=/tmp LANG=C.UTF-8 XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 LD_LIBRARY_PATH=/g244:/xs '"$*"' setpriv --reuid 20001 --regid 20001 --clear-groups /dest/usr/bin/chromium --disable-gpu --proxy-server=http://127.0.0.1:1 --enable-logging=stderr --v=0 '"${CHRFLAGS:-}"' about:blank' $T > $OUT/chromium.log 2>&1 &
 CP=$!
 sleep 33
 pkill -f 'chromium --disable-gpu' ; sleep 1; pkill -9 -f '/usr/lib/chromium/chromium' 2>/dev/null

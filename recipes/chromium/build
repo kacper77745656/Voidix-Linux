@@ -76,6 +76,13 @@ for f in "$L/chromium" "$L/libEGL.so" "$L/libGLESv2.so" "$L/libvk_swiftshader.so
 done
 [ $fail = 0 ] || { echo "Chromium needs libraries or symbols that are not here (above)"; exit 1; }
 
+# (2026-11-21, maintainer: "get rid of it all"): the Google and AI features Chromium ships are turned off for good, as policies:
+# Gemini, AI Mode, the on-device AI model that Chromium would download, "Help me write", AI history search, tab compare, AI
+# themes, sharing a page with Google AI (SearchContentSharingSettings also turns off Lens: its own three policies are
+# deprecated and ignored beside it), Google's shopping and price tracking, the Google search side panel and the new tab
+# page's cards. Every value was checked against Google's policy list, and tests/chromium/run.sh checks that Chromium
+# accepts each one (it showed that GenAiDefaultSettings is only taken from a cloud source and the four Privacy Sandbox ad
+# policies are deprecated: they are not set).
 # Voidix's settings for Chromium, as policies (locked: the settings page shows them as set by the system). Location and
 # notifications are refused to every site without asking (maintainer, 2026-11-21: notifications "Block all": they come through
 # Google's push servers); third-party cookies stay allowed (maintainer: "Allow them", Chromium's normal setting). Chromium reads
@@ -128,6 +135,20 @@ cat > "$E/voidix.json" <<'JSON'
   "DefaultSearchProviderKeyword": "ddg",
   "DefaultSearchProviderSearchURL": "https://html.duckduckgo.com/html/?q={searchTerms}",
   "DefaultSearchProviderEncodings": ["UTF-8"],
+
+  "GeminiSettings": 1,
+  "AIModeSettings": 1,
+  "GenAILocalFoundationalModelSettings": 1,
+  "SearchContentSharingSettings": 1,
+  "HelpMeWriteSettings": 2,
+  "HistorySearchSettings": 2,
+  "TabCompareSettings": 2,
+  "CreateThemesSettings": 2,
+  "ShoppingListEnabled": false,
+  "GoogleSearchSidePanelEnabled": false,
+  "NTPCardsVisible": false,
+  "ShowCastIconInToolbar": false,
+  "PasswordSharingEnabled": false,
 
   "BrowserThemeColor": "#1C1C1E"
 }
@@ -237,6 +258,9 @@ command = /usr/bin/chromium
 icon    = /usr/share/chromium/chromium.png
 windows = many
 titlebar = app
+# Two-finger touchpad scrolling at half speed (maintainer, 2026-11-21: Chromium on Wayland scrolls far too fast); the mouse wheel is
+# not changed. The desktop's compositor reads this line (voidix-desktop 0.43).
+scroll  = 0.5
 # A second start runs inside the running sandbox (the pill's "New window", a file from Files): Chromium hands it to the
 # running copy through the lock socket in its profile (a new window, or the file in a new tab); no D-Bus needed (maintainer,
 # 2026-11-21: this instead of vbus).
