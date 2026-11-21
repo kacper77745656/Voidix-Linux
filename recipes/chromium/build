@@ -197,6 +197,7 @@ export LIBVA_DRIVER_NAME=iHD
 export XDG_CONFIG_DIRS=/usr/share/chromium/xdg     # GTK's settings (window buttons, dark)
 export GTK_A11Y=none NO_AT_BRIDGE=1                # no accessibility bus runs
 export GSETTINGS_BACKEND=memory                    # no dconf service runs
+export CHROME_DESKTOP=chromium.desktop            # the window's app id: "chromium" (the desktop finds chromium.app by it), not "chromium-browser"
 # --disable-background-networking, --disable-component-update: no requests Chromium makes on its own (update and time
 # checks, prefetching; the policy leaves the "security" components updating: update.googleapis.com at every start);
 # --gaia-url pointed at a closed local port: Chromium's own Google-account code asked accounts.google.com which Google
@@ -205,7 +206,11 @@ export GSETTINGS_BACKEND=memory                    # no dconf service runs
 # the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 64 MB;
 # the audio service inside the browser process (one process less; ALSA's plug-in reaches vaudio from there);
 # off: Google's form-type lookups for password filling, the page-hint and model downloads, network time queries, casting.
+# --test-type: Chromium shows a bar "You are using an unsupported command-line flag: --gaia-url ... Stability and security will
+# suffer." at the top of every window for a flag it does not list as supported; this switch (made for its own test programs) is
+# the one thing that hides it (maintainer, 2026-11-21: "Hide it with a flag").
 exec /usr/lib/chromium/chromium \
+	--test-type \
 	--ozone-platform=wayland \
 	--password-store=basic \
 	--no-default-browser-check \
