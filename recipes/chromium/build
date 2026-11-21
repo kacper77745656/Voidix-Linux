@@ -175,9 +175,14 @@ cat > "$DEST/usr/bin/chromium" <<'SH'
 C="$HOME/.config/chromium"
 # Only cookies (with what sites keep to stay signed in), saved passwords and settings are kept (maintainer, 2026-11-21). The
 # policies stop history from being written and clear it when Chromium closes; whatever a session still left (open tabs,
-# visited links, typed addresses, site icons) is removed here before every start.
+# visited links, typed addresses, site icons) is removed here before every start, but not while Chromium is running: a
+# second start (the pill's "New window", a file from Files; chromium.app says join = yes) only hands its request to the
+# running copy, which still has these files open. Chromium's lock in the profile is a link to "HOST-PID".
+running=
+lock=$(readlink "$C/SingletonLock" 2>/dev/null) && pid=${lock##*-} &&
+	[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = /usr/lib/chromium/chromium ] && running=yes
 for p in "$C"/Default "$C"/Profile*; do
-	[ -d "$p" ] || continue
+	[ -d "$p" ] && [ -z "$running" ] || continue
 	rm -rf "$p/Sessions" "$p/Session Storage" "$p/Current Session" "$p/Current Tabs" "$p/Last Session" "$p/Last Tabs" \
 		"$p/History" "$p/History-journal" "$p/Visited Links" "$p/Top Sites" "$p/Top Sites-journal" \
 		"$p/Favicons" "$p/Favicons-journal" "$p/Shortcuts" "$p/Shortcuts-journal" \
@@ -232,4 +237,8 @@ command = /usr/bin/chromium
 icon    = /usr/share/chromium/chromium.png
 windows = many
 titlebar = app
+# A second start runs inside the running sandbox (the pill's "New window", a file from Files): Chromium hands it to the
+# running copy through the lock socket in its profile (a new window, or the file in a new tab); no D-Bus needed (maintainer,
+# 2026-11-21: this instead of vbus).
+join    = yes
 APP

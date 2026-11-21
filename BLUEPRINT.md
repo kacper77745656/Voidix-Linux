@@ -1,3 +1,3 @@
 # Development notes
 
-Chromium: window name chromium (CHROME_DESKTOP), --test-type hides the flag bar; release 2; wayland test; BLUEPRINT
+Chromium: join = yes (New window, files to the running copy), start script leaves a running profile alone; release 3; second-start test; vbus parked
