@@ -317,17 +317,17 @@ static int wifi_cmd(const char *cmd)
 static int wifi_user_off;               /* the shell's Wi-Fi switch is off */
 static int net_running = 1;             /* the network programs are running */
 /* Searching has a time limit (maintainer, 2026-11-22: "searches for a certain amount of time then turns wifi off if it finds
-   nothing"): Wi-Fi that has been on for this long without being connected is turned off (the radio and the network
-   programs, as the switch does) and the shell shows a card. It comes on again by itself at the next unlock (waking up
-   always shows the lock screen), and with the switch or when airplane mode ends. Turned off by the user, it stays off. */
-#define WIFI_SEARCH_S 600
+   nothing"; then "Search after 2 mins, stay off till turned on"): Wi-Fi that has been on for 2 minutes without being
+   connected is turned off exactly as the quick panel's switch does (the radio and the network programs), and the shell shows
+   a card. It stays off until it is switched on again (the Wi-Fi tile or Settings); an unlock or the end of airplane mode does
+   not turn it on. */
+#define WIFI_SEARCH_S 120
 static int wifi_search_s = WIFI_SEARCH_S;  /* (the test sets VPOWER_WIFI_SEARCH_S) */
-static int wifi_auto_off;               /* turned off by the time limit, not by the user */
 static long long wifi_search_since;     /* when the current search began (0: not searching: connected, paused or off) */
 
 static void net_services(void)
 {
-	int want = !airplane && !wifi_user_off && !wifi_auto_off;
+	int want = !airplane && !wifi_user_off;
 	if (want == net_running) return;
 	net_running = want;
 	FILE *f = fopen(p_request, "w");
@@ -425,23 +425,13 @@ static void wifi_pause(const char *why, int on)
 /* The search found nothing in time: Wi-Fi off as by the switch (vwifi switches the radio off, then the programs stop). */
 static void wifi_search_timeout(void)
 {
-	say("no saved Wi-Fi network found for %d s: Wi-Fi off until the next unlock", wifi_search_s);
+	say("no saved Wi-Fi network found for %d s: Wi-Fi off until it is switched on", wifi_search_s);
 	wifi_search_since = 0;
-	wifi_auto_off = 1;
+	wifi_user_off = 1;
 	wifi_pause("user", 1);
 	net_services();
 	wifi_poll_at = now_ms();
 	shell_send("notice wifi-off %d", (wifi_search_s + 59) / 60);
-}
-
-/* The time limit's own "off" ends (unlock, the switch, airplane mode off): the programs start and the search begins again. */
-static void wifi_auto_on(const char *why)
-{
-	if (!wifi_auto_off) return;
-	wifi_auto_off = 0;
-	say("Wi-Fi on again (%s): searching again", why);
-	net_services();
-	wifi_poll_at = now_ms();
 }
 
 /* ---- sound controls ------------------------------------------------------- */
@@ -663,7 +653,6 @@ static void net_services(void);
 static void set_airplane(int on, int show)
 {
 	airplane = on;
-	if (!on) wifi_auto_off = 0;                                  /* "Airplane mode off: Wi-Fi on" */
 	if (net_running) wifi_pause("airplane", airplane);
 	net_services();
 	shell_airplane();
@@ -1058,7 +1047,6 @@ static void handle_shell_line(char *line)
 		save_soon();
 	} else if (!strcmp(line, "wifi on") || !strcmp(line, "wifi off")) {
 		wifi_user_off = line[6] == 'f';
-		wifi_auto_off = 0;                               /* the user decides now */
 		if (net_running) wifi_pause("user", wifi_user_off);
 		net_services();
 		wifi_poll_at = now_ms();
@@ -1138,7 +1126,6 @@ static void handle_vterm_line(char *line)
 		locked = 0;
 		last_input = now_ms();                          /* typing the password is the user doing something: the idle times start again */
 		wifi_pause("sleep", 0);
-		wifi_auto_on("unlocked");
 		want_settle = 1;                                /* the desktop may come back now */
 		if (crash_hold && !crash_restart_at && desk_fd < 0) vterm_send("crash %d 0", crash_count);
 	} else if (!strcmp(line, "locked")) {

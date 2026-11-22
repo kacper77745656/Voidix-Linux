@@ -1,6 +1,6 @@
 #!/bin/sh
 # (2026-11-22) The card for vpower's Wi-Fi search time limit: the real vshell (built with the host's libraries by
-# /home/claude/build/bd.sh asan) in the headless compositor, with a fake vpower that sends "notice wifi-off 10" and the
+# /home/claude/build/bd.sh asan) in the headless compositor, with a fake vpower that sends "notice wifi-off 2" and the
 # Wi-Fi state "paused -". Checks (dump lines "card N ICON | TITLE | DETAIL"): one card with the Wi-Fi-off icon, the title and
 # the minutes; the quick panel's Wi-Fi state is "paused"; a second notice makes a second card; "notice wifi-off 1" says "minute".
 # Usage: sh tests/shell/wifi-off-card.sh   (after bd.sh asan and bhh.sh asan)
@@ -31,7 +31,7 @@ exec 3>$T/say
 sleep 3
 dump() { env -i PATH=/usr/bin ASAN_OPTIONS=detect_leaks=0 $VS --run $T/run --ctl dump 2>&1 > $T/$1.txt; }
 dump d0
-printf 'wifi paused -\nnotice wifi-off 10\n' >&3; sleep 1; dump d1
+printf 'wifi paused -\nnotice wifi-off 2\n' >&3; sleep 1; dump d1
 printf 'notice wifi-off 1\n' >&3; sleep 1; dump d2
 exec 3>&-
 kill $VP $PP $HP 2>/dev/null; wait 2>/dev/null
@@ -40,8 +40,8 @@ ok()  { echo "ok   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fail=$((fail+1)); }
 n() { grep -a -c '^card ' $T/$1.txt; }
 [ "$(n d0)" = 0 ] && ok "no card before the notice" || bad "d0: $(grep -a '^card' $T/d0.txt)"
-[ "$(n d1)" = 1 ] && grep -a -q "^card .*wifi-off | Wi-Fi turned off | No saved network was found for 10 minutes\. It comes on again when you unlock, or with the Wi-Fi tile\." $T/d1.txt \
-	&& ok "\"notice wifi-off 10\": one card, Wi-Fi-off icon, the title and \"10 minutes\"" || bad "d1: $(grep -a '^card' $T/d1.txt)"
+[ "$(n d1)" = 1 ] && grep -a -q "^card .*wifi-off | Wi-Fi turned off | No saved network was found for 2 minutes\. It stays off until you turn it on with the Wi-Fi tile\." $T/d1.txt \
+	&& ok "\"notice wifi-off 2\": one card, Wi-Fi-off icon, the title and \"2 minutes\"" || bad "d1: $(grep -a '^card' $T/d1.txt)"
 grep -a -q "wifi paused" $T/d1.txt && ok "the shell's Wi-Fi state is \"paused\" (the tile shows Off)" || bad "Wi-Fi state: $(grep -a -i wifi $T/d1.txt | head -3)"
 [ "$(n d2)" = 2 ] && grep -a -q "found for 1 minute\. " $T/d2.txt && ok "a second notice makes a second card; 1 says \"minute\"" || bad "d2: $(grep -a '^card' $T/d2.txt)"
 grep -q 'ERROR: \|runtime error' $T/vshell.log && bad "the memory checker: $(grep -m1 'ERROR: \|runtime error' $T/vshell.log)" || ok "nothing found by the memory checker"

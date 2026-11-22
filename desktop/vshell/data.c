@@ -500,7 +500,7 @@ static void power_line(struct shell *sh, char *line)
 		return;
 	} else if (sscanf(line, "notice wifi-off %d", &a) == 1) {    /* vpower's search time limit (2026-11-22) */
 		char d[160];
-		snprintf(d, sizeof d, "No saved network was found for %d minute%s. It comes on again when you unlock, or with the Wi-Fi tile.",
+		snprintf(d, sizeof d, "No saved network was found for %d minute%s. It stays off until you turn it on with the Wi-Fi tile.",
 		         a, a == 1 ? "" : "s");
 		cards_notify(sh, "wifi-off", "Wi-Fi turned off", d);
 		return;
