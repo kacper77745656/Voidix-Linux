@@ -19,8 +19,10 @@ void draw_background_small(struct canvas *c, int full_w, int full_h);
 /* The wallpapers (maintainer, 2026-11-22): the slant above (the default) and abstract ones, soft dark waves and blurred shapes in
    four colours. Drawn into c, whose pixels stand for points spread evenly over a screen of full_w x full_h (c may be smaller:
    the GPU stretches it smoothly, the shapes are soft enough for that). Also used by Settings for the small previews. */
-enum { WP_SLANT, WP_WAVES_BLUE, WP_WAVES_PURPLE, WP_WAVES_TEAL, WP_WAVES_AMBER, WP_COUNT };
+enum { WP_SLANT, WP_WAVES_BLUE, WP_WAVES_PURPLE, WP_WAVES_TEAL, WP_WAVES_AMBER,
+       WP_DUNES, WP_DUSK, WP_SMOKE, WP_GLOW, WP_NIGHT, WP_SHAPES, WP_HILLS, WP_COUNT };
 void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h);
+int draw_wallpaper_div(int kind);                 /* how much smaller than the screen to draw it (then stretched smoothly) */
 /* A picture (0x00RRGGBB, pw x ph) made to fill a screen of sw x sh: the middle part with the screen's shape is cut out
    ("Fill", maintainer choice), then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
    NULL if out of memory. *ow, *oh: its size. */

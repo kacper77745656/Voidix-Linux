@@ -485,7 +485,7 @@ static void bg_make(struct vcomp *v, int force)
 	}
 	if (!tex) {
 		int kind = look_wallpaper_kind(strncmp(key, "picture", 7) ? key : "slant");
-		int div = kind <= WP_SLANT ? 8 : 4;
+		int div = draw_wallpaper_div(kind);
 		struct canvas bc = { (v->kms.width + div - 1) / div, (v->kms.height + div - 1) / div, NULL };
 		bc.pix = calloc((size_t)bc.w * bc.h, 4);
 		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory for the wallpaper\n"); return; }

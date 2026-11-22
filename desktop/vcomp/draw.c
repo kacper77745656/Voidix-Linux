@@ -408,11 +408,7 @@ static void wp_abstract(struct canvas *c, const struct wp_theme *t, int full_w, 
 	}
 }
 
-void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h)
-{
-	if (kind <= WP_SLANT || kind >= WP_COUNT) { draw_background_small(c, full_w, full_h); return; }
-	wp_abstract(c, &wp_themes[kind - WP_WAVES_BLUE], full_w, full_h);
-}
+
 
 uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh)
 {
@@ -447,4 +443,369 @@ uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh,
 	}
 	*ow = w; *oh = h;
 	return out;
+}
+
+/* ---- the dark minimal wallpapers (maintainer, 2026-11-22: "dark themed and minimalistic", from his examples: soft dunes, smoky
+   lines, blurred glows, a night sky over mountains, organic shapes, layered hills). Our own drawings, worked out per pixel:
+   u, v from 0 to 1 across and down, X = u times the screen's width over its height (so shapes are not stretched). ---------- */
+
+static float wp_hash(int x, int y, int s)
+{
+	uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	h ^= h >> 16;
+	return (float)(h & 0xffffff) / 16777216.0f;
+}
+
+/* Smooth value noise (0..1) and a sum of octaves of it. */
+static float wp_vnoise(float x, float y, int s)
+{
+	int ix = (int)floorf(x), iy = (int)floorf(y);
+	float fx = x - (float)ix, fy = y - (float)iy;
+	fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+	float a = wp_hash(ix, iy, s), b = wp_hash(ix + 1, iy, s), c = wp_hash(ix, iy + 1, s), d = wp_hash(ix + 1, iy + 1, s);
+	return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+static float wp_fbm(float x, float y, int oct, int s)
+{
+	float v = 0, amp = 0.5f, tot = 0;
+	for (int i = 0; i < oct; i++) { v += amp * wp_vnoise(x, y, s + i * 17); tot += amp; x *= 2.03f; y *= 2.03f; amp *= 0.5f; }
+	return v / tot;
+}
+
+static void wp_mix(float *c, const float *to, float a)
+{
+	for (int k = 0; k < 3; k++) c[k] += (to[k] - c[k]) * a;
+}
+
+static void wp_lerp3(float *out, const float *a, const float *b, float t)
+{
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	for (int k = 0; k < 3; k++) out[k] = a[k] + (b[k] - a[k]) * t;
+}
+
+static uint32_t wp_pack(const float *c, int x, int y)
+{
+	float n = wp_noise(x, y);
+	int r = (int)(c[0] + n + 0.5f), g = (int)(c[1] + n + 0.5f), b = (int)(c[2] + n + 0.5f);
+	r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+	return RGB(r, g, b);
+}
+
+/* Layered dunes: smooth hills one behind the other, each a little darker towards the front, a faint light along each crest. */
+struct wp_dunes { float sky_top[3], sky_low[3], near[3], far[3], rim[3]; float top, rim_s; };
+
+static float wp_crest(int k, float X)
+{
+	static const float f1[] = { 1.1f, 0.8f, 1.4f, 0.9f, 1.2f, 0.7f }, f2[] = { 2.6f, 3.1f, 2.2f, 2.9f, 3.4f, 2.4f };
+	static const float p1[] = { 0.3f, 2.1f, 4.0f, 1.2f, 5.1f, 3.3f }, p2[] = { 1.7f, 0.4f, 2.9f, 5.5f, 0.9f, 4.4f };
+	return 0.6f * sinf(X * f1[k] + p1[k]) + 0.4f * sinf(X * f2[k] + p2[k]);
+}
+
+static void wp_draw_dunes(struct canvas *c, const struct wp_dunes *d, float aspect)
+{
+	enum { L = 6 };
+	float e = 1.5f / (float)c->h;                             /* the edges' softness: about a pixel and a half */
+	float *cy = malloc(sizeof(float) * (size_t)c->w * L);
+	if (!cy) return;
+	for (int x = 0; x < c->w; x++) {                          /* the crests, worked out once for each column */
+		float X = (x + 0.5f) / (float)c->w * aspect;
+		for (int k = 0; k < L; k++) {
+			float t = (float)k / (float)(L - 1);
+			float base = d->top + (0.98f - d->top) * powf(t, 0.85f);
+			float amp = 0.035f + 0.03f * (1 - t);
+			cy[(size_t)x * L + k] = base + amp * wp_crest(k, X) + 0.012f * (wp_fbm(X * 1.5f, (float)k, 3, 40 + k) - 0.5f);
+		}
+	}
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		float sky[3];
+		wp_lerp3(sky, d->sky_top, d->sky_low, wp_smooth(0.0f, d->top + 0.1f, v));
+		for (int x = 0; x < c->w; x++) {
+			float col[3] = { sky[0], sky[1], sky[2] };
+			for (int k = 0; k < L; k++) {
+				float t = (float)k / (float)(L - 1), dv = v - cy[(size_t)x * L + k];
+				float a = wp_smooth(-e, e, dv);
+				if (a <= 0) break;                            /* the layers further down start lower still (nearly always) */
+				float lay[3];
+				wp_lerp3(lay, d->far, d->near, t);
+				float depth = wp_smooth(0.0f, 0.22f, dv);
+				for (int q = 0; q < 3; q++) lay[q] *= 1.0f - 0.45f * depth;
+				if (dv < 0.016f) {
+					float rim = expf(-(dv * dv) / (0.004f * 0.004f)) * d->rim_s * (1 - 0.5f * t);
+					for (int q = 0; q < 3; q++) lay[q] += d->rim[q] * rim;
+				}
+				wp_mix(col, lay, a);
+			}
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+	free(cy);
+}
+
+/* Smoke: bundles of thin, faint lines that flow across a nearly black screen. */
+static void wp_draw_smoke(struct canvas *c, float aspect)
+{
+	enum { B = 3, N = 9 };                                    /* three bundles of nine lines */
+	static const float bg_mid[3] = { 20, 21, 26 }, bg_edge[3] = { 6, 7, 9 }, ink[3] = { 196, 204, 220 };
+	/* each line's height, width and strength depend on the column only: worked out once for each column */
+	struct line { float cy, w, s; } *ln = malloc(sizeof(struct line) * (size_t)c->w * B * N);
+	if (!ln) return;
+	for (int x = 0; x < c->w; x++) {
+		float u = (x + 0.5f) / (float)c->w, X = u * aspect;
+		for (int b = 0; b < B; b++) {
+			float warp = 0.05f * (wp_fbm(X * 0.6f + (float)b * 3.1f, 0.7f, 3, 90 + b) - 0.5f);
+			float spread = 0.018f + 0.03f * (0.5f + 0.5f * sinf(X * (1.3f + 0.2f * (float)b) + (float)b * 2.0f));
+			float mid = 0.50f + 0.06f * (float)(b - 1) + 0.09f * sinf(X * (0.9f + 0.25f * (float)b) + 1.3f * (float)b)
+			            + 0.035f * sinf(X * 2.3f + 0.7f * (float)b) + warp;
+			float fade = wp_smooth(0.0f, 0.35f, u) * (0.35f + 0.65f * wp_smooth(0.15f, 0.75f, u + 0.1f * (float)b));
+			for (int i = 0; i < N; i++) {
+				struct line *l = &ln[((size_t)x * B + b) * N + i];
+				l->cy = mid + ((float)i - 4.0f) / 4.0f * spread;   /* fanning out and back in */
+				l->w = 0.0012f + 0.0018f * (0.5f + 0.5f * sinf(X * 3.0f + (float)i));
+				l->s = fade;
+			}
+		}
+	}
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		float dy = (v - 0.52f) * 1.6f;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w, col[3];
+			float dx = (u - 0.5f) * 1.2f;
+			wp_lerp3(col, bg_mid, bg_edge, sqrtf(dx * dx + dy * dy));
+			float light = 0;
+			const struct line *l = &ln[(size_t)x * B * N];
+			for (int i = 0; i < B * N; i++) {
+				float dv = v - l[i].cy;
+				float hz = dv / (l[i].w * 14);                   /* a faint haze around each line */
+				if (hz * hz > 12) continue;
+				float d = dv / l[i].w;
+				if (d * d < 12) light += expf(-d * d) * (0.10f + 0.05f * (float)((i % N) % 3)) * l[i].s;
+				light += expf(-hz * hz) * 0.012f * l[i].s;
+			}
+			if (light > 1) light = 1;
+			wp_mix(col, ink, light * 0.75f);
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+	free(ln);
+}
+
+/* Glow: big soft blurred shapes of blue light on black, bent by noise. */
+static void wp_draw_glow(struct canvas *c, float aspect)
+{
+	static const struct { float x, y, r, s; float col[3]; } blobs[] = {
+		{ 0.30f, 0.80f, 0.42f, 0.9f, { 18, 92, 150 } }, { 0.95f, 0.70f, 0.38f, 0.8f, { 30, 120, 170 } },
+		{ 0.75f, 0.20f, 0.30f, 0.5f, { 14, 40, 110 } }, { 0.10f, 0.25f, 0.28f, 0.4f, { 10, 28, 80 } },
+		{ 1.40f, 0.95f, 0.30f, 0.7f, { 40, 140, 180 } },
+	};
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w, X = u * aspect;
+			float qx = X + 0.35f * (wp_fbm(X * 0.9f, v * 0.9f, 4, 7) - 0.5f), qy = v + 0.35f * (wp_fbm(X * 0.9f + 5.2f, v * 0.9f + 1.3f, 4, 11) - 0.5f);
+			float col[3] = { 2, 3, 8 };
+			for (size_t i = 0; i < sizeof blobs / sizeof blobs[0]; i++) {
+				float dx = qx - blobs[i].x * aspect / 1.6f, dy = qy - blobs[i].y;
+				float f = expf(-(dx * dx + dy * dy) / (blobs[i].r * blobs[i].r)) * blobs[i].s;
+				for (int k = 0; k < 3; k++) col[k] += blobs[i].col[k] * f * 0.55f;
+			}
+			float dark = 1.0f - 0.55f * wp_smooth(0.15f, 0.0f, fabsf(qy - 0.42f - 0.12f * sinf(qx * 1.7f)));   /* a dark sweep through it */
+			for (int k = 0; k < 3; k++) col[k] *= dark;
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+}
+
+/* A mountain: pointed at the top, the sides curving in, h high, w wide on each side of "at". */
+static float wp_peak(float X, float at, float w, float h)
+{
+	float t = 1 - fabsf(X - at) / w;
+	return t > 0 ? h * powf(t, 1.5f) : 0;
+}
+
+/* Ridged noise (0..1): sharp tops where smooth noise crosses its middle. */
+static float wp_ridged(float X, float y, int s)
+{
+	return 1 - fabsf(2 * wp_fbm(X, y, 4, s) - 1);
+}
+
+/* Night: a deep violet sky getting lighter towards the horizon, small stars, a range of mountains with one high peak, low dark
+   hills in front. */
+static void wp_draw_night(struct canvas *c, float aspect, int full_h)
+{
+	static const float top[3] = { 10, 8, 26 }, mid[3] = { 30, 20, 58 }, low[3] = { 84, 48, 96 };
+	static const float far_m[3] = { 36, 24, 60 }, haze[3] = { 58, 38, 82 }, near_m[3] = { 11, 8, 20 }, white[3] = { 235, 232, 255 };
+	float e = 1.5f / (float)c->h;
+	float px = 1.0f / (float)c->h;                                /* one pixel of this picture, in screen heights */
+	(void)full_h;
+	float *far = malloc(sizeof(float) * (size_t)c->w * 2), *near = far ? far + c->w : NULL;
+	if (!far) return;
+	for (int x = 0; x < c->w; x++) {                              /* the two outlines, worked out once for each column */
+		float X = (x + 0.5f) / (float)c->w * aspect;
+		far[x] = 0.80f - wp_peak(X, 0.60f * aspect, 0.62f, 0.30f) - wp_peak(X, 0.22f * aspect, 0.42f, 0.13f) - wp_peak(X, 0.95f * aspect, 0.40f, 0.11f)
+		         - 0.030f * wp_ridged(X * 3.2f, 3.7f, 60) - 0.010f * wp_ridged(X * 11.0f, 1.1f, 64);
+		near[x] = 0.91f - 0.045f * wp_fbm(X * 1.3f + 7.0f, 1.3f, 4, 70) - wp_peak(X, 0.12f * aspect, 0.50f, 0.05f) - 0.008f * wp_ridged(X * 7.0f, 2.2f, 74);
+	}
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w, X = u * aspect, col[3];
+			if (v < 0.55f) wp_lerp3(col, top, mid, v / 0.55f); else wp_lerp3(col, mid, low, (v - 0.55f) / 0.30f);
+			if (v < far[x] + e) {
+				/* stars: one place in each cell of a grid, most cells empty, fewer and fainter near the horizon */
+				const float cell = 0.045f;
+				int cx0 = (int)floorf(X / cell), cy0 = (int)floorf(v / cell);
+				float star = 0;
+				for (int j = -1; j <= 1; j++)
+					for (int i = -1; i <= 1; i++) {
+						int gx = cx0 + i, gy = cy0 + j;
+						if (wp_hash(gx, gy, 5) > 0.22f) continue;
+						float sx = ((float)gx + wp_hash(gx, gy, 6)) * cell, sy = ((float)gy + wp_hash(gx, gy, 7)) * cell;
+						float r = 0.0007f + 0.0011f * wp_hash(gx, gy, 8);
+						if (r < px * 0.6f) r = px * 0.6f;
+						float dx = X - sx, dy = v - sy, d2 = (dx * dx + dy * dy) / (r * r);
+						if (d2 > 9) continue;
+						star += expf(-d2 * 1.6f) * (0.35f + 0.65f * wp_hash(gx, gy, 9)) * (1 - wp_smooth(0.35f, 0.65f, sy));
+					}
+				if (star > 1) star = 1;
+				wp_mix(col, white, star);
+			}
+			/* the range: haze at its foot */
+			float a = wp_smooth(-e, e, v - far[x]);
+			if (a > 0) {
+				float lay[3];
+				wp_lerp3(lay, far_m, haze, wp_smooth(far[x] + 0.02f, 0.92f, v) * 0.8f);
+				wp_mix(col, lay, a);
+			}
+			wp_mix(col, near_m, wp_smooth(-e, e, v - near[x]));
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+	free(far);
+}
+
+/* Shapes: a few big rounded shapes lying over each other like cut paper, in close dark tones, each with a soft shadow. */
+struct wp_shape { float x, y, r, a1, p1, a2, p2; float col[3]; };
+
+static float wp_shape_dist(const struct wp_shape *s, float X, float v, float aspect)
+{
+	float dx = X - s->x * aspect, dy = v - s->y;
+	float th = atan2f(dy, dx);
+	float r = s->r * (1 + s->a1 * sinf(3 * th + s->p1) + s->a2 * sinf(5 * th + s->p2));
+	return sqrtf(dx * dx + dy * dy) - r;
+}
+
+static void wp_draw_shapes(struct canvas *c, float aspect)
+{
+	static const struct wp_shape sh[] = {
+		{ 0.10f, 0.02f, 0.46f, 0.10f, 0.4f, 0.05f, 2.0f, { 29, 31, 38 } },
+		{ 0.72f, 1.08f, 0.58f, 0.08f, 1.7f, 0.06f, 0.3f, { 33, 35, 43 } },
+		{ 0.95f, 0.10f, 0.34f, 0.12f, 2.9f, 0.05f, 1.1f, { 37, 39, 48 } },
+		{ 0.20f, 0.98f, 0.30f, 0.09f, 0.9f, 0.07f, 3.3f, { 41, 43, 53 } },
+	};
+	static const float bg_a[3] = { 22, 23, 29 }, bg_b[3] = { 14, 15, 19 };
+	float e = 1.5f / (float)c->h;
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w, X = u * aspect, col[3];
+			wp_lerp3(col, bg_a, bg_b, 0.5f * (u + v));
+			for (size_t i = 0; i < sizeof sh / sizeof sh[0]; i++) {
+				float fx = X - sh[i].x * aspect, fy = v - sh[i].y;
+				float far = sh[i].r * (1 + sh[i].a1 + sh[i].a2) + 0.1f;   /* well away from the shape and its shadow: nothing to do */
+				if (fx * fx + fy * fy > far * far) continue;
+				float ds = wp_shape_dist(&sh[i], X - 0.010f, v - 0.018f, aspect);      /* the shadow, a little down and right */
+				float sd = wp_smooth(0.07f, -0.01f, ds) * 0.5f;
+				for (int k = 0; k < 3; k++) col[k] *= 1 - sd;
+				float d = wp_shape_dist(&sh[i], X, v, aspect);
+				float a = wp_smooth(e, -e, d);
+				if (a <= 0) continue;
+				float lay[3], lift = 1.06f - 0.12f * wp_smooth(-0.4f, 0.4f, (X - sh[i].x * aspect) + (v - sh[i].y));   /* lighter to the top left */
+				for (int k = 0; k < 3; k++) lay[k] = sh[i].col[k] * lift;
+				wp_mix(col, lay, a);
+			}
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+}
+
+/* Hills: layered ridges from the left top to the right bottom, deep indigo to dark crimson to navy, a soft sky above. */
+static void wp_draw_hills(struct canvas *c, float aspect)
+{
+	enum { L = 6 };
+	static const float cols[L][3] = { { 46, 20, 70 }, { 70, 18, 52 }, { 96, 22, 40 }, { 60, 18, 58 }, { 24, 26, 70 }, { 10, 14, 36 } };
+	static const float sky_a[3] = { 8, 10, 22 }, sky_b[3] = { 18, 30, 60 };
+	float e = 1.5f / (float)c->h;
+	float *cy = malloc(sizeof(float) * (size_t)c->w * L);
+	if (!cy) return;
+	for (int x = 0; x < c->w; x++) {
+		float u = (x + 0.5f) / (float)c->w, X = u * aspect;
+		for (int k = 0; k < L; k++) {
+			float t = (float)k / (float)(L - 1);
+			/* each ridge rises to the left: a slope plus soft swells */
+			cy[(size_t)x * L + k] = 0.30f + 0.11f * (float)k - 0.30f * (1 - u) * (1 - 0.6f * t) + 0.04f * sinf(X * (1.6f + 0.3f * (float)k) + (float)k * 1.9f)
+			                        + 0.02f * sinf(X * 4.1f + (float)k);
+		}
+	}
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w, col[3];
+			wp_lerp3(col, sky_a, sky_b, u);
+			for (int k = 0; k < L; k++) {
+				float dv = v - cy[(size_t)x * L + k];
+				float a = wp_smooth(-e, e, dv);
+				if (a <= 0) continue;
+				float lay[3], sh = 0.75f + 0.25f * (1 - wp_smooth(0.0f, 0.3f, dv));
+				for (int q = 0; q < 3; q++) lay[q] = cols[k][q] * sh;
+				if (dv < 0.012f) {
+					float rim = expf(-(dv * dv) / (0.003f * 0.003f)) * 0.25f;
+					for (int q = 0; q < 3; q++) lay[q] += 60 * rim;
+				}
+				wp_mix(col, lay, a);
+			}
+			row[x] = wp_pack(col, x, y);
+		}
+	}
+	free(cy);
+}
+
+/* The slant and the soft blurred ones lose nothing when drawn small and stretched; the ones with sharp edges, thin lines or
+   stars are drawn at half the screen's size (each takes well under 0.1 s there). */
+int draw_wallpaper_div(int kind)
+{
+	if (kind < 0 || kind >= WP_COUNT) return 8;              /* (drawn as the slant) */
+	switch (kind) {
+	case WP_SLANT: return 8;
+	case WP_WAVES_BLUE: case WP_WAVES_PURPLE: case WP_WAVES_TEAL: case WP_WAVES_AMBER: case WP_GLOW: return 4;
+	default: return 2;
+	}
+}
+
+void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h)
+{
+	float aspect = (float)full_w / (float)full_h;
+	static const struct wp_dunes dunes = { { 5, 8, 16 }, { 16, 26, 48 }, { 6, 10, 22 }, { 26, 42, 76 }, { 70, 104, 160 }, 0.42f, 0.35f };
+	static const struct wp_dunes dusk = { { 20, 23, 30 }, { 72, 64, 62 }, { 4, 6, 12 }, { 14, 22, 42 }, { 60, 80, 120 }, 0.50f, 0.25f };
+	switch (kind) {
+	case WP_WAVES_BLUE: case WP_WAVES_PURPLE: case WP_WAVES_TEAL: case WP_WAVES_AMBER:
+		wp_abstract(c, &wp_themes[kind - WP_WAVES_BLUE], full_w, full_h); break;
+	case WP_DUNES: wp_draw_dunes(c, &dunes, aspect); break;
+	case WP_DUSK: wp_draw_dunes(c, &dusk, aspect); break;
+	case WP_SMOKE: wp_draw_smoke(c, aspect); break;
+	case WP_GLOW: wp_draw_glow(c, aspect); break;
+	case WP_NIGHT: wp_draw_night(c, aspect, full_h); break;
+	case WP_SHAPES: wp_draw_shapes(c, aspect); break;
+	case WP_HILLS: wp_draw_hills(c, aspect); break;
+	default: draw_background_small(c, full_w, full_h); break;
+	}
 }

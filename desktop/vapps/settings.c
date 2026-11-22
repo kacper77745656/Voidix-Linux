@@ -892,7 +892,7 @@ static long long look_written;
 struct pic { char path[512]; char name[128]; char where[32]; long long mtime; };
 static struct pic pics[MAX_PICS];
 static int npics;
-static uint32_t *thumbs[WP_COUNT + 1];             /* premultiplied, thumb_w x thumb_h; [WP_COUNT]: the user's picture */
+static uint32_t *thumbs[WP_COUNT + 1];             /* premultiplied, thumb_w x thumb_h; [i]: look_wallpapers[i], [WP_COUNT]: the user's picture */
 static int thumb_w, thumb_h;
 static char pthumb_key[64];
 static pid_t prep_pid = -1;
@@ -1000,7 +1000,7 @@ static void thumbs_make(void)
 		thumb_w = tw; thumb_h = th;
 		struct canvas c = { tw, th, malloc((size_t)tw * th * 4) };
 		if (!c.pix) return;
-		for (int k = 0; k < WP_COUNT; k++) { draw_wallpaper(&c, k, 2880, 1800); to_thumb(&thumbs[k], c.pix); }
+		for (int i = 0; i < look_nwallpapers && i < WP_COUNT; i++) { draw_wallpaper(&c, look_wallpapers[i].kind, 2880, 1800); to_thumb(&thumbs[i], c.pix); }
 		free(c.pix);
 		pthumb_key[0] = 0;
 	}
@@ -1199,20 +1199,21 @@ static void draw_look(int x, int y, int w)
 	/* the wallpaper */
 	y = section(x, y, w, "WALLPAPER");
 	thumbs_make();
-	int gap = S(&ui, 16), tw = thumb_w, cols = (w + gap) / (tw + gap), n = WP_COUNT + (thumbs[WP_COUNT] ? 1 : 0);
+	int nw = look_nwallpapers < WP_COUNT ? look_nwallpapers : WP_COUNT;
+	int gap = S(&ui, 16), tw = thumb_w, cols = (w + gap) / (tw + gap), n = nw + (thumbs[WP_COUNT] ? 1 : 0);
 	if (cols < 1) cols = 1;
 	for (int i = 0; i < n; i++) {
 		int tx = x + (i % cols) * (tw + gap), ty = y + (i / cols) * (thumb_h + S(&ui, 34));
-		const char *id = i < WP_COUNT ? look_wallpapers[i].id : "picture";
+		const char *id = i < nw ? look_wallpapers[i].id : "picture";
 		int sel = !strcmp(look.wallpaper, id);
 		struct vui_rect r = R(tx - S(&ui, 4), ty - S(&ui, 4), tw + S(&ui, 8), thumb_h + S(&ui, 30));
 		if (vui_row(&ui, r, sel, (float)S(&ui, 10)) && !sel) {
-			if (i < WP_COUNT) { snprintf(look.wallpaper, sizeof look.wallpaper, "%s", id); look_changed(); }
+			if (i < nw) { snprintf(look.wallpaper, sizeof look.wallpaper, "%s", id); look_changed(); }
 			else { snprintf(look.wallpaper, sizeof look.wallpaper, "picture"); look_changed(); }
 		}
 		if (sel) vk_rrect_border(ui.cv, (float)VX(&ui, tx - S(&ui, 2)), (float)VY(&ui, ty - S(&ui, 2)), (float)(tw + S(&ui, 4)), (float)(thumb_h + S(&ui, 4)), (float)S(&ui, 6), (float)S(&ui, 2), 0, C_ACCENT);
-		put_thumb(thumbs[i], tx, ty);
-		vui_text(&ui, tx, ty + thumb_h + S(&ui, 2), S(&ui, 22), i < WP_COUNT ? look_wallpapers[i].name : "Your picture", S(&ui, 12), sel ? C_TEXT : C_TEXT2, sel ? VK_SEMIBOLD : VK_REGULAR, tw);
+		put_thumb(thumbs[i < nw ? i : WP_COUNT], tx, ty);
+		vui_text(&ui, tx, ty + thumb_h + S(&ui, 2), S(&ui, 22), i < nw ? look_wallpapers[i].name : "Your picture", S(&ui, 12), sel ? C_TEXT : C_TEXT2, sel ? VK_SEMIBOLD : VK_REGULAR, tw);
 	}
 	y += ((n + cols - 1) / cols) * (thumb_h + S(&ui, 34)) + S(&ui, 8);
 	if (prep_msg[0]) {
