@@ -5,7 +5,7 @@
 # Downloads). Settings opens at 240,142 (hh's place for it; the content starts below a 25-high strip at 142); the clicks are
 # on the page as drawn (settings.c draw_look). Steps:
 #   Settings started with --pick 0 (the tests' stand-in for clicking the newest picture, sunset.jpg): the wallpaper is made
-#   5 s  "Bar"; 7.5 s "Left"; 10 s the size slider at 72; 12.5 s the background slider at 50%; 15 s "Dunes" (the second tile)
+#   5 s  "Bar"; 7.5 s "Left"; 10 s the size slider at 72; 12.5 s the background slider at 50%; 15 s "Smoke" (the second tile)
 #   20 s a second Settings with --pick 2 (the progressive JPEG): refused, nothing changes
 # tests/settings/look-page-check.py checks the shell's log, the strip kept free, the look file and the wallpaper picture.
 # Usage: sh tests/settings/look-page.sh

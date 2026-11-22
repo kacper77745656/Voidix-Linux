@@ -16,12 +16,12 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
 void draw_background(struct canvas *c, struct rect r);
 /* The background sampled coarsely into a small picture, for the GPU to stretch over a screen of full_w x full_h. */
 void draw_background_small(struct canvas *c, int full_w, int full_h);
-/* The wallpapers (maintainer, 2026-11-22): the slant above (the default) and seven dark minimal ones (his examples: dunes, smoky
-   lines, blurred glows, a night sky over mountains, organic shapes, layered hills; our own drawings). Drawn into c, whose
-   pixels stand for points spread evenly over a screen of full_w x full_h (c may be smaller: the GPU stretches it smoothly;
-   draw_wallpaper_div() says by how much for each). Also used by Settings for the small previews. The four "waves" of
-   2026-11-22 were removed the same day (maintainer). */
-enum { WP_SLANT, WP_DUNES, WP_DUSK, WP_SMOKE, WP_GLOW, WP_NIGHT, WP_SHAPES, WP_HILLS, WP_COUNT };
+/* The wallpapers (maintainer, 2026-11-22): the slant above (the default), Smoke (one wide band) and Night (navy with an
+   accent-blue glow), his choices after seven dark minimal ones made that day, redrawn sharp (the four "waves" of the morning
+   are gone too). Drawn into c, whose pixels stand for points spread evenly over a screen of full_w x full_h (c may be
+   smaller: draw_wallpaper_div() says how much smaller vcomp makes it before the GPU stretches it). Also used by Settings for
+   the small previews. */
+enum { WP_SLANT, WP_SMOKE, WP_NIGHT, WP_COUNT };
 void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h);
 int draw_wallpaper_div(int kind);                 /* how much smaller than the screen to draw it (then stretched smoothly) */
 /* A picture (0x00RRGGBB, pw x ph) made to fill a screen of sw x sh: the middle part with the screen's shape is cut out

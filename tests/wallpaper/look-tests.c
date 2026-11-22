@@ -9,6 +9,24 @@
 static int pass, failn;
 static void ok(int c, const char *what) { printf("%s %s\n", c ? "ok  " : "FAIL", what); if (c) pass++; else failn++; }
 
+static double lum(uint32_t q) { return 0.2126 * (q >> 16 & 255) + 0.7152 * (q >> 8 & 255) + 0.0722 * (q & 255); }
+
+/* How sharp: at the brightest pixel of a box, the width (in pixels) where it is above half its height over the darkest pixel
+   near it, measured along x (dx 1) or along y (dx 0). */
+static int peak_width(const uint32_t *pix, int w, int x0, int y0, int x1, int y1, int dx, int *at_x, int *at_y)
+{
+	int bx = x0, by = y0;
+	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (lum(pix[(size_t)y * w + x]) > lum(pix[(size_t)by * w + bx])) { bx = x; by = y; }
+	double top = lum(pix[(size_t)by * w + bx]), base = top;
+	for (int k = -20; k <= 20; k++) { int x = bx + (dx ? k : 0), y = by + (dx ? 0 : k); double l = lum(pix[(size_t)y * w + x]); if (l < base) base = l; }
+	double half = base + (top - base) / 2;
+	int n = 1;
+	for (int k = 1; k < 20 && lum(pix[(size_t)(by + (dx ? 0 : k)) * w + bx + (dx ? k : 0)]) >= half; k++) n++;
+	for (int k = 1; k < 20 && lum(pix[(size_t)(by - (dx ? 0 : k)) * w + bx - (dx ? k : 0)]) >= half; k++) n++;
+	*at_x = bx; *at_y = by;
+	return n;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 2) return 2;
@@ -33,13 +51,22 @@ int main(int argc, char **argv)
 	fclose(f);
 	look_read(d, &r);
 	ok(r.bar && !strcmp(r.wallpaper, "slant"), "a removed wallpaper (waves-blue): the slant instead, the rest kept");
-	/* the built-in list: eight, the slant first, each id known, each kind its own; each drawn whole, dark, and not flat */
-	int seen[WP_COUNT] = { 0 }, list_ok = look_nwallpapers == 8 && !strcmp(look_wallpapers[0].id, "slant");
+	f = fopen(p, "w");
+	fprintf(f, "wallpaper dunes\n");
+	fclose(f);
+	look_read(d, &r);
+	ok(!strcmp(r.wallpaper, "slant"), "another removed one (dunes): the slant");
+	/* the built-in list: slant, smoke, night; each id known, each kind its own; each drawn whole, dark, and not flat; Smoke
+	   and Night drawn at the screen's full size (maintainer: the half-size ones were blurry) */
+	int seen[WP_COUNT] = { 0 }, list_ok = look_nwallpapers == 3 && !strcmp(look_wallpapers[0].id, "slant")
+	                                     && !strcmp(look_wallpapers[1].id, "smoke") && !strcmp(look_wallpapers[2].id, "night");
 	for (int i = 0; i < look_nwallpapers; i++) {
 		int k = look_wallpapers[i].kind;
 		if (k < 0 || k >= WP_COUNT || seen[k]++ || look_wallpaper_kind(look_wallpapers[i].id) != k) list_ok = 0;
 	}
-	ok(list_ok, "the list: 8 wallpapers, the slant first, every id leads to its own kind");
+	ok(list_ok, "the list: Slant, Smoke, Night; every id leads to its own kind");
+	ok(draw_wallpaper_div(WP_SMOKE) == 1 && draw_wallpaper_div(WP_NIGHT) == 1 && draw_wallpaper_div(WP_SLANT) == 8,
+	   "Smoke and Night are drawn at the screen's full size, the slant at an eighth");
 	for (int i = 0; i < look_nwallpapers; i++) {
 		int k = look_wallpapers[i].kind, dv = draw_wallpaper_div(k);
 		struct canvas c = { (2880 + dv - 1) / dv, (1800 + dv - 1) / dv, NULL };
@@ -59,6 +86,13 @@ int main(int argc, char **argv)
 		snprintf(what, sizeof what, "%s (drawn at 1/%d, %dx%d): every pixel drawn, dark (mean brightness %.0f of 255), not flat (%.0f to %.0f)",
 		         look_wallpapers[i].name, dv, c.w, c.h, mean, lo, hi);
 		ok(!left && mean < 60 && hi - lo > 15 && dv >= 1, what);
+		if (k == WP_SMOKE || k == WP_NIGHT) {          /* sharp on the screen itself: a line of smoke across, a star along */
+			int ax, ay, pw = k == WP_SMOKE ? peak_width(c.pix, c.w, 1900, 600, 1901, 1300, 0, &ax, &ay)
+			                               : peak_width(c.pix, c.w, 100, 100, 2780, 900, 1, &ax, &ay);
+			snprintf(what, sizeof what, "%s is sharp: its %s at %d,%d is %d pixels wide at half its brightness (at most 4)",
+			         look_wallpapers[i].name, k == WP_SMOKE ? "brightest line" : "brightest star", ax, ay, pw);
+			ok(pw <= 4, what);
+		}
 		free(c.pix);
 	}
 	/* the picture */

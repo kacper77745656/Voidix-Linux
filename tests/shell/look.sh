@@ -21,7 +21,7 @@ env -i PATH=/usr/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 ASAN_OPTI
 VP=$!
 put() { printf "$1" > $T/look/look.new && mv $T/look/look.new $T/look/look; }
 sleep 5;  put 'style bar\napps centre\nsize 56\nopacity 100\nwallpaper slant\n'
-sleep 3;  put 'style bar\napps left\nsize 72\nopacity 50\nwallpaper dunes\n'
+sleep 3;  put 'style bar\napps left\nsize 72\nopacity 50\nwallpaper smoke\n'
 sleep 3;  put 'style pill\napps centre\nsize 40\nopacity 0\nwallpaper slant\n'
 sleep 3;  put 'style pill\napps centre\nsize 56\nopacity 100\nwallpaper slant\n'
 wait $HP

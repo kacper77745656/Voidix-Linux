@@ -12,13 +12,8 @@
 
 const struct look_wallpaper look_wallpapers[] = {
 	{ "slant", "Slant", WP_SLANT },
-	{ "dunes", "Dunes", WP_DUNES },
-	{ "dusk", "Dusk", WP_DUSK },
 	{ "smoke", "Smoke", WP_SMOKE },
-	{ "glow", "Glow", WP_GLOW },
 	{ "night", "Night", WP_NIGHT },
-	{ "shapes", "Shapes", WP_SHAPES },
-	{ "hills", "Hills", WP_HILLS },
 };
 const int look_nwallpapers = sizeof look_wallpapers / sizeof look_wallpapers[0];
 

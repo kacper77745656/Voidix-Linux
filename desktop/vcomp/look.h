@@ -31,9 +31,9 @@ struct look {
 	char picture[512];
 };
 
-/* The built-in wallpapers: the mock-up's slant (the default) and seven dark minimal ones (maintainer, 2026-11-22: "dark themed and
-   minimalistic"; the slant stays the default). `kind` is what draw_wallpaper() draws. An id that is no longer here (the
-   removed "waves-..." ones) reads as the default. */
+/* The built-in wallpapers: the mock-up's slant (the default), Smoke and Night (maintainer, 2026-11-22: "dark themed and
+   minimalistic"; of seven he kept these two, drawn sharp). `kind` is what draw_wallpaper() draws. An id that is no longer
+   here (the removed "waves-..." ones, dunes, dusk, glow, shapes, hills) reads as the default. */
 struct look_wallpaper { const char *id, *name; int kind; };
 extern const struct look_wallpaper look_wallpapers[];
 extern const int look_nwallpapers;
