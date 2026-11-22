@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m15n's artifacts commit
+Smoke darker with brighter lines, Night's mountain edges sharper; desktop 0.49; kit m15o

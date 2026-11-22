@@ -443,7 +443,7 @@ static void wp_draw_smoke(struct canvas *c, float aspect)
 	};
 	const struct wp_flow *fl = band;
 	int nf = (int)(sizeof band / sizeof band[0]);
-	static const float bg_mid[3] = { 20, 21, 26 }, bg_edge[3] = { 6, 7, 9 }, ink[3] = { 200, 208, 224 };
+	static const float bg_mid[3] = { 9, 10, 13 }, bg_edge[3] = { 3, 3, 5 }, ink[3] = { 205, 213, 228 };   /* (darker, 2026-11-22, maintainer) */
 	float *light = malloc(sizeof(float) * (size_t)c->h);
 	if (!light) return;
 	float H = (float)c->h, px = 1.0f / H;
@@ -481,7 +481,7 @@ static void wp_draw_smoke(struct canvas *c, float aspect)
 			wp_lerp3(col, bg_mid, bg_edge, sqrtf(dx * dx + dy * dy));
 			float l = light[y];
 			l = l / (1 + l);                                            /* where lines pile up: brighter, never harsh */
-			wp_mix(col, ink, l * 1.1f > 1 ? 1 : l * 1.1f);
+			wp_mix(col, ink, l * 1.35f > 1 ? 1 : l * 1.35f);                 /* (a little brighter, maintainer) */
 			c->pix[(size_t)y * c->w + x] = wp_pack(col, x, y);
 		}
 	}
@@ -506,9 +506,9 @@ static float wp_ridged(float X, float y, int s)
 static void wp_draw_night(struct canvas *c, float aspect)
 {
 	static const float top[3] = { 3, 4, 8 }, mid[3] = { 11, 18, 32 }, low[3] = { 30, 46, 78 };
-	static const float far_m[3] = { 7, 11, 20 }, haze[3] = { 14, 22, 38 }, near_m[3] = { 1, 2, 4 }, star_c[3] = { 225, 233, 255 };
+	static const float far_m[3] = { 6, 9, 17 }, haze[3] = { 14, 22, 38 }, near_m[3] = { 1, 2, 4 }, star_c[3] = { 225, 233, 255 };
 	static const float accent[3] = { 74, 122, 196 };
-	float H = (float)c->h, px = 1.0f / H, e = 0.9f * px;
+	float H = (float)c->h, px = 1.0f / H, e = 0.6f * px;         /* edges over about a pixel (maintainer: still a bit blurry at 0.9) */
 	float peak = 0.60f * aspect;
 	float *far = malloc(sizeof(float) * (size_t)c->w * 2), *near = far ? far + c->w : NULL;
 	if (!far) return;
@@ -554,7 +554,6 @@ static void wp_draw_night(struct canvas *c, float aspect)
 			if (a > 0) {
 				float lay[3];
 				wp_lerp3(lay, far_m, haze, wp_smooth(far[x] + 0.02f, 0.92f, v) * 0.8f);
-				wp_mix(lay, accent, 0.06f * expf(-gx * gx) * (1 - wp_smooth(0.0f, 0.06f, v - far[x])));   /* the glow catches the edge */
 				wp_mix(col, lay, a);
 			}
 			wp_mix(col, near_m, wp_smooth(-e, e, v - near[x]));
