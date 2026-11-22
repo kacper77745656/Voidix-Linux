@@ -229,8 +229,15 @@ void quick_init(struct shell *sh)
 	struct quick *q = Q(sh);
 	q->hover = q->down = -1;
 	q->p = panel_new(sh, VOIDIX_SHELL_LAYER_MENU, &quick_ops, sh);
+	quick_place(sh);
+}
+
+void quick_place(struct shell *sh)
+{
+	struct quick *q = Q(sh);
+	if (!q->p) return;
 	panel_resize(q->p, QW, QH);
-	panel_move(q->p, sh->W - PILL_MARGIN - QW, sh->H - RESERVED_BOTTOM - QH, 0);
+	panel_move(q->p, sh->W - PILL_MARGIN - QW, shell_menu_bottom(sh) - QH, 0);
 	panel_damage(q->p);
 }
 

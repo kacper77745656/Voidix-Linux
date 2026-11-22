@@ -1,17 +1,62 @@
-/* The two pills at the bottom: the centre pill (home button, pinned apps, open apps) and the right pill (status group and
-   clock). Sizes from the mock-up: 56 high, fully rounded, 12 from the screen edges. See shell.h. */
+/* The bottom of the screen: the centre pill (home button, pinned apps, open apps) and the right pill (status group and clock).
+   Sizes from the mock-up: 56 high, fully rounded, 12 from the screen edges. See shell.h.
+   Personalisation (maintainer, 2026-11-22; Settings writes the look, vcomp/look.h): instead of the pills, a bar across the bottom
+   like Windows' (the apps centred or on the left, the status group and clock at the right); the height from 40 to 80, with
+   everything inside it growing and shrinking with it; and how solid the background is (100% to 0%: only the background,
+   icons and text stay solid). The bar is a third panel, full width, behind the centre and right panels, which then draw no
+   background of their own. At 0% the background keeps an alpha of 1/255, so that the compositor still counts it as part of
+   the panel (fully see-through pixels let the pointer through to the window behind). */
 #include "shell.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#define ITEM 40
-#define PAD 8
-#define GAP 4
 #define DIV_W 9              /* 1 wide with 4 either side */
 
 static struct bar *B(struct shell *sh) { return &sh->bar; }
+
+static int rnd(float v) { return (int)(v + 0.5f); }
+
+void bar_metrics(struct shell *sh)
+{
+	struct barm *m = &B(sh)->m;
+	m->h = sh->look.size;
+	m->k = (float)m->h / 56.0f;
+	m->item = rnd(40 * m->k);
+	m->icon = rnd(20 * m->k);
+	m->pad = rnd(8 * m->k);
+	m->gap = rnd(4 * m->k);
+	m->div_h = rnd(24 * m->k);
+	m->grp_h = rnd(40 * m->k);
+	m->sicon = rnd(18 * m->k);
+	m->sgap = rnd(14 * m->k);
+	m->bat = rnd(22 * m->k);
+	m->t_time = rnd(14 * m->k);
+	m->t_date = rnd(11 * m->k);
+	m->t_bat = rnd(13 * m->k);
+}
+
+int shell_reserved(struct shell *sh)
+{
+	return sh->look.bar ? B(sh)->m.h : PILL_MARGIN + B(sh)->m.h + PILL_MARGIN;
+}
+
+int shell_menu_bottom(struct shell *sh)
+{
+	return sh->H - (sh->look.bar ? B(sh)->m.h + MENU_GAP : PILL_MARGIN + B(sh)->m.h + MENU_GAP);
+}
+
+/* The background of a pill or the bar: its colour with the look's opacity (at least 1/255: see the top of this file). */
+static uint32_t back_col(struct shell *sh, uint32_t col)
+{
+	unsigned a = (unsigned)(sh->look.opacity * 255 + 50) / 100;
+	if (a < 1) a = 1;
+	return VK_RGBA(col, a);
+}
 
 /* ---- the items of the centre pill -------------------------------------------------------------------------------------- */
 
@@ -27,7 +72,7 @@ static void add_item(struct bar *b, int kind, int app, const char *app_id, int n
 	it->running = nwin > 0;
 	it->focused = focused;
 	it->pinned = pinned;
-	it->w = kind == ITEM_DIVIDER ? DIV_W : ITEM;
+	it->w = kind == ITEM_DIVIDER ? DIV_W : b->m.item;
 }
 
 void bar_rebuild(struct shell *sh, int force)
@@ -73,18 +118,19 @@ void bar_rebuild(struct shell *sh, int force)
 	for (int i = 0; i < nopen; i++)
 		add_item(b, ITEM_APP, app_index(sh, open_ids[i]), open_ids[i], windows_of(sh, open_ids[i]), act && !strcmp(act->app_id, open_ids[i]), 0);
 
-	int x = PAD + 1;
-	for (int i = 0; i < b->nitems; i++) { b->items[i].x = x; x += b->items[i].w + GAP; }
-	int w = x - GAP + PAD + 1;
+	int x = b->m.pad + 1;
+	for (int i = 0; i < b->nitems; i++) { b->items[i].x = x; x += b->items[i].w + b->m.gap; }
+	int w = x - b->m.gap + b->m.pad + 1;
 	b->mid_hover = b->mid_hover >= b->nitems ? -1 : b->mid_hover;
 	b->mid_down = -1;
 
 	int same = !force && w == b->mid_w && nold == b->nitems && !memcmp(old, b->items, sizeof(struct bar_item) * (size_t)nold);
 	if (same) return;
-	int animate = b->mid->shown && w != b->mid_w;
+	int animate = b->mid->shown && w != b->mid_w && !(sh->look.bar && sh->look.left);   /* (on the left it only grows to the right) */
 	b->mid_w = w;
-	panel_resize(b->mid, w, PILL_H);
-	panel_move(b->mid, (sh->W - w) / 2, sh->H - PILL_MARGIN - PILL_H, animate);
+	panel_resize(b->mid, w, b->m.h);
+	int mx = sh->look.bar && sh->look.left ? 4 : (sh->W - w) / 2;
+	panel_move(b->mid, mx, sh->H - (sh->look.bar ? 0 : PILL_MARGIN) - b->m.h, animate);
 	panel_damage(b->mid);
 }
 
@@ -92,9 +138,9 @@ void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)
 {
 	struct bar *b = B(sh);
 	*x = b->mid->x + b->items[idx].x;
-	*y = b->mid->y + (PILL_H - ITEM) / 2;
+	*y = b->mid->y + (b->m.h - b->m.item) / 2;
 	*w = b->items[idx].w;
-	*h = ITEM;
+	*h = b->m.item;
 }
 
 /* ---- the right pill ---------------------------------------------------------------------------------------------------- */
@@ -102,19 +148,22 @@ void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)
 static void measure_right(struct shell *sh)
 {
 	struct bar *b = B(sh);
-	int battery = sh->have_battery ? 22 + 6 + text_w(sh, VK_REGULAR, 13, "100%") : 0;
-	/* the group: padding 12, icons 18, gaps 14; the battery block only where there is a battery */
-	b->group_w = 12 + 18 + 14 + 18 + (battery ? 14 + battery : 0) + 12;
-	int tw = text_w(sh, VK_SEMIBOLD, 14, "12:00 AM"), dw = text_w(sh, VK_REGULAR, 11, "30/30/3030");
+	const struct barm *m = &b->m;
+	int p12 = rnd(12 * m->k), p8 = rnd(8 * m->k), p6 = rnd(6 * m->k), p10 = rnd(10 * m->k);
+	int battery = sh->have_battery ? m->bat + p6 + text_w(sh, VK_REGULAR, m->t_bat, "100%") : 0;
+	/* the group: padding 12, icons 18, gaps 14 (at the mock-up's size); the battery block only where there is a battery */
+	b->group_w = p12 + m->sicon + m->sgap + m->sicon + (battery ? m->sgap + battery : 0) + p12;
+	int tw = text_w(sh, VK_SEMIBOLD, m->t_time, "12:00 AM"), dw = text_w(sh, VK_REGULAR, m->t_date, "30/30/3030");
 	b->clock_w = tw > dw ? tw : dw;
-	b->right_w = 1 + 8 + b->group_w + 8 + b->clock_w + 6 + 10 + 1;
+	b->right_w = 1 + p8 + b->group_w + p8 + b->clock_w + p6 + p10 + 1;
 }
 
 static void right_place(struct shell *sh, int animate)
 {
 	struct bar *b = B(sh);
-	panel_resize(b->right, b->right_w, PILL_H);
-	panel_move(b->right, sh->W - PILL_MARGIN - b->right_w, sh->H - PILL_MARGIN - PILL_H, animate);
+	panel_resize(b->right, b->right_w, b->m.h);
+	int bar = sh->look.bar;
+	panel_move(b->right, sh->W - (bar ? 4 : PILL_MARGIN) - b->right_w, sh->H - (bar ? 0 : PILL_MARGIN) - b->m.h, animate);
 	panel_damage(b->right);
 }
 
@@ -140,35 +189,41 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct bar *b = B(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(PILL_H * sc), (float)(PILL_H * sc) / 2, (float)sc, C_PILL, C_BORDER);
+	const struct barm *m = &b->m;
+	float k = m->k;
+	if (!sh->look.bar)
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_BORDER));
+	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));   /* (the bar behind draws; this keeps the panel's area) */
 	for (int i = 0; i < b->nitems; i++) {
 		struct bar_item *it = &b->items[i];
-		float x = (float)(it->x * sc), y = (float)((PILL_H - ITEM) / 2 * sc);
+		float x = (float)(it->x * sc), y = (float)((m->h - m->item) / 2 * sc);
 		if (it->kind == ITEM_DIVIDER) {
-			vk_rrect(c, x + (float)(4 * sc), (float)((PILL_H - 24) / 2 * sc), (float)sc, (float)(24 * sc), 0, C_BORDER);
+			vk_rrect(c, x + (float)(4 * sc), (float)((m->h - m->div_h) / 2 * sc), (float)sc, (float)(m->div_h * sc), 0, C_BORDER);
 			continue;
 		}
 		int lit = it->kind == ITEM_HOME ? sh->home.open : it->focused;
 		uint32_t fill = button_fill(lit, b->mid_hover == i, b->mid_down == i && b->mid_hover == i);
-		if (fill) vk_rrect(c, x, y, (float)(ITEM * sc), (float)(ITEM * sc), (float)(12 * sc), fill);
-		int isz = 20 * sc, ix = (int)x + (ITEM * sc - isz) / 2, iy = (int)y + (ITEM * sc - isz) / 2;
+		if (fill) vk_rrect(c, x, y, (float)(m->item * sc), (float)(m->item * sc), 12 * k * (float)sc, fill);
+		int isz = m->icon * sc, ix = (int)x + (m->item * sc - isz) / 2, iy = (int)y + (m->item * sc - isz) / 2;
 		if (it->kind == ITEM_HOME) {
 			vk_icon(c, VK_ICON_HOME, ix, iy, isz, C_TEXT);
 			continue;
 		}
 		struct app *a = it->app >= 0 ? &sh->apps[it->app] : NULL;
 		draw_app_icon(sh, c, a, it->app_id, ix, iy, isz);
+		float it_s = (float)(m->item * sc), u = k * (float)sc;     /* the item's size and one mock-up pixel, physical */
 		if (it->running) {
-			if (it->focused) vk_rrect(c, x + (float)((ITEM - 14) * sc) / 2, y + (float)((ITEM - 3 - 3) * sc), (float)(14 * sc), (float)(3 * sc), (float)sc * 1.5f, C_LIGHT);
-			else vk_rrect(c, x + (float)((ITEM - 4) * sc) / 2, y + (float)((ITEM - 3 - 3) * sc), (float)(4 * sc), (float)(3 * sc), (float)sc * 1.5f, C_TEXT2);
+			if (it->focused) vk_rrect(c, x + (it_s - 14 * u) / 2, y + it_s - 6 * u, 14 * u, 3 * u, 1.5f * u, C_LIGHT);
+			else vk_rrect(c, x + (it_s - 4 * u) / 2, y + it_s - 6 * u, 4 * u, 3 * u, 1.5f * u, C_TEXT2);
 		}
 		if (it->nwin > 1) {                                   /* the number of windows (Claude's drawing: not in the mock-up) */
 			char n[16];
 			snprintf(n, sizeof n, "%d", it->nwin > 9 ? 9 : it->nwin);
-			float bx = x + (float)(ITEM - 15) * (float)sc, by = y + (float)(1 * sc);
-			vk_rrect_border(c, bx, by, (float)(14 * sc), (float)(14 * sc), (float)(7 * sc), (float)sc, C_ACCENT, C_PILL);
-			int tw = vk_text_width(sh->font, VK_SEMIBOLD, 10 * sc, n);
-			vk_text(c, sh->font, VK_SEMIBOLD, 10 * sc, (int)bx + (14 * sc - tw) / 2, (int)by, 14 * sc, n, C_TEXT, 14 * sc);
+			float bx = x + it_s - 15 * u, by = y + 1 * u;
+			vk_rrect_border(c, bx, by, 14 * u, 14 * u, 7 * u, (float)sc, C_ACCENT, C_PILL);
+			int fs = rnd(10 * u), bs = rnd(14 * u);
+			int tw = vk_text_width(sh->font, VK_SEMIBOLD, fs, n);
+			vk_text(c, sh->font, VK_SEMIBOLD, fs, (int)bx + (bs - tw) / 2, (int)by, bs, n, C_TEXT, bs);
 		}
 	}
 }
@@ -178,11 +233,15 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct bar *b = B(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(PILL_H * sc), (float)(PILL_H * sc) / 2, (float)sc, C_PILL, C_BORDER);
-	float gx = (float)((1 + 8) * sc), gy = (float)(((PILL_H - 40) / 2) * sc);
+	const struct barm *m = &b->m;
+	float k = m->k;
+	if (!sh->look.bar)
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_BORDER));
+	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));
+	float gx = (float)((1 + rnd(8 * k)) * sc), gy = (float)(((m->h - m->grp_h) / 2) * sc);
 	uint32_t fill = button_fill(sh->quick.open, b->right_hover, b->right_down && b->right_hover);
-	if (fill) vk_rrect(c, gx, gy, (float)(b->group_w * sc), (float)(40 * sc), (float)(20 * sc), fill);
-	int x = (int)gx + 12 * sc, iy = (int)gy + 11 * sc;
+	if (fill) vk_rrect(c, gx, gy, (float)(b->group_w * sc), (float)(m->grp_h * sc), (float)(m->grp_h * sc) / 2, fill);
+	int x = (int)gx + rnd(12 * k) * sc, iy = (int)gy + (m->grp_h - m->sicon) / 2 * sc;
 	/* Wi-Fi */
 	int icon = VK_ICON_WIFI;
 	uint32_t col = C_TEXT;
@@ -190,22 +249,31 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	else if (!strcmp(sh->wifi_state, "connecting") || !strcmp(sh->wifi_state, "scanning")) col = C_TEXT2;
 	else if (!strcmp(sh->wifi_state, "unknown")) col = C_DISABLED;
 	else { icon = VK_ICON_WIFI_OFF; col = C_TEXT2; }
-	vk_icon(c, icon, x, iy, 18 * sc, col);
-	x += (18 + 14) * sc;
+	vk_icon(c, icon, x, iy, m->sicon * sc, col);
+	x += (m->sicon + m->sgap) * sc;
 	/* volume */
-	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, 18 * sc, C_TEXT);
-	x += (18 + 14) * sc;
+	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, m->sicon * sc, C_TEXT);
+	x += (m->sicon + m->sgap) * sc;
 	if (sh->have_battery) {
-		vk_battery(c, x, (int)gy + 9 * sc, 22 * sc, sh->battery_pct, C_TEXT);
+		vk_battery(c, x, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_TEXT);
 		char t[16];
 		snprintf(t, sizeof t, "%d%%", sh->battery_pct);
-		draw_text(sh, c, VK_REGULAR, 13, (float)x / (float)sc + 22 + 6, gy / (float)sc, 40, t, C_TEXT, 60);
+		draw_text(sh, c, VK_REGULAR, m->t_bat, (float)x / (float)sc + (float)m->bat + 6 * k, gy / (float)sc, (float)m->grp_h, t, C_TEXT, 60 * k);
 	}
-	/* clock and date, right-aligned */
-	float cx_end = (float)(p->w - 1 - 10 - 6);
-	int tw = text_w(sh, VK_SEMIBOLD, 14, sh->clock_time), dw = text_w(sh, VK_REGULAR, 11, sh->clock_date);
-	draw_text(sh, c, VK_SEMIBOLD, 14, cx_end - (float)tw, 13.6f, 16.1f, sh->clock_time, C_TEXT, 80);
-	draw_text(sh, c, VK_REGULAR, 11, cx_end - (float)dw, 29.7f, 12.65f, sh->clock_date, C_TEXT2, 80);
+	/* clock and date, right-aligned (at the mock-up's 56: the time's box from 13.6, the date's from 29.7) */
+	float cx_end = (float)(p->w - 1) - rnd(10 * k) - rnd(6 * k);
+	int tw = text_w(sh, VK_SEMIBOLD, m->t_time, sh->clock_time), dw = text_w(sh, VK_REGULAR, m->t_date, sh->clock_date);
+	draw_text(sh, c, VK_SEMIBOLD, m->t_time, cx_end - (float)tw, 13.6f * k, 16.1f * k, sh->clock_time, C_TEXT, 80 * k);
+	draw_text(sh, c, VK_REGULAR, m->t_date, cx_end - (float)dw, 29.7f * k, 12.65f * k, sh->clock_date, C_TEXT2, 80 * k);
+}
+
+/* The bar across the bottom (style "bar"): only the background, with a line along its top. */
+static void back_draw(struct panel *p, struct vk_canvas *c)
+{
+	struct shell *sh = p->data;
+	int sc = sh->scale;
+	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), 0, back_col(sh, C_PILL));
+	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_BORDER));
 }
 
 /* ---- the pointer ----------------------------------------------------------------------------------------------------------- */
@@ -213,7 +281,7 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 static int mid_hit(struct shell *sh, int x, int y)
 {
 	struct bar *b = B(sh);
-	if (y < (PILL_H - ITEM) / 2 || y >= (PILL_H + ITEM) / 2) return -1;
+	if (y < (b->m.h - b->m.item) / 2 || y >= (b->m.h + b->m.item) / 2) return -1;
 	for (int i = 0; i < b->nitems; i++)
 		if (b->items[i].kind != ITEM_DIVIDER && x >= b->items[i].x && x < b->items[i].x + b->items[i].w) return i;
 	return -1;
@@ -222,7 +290,8 @@ static int mid_hit(struct shell *sh, int x, int y)
 static int group_hit(struct shell *sh, int x, int y)
 {
 	struct bar *b = B(sh);
-	return x >= 1 + 8 && x < 1 + 8 + b->group_w && y >= (PILL_H - 40) / 2 && y < (PILL_H + 40) / 2;
+	int gx = 1 + rnd(8 * b->m.k);
+	return x >= gx && x < gx + b->group_w && y >= (b->m.h - b->m.grp_h) / 2 && y < (b->m.h + b->m.grp_h) / 2;
 }
 
 static void mid_motion(struct panel *p, int x, int y)
@@ -319,20 +388,69 @@ static void right_button(struct panel *p, int x, int y, unsigned button, int dow
 
 static const struct panel_ops mid_ops = { .draw = mid_draw, .enter = mid_enter, .leave = mid_leave, .motion = mid_motion, .button = mid_button };
 static const struct panel_ops right_ops = { .draw = right_draw, .enter = right_enter, .leave = right_leave, .motion = right_motion, .button = right_button };
+static const struct panel_ops back_ops = { .draw = back_draw };
 
 /* ---- start and hide ---------------------------------------------------------------------------------------------------------- */
 
-void bar_init(struct shell *sh)
+/* The bar's own panel (style "bar"): it must lie behind the centre and right panels, and panels of one layer are stacked in
+   the order they were made, so it is made first (and when the style changes to "bar" later, the other two are made again
+   after it). Dropped with the pills. */
+static void back_place(struct shell *sh)
 {
 	struct bar *b = B(sh);
-	b->mid_hover = b->mid_down = -1;
+	if (!b->back) return;
+	panel_resize(b->back, sh->W, b->m.h);
+	panel_move(b->back, 0, sh->H - b->m.h, 0);
+	panel_damage(b->back);
+}
+
+static void make_panels(struct shell *sh)
+{
+	struct bar *b = B(sh);
+	if (sh->look.bar) { b->back = panel_new(sh, VOIDIX_SHELL_LAYER_BAR, &back_ops, sh); back_place(sh); }
 	b->mid = panel_new(sh, VOIDIX_SHELL_LAYER_BAR, &mid_ops, sh);
 	b->right = panel_new(sh, VOIDIX_SHELL_LAYER_BAR, &right_ops, sh);
+	b->mid_hover = b->mid_down = -1;
+	b->right_hover = b->right_down = 0;
+	b->mid_w = -1;
 	measure_right(sh);
 	right_place(sh, 0);
 	bar_rebuild(sh, 1);
-	panel_show(b->mid, VOIDIX_PANEL_EFFECT_FADE);
-	panel_show(b->right, VOIDIX_PANEL_EFFECT_FADE);
+	if (!b->hidden) {
+		if (b->back) panel_show(b->back, VOIDIX_PANEL_EFFECT_FADE);
+		panel_show(b->mid, VOIDIX_PANEL_EFFECT_FADE);
+		panel_show(b->right, VOIDIX_PANEL_EFFECT_FADE);
+	}
+}
+
+void bar_init(struct shell *sh)
+{
+	bar_metrics(sh);
+	make_panels(sh);
+}
+
+void bar_apply_look(struct shell *sh)
+{
+	struct bar *b = B(sh);
+	if (!b->mid) return;
+	bar_metrics(sh);
+	b->mid_hover = b->mid_down = -1;                         /* (the buttons move: what was under the pointer is not any more) */
+	b->right_hover = b->right_down = 0;
+	if (sh->look.bar && !b->back) {                          /* pills to bar: the bar first, then the other two again */
+		panel_destroy(b->mid);
+		panel_destroy(b->right);
+		make_panels(sh);
+	} else {
+		if (!sh->look.bar && b->back) { panel_destroy(b->back); b->back = NULL; }
+		back_place(sh);
+		measure_right(sh);
+		right_place(sh, 0);
+		b->mid_w = -1;                                       /* (placed again even if its items are the same) */
+		bar_rebuild(sh, 1);
+		panel_damage(b->mid);
+		panel_damage(b->right);
+	}
+	voidix_shell_set_reserved(sh->vs, (uint32_t)shell_reserved(sh));
 }
 
 void bar_set_hidden(struct shell *sh, int hidden)
@@ -341,10 +459,44 @@ void bar_set_hidden(struct shell *sh, int hidden)
 	if (!b->mid || hidden == b->hidden) return;
 	b->hidden = hidden;
 	if (hidden) {
+		if (b->back) panel_hide(b->back, VOIDIX_PANEL_EFFECT_FADE);
 		panel_hide(b->mid, VOIDIX_PANEL_EFFECT_FADE);
 		panel_hide(b->right, VOIDIX_PANEL_EFFECT_FADE);
 	} else {
+		if (b->back) panel_show(b->back, VOIDIX_PANEL_EFFECT_FADE);
 		panel_show(b->mid, VOIDIX_PANEL_EFFECT_FADE);
 		panel_show(b->right, VOIDIX_PANEL_EFFECT_FADE);
 	}
+}
+
+/* ---- the look (Settings' Personalisation page) --------------------------------------------------------------------------- */
+
+void look_init(struct shell *sh)
+{
+	look_read(sh->look_dir, &sh->look);
+	mkdir(sh->look_dir, 0755);
+	sh->look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (sh->look_fd >= 0 && inotify_add_watch(sh->look_fd, sh->look_dir, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+		shell_log("cannot watch %s: a new look shows after a restart", sh->look_dir);
+		close(sh->look_fd);
+		sh->look_fd = -1;
+	}
+}
+
+void look_event(struct shell *sh)
+{
+	char buf[4096];
+	while (read(sh->look_fd, buf, sizeof buf) > 0) {}
+	struct look l;
+	look_read(sh->look_dir, &l);
+	if (l.bar == sh->look.bar && l.left == sh->look.left && l.size == sh->look.size && l.opacity == sh->look.opacity) {
+		sh->look = l;                                        /* (only the wallpaper changed: that is the compositor's) */
+		return;
+	}
+	sh->look = l;
+	shell_close_menus(sh, NULL);
+	bar_apply_look(sh);
+	home_place(sh);
+	quick_place(sh);
+	shell_log("look: %s, apps %s, size %d, opacity %d%%", l.bar ? "bar" : "pills", l.left ? "left" : "centre", l.size, l.opacity);
 }

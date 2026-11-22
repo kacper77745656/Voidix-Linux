@@ -58,6 +58,9 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include "look.h"
 
 struct vcomp {
 	struct kms kms;
@@ -105,6 +108,10 @@ struct vcomp {
 	unsigned long fps_frames;
 	double fps;
 	int quit;
+	/* the wallpaper (Personalisation, 2026-11-22): LOOK_DIR/look says which, watched with inotify */
+	const char *look_dir;
+	int look_fd;                   /* inotify on look_dir, -1 if not watching */
+	char wp_key[600];              /* what the background texture shows now: the wallpaper id, and for a picture its file's time */
 };
 
 static void ext_cursor_place(struct vcomp *v);
@@ -447,6 +454,61 @@ static int grab_screen(void *ctx, struct wl_client *skip, uint32_t *out, int w, 
 }
 
 /* The whole picture again, every frame (the GPU does not care about small damage, and a frame's buffer is not the last one). */
+/* The background texture for the wallpaper LOOK_DIR/look names (maintainer, 2026-11-22): the slant (the default) or an abstract one,
+   worked out as a small picture that the GPU stretches smoothly (a quarter of the screen each way; the slant an eighth, as
+   before), or the user's picture, which Settings decoded into LOOK_DIR/wallpaper: cut to the screen's shape ("Fill") and
+   made no bigger than the screen, so it takes at most a screen's worth of GPU memory (about 20 MB at 2880 x 1800). A
+   picture that cannot be read gives the slant. Made again only when the wallpaper changed; the whole screen is drawn again. */
+static void bg_make(struct vcomp *v, int force)
+{
+	struct look l;
+	look_read(v->look_dir, &l);
+	char key[600], path[600];
+	snprintf(path, sizeof path, "%s/wallpaper", v->look_dir);
+	struct stat st;
+	if (!strcmp(l.wallpaper, "picture") && stat(path, &st) == 0)
+		snprintf(key, sizeof key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
+	else snprintf(key, sizeof key, "%s", strcmp(l.wallpaper, "picture") ? l.wallpaper : "slant");
+	if (!force && v->bg_tex && !strcmp(key, v->wp_key)) return;
+	double t0 = mono_us();
+	unsigned tex = 0;
+	const char *what = key;
+	if (!strncmp(key, "picture", 7)) {
+		int pw, ph, w, h;
+		uint32_t *pix = look_picture_read(path, &pw, &ph);
+		uint32_t *fit = pix ? draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h) : NULL;
+		free(pix);
+		if (fit) { tex = gpu_texture_new_smooth(w, h, fit); what = "the user's picture"; }
+		else fprintf(stderr, "vcomp: the wallpaper picture cannot be read (%s): the slant instead\n", strerror(errno));
+		free(fit);
+		if (fit) gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
+	}
+	if (!tex) {
+		int kind = look_wallpaper_kind(strncmp(key, "picture", 7) ? key : "slant");
+		int div = kind <= WP_SLANT ? 8 : 4;
+		struct canvas bc = { (v->kms.width + div - 1) / div, (v->kms.height + div - 1) / div, NULL };
+		bc.pix = calloc((size_t)bc.w * bc.h, 4);
+		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory for the wallpaper\n"); return; }
+		draw_wallpaper(&bc, kind, v->kms.width, v->kms.height);
+		tex = gpu_texture_new_smooth(bc.w, bc.h, bc.pix);
+		free(bc.pix);
+	}
+	if (v->bg_tex) gpu_texture_free(v->bg_tex);
+	v->bg_tex = tex;
+	snprintf(v->wp_key, sizeof v->wp_key, "%s", key);
+	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
+	v->nhist = 0;                                  /* every buffer must be drawn whole again */
+	fprintf(stderr, "vcomp: wallpaper %s, made in %.0f ms\n", what, (mono_us() - t0) / 1000);
+}
+
+/* The look's folder changed (Settings wrote it): the wallpaper may be another one now. */
+static void look_event(struct vcomp *v)
+{
+	char buf[4096];
+	while (read(v->look_fd, buf, sizeof buf) > 0) {}
+	bg_make(v, 0);
+}
+
 static void scene(struct vcomp *v)
 {
 	struct gpu *g = &v->gpu;
@@ -557,6 +619,8 @@ int main(int argc, char **argv)
 	struct vcomp *v = calloc(1, sizeof *v);
 	v->scale = 2;
 	v->uev_fd = -1;
+	v->look_dir = LOOK_DIR;
+	v->look_fd = -1;
 	int seconds = 300;
 	const char *socket_dir = NULL, *font_dir = NULL;
 	int anim_ms = -1;
@@ -576,7 +640,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
 		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
-		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N]\n"); return 2; }
+		else if (!strcmp(argv[i], "--look-dir") && i + 1 < argc) v->look_dir = argv[++i];
+		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N] [--look-dir DIR]\n"); return 2; }
 	}
 	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
@@ -618,22 +683,20 @@ int main(int argc, char **argv)
 		kms_close(&v->kms);
 		return 1;
 	}
-	{   /* the background: worked out once as a small picture (an eighth of the screen each way) that the GPU stretches smoothly;
-	       a full-size one was 21 MB of GPU memory and left a 21 MB copy behind in this program (2026-11-15) */
-		double tb = mono_us();
-		struct canvas bc = { (v->kms.width + 7) / 8, (v->kms.height + 7) / 8, NULL };
-		bc.pix = calloc((size_t)bc.w * bc.h, 4);
-		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
-		draw_background_small(&bc, v->kms.width, v->kms.height);
-		v->bg_tex = gpu_texture_new_smooth(bc.w, bc.h, bc.pix);
-		free(bc.pix);
-		fprintf(stderr, "vcomp: background worked out in %.0f ms\n", (mono_us() - tb) / 1000);
+	/* the background: the wallpaper of the look (the slant unless Settings chose another), watched for changes */
+	mkdir(v->look_dir, 0755);
+	v->look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (v->look_fd >= 0 && inotify_add_watch(v->look_fd, v->look_dir, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+		fprintf(stderr, "vcomp: cannot watch %s (%s): a new wallpaper shows after a restart\n", v->look_dir, strerror(errno));
+		close(v->look_fd);
+		v->look_fd = -1;
 	}
+	bg_make(v, 1);
 	for (int k = 0; k < CUR_COUNT; k++) {
 		sprite_cursor(&v->cursors[k], v->scale, k);
 		v->cur_tex[k] = gpu_texture_new(v->cursors[k].w, v->cursors[k].h, v->cursors[k].argb);
 	}
-	gpu_log("gpu: pictures uploaded (background %dx%d stretched over %dx%d, %d pointer shapes)", (v->kms.width + 7) / 8, (v->kms.height + 7) / 8, v->kms.width, v->kms.height, CUR_COUNT);
+	gpu_log("gpu: pictures uploaded (wallpaper %s, %d pointer shapes)", v->wp_key, CUR_COUNT);
 	v->px = v->lw / 2.0; v->py = v->lh / 2.0;
 	v->cursor_rect = cursor_box(v);
 	v->hwcur = kms_cursor_init(&v->kms, v->cursors, CUR_COUNT) == 0;
@@ -670,8 +733,8 @@ int main(int argc, char **argv)
 
 	while (!v->quit) {
 		long now = mono_ms();
-		struct pollfd p[7] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
-				       { v->link.fd, POLLIN }, { v->uev_fd, POLLIN } };
+		struct pollfd p[8] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
+				       { v->link.fd, POLLIN }, { v->uev_fd, POLLIN }, { v->look_fd, POLLIN } };
 		/* No wake-ups when nothing is going on (maintainer, 2026-11-08): only what is pending sets a time limit. */
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? (int)pace_wait(v, now) : v->kms.flip_pending ? 100 : -1;
 		if (!v->active) timeout = -1;
@@ -682,12 +745,13 @@ int main(int argc, char **argv)
 		int frame_ms = frame_period_ms(v);
 		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
 		if (v->kms.ext.flip_pending && (timeout < 0 || timeout > 100)) timeout = 100;   /* (its watchdog) */
-		poll(p, 7, timeout);
+		poll(p, 8, timeout);
 		now = mono_ms();
 		link_events(v, now);
 		if (p[0].revents && kms_events(&v->kms)) { gpu_flip_landed(&v->gpu); v->flip_landed_ms = now; }
 		if (v->kms.ext.landed) { v->kms.ext.landed = 0; gpu_ext_flip_landed(&v->gpu, &v->kms); }
 		if (p[6].revents && kms_uevent_drm(v->uev_fd)) ext_check(v);
+		if (p[7].revents) look_event(v);            /* (read even without the screen: the event must not stay pending) */
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
 		if (p[4].revents) srv_dispatch(v->srv);

@@ -11,6 +11,8 @@
 
 #define MAX_SIDE 2048
 #define MAX_FILE (16u << 20)
+#define BIG_SIDE 8192                /* vk_png_decode_big: wallpapers (2026-11-22) */
+#define BIG_FILE (256u << 20)
 
 static void fail(char *err, size_t n, const char *why)
 {
@@ -25,7 +27,7 @@ static int paeth(int a, int b, int c)
 	return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_t errlen)
+static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max_side, size_t max_file, char *err, size_t errlen)
 {
 	static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
 	if (len < 8 || memcmp(data, sig, 8)) { fail(err, errlen, "not a PNG file"); return NULL; }
@@ -46,7 +48,7 @@ struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_
 			if (have_hdr || n != 13) { fail(err, errlen, "bad header"); goto bad; }
 			w = be32(body); h = be32(body + 4);
 			ctype = body[9];
-			if (!w || !h || w > MAX_SIDE || h > MAX_SIDE) { fail(err, errlen, "the picture is empty or bigger than 2048 pixels"); goto bad; }
+			if (!w || !h || w > max_side || h > max_side) { fail(err, errlen, max_side == MAX_SIDE ? "the picture is empty or bigger than 2048 pixels" : "the picture is empty or bigger than 8192 pixels"); goto bad; }
 			if (body[8] != 8) { fail(err, errlen, "only 8 bits per channel are accepted"); goto bad; }
 			if (ctype != 0 && ctype != 2 && ctype != 4 && ctype != 6) { fail(err, errlen, "only grey, grey with alpha, RGB and RGBA are accepted"); goto bad; }
 			if (body[10] != 0 || body[11] != 0) { fail(err, errlen, "unknown compression or filter method"); goto bad; }
@@ -54,7 +56,7 @@ struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_
 			have_hdr = 1;
 		} else if (!memcmp(type, "IDAT", 4)) {
 			if (!have_hdr) { fail(err, errlen, "data before the header"); goto bad; }
-			if (idat_len + n > MAX_FILE) { fail(err, errlen, "too much data"); goto bad; }
+			if (idat_len + n > max_file) { fail(err, errlen, "too much data"); goto bad; }
 			if (idat_len + n > idat_cap) {
 				size_t cap = (idat_len + n) * 2;
 				uint8_t *g = realloc(idat, cap);
@@ -122,6 +124,16 @@ bad:
 	free(idat);
 	free(raw);
 	return im;
+}
+
+struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_t errlen)
+{
+	return png_decode(data, len, MAX_SIDE, MAX_FILE, err, errlen);
+}
+
+struct vk_image *vk_png_decode_big(const uint8_t *data, size_t len, char *err, size_t errlen)
+{
+	return png_decode(data, len, BIG_SIDE, BIG_FILE, err, errlen);
 }
 
 struct vk_image *vk_png_load(const char *path, char *err, size_t errlen)

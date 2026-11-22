@@ -16,6 +16,15 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
 void draw_background(struct canvas *c, struct rect r);
 /* The background sampled coarsely into a small picture, for the GPU to stretch over a screen of full_w x full_h. */
 void draw_background_small(struct canvas *c, int full_w, int full_h);
+/* The wallpapers (maintainer, 2026-11-22): the slant above (the default) and abstract ones, soft dark waves and blurred shapes in
+   four colours. Drawn into c, whose pixels stand for points spread evenly over a screen of full_w x full_h (c may be smaller:
+   the GPU stretches it smoothly, the shapes are soft enough for that). Also used by Settings for the small previews. */
+enum { WP_SLANT, WP_WAVES_BLUE, WP_WAVES_PURPLE, WP_WAVES_TEAL, WP_WAVES_AMBER, WP_COUNT };
+void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h);
+/* A picture (0x00RRGGBB, pw x ph) made to fill a screen of sw x sh: the middle part with the screen's shape is cut out
+   ("Fill", maintainer choice), then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
+   NULL if out of memory. *ow, *oh: its size. */
+uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh);
 /* Put a sprite with its hot spot at (x, y), only inside `clip`. */
 void draw_sprite(struct canvas *c, const struct sprite *s, int x, int y, struct rect clip);
 /* Put `rgb` over what is there with `alpha` (0 to 255). */

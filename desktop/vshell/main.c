@@ -457,6 +457,8 @@ int main(int argc, char **argv)
 	sh->font_dir = "/usr/share/fonts/inter";
 	sh->apps_dir = "/usr/share/apps";
 	sh->state_dir = "/var/lib/vshell";
+	sh->look_dir = LOOK_DIR;
+	sh->look_fd = -1;
 	sh->run_dir = "/run/vshell";
 	sh->sys_dir = "/sys";
 	sh->power_path = "/run/vpower/shell";
@@ -470,6 +472,7 @@ int main(int argc, char **argv)
 		if (!strcmp(a, "--fonts") && more) sh->font_dir = argv[++i];
 		else if (!strcmp(a, "--apps") && more) sh->apps_dir = argv[++i];
 		else if (!strcmp(a, "--state") && more) sh->state_dir = argv[++i];
+		else if (!strcmp(a, "--look") && more) sh->look_dir = argv[++i];
 		else if (!strcmp(a, "--run") && more) sh->run_dir = argv[++i];
 		else if (!strcmp(a, "--sys") && more) sh->sys_dir = argv[++i];
 		else if (!strcmp(a, "--power") && more) sh->power_path = argv[++i];
@@ -478,7 +481,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--notify") && more) notify = argv[++i];
 		else if (!strcmp(a, "--ctl") && more) ctl = argv[++i];
 		else if (!strcmp(a, "--test")) sh->test = 1;
-		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]\n"
+		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--look DIR] [--test]\n"
 		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"       (with --ctl COMMAND: the bench's commands, shell started with --test)\n"); return 2; }
 	}
 	if (notify) {
@@ -513,12 +516,13 @@ int main(int argc, char **argv)
 	if (sh->W < 100 || sh->H < 100) { shell_log("no screen size from the compositor"); return 1; }
 
 	data_init(sh);
+	look_init(sh);
 	bar_init(sh);
 	home_init(sh);
 	quick_init(sh);
 	ctx_init(sh);                                       /* made after the other menus so that it is above them */
 	cards_init(sh);
-	voidix_shell_set_reserved(sh->vs, RESERVED_BOTTOM);
+	voidix_shell_set_reserved(sh->vs, (uint32_t)shell_reserved(sh));
 	power_connect(sh);
 	int lfd = ctl_listen(sh);
 	if (lfd < 0) shell_log("cannot make the socket in %s (%s): notifications will not work", sh->run_dir, strerror(errno));
@@ -533,14 +537,15 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[5 + MAX_CLI + MAX_LAUNCHES];
+		struct pollfd pf[6 + MAX_CLI + MAX_LAUNCHES];
 		int ln_i[MAX_LAUNCHES];
-		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, cl_i[MAX_CLI];
+		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, lk_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
 		if (lfd >= 0) pf[ls_i = np++] = (struct pollfd){ .fd = lfd, .events = POLLIN };
 		if (sh->rec_fd >= 0) pf[rc_i = np++] = (struct pollfd){ .fd = sh->rec_fd, .events = POLLIN };
 		if (sh->clock_fd >= 0) pf[ck_i = np++] = (struct pollfd){ .fd = sh->clock_fd, .events = POLLIN };
+		if (sh->look_fd >= 0) pf[lk_i = np++] = (struct pollfd){ .fd = sh->look_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
 			if (clis[i].fd > 0) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i].fd, .events = POLLIN };
@@ -566,6 +571,7 @@ int main(int argc, char **argv)
 			if (ls_i >= 0 && (pf[ls_i].revents & POLLIN)) clis_accept(sh, lfd);
 			if (rc_i >= 0 && (pf[rc_i].revents & POLLIN)) rec_event(sh);
 			if (ck_i >= 0 && (pf[ck_i].revents & POLLIN)) clock_event(sh);
+			if (lk_i >= 0 && (pf[lk_i].revents & POLLIN)) look_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
 				if (cl_i[i] >= 0 && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, &clis[i]);

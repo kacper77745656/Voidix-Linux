@@ -73,6 +73,12 @@ struct vk_image {
    damaged or too big: more than 2048 pixels on a side) is refused: NULL, and `err` (if given) says why. */
 struct vk_image *vk_png_load(const char *path, char *err, size_t errlen);
 struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_t errlen);
+/* The same for wallpapers (2026-11-22): up to 8192 pixels on a side. */
+struct vk_image *vk_png_decode_big(const uint8_t *data, size_t len, char *err, size_t errlen);
+/* Our own JPEG reader (vk_jpeg.c, 2026-11-22): baseline and sequential JPEGs (what cameras and phones write), grey or colour,
+   turned the way their Exif orientation says. Progressive and other kinds are refused with a reason in `err`. The pixels
+   are opaque (alpha 255). At most max_side pixels on a side. */
+struct vk_image *vk_jpeg_decode(const uint8_t *data, size_t len, int max_side, char *err, size_t errlen);
 struct vk_image *vk_image_scaled(const struct vk_image *im, int w, int h);
 void vk_image_free(struct vk_image *im);
 void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y);

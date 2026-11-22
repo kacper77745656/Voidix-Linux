@@ -228,7 +228,7 @@ void ctx_open_pill(struct shell *sh, int item, int x, int y)
 	bar_item_rect(sh, item, &ix, &iy, &iw, &ih);
 	int w = CTX_W;
 	int x0 = ix + iw / 2 - w / 2;
-	int y0 = sh->H - RESERVED_BOTTOM - (content_h(c) + 2 + 2 * PAD);      /* sits 12 above the pills like the other menus */
+	int y0 = shell_menu_bottom(sh) - (content_h(c) + 2 + 2 * PAD);      /* sits 12 above the pills (or the bar) like the other menus */
 	open_at(sh, x0, y0, 0);
 }
 

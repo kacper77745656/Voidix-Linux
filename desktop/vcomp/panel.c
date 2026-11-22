@@ -262,6 +262,7 @@ static void shell_set_reserved(struct wl_client *c, struct wl_resource *res, uin
 	int h = s->out.height / s->out.scale;
 	if (bottom > (uint32_t)h / 2) bottom = (uint32_t)h / 2;      /* never take more than half the screen */
 	s->work = (struct rect){ 0, 0, s->out.width / s->out.scale, h - (int)bottom };
+	dbg("shell: %u kept free at the bottom (the pill or bar): windows get %dx%d", bottom, s->work.w, s->work.h);
 	wm_work_changed(s);
 }
 

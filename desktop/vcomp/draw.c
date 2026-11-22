@@ -326,3 +326,125 @@ void sprite_free(struct sprite *s)
 	free(s->argb);
 	memset(s, 0, sizeof *s);
 }
+
+/* ---- the abstract wallpapers (2026-11-22) ----------------------------------------------------------------------------- */
+
+struct wp_theme {
+	float top[3], bottom[3];           /* the dark base, from the top of the screen to the bottom */
+	float glow[3][3];                  /* the colours of the blurred shapes */
+	float wave[3][3];                  /* the colours of the three waves, back to front */
+};
+
+static const struct wp_theme wp_themes[] = {
+	/* blue */
+	{ { 7, 11, 20 }, { 13, 22, 40 }, { { 43, 95, 179 }, { 63, 122, 214 }, { 27, 58, 112 } },
+	  { { 24, 48, 92 }, { 35, 70, 132 }, { 54, 104, 186 } } },
+	/* purple */
+	{ { 12, 8, 20 }, { 23, 15, 38 }, { { 107, 63, 184 }, { 154, 85, 214 }, { 58, 34, 112 } },
+	  { { 50, 30, 92 }, { 76, 44, 134 }, { 112, 66, 186 } } },
+	/* teal */
+	{ { 6, 17, 16 }, { 10, 29, 28 }, { { 31, 143, 134 }, { 47, 179, 165 }, { 19, 90, 85 } },
+	  { { 16, 64, 62 }, { 24, 94, 90 }, { 38, 138, 130 } } },
+	/* amber */
+	{ { 18, 11, 5 }, { 31, 20, 8 }, { { 184, 107, 31 }, { 214, 145, 58 }, { 110, 62, 18 } },
+	  { { 78, 44, 14 }, { 116, 66, 20 }, { 168, 98, 32 } } },
+};
+
+static float wp_smooth(float e0, float e1, float x)
+{
+	float t = (x - e0) / (e1 - e0);
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return t * t * (3 - 2 * t);
+}
+
+/* A small hash of the pixel: a little noise against bands in the dark gradients (8 bits are too few for them). */
+static float wp_noise(int x, int y)
+{
+	uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return (float)((h >> 16) & 255) / 255.0f - 0.5f;
+}
+
+static void wp_abstract(struct canvas *c, const struct wp_theme *t, int full_w, int full_h)
+{
+	float aspect = (float)full_w / (float)full_h;
+	/* the blurred shapes: centre (u, v in screen widths and heights), radius (screen heights), strength */
+	static const struct { float u, v, r, s; int col; } glows[] = {
+		{ 0.82f, 0.18f, 0.42f, 0.55f, 0 }, { 0.18f, 0.30f, 0.30f, 0.30f, 2 }, { 0.62f, 0.55f, 0.24f, 0.35f, 1 },
+		{ 0.08f, 0.85f, 0.35f, 0.25f, 0 },
+	};
+	/* the waves: middle height, two swings (amplitude, waves across the screen, phase), how much lighter below the edge */
+	static const struct { float v, a1, f1, p1, a2, f2, p2, s; } waves[] = {
+		{ 0.58f, 0.060f, 0.9f, 0.6f, 0.025f, 2.3f, 1.9f, 0.30f },
+		{ 0.70f, 0.050f, 1.2f, 2.4f, 0.020f, 2.9f, 0.4f, 0.32f },
+		{ 0.82f, 0.040f, 0.7f, 4.1f, 0.018f, 3.4f, 2.8f, 0.36f },
+	};
+	for (int y = 0; y < c->h; y++) {
+		float v = (y + 0.5f) / (float)c->h;
+		uint32_t *row = c->pix + (size_t)y * c->w;
+		for (int x = 0; x < c->w; x++) {
+			float u = (x + 0.5f) / (float)c->w;
+			float col[3];
+			for (int k = 0; k < 3; k++) col[k] = t->top[k] + (t->bottom[k] - t->top[k]) * v;
+			for (size_t g = 0; g < sizeof glows / sizeof glows[0]; g++) {
+				float dx = (u - glows[g].u) * aspect, dy = v - glows[g].v;
+				float f = expf(-(dx * dx + dy * dy) / (glows[g].r * glows[g].r)) * glows[g].s * 0.35f;
+				for (int k = 0; k < 3; k++) col[k] += t->glow[glows[g].col][k] * f;
+			}
+			for (size_t w = 0; w < sizeof waves / sizeof waves[0]; w++) {
+				float th = 6.2831853f * u * aspect;
+				float edge = waves[w].v + waves[w].a1 * sinf(th * waves[w].f1 / aspect + waves[w].p1) + waves[w].a2 * sinf(th * waves[w].f2 / aspect + waves[w].p2);
+				float d = v - edge;
+				float below = wp_smooth(-0.004f, 0.004f, d) * (1.0f - wp_smooth(0.0f, 0.45f, d) * 0.6f);   /* the body, fading downwards */
+				float rim = expf(-(d * d) / (0.006f * 0.006f)) * 0.45f;                                        /* a soft light along the edge */
+				float a = below * waves[w].s;
+				for (int k = 0; k < 3; k++) col[k] = col[k] * (1 - a) + t->wave[w][k] * a + t->wave[w][k] * rim * 0.6f;
+			}
+			float n = wp_noise(x, y);
+			int r = (int)(col[0] + n + 0.5f), gg = (int)(col[1] + n + 0.5f), b = (int)(col[2] + n + 0.5f);
+			r = r < 0 ? 0 : r > 255 ? 255 : r; gg = gg < 0 ? 0 : gg > 255 ? 255 : gg; b = b < 0 ? 0 : b > 255 ? 255 : b;
+			row[x] = RGB(r, gg, b);
+		}
+	}
+}
+
+void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h)
+{
+	if (kind <= WP_SLANT || kind >= WP_COUNT) { draw_background_small(c, full_w, full_h); return; }
+	wp_abstract(c, &wp_themes[kind - WP_WAVES_BLUE], full_w, full_h);
+}
+
+uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh)
+{
+	if (pw < 1 || ph < 1 || sw < 1 || sh < 1) return NULL;
+	/* the largest part with the screen's shape, from the middle */
+	int cw = pw, ch = (int)((long long)pw * sh / sw);
+	if (ch > ph) { ch = ph; cw = (int)((long long)ph * sw / sh); }
+	if (cw < 1) cw = 1;
+	if (ch < 1) ch = 1;
+	int cx = (pw - cw) / 2, cy = (ph - ch) / 2;
+	int w = cw > sw ? sw : cw, h = ch > sh ? sh : ch;
+	if (w * ch != h * cw) {                            /* keep the shape exact when it is made smaller */
+		if ((long long)w * ch > (long long)h * cw) w = (int)((long long)h * cw / ch); else h = (int)((long long)w * ch / cw);
+		if (w < 1) w = 1;
+		if (h < 1) h = 1;
+	}
+	uint32_t *out = malloc((size_t)w * h * 4);
+	if (!out) return NULL;
+	for (int y = 0; y < h; y++) {
+		int y0 = cy + (int)((long long)y * ch / h), y1 = cy + (int)((long long)(y + 1) * ch / h);
+		if (y1 <= y0) y1 = y0 + 1;
+		for (int x = 0; x < w; x++) {
+			int x0 = cx + (int)((long long)x * cw / w), x1 = cx + (int)((long long)(x + 1) * cw / w);
+			if (x1 <= x0) x1 = x0 + 1;
+			unsigned long r = 0, g = 0, b = 0, n = 0;
+			for (int yy = y0; yy < y1; yy++) {
+				const uint32_t *s = pix + (size_t)yy * pw;
+				for (int xx = x0; xx < x1; xx++) { uint32_t p = s[xx]; r += (p >> 16) & 255; g += (p >> 8) & 255; b += p & 255; n++; }
+			}
+			out[(size_t)y * w + x] = RGB((uint32_t)((r + n / 2) / n), (uint32_t)((g + n / 2) / n), (uint32_t)((b + n / 2) / n));
+		}
+	}
+	*ow = w; *oh = h;
+	return out;
+}

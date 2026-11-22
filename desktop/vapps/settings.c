@@ -5,6 +5,8 @@
  *   Wi-Fi                the switch, flight mode, saved networks (forget), nearby networks (join with a password), over
  *                        vwifi's control socket and vpower
  *   Display and sound    brightness, volume, mute, microphone (vpower)
+ *   Personalisation      (2026-11-22) the pill or a bar at the bottom, the apps centred or on the left, the size, how solid the
+ *                        background is, and the wallpaper: built-in ones or one of the user's pictures (LOOK_DIR, vcomp/look.h)
  *   Power and security   battery, Power Saver, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
  *                        password (vdiskpw)
  *
@@ -12,7 +14,12 @@
  */
 #define _GNU_SOURCE
 #include "vui.h"
+#include "draw.h"
+#include "look.h"
 #include <ctype.h>
+#include <grp.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -47,9 +54,10 @@ static char *path(const char *fmt, ...)
 static struct vwin *win;
 static struct vui ui;
 
-enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_COUNT };
-static const char *const page_name[PG_COUNT] = { "Apps", "Wi-Fi", "Display and sound", "Power and security" };
-static const int page_icon[PG_COUNT] = { VK_ICON_APP, VK_ICON_WIFI, VK_ICON_BRIGHTNESS, VK_ICON_BATTERY };
+enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_COUNT };
+static const char *const page_name[PG_COUNT] = { "Apps", "Wi-Fi", "Display and sound", "Power and security", "Personalisation" };
+static const int page_icon[PG_COUNT] = { VK_ICON_APP, VK_ICON_WIFI, VK_ICON_BRIGHTNESS, VK_ICON_BATTERY, VK_ICON_IMAGE };
+static const int page_order[PG_COUNT] = { PG_APPS, PG_WIFI, PG_DISPLAY, PG_LOOK, PG_POWER };   /* in the sidebar */
 static int page;
 static int scroll_off[PG_COUNT], page_h[PG_COUNT];
 
@@ -870,6 +878,371 @@ static int read_int(const char *p, int def)
 	return v;
 }
 
+/* ---- Personalisation (maintainer, 2026-11-22) --------------------------------------------------------------------------------- */
+/* The look file (vcomp/look.h) is written here and read by the shell and the compositor, which change at once. While a slider
+   is dragged it is written at most every 150 ms (and once more at the end). A wallpaper from one of the user's pictures
+   (PNG or JPEG in Gallery or Downloads) is decoded by a child process that gives up root first (user nobody, no new rights,
+   limited memory and time): our own decoders (vkit) read the user's file, which could be broken or made to harm, and that
+   process can do nothing with what it reads but write the picture cut and sized for the screen into LOOK_DIR/wallpaper. */
+
+static struct look look;
+static int look_loaded, look_dirty;
+static long long look_written;
+#define MAX_PICS 60
+struct pic { char path[512]; char name[128]; char where[32]; long long mtime; };
+static struct pic pics[MAX_PICS];
+static int npics;
+static uint32_t *thumbs[WP_COUNT + 1];             /* premultiplied, thumb_w x thumb_h; [WP_COUNT]: the user's picture */
+static int thumb_w, thumb_h;
+static char pthumb_key[64];
+static pid_t prep_pid = -1;
+static int prep_fd = -1;
+static char prep_msg[200], prep_path[512], prep_out[100];
+static int prep_ok;
+static int pick = -1;                               /* --pick N: the tests click picture N of the list */
+
+static void look_flush(void)
+{
+	if (!look_dirty) return;
+	int r = look_write(path(LOOK_DIR), &look);
+	if (r) snprintf(prep_msg, sizeof prep_msg, "Cannot save the look: %s", strerror(-r)), prep_ok = 0;
+	look_dirty = 0;
+	look_written = vwin_now_ms();
+}
+
+static void look_changed(void)
+{
+	look_dirty = 1;
+	long long now = vwin_now_ms();
+	if (now - look_written >= 150) look_flush();
+	else vwin_wake_sooner(win, look_written + 150);
+}
+
+static int pic_newer(const void *a, const void *b)
+{
+	long long x = ((const struct pic *)a)->mtime, y = ((const struct pic *)b)->mtime;
+	return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static const char *home_dir(void)
+{
+	const char *h = getenv("VSETTINGS_HOME");
+	if (!h || !h[0]) h = getenv("HOME");
+	return h && h[0] ? h : "/root";
+}
+
+static void scan_dir(const char *dir, const char *where, int depth)
+{
+	DIR *d = opendir(dir);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d)) && npics < MAX_PICS) {
+		if (e->d_name[0] == '.') continue;
+		char p[600];
+		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+		struct stat st;
+		if (stat(p, &st)) continue;
+		if (S_ISDIR(st.st_mode)) { if (depth > 0) scan_dir(p, where, depth - 1); continue; }
+		const char *dot = strrchr(e->d_name, '.');
+		if (!S_ISREG(st.st_mode) || !dot || (strcasecmp(dot, ".png") && strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg"))) continue;
+		if (strlen(p) >= sizeof pics[0].path) continue;
+		struct pic *q = &pics[npics++];
+		snprintf(q->path, sizeof q->path, "%.511s", p);
+		snprintf(q->name, sizeof q->name, "%.127s", e->d_name);
+		snprintf(q->where, sizeof q->where, "%s", where);
+		q->mtime = (long long)st.st_mtime;
+	}
+	closedir(d);
+}
+
+static void pics_scan(void)
+{
+	npics = 0;
+	char d[600];
+	snprintf(d, sizeof d, "%s/Gallery", home_dir());
+	scan_dir(d, "Gallery", 3);
+	snprintf(d, sizeof d, "%s/Downloads", home_dir());
+	scan_dir(d, "Downloads", 1);
+	qsort(pics, (size_t)npics, sizeof pics[0], pic_newer);
+}
+
+/* The screen's size, for cutting the picture: the laptop's own screen (eDP) from the kernel, else the Book's 2880 x 1800. */
+static void screen_size(int *w, int *h)
+{
+	*w = 2880; *h = 1800;
+	DIR *d = opendir(path("/sys/class/drm"));
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		if (!strstr(e->d_name, "-eDP-")) continue;
+		char *t = read_all(path("/sys/class/drm/%s/modes", e->d_name));
+		int a, b;
+		if (t && sscanf(t, "%dx%d", &a, &b) == 2 && a > 0 && b > 0) { *w = a; *h = b; }
+		free(t);
+		if (t) break;
+	}
+	closedir(d);
+}
+
+/* Small pictures of the wallpapers (made once for the window's scale). The user's one comes from LOOK_DIR/wallpaper. */
+static void to_thumb(uint32_t **out, const uint32_t *rgb)
+{
+	free(*out);
+	*out = malloc((size_t)thumb_w * thumb_h * 4);
+	if (!*out) return;
+	for (int i = 0; i < thumb_w * thumb_h; i++) (*out)[i] = 0xff000000u | rgb[i];
+}
+
+static void thumbs_make(void)
+{
+	int tw = S(&ui, 152), th = S(&ui, 95);
+	if (tw != thumb_w || th != thumb_h) {
+		thumb_w = tw; thumb_h = th;
+		struct canvas c = { tw, th, malloc((size_t)tw * th * 4) };
+		if (!c.pix) return;
+		for (int k = 0; k < WP_COUNT; k++) { draw_wallpaper(&c, k, 2880, 1800); to_thumb(&thumbs[k], c.pix); }
+		free(c.pix);
+		pthumb_key[0] = 0;
+	}
+	struct stat st;
+	char key[64] = "";
+	if (stat(path("%s/wallpaper", LOOK_DIR), &st) == 0) snprintf(key, sizeof key, "%lld.%ld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
+	if (!strcmp(key, pthumb_key)) return;
+	snprintf(pthumb_key, sizeof pthumb_key, "%s", key);
+	free(thumbs[WP_COUNT]);
+	thumbs[WP_COUNT] = NULL;
+	int pw, ph, w, h;
+	uint32_t *pix = key[0] ? look_picture_read(path("%s/wallpaper", LOOK_DIR), &pw, &ph) : NULL;
+	uint32_t *fit = pix ? draw_fill_picture(pix, pw, ph, thumb_w, thumb_h, &w, &h) : NULL;
+	free(pix);
+	if (fit && w == thumb_w && h == thumb_h) to_thumb(&thumbs[WP_COUNT], fit);
+	else if (fit) {                                            /* (a picture smaller than the box: drawn as large as it is) */
+		uint32_t *big = calloc((size_t)thumb_w * thumb_h, 4);
+		if (big) { for (int y = 0; y < h; y++) memcpy(big + (size_t)y * thumb_w, fit + (size_t)y * w, (size_t)w * 4); to_thumb(&thumbs[WP_COUNT], big); free(big); }
+	}
+	free(fit);
+}
+
+static void put_thumb(const uint32_t *t, int x, int y)
+{
+	if (!t) return;
+	struct vk_canvas c = { thumb_w, thumb_h, (uint32_t *)t, 0 };
+	vk_blit(ui.cv, &c, VX(&ui, x), VY(&ui, y));
+}
+
+/* The child: decode, cut for the screen, write. Never returns. */
+static void prep_child(int in, int out, int msg, int sw, int sh)
+{
+	if (getuid() == 0 && (setgroups(0, NULL) || setgid(65534) || setuid(65534))) { dprintf(msg, "cannot give up root"); _exit(1); }
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	struct rlimit cpu = { 30, 30 };
+	setrlimit(RLIMIT_CPU, &cpu);
+#ifndef __SANITIZE_ADDRESS__                                   /* (the memory checker of the test builds needs terabytes of address space) */
+	struct rlimit mem = { 1536ul << 20, 1536ul << 20 };
+	setrlimit(RLIMIT_AS, &mem);
+#endif
+	size_t cap = 64u << 20, n = 0;
+	uint8_t *buf = malloc(cap);
+	if (!buf) { dprintf(msg, "out of memory"); _exit(1); }
+	for (;;) {
+		ssize_t r = read(in, buf + n, cap - n);
+		if (r < 0 && errno == EINTR) continue;
+		if (r < 0) { dprintf(msg, "cannot read the picture"); _exit(1); }
+		if (r == 0) break;
+		n += (size_t)r;
+		if (n == cap) { dprintf(msg, "the file is too big (more than 64 MB)"); _exit(1); }
+	}
+	char err[160] = "";
+	struct vk_image *im = n > 3 && buf[0] == 0xff && buf[1] == 0xd8 ? vk_jpeg_decode(buf, n, 8192, err, sizeof err) : vk_png_decode_big(buf, n, err, sizeof err);
+	free(buf);
+	if (!im) { dprintf(msg, "%s", err[0] ? err : "it is not a picture that can be read"); _exit(1); }
+	for (int i = 0; i < im->w * im->h; i++) {                 /* (premultiplied: a see-through PNG's pixels lie on black) */
+		uint32_t p = im->pix[i];
+		im->pix[i] = p & 0xffffff;
+	}
+	int w, h;
+	uint32_t *fit = draw_fill_picture(im->pix, im->w, im->h, sw, sh, &w, &h);
+	if (!fit) { dprintf(msg, "out of memory"); _exit(1); }
+	uint8_t hd[12] = { 'V', 'X', 'W', 'P' };
+	for (int i = 0; i < 4; i++) { hd[4 + i] = (uint8_t)((unsigned)w >> (8 * i)); hd[8 + i] = (uint8_t)((unsigned)h >> (8 * i)); }
+	const char *p = (const char *)hd;
+	size_t left = sizeof hd;
+	for (int part = 0; part < 2; part++) {
+		while (left) {
+			ssize_t r = write(out, p, left);
+			if (r < 0 && errno == EINTR) continue;
+			if (r <= 0) { dprintf(msg, "cannot write the wallpaper"); _exit(1); }
+			p += r; left -= (size_t)r;
+		}
+		p = (const char *)fit; left = (size_t)w * h * 4;
+	}
+	if (fsync(out)) { dprintf(msg, "cannot write the wallpaper"); _exit(1); }
+	dprintf(msg, "ok %dx%d", w, h);
+	_exit(0);
+}
+
+static void prep_done(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)ud;
+	ssize_t r = read(fd, prep_out, sizeof prep_out - 1);
+	if (r > 0) { prep_out[r] = 0; return; }                    /* more until the pipe closes */
+	vwin_unwatch_fd(win, fd);
+	close(fd);
+	prep_fd = -1;
+	int st = 0;
+	if (prep_pid > 0) waitpid(prep_pid, &st, 0);
+	prep_pid = -1;
+	const char *nw = path("%s/wallpaper.new", LOOK_DIR);
+	if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !strncmp(prep_out, "ok", 2) && rename(nw, path("%s/wallpaper", LOOK_DIR)) == 0) {
+		snprintf(look.wallpaper, sizeof look.wallpaper, "picture");
+		snprintf(look.picture, sizeof look.picture, "%s", prep_path);
+		look_dirty = 1;
+		look_flush();
+		snprintf(prep_msg, sizeof prep_msg, "Wallpaper changed.");
+		prep_ok = 1;
+	} else {
+		unlink(nw);
+		snprintf(prep_msg, sizeof prep_msg, "This picture can't be used: %s.", prep_out[0] ? prep_out : WIFSIGNALED(st) ? "it took too long or too much memory" : "it could not be read");
+		prep_ok = 0;
+	}
+	fprintf(stderr, "vsettings: %s (%s)\n", prep_msg, prep_path);
+	vwin_redraw(win);
+}
+
+static void prep_start(const struct pic *q)
+{
+	if (prep_pid > 0) return;
+	int sw, sh;
+	screen_size(&sw, &sh);
+	mkdir(path(LOOK_DIR), 0755);
+	int in = open(q->path, O_RDONLY | O_CLOEXEC);
+	int out = open(path("%s/wallpaper.new", LOOK_DIR), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	int pp[2];
+	if (in < 0 || out < 0 || pipe2(pp, O_CLOEXEC)) {
+		snprintf(prep_msg, sizeof prep_msg, "Cannot open the picture: %s.", strerror(errno));
+		prep_ok = 0;
+		if (in >= 0) close(in);
+		if (out >= 0) close(out);
+		return;
+	}
+	pid_t pid = fork();
+	if (pid == 0) { close(pp[0]); prep_child(in, out, pp[1], sw, sh); }
+	close(in); close(out); close(pp[1]);
+	if (pid < 0) { close(pp[0]); snprintf(prep_msg, sizeof prep_msg, "Cannot start the picture reader."); prep_ok = 0; return; }
+	prep_pid = pid;
+	prep_fd = pp[0];
+	prep_out[0] = 0;
+	snprintf(prep_path, sizeof prep_path, "%s", q->path);
+	snprintf(prep_msg, sizeof prep_msg, "Making the wallpaper from %.120s...", q->name);
+	prep_ok = 1;
+	vwin_watch_fd(win, prep_fd, prep_done, NULL);
+}
+
+/* Two or more choices side by side; returns the one clicked or -1. */
+static int choice(int x, int y, int w, const char *const *names, int n, int current, int enabled)
+{
+	int gap = S(&ui, 6), cw = (w - (n - 1) * gap) / n, hit = -1;
+	for (int i = 0; i < n; i++) {
+		struct vui_rect r = R(x + i * (cw + gap), y, cw, S(&ui, 32));
+		if (i == current && enabled) {
+			vk_rrect(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, (float)S(&ui, 8), C_ACCENT);
+			int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 13), names[i]);
+			vui_text(&ui, r.x + (r.w - tw) / 2, r.y, r.h, names[i], S(&ui, 13), C_TEXT, VK_SEMIBOLD, r.w);
+		} else if (vui_button(&ui, r, names[i], 0, enabled)) hit = i;
+	}
+	return hit;
+}
+
+static void draw_look(int x, int y, int w)
+{
+	if (!look_loaded) { look_read(path(LOOK_DIR), &look); look_loaded = 1; pics_scan(); }
+	if (pick >= 0 && pick < npics && prep_pid < 0) { prep_start(&pics[pick]); pick = -1; }
+	y = heading(x, y, w, "Personalisation", "The bottom of the screen and the wallpaper. Changes show at once.");
+	/* the pill or the bar */
+	y = section(x, y, w, "BOTTOM OF THE SCREEN");
+	int rowh = S(&ui, 72), lw = w - S(&ui, 32);
+	card(x, y, w, 4 * rowh);
+	int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "Two floating pills, or one bar across the bottom", S(&ui, 12), C_TEXT2, VK_REGULAR, w / 2 - S(&ui, 24));
+	static const char *const styles[] = { "Pills", "Bar" };
+	int c = choice(bx, y + (rowh - S(&ui, 32)) / 2, bw2, styles, 2, look.bar, 1);
+	if (c >= 0) { look.bar = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + rowh, lw);
+	int ay = y + rowh;
+	vui_text(&ui, x + S(&ui, 16), ay + S(&ui, 14), S(&ui, 24), "Apps on the bar", S(&ui, 15), look.bar ? C_TEXT : C_TEXT2, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 16), ay + S(&ui, 38), S(&ui, 20), look.bar ? "In the middle, or on the left" : "Only with the bar", S(&ui, 12), C_TEXT2, VK_REGULAR, w / 2 - S(&ui, 24));
+	static const char *const aligns[] = { "Centre", "Left" };
+	c = choice(bx, ay + (rowh - S(&ui, 32)) / 2, bw2, aligns, 2, look.left, look.bar);
+	if (c >= 0) { look.left = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, lw);
+	int sy = y + 2 * rowh;
+	char t[64];
+	snprintf(t, sizeof t, "Size  %d", look.size);
+	vui_text(&ui, x + S(&ui, 16), sy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
+	int v = look.size - LOOK_SIZE_MIN;
+	if (vui_slider(&ui, R(x + S(&ui, 8), sy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, LOOK_SIZE_MAX - LOOK_SIZE_MIN) && v + LOOK_SIZE_MIN != look.size) {
+		look.size = v + LOOK_SIZE_MIN;
+		look_changed();
+	}
+	vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, lw);
+	int oy = y + 3 * rowh;
+	snprintf(t, sizeof t, "Background  %d%%", look.opacity);
+	vui_text(&ui, x + S(&ui, 16), oy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 200), oy + S(&ui, 10), S(&ui, 24), "100% solid, 0% see-through; icons and text stay solid", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
+	v = look.opacity;
+	if (vui_slider(&ui, R(x + S(&ui, 8), oy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, 100) && v != look.opacity) {
+		look.opacity = v;
+		look_changed();
+	}
+	y += 4 * rowh + S(&ui, 24);
+	/* the wallpaper */
+	y = section(x, y, w, "WALLPAPER");
+	thumbs_make();
+	int gap = S(&ui, 16), tw = thumb_w, cols = (w + gap) / (tw + gap), n = WP_COUNT + (thumbs[WP_COUNT] ? 1 : 0);
+	if (cols < 1) cols = 1;
+	for (int i = 0; i < n; i++) {
+		int tx = x + (i % cols) * (tw + gap), ty = y + (i / cols) * (thumb_h + S(&ui, 34));
+		const char *id = i < WP_COUNT ? look_wallpapers[i].id : "picture";
+		int sel = !strcmp(look.wallpaper, id);
+		struct vui_rect r = R(tx - S(&ui, 4), ty - S(&ui, 4), tw + S(&ui, 8), thumb_h + S(&ui, 30));
+		if (vui_row(&ui, r, sel, (float)S(&ui, 10)) && !sel) {
+			if (i < WP_COUNT) { snprintf(look.wallpaper, sizeof look.wallpaper, "%s", id); look_changed(); }
+			else { snprintf(look.wallpaper, sizeof look.wallpaper, "picture"); look_changed(); }
+		}
+		if (sel) vk_rrect_border(ui.cv, (float)VX(&ui, tx - S(&ui, 2)), (float)VY(&ui, ty - S(&ui, 2)), (float)(tw + S(&ui, 4)), (float)(thumb_h + S(&ui, 4)), (float)S(&ui, 6), (float)S(&ui, 2), 0, C_ACCENT);
+		put_thumb(thumbs[i], tx, ty);
+		vui_text(&ui, tx, ty + thumb_h + S(&ui, 2), S(&ui, 22), i < WP_COUNT ? look_wallpapers[i].name : "Your picture", S(&ui, 12), sel ? C_TEXT : C_TEXT2, sel ? VK_SEMIBOLD : VK_REGULAR, tw);
+	}
+	y += ((n + cols - 1) / cols) * (thumb_h + S(&ui, 34)) + S(&ui, 8);
+	if (prep_msg[0]) {
+		vui_text(&ui, x, y, S(&ui, 22), prep_msg, S(&ui, 13), prep_pid > 0 ? C_TEXT2 : prep_ok ? C_LIGHT : C_DANGER, VK_REGULAR, w);
+		y += S(&ui, 30);
+	}
+	/* the user's pictures */
+	y = section(x, y, w, "YOUR PICTURES (GALLERY AND DOWNLOADS)");
+	if (!npics) {
+		vui_text(&ui, x, y, S(&ui, 22), "No PNG or JPEG pictures in Gallery or Downloads.", S(&ui, 13), C_TEXT2, VK_REGULAR, w);
+		y += S(&ui, 40);
+	} else {
+		int rh = S(&ui, 44);
+		card(x, y, w, npics * rh);
+		for (int i = 0; i < npics; i++) {
+			struct vui_rect r = R(x, y + i * rh, w, rh);
+			int cur = !strcmp(look.wallpaper, "picture") && !strcmp(look.picture, pics[i].path);
+			if (vui_row(&ui, r, cur, (float)S(&ui, 12)) && prep_pid < 0) prep_start(&pics[i]);
+			vk_icon(ui.cv, VK_ICON_IMAGE, VX(&ui, x + S(&ui, 14)), VY(&ui, r.y + (rh - S(&ui, 20)) / 2), S(&ui, 20), C_TEXT2);
+			vui_text(&ui, x + S(&ui, 46), r.y, rh, pics[i].name, S(&ui, 14), C_TEXT, VK_REGULAR, w - S(&ui, 180));
+			vui_text(&ui, x + w - S(&ui, 120), r.y, rh, pics[i].where, S(&ui, 12), C_TEXT2, VK_REGULAR, S(&ui, 110));
+			if (i + 1 < npics) vui_divider(&ui, x + S(&ui, 16), r.y + rh, w - S(&ui, 32));
+		}
+		y += npics * rh + S(&ui, 8);
+		vui_text(&ui, x, y, S(&ui, 20), "Click a picture to use it. It fills the screen (the edges that stick out are cut off). Progressive JPEGs are not read yet.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
+		y += S(&ui, 40);
+	}
+	page_h[PG_LOOK] = y;
+}
+
 static const int idle_choices[] = { 0, 60, 120, 300, 600, 900, 1800, 3600 };
 static const char *const idle_names[] = { "Never", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "1 hour" };
 
@@ -975,7 +1348,8 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
 	/* the sidebar */
 	int y = S(&ui, 20);
-	for (int i = 0; i < PG_COUNT; i++) {
+	for (int oi = 0; oi < PG_COUNT; oi++) {
+		int i = page_order[oi];
 		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
 		if (vui_row(&ui, r, page == i, (float)S(&ui, 10))) {
 			if (page != i) { page = i; confirm_id[0] = 0; vui_focus(&ui, -1); if (i == PG_WIFI && wifi_fd >= 0) { wifi_cmd("list"); } }
@@ -995,6 +1369,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	case PG_WIFI: draw_wifi(cx, cy, cw); break;
 	case PG_DISPLAY: draw_display(cx, cy, cw); break;
 	case PG_POWER: draw_power(cx, cy, cw); break;
+	case PG_LOOK: draw_look(cx, cy, cw); break;
 	}
 	vui_scroll_end(&ui);
 	/* a thin scroll bar */
@@ -1021,16 +1396,18 @@ static void on_timer(struct vwin *w)
 {
 	(void)w;
 	long long now = vwin_now_ms();
-	if (quit_at && now >= quit_at) { vwin_quit(win); return; }
+	if (quit_at && now >= quit_at) { look_flush(); vwin_quit(win); return; }
+	if (look_dirty && now - look_written >= 150) look_flush();
 	if (power_fd < 0 && now >= power_retry) power_connect();
 	if (wifi_fd < 0 && now >= wifi_retry) wifi_connect();
 	long long next = quit_at;
 	if (power_fd < 0 && (!next || power_retry < next)) next = power_retry;
 	if (wifi_fd < 0 && (!next || wifi_retry < next)) next = wifi_retry;
+	if (look_dirty && (!next || look_written + 150 < next)) next = look_written + 150;
 	if (next) vwin_wake_at(win, next);
 	vwin_redraw(win);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); if (look_loaded) pics_scan(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };
@@ -1043,6 +1420,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--page") && i + 1 < argc) page = atoi(argv[++i]) % PG_COUNT;
 		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--pick") && i + 1 < argc) pick = atoi(argv[++i]);
 	}
 	win = vwin_create("Settings", "settings", 960, 640, 640, 420, &ops, NULL);
 	if (!win) return 1;
@@ -1053,6 +1431,7 @@ int main(int argc, char **argv)
 	if (shot) { quit_at = vwin_now_ms() + shot * 1000L; vwin_wake_at(win, quit_at); }
 	vwin_redraw(win);
 	vwin_run(win);
+	look_flush();
 	vwin_destroy(win);
 	return 0;
 }

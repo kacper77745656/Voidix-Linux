@@ -14,6 +14,7 @@
 #include <wayland-client.h>
 #include "voidix-shell-v1-client-protocol.h"
 #include "vk.h"
+#include "look.h"
 
 /* ---- the mock-up's colours --------------------------------------------------------------------------------------------- */
 #define C_PILL      VK_RGB(0x12141a)   /* pills, level bar, cards */
@@ -32,10 +33,10 @@
 #define C_FIELD     VK_RGB(0x0d0e12)   /* search field */
 #define C_ON_TEXT2  VK_RGB(0xa9b8d4)   /* status text on a lit tile */
 
-#define PILL_H 56
+/* The pill's height is the look's size now (Personalisation, 2026-11-22: 40 to 80, the mock-up's 56 by default); everything in
+   it grows and shrinks with it (struct barm). The pills float 12 from the screen's edges; the bar lies on the bottom edge. */
 #define PILL_MARGIN 12
-#define RESERVED_BOTTOM (PILL_MARGIN + PILL_H + PILL_MARGIN)       /* 80: the strip kept free of maximised windows */
-#define MENU_GAP 12                                                 /* menus sit 12 above the pills: bottom 80 */
+#define MENU_GAP 12                                                 /* menus sit 12 above the pills (or the bar) */
 
 #define MAX_APPS 128
 #define MAX_WINDOWS 128
@@ -120,8 +121,19 @@ struct win {
 struct bar_item { int kind; int app; char app_id[128]; int nwin; int focused; int running; int pinned; int x, w; };
 enum { ITEM_HOME, ITEM_DIVIDER, ITEM_APP };
 
+/* The sizes inside the pill or bar, worked out from its height (bar.c, bar_metrics): logical pixels. */
+struct barm {
+	float k;                           /* height / 56 */
+	int h;                             /* the pill's or bar's height */
+	int item, icon, pad, gap, div_h;   /* a button of the centre group, its icon, padding, gap, a divider's height */
+	int grp_h, sicon, sgap, bat;       /* the status group: its height, icon size, gap, battery icon width */
+	int t_time, t_date, t_bat;         /* text sizes */
+};
+
 struct bar {
 	struct panel *mid, *right;
+	struct panel *back;                /* the bar across the bottom (style "bar"): behind mid and right; NULL with the pills */
+	struct barm m;
 	struct bar_item items[MAX_APPS + MAX_WINDOWS + 4];
 	int nitems;
 	int mid_hover, mid_down;           /* item index or -1 */
@@ -236,6 +248,11 @@ struct shell {
 	char rec_names[6][64];                               /* the apps that were recording when the list was last read */
 	int rec_n;
 
+	/* the look (Settings' Personalisation page; vcomp/look.h), read at start and when its folder changes */
+	struct look look;
+	const char *look_dir;
+	int look_fd;                                         /* inotify on look_dir, -1 = not watching */
+
 	struct bar bar;
 	struct home home;
 	struct quick quick;
@@ -282,6 +299,12 @@ void data_tick(struct shell *sh, long long now);
 
 /* bar.c */
 void bar_init(struct shell *sh);
+void bar_metrics(struct shell *sh);                             /* the sizes in struct barm from the look */
+void bar_apply_look(struct shell *sh);                          /* the look changed: pill or bar, size, opacity, the apps' place */
+int shell_reserved(struct shell *sh);                           /* the strip at the bottom kept free of maximised windows */
+int shell_menu_bottom(struct shell *sh);                        /* where the menus' bottom edge sits (y, logical) */
+void look_init(struct shell *sh);                               /* read the look and watch its folder */
+void look_event(struct shell *sh);                              /* the folder changed */
 void bar_rebuild(struct shell *sh, int force);
 void bar_redraw(struct shell *sh);                              /* the right pill: status icons and the clock */
 void bar_set_hidden(struct shell *sh, int hidden);
@@ -295,6 +318,7 @@ void home_close(struct shell *sh);
 void home_toggle(struct shell *sh);
 void home_refilter(struct shell *sh);
 void home_launch_selected(struct shell *sh);
+void home_place(struct shell *sh);                              /* where it opens (the look may have changed) */
 
 /* quick.c */
 void quick_init(struct shell *sh);
@@ -302,6 +326,7 @@ void quick_open(struct shell *sh);
 void quick_close(struct shell *sh);
 void quick_toggle(struct shell *sh);
 void quick_state_changed(struct shell *sh);
+void quick_place(struct shell *sh);
 
 /* cards.c */
 void cards_init(struct shell *sh);

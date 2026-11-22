@@ -59,11 +59,13 @@ void home_refilter(struct shell *sh)
 	if (h->scroll < 0) h->scroll = 0;
 }
 
+/* Above the pill (centred), or above the home button at the left when the bar has its apps on the left (Personalisation). */
 static void place(struct shell *sh)
 {
 	struct home *h = H(sh);
 	panel_resize(h->p, HOME_W, home_h(h));
-	panel_move(h->p, (sh->W - HOME_W) / 2, sh->H - RESERVED_BOTTOM - home_h(h), 0);
+	int x = sh->look.bar && sh->look.left ? PILL_MARGIN : (sh->W - HOME_W) / 2;
+	panel_move(h->p, x, shell_menu_bottom(sh) - home_h(h), 0);
 	panel_damage(h->p);
 }
 
@@ -316,3 +318,5 @@ void home_toggle(struct shell *sh)
 {
 	if (H(sh)->open) home_close(sh); else home_open(sh);
 }
+
+void home_place(struct shell *sh) { if (H(sh)->p) place(sh); }
