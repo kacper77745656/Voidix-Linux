@@ -293,6 +293,12 @@ static void press(int code, int shift, long t)
 	if (shift) srv_key(srv, KEY_LEFTSHIFT, 0, t);
 }
 
+/* damage as frame_clip sees it (hh_damage, below) */
+static struct rect dmg_now;
+static int dmg_any;
+static unsigned long long dmg_frames, dmg_area, dmg_max;
+static struct rect dmg_maxr;
+
 static void run_step(struct step *st)
 {
 	long t = now_ms() - t0;
@@ -314,6 +320,11 @@ static void run_step(struct step *st)
 			free(hh_rcanvas);
 			hh_rcanvas = NULL;
 		}
+	} else if (!strcmp(st->cmd, "dmg")) {                 /* damage since the last "dmg" (hh_damage) */
+		printf("hh: dmg %s frames %llu area %llu max %llu (%d,%d %dx%d)\n", st->arg, dmg_frames, dmg_area, dmg_max,
+		       dmg_maxr.x, dmg_maxr.y, dmg_maxr.w, dmg_maxr.h);
+		fflush(stdout);
+		dmg_frames = dmg_area = dmg_max = 0;
 	} else if (!strcmp(st->cmd, "texrows")) {             /* rows sent to textures since the last "texrows" (HH_GPU_TEX) */
 		extern unsigned long long hh_tex_rows;
 		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);
@@ -363,11 +374,39 @@ static void run_step(struct step *st)
 	srv_flush(srv);
 }
 
+/* Damage as vcomp's frame_clip sees it: per tick, the box around all damage (the area a frame draws). "dmg LABEL" prints
+   the ticks with damage, their summed box area (physical px) and the biggest box since the last "dmg"; HH_DMG_LOG=1 prints
+   every tick's box. */
+static void hh_damage(void *ctx, struct rect r)
+{
+	(void)ctx;
+	if (r.w <= 0 || r.h <= 0) return;
+	if (!dmg_any) dmg_now = r;
+	else {
+		int x0 = r.x < dmg_now.x ? r.x : dmg_now.x, y0 = r.y < dmg_now.y ? r.y : dmg_now.y;
+		int x1 = r.x + r.w > dmg_now.x + dmg_now.w ? r.x + r.w : dmg_now.x + dmg_now.w;
+		int y1 = r.y + r.h > dmg_now.y + dmg_now.h ? r.y + r.h : dmg_now.y + dmg_now.h;
+		dmg_now = (struct rect){ x0, y0, x1 - x0, y1 - y0 };
+	}
+	dmg_any = 1;
+}
+
+static void dmg_tick(long t)
+{
+	if (!dmg_any) return;
+	unsigned long long a = (unsigned long long)dmg_now.w * dmg_now.h;
+	dmg_frames++; dmg_area += a;
+	if (a > dmg_max) { dmg_max = a; dmg_maxr = dmg_now; }
+	if (getenv("HH_DMG_LOG")) printf("hh: dmg %ld %d,%d %dx%d\n", t, dmg_now.x, dmg_now.y, dmg_now.w, dmg_now.h);
+	dmg_any = 0;
+}
+
 static int on_tick(void *data)
 {
 	(void)data;
 	long t = now_ms() - t0;
 	srv_tick(srv);
+	dmg_tick(t);
 	if (!noframes) srv_frame_done(srv, (uint32_t)t);
 	srv_frame_watch(srv, seat_now(), noframes ? "hh: frames stopped by the script" : "hh");
 	while (next_step < nsteps && steps[next_step].ms <= t) run_step(&steps[next_step++]);
@@ -394,6 +433,7 @@ int main(int argc, char **argv)
 	struct srv_output out = { .width = W, .height = H, .scale = SC, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
 	snprintf(out.name, sizeof out.name, "HH-1");
 	struct srv_hooks hooks = { 0 };
+	hooks.damage = hh_damage;
 	srv_set_debug(!getenv("HH_NO_DEBUG"));      /* the debug log and the "wm" lines the benches read (off by default in the real compositor) */
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
