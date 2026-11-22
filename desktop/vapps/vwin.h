@@ -44,13 +44,6 @@ struct vwin {
 	int only_top;                  /* >0: the app changes only the rows above this (physical px) once its first picture is out;
 	                                  the rest is under something else (Mistral: the page). Saves looking at every row. */
 	struct vk_font *font;          /* Inter */
-	/* For apps that draw only what changed (2026-11-22, Terminal). Before each draw call vwin sets `fresh` (1: the picture is
-	   new or its contents are not known: draw all of it; 0: it still holds the last picture drawn) and sets the touched
-	   rows to all of them. An app that changed only some rows sets touched_y0 .. touched_y1 - 1 (physical px; y1 <= y0:
-	   nothing changed): vwin looks only there for changes. With touched_sure = 1 it does not look at all and sends those
-	   rows (they all changed, or near enough). */
-	int fresh;
-	int touched_y0, touched_y1, touched_sure;
 	void *priv;
 };
 

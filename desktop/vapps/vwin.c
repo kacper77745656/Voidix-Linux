@@ -71,8 +71,6 @@ struct priv {
 	const struct vwin_raw *raw;       /* Mistral: the keyboard and clipboard as they arrive (vwin_set_raw) */
 	int broken;                       /* the connection to the compositor is gone */
 	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
-	struct wl_callback *frame_cb;     /* the compositor's "the screen showed your last picture" (see do_draw) */
-	int configure_due;                /* a configure to answer: the next picture is made without waiting for frame_cb */
 };
 
 static const struct vwin_raw *raw_ops;          /* vwin_set_raw (Mistral) */
@@ -125,48 +123,29 @@ static int buf_make(struct priv *p, struct buf *b, int w, int h)
    here a number is worked out for every row and compared with the row's number from last time. The runs of changed rows are
    returned in run[] (y, height pairs; at most max of them, the rest joined into the last one). Returns the number of runs:
    0 = nothing changed; -1 = not known (the first picture, or no memory): everything. */
-/* Four lanes of two pixels each, joined at the end (2026-11-22: one lane waited on each multiplication before the next; four
-   independent ones are about three times as fast: 1.6 ms instead of 5 ms for a 2880 x 1800 picture here, close to the
-   speed of reading the memory). A change of any one bit anywhere in a row changes the number (tested). */
 static uint64_t row_number(const uint32_t *px, int w)
 {
-	const uint64_t K = 0xff51afd7ed558ccdull;
-	uint64_t a = 0x9e3779b97f4a7c15ull, b = 0xc2b2ae3d27d4eb4full, c = 0x165667b19e3779f9ull, d = 0x27d4eb2f165667c5ull;
+	uint64_t h = 0x9e3779b97f4a7c15ull;
 	int i = 0;
-	for (; i + 8 <= w; i += 8) {
-		uint64_t v0, v1, v2, v3;
-		memcpy(&v0, px + i, 8); memcpy(&v1, px + i + 2, 8); memcpy(&v2, px + i + 4, 8); memcpy(&v3, px + i + 6, 8);
-		a = (a ^ v0) * K; a ^= a >> 29;
-		b = (b ^ v1) * K; b ^= b >> 29;
-		c = (c ^ v2) * K; c ^= c >> 29;
-		d = (d ^ v3) * K; d ^= d >> 29;
+	for (; i + 1 < w; i += 2) {
+		uint64_t v = (uint64_t)px[i] | (uint64_t)px[i + 1] << 32;
+		h = (h ^ v) * 0xff51afd7ed558ccdull;
+		h ^= h >> 29;
 	}
-	for (; i < w; i++) { a = (a ^ px[i]) * K; a ^= a >> 29; }
-	a = (a ^ b) * K; a ^= a >> 29;
-	a = (a ^ c) * K; a ^= a >> 29;
-	a = (a ^ d) * K; a ^= a >> 29;
-	return a;
+	if (i < w) { h = (h ^ px[i]) * 0xff51afd7ed558ccdull; h ^= h >> 29; }
+	return h;
 }
 
 static int p_only_top;                 /* the window's only_top for this picture (do_draw) */
-/* Rows y0..y1-1 may have changed (the rest is as last time); sure: they did, do not look. A row number 0 means "not known"
-   (row_number never gives 0). */
-static int changed_rows(struct buf *b, int run[][2], int max, int y0, int y1, int sure)
+static int changed_rows(struct buf *b, int run[][2], int max)
 {
 	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
 	if (!b->rows) return -1;
 	int n = 0, known = b->rows_known;
 	int last = known && p_only_top > 0 && p_only_top < b->h ? p_only_top : b->h;
-	if (!known) { y0 = 0; y1 = b->h; sure = 0; }
-	if (y0 < 0) y0 = 0;
-	if (y1 > last) y1 = last;
-	for (int y = y0; y < y1; y++) {
-		uint64_t v = 0;
-		if (!sure) {
-			v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
-			if (!v) v = 1;
-			if (known && v == b->rows[y]) continue;
-		}
+	for (int y = 0; y < last; y++) {
+		uint64_t v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
+		if (known && v == b->rows[y]) continue;
 		b->rows[y] = v;
 		if (n && run[n - 1][0] + run[n - 1][1] == y) run[n - 1][1]++;            /* the run goes on */
 		else if (n < max) { run[n][0] = y; run[n][1] = 1; n++; }
@@ -176,27 +155,10 @@ static int changed_rows(struct buf *b, int run[][2], int max, int y0, int y1, in
 	return known ? n : -1;
 }
 
-static void frame_done(void *data, struct wl_callback *cb, uint32_t time)
-{
-	struct priv *p = data;
-	(void)time;
-	wl_callback_destroy(cb);
-	p->frame_cb = NULL;
-	if (p->dirty) p->draw_tried = 0;                 /* a picture waited for this: it is made in this turn */
-}
-static const struct wl_callback_listener frame_listener = { frame_done };
-
 static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
 	if (!p->configured || !w->w || !w->h) return;
-	/* One picture per screen refresh (2026-11-22, maintainer: scrolling in Terminal cost over 10 % of the processor and the GPU):
-	   after a picture, the next one waits for the compositor's frame callback, which comes when the screen has shown it (at
-	   most 120 a second; none while the window is minimised or the compositor has given the screen away). Until then every
-	   event that changes something only marks the picture as owed, and one picture shows all of them. Before, every event
-	   made a picture, and the compositor copied each one to the GPU, also those the screen never showed. A configure is
-	   answered at once. */
-	if (p->frame_cb && !p->configure_due) return;
 	/* One buffer is enough (review 2026-11; there were two, each the size of the window: 21 MB for a full-screen one): the
 	   compositor copies a shared-memory picture when it is committed and gives the buffer back at once, so it is free again
 	   by the time the next picture is due. If it is not (the compositor has not got to the commit yet), the picture is made
@@ -209,16 +171,12 @@ static void do_draw(struct priv *p)
 	/* Cleared before the app draws, so that a click handled while drawing (the app changes what it shows after the widgets
 	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
 	p->dirty = 0;
-	w->fresh = !b->rows || !b->rows_known;
-	w->touched_y0 = 0; w->touched_y1 = w->h; w->touched_sure = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
 	p_only_top = w->only_top;
-	int run[16][2], n = changed_rows(b, run, 16, w->touched_y0, w->touched_y1, w->touched_sure);
+	int run[16][2], n = changed_rows(b, run, 16);
 	if (n == 0) return;                              /* the same picture as last time: nothing to tell the compositor */
-	p->configure_due = 0;
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
-	if (!p->frame_cb) { p->frame_cb = wl_surface_frame(p->surf); wl_callback_add_listener(p->frame_cb, &frame_listener, p); }
 	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
 	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, 0, run[i][0], w->w, run[i][1]);
 	wl_surface_commit(p->surf);
@@ -249,7 +207,6 @@ static void xs_configure(void *data, struct xdg_surface *xs, uint32_t serial)
 {
 	struct priv *p = data;
 	xdg_surface_ack_configure(xs, serial);
-	p->configure_due = 1;
 	if (!p->configured) {
 		p->configured = 1;
 		if (p->pub->ops->resized) p->pub->ops->resized(p->pub);
@@ -828,7 +785,6 @@ void vwin_destroy(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	buf_free(&p->buf);
-	if (p->frame_cb) wl_callback_destroy(p->frame_cb);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
 	xdg_toplevel_destroy(p->top);
 	xdg_surface_destroy(p->xs);
