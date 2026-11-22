@@ -20,6 +20,14 @@ static inline struct rect rect_union(struct rect a, struct rect b)
 	return (struct rect){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+static inline struct rect rect_intersect(struct rect a, struct rect b)
+{
+	int x0 = a.x > b.x ? a.x : b.x, y0 = a.y > b.y ? a.y : b.y;
+	int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+	int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+	return (struct rect){ x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
+}
+
 /* Overlapping or sharing an edge. */
 static inline int rect_touch(struct rect a, struct rect b)
 {

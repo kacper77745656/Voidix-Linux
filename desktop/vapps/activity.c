@@ -858,32 +858,10 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 	return y;
 }
 
-static void draw(struct vwin *wv, struct vk_canvas *cv)
+/* The list (apps, services, system lines) from content row `ly` on; returns the height it needs (for the scroll area). */
+static int draw_list(struct cols c, struct vui_rect area, int w)
 {
-	(void)wv;
-	vui_begin(&ui, cv);
-	for (int i = 0; i < cv->w * cv->h; i++) cv->pix[i] = C_BG;
-	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 20);
-	vui_text(&ui, x, y, S(&ui, 34), "Activity", S(&ui, 24), C_TEXT, VK_SEMIBOLD, w);
-	y += S(&ui, 46);
-	int bottom;
-	draw_tiles(x, y, w, &bottom);
-	y = bottom + S(&ui, 6);
-	struct cols c;
-	c.name = x + S(&ui, 14);
-	c.right = x + w - S(&ui, 14);
-	c.end = c.right - S(&ui, 144);                                 /* room for "Cancel  End" (the columns do not move) */
-	c.disk = c.end - S(&ui, 190);
-	c.mem = c.disk - S(&ui, 100);
-	c.cpu = c.mem - S(&ui, 80);
-	header(c, y);
-	y += S(&ui, 34);
-	vk_rrect(cv, (float)x, (float)y, (float)w, (float)S(&ui, 1), 0, C_LINE);
-	int note_h = note[0] ? S(&ui, 30) : 0;
-	struct vui_rect area = R(x, y + S(&ui, 2), w, cv->h - y - S(&ui, 2) - note_h - S(&ui, 8));
-	if (area.h < S(&ui, 40)) area.h = S(&ui, 40);
 	static int idx[MAX_ROWS];
-	vui_scroll_begin(&ui, area, list_h, &list_off);
 	int ly = area.y + S(&ui, 6);
 	vui_text(&ui, c.name, ly, S(&ui, 24), "APPS", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
@@ -912,14 +890,222 @@ static void draw(struct vwin *wv, struct vk_canvas *cv)
 		vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.disk);
 	}
 	ly += nsys * rh;
-	list_h = ly - area.y + S(&ui, 12);
-	vui_scroll_end(&ui);
-	if (list_h > area.h) {
-		int th = (int)((long long)area.h * area.h / list_h), ty = area.y + (int)((long long)list_off * area.h / list_h);
-		vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+	return ly - area.y + S(&ui, 12);
+}
+
+/* The scroll bar's thumb (window rows ty .. ty + th - 1), 0 high when the list fits. */
+static void thumb_of(struct vui_rect area, int lh, int off, int *ty, int *th)
+{
+	*ty = *th = 0;
+	if (lh <= area.h) return;
+	*th = (int)((long long)area.h * area.h / lh);
+	*ty = area.y + (int)((long long)off * area.h / lh);
+}
+
+static void draw_thumb(struct vk_canvas *cv, struct vui_rect area, int ty, int th)
+{
+	if (th > 0) vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+}
+
+/* Scrolling the list alone (2026-11-22, maintainer: scrolling Activity cost about 90 % of a core and up to 100 pictures a second;
+   every picture drew the whole window, and the compositor took most of it again). The list's rows already in the picture are
+   moved (memmove here, and the compositor moves its own copy: vwin_moved, scrolling on the GPU), and only these are drawn
+   again: the rows that came in, the rows around the pointer (the row under it lights up, the one it leaves goes dark) and the
+   scroll bar. Everything else draws the whole window: a new sample (every 2 s), a click, a key, a held button, the focus, a
+   note, another size, the pointer outside the list, a jump of a whole page. */
+static struct { int valid, w, h, off, mx, my, list_h, ty, th, lw; struct vui_rect area; struct cols c; } last;
+static int full_due = 1;
+/* For the tests (tests/vcomp-headless/activity-scroll.sh): VACTIVITY_FULL draws every picture whole (as before);
+   VACTIVITY_CHECK draws the whole window again after every scroll-only picture, into a picture of its own, and says on
+   stderr how many rows differ ("activity check: ..."); VACTIVITY_INTERVAL_MS changes the 2 s between samples. */
+static int force_full, check_scroll, interval_ms = INTERVAL_MS;
+static long fast_pictures, sent_rows, moved_rows;
+
+static int in_rect(struct vui_rect r, int x, int y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
+
+static int scroll_only(struct vwin *wv, struct vk_canvas *cv)
+{
+	struct vui_rect a = last.area;
+	if (force_full || full_due || !last.valid || wv->fresh || cv->w != last.w || cv->h != last.h || a.y + a.h > cv->h) return 0;
+	if (ui.click || ui.rclick || ui.press || ui.nkeys || ui.down || ui.active >= 0) return 0;
+	if ((last.mx >= 0 && !in_rect(a, last.mx, last.my)) || (ui.mx >= 0 && !in_rect(a, ui.mx, ui.my))) return 0;
+	int max = last.list_h > a.h ? last.list_h - a.h : 0, off = last.off;
+	if (ui.scroll && ui.mx >= 0) off += ui.scroll;
+	off = off > max ? max : off < 0 ? 0 : off;
+	int d = off - last.off;
+	if (d >= a.h || -d >= a.h) return 0;
+	ui.scroll = 0;
+	size_t stride = (size_t)(cv->stride ? cv->stride : cv->w);
+	if (d > 0) memmove(vk_row(cv, a.y), vk_row(cv, a.y + d), (size_t)(a.h - d) * stride * 4);
+	else if (d < 0) memmove(vk_row(cv, a.y - d), vk_row(cv, a.y), (size_t)(a.h + d) * stride * 4);
+	/* the parts to draw again (window rows), merged and kept inside the list */
+	int band[3][2], nb = 0, R = S(&ui, 44);
+	if (d > 0) { band[nb][0] = a.y + a.h - d; band[nb][1] = a.y + a.h; nb++; }
+	if (d < 0) { band[nb][0] = a.y; band[nb][1] = a.y - d; nb++; }
+	if (last.my >= 0) { band[nb][0] = last.my - d - R; band[nb][1] = last.my - d + R; nb++; }
+	if (ui.my >= 0) { band[nb][0] = ui.my - R; band[nb][1] = ui.my + R; nb++; }
+	for (int i = 0; i < nb; i++) {
+		if (band[i][0] < a.y) band[i][0] = a.y;
+		if (band[i][1] > a.y + a.h) band[i][1] = a.y + a.h;
 	}
+	for (int i = 0; i < nb; i++)                        /* sorted by start (at most three) */
+		for (int j = i + 1; j < nb; j++)
+			if (band[j][0] < band[i][0]) { int t0 = band[i][0], t1 = band[i][1]; band[i][0] = band[j][0]; band[i][1] = band[j][1]; band[j][0] = t0; band[j][1] = t1; }
+	int m = 0;
+	for (int i = 0; i < nb; i++) {
+		if (band[i][1] <= band[i][0]) continue;
+		if (m && band[i][0] <= band[m - 1][1]) { if (band[i][1] > band[m - 1][1]) band[m - 1][1] = band[i][1]; }
+		else { band[m][0] = band[i][0]; band[m][1] = band[i][1]; m++; }
+	}
+	list_off = off;
+	/* the scroll bar: its old place (moved with the rows) and its new one */
+	int ty, th;
+	thumb_of(a, last.list_h, off, &ty, &th);
+	int bx = a.x + a.w - S(&ui, 6), bw = S(&ui, 4), t0 = a.y + a.h, t1 = a.y;
+	if (last.th > 0) { t0 = last.ty - d; t1 = last.ty - d + last.th; }
+	if (th > 0) { if (ty < t0) t0 = ty; if (ty + th > t1) t1 = ty + th; }
+	if (t0 < a.y) t0 = a.y;
+	if (t1 > a.y + a.h) t1 = a.y + a.h;
+	/* What these rows hold now (the moved picture), so that only the rows that really change are sent: most of the rows
+	   around the pointer and of the bar come out the same. */
+	int rng[4][2], nr = 0;
+	for (int i = 0; i < m; i++) { rng[nr][0] = band[i][0]; rng[nr][1] = band[i][1]; nr++; }
+	if (t1 > t0) { rng[nr][0] = t0; rng[nr][1] = t1; nr++; }
+	size_t rows_kept = 0, wpx = (size_t)cv->w;
+	for (int i = 0; i < nr; i++) rows_kept += (size_t)(rng[i][1] - rng[i][0]);
+	uint32_t *was = rows_kept ? malloc(rows_kept * wpx * 4) : NULL;
+	if (was) {
+		size_t o = 0;
+		for (int i = 0; i < nr; i++) for (int y = rng[i][0]; y < rng[i][1]; y++, o++) memcpy(was + o * wpx, vk_row(cv, y), wpx * 4);
+	}
+	for (int i = 0; i < m; i++) {
+		for (int y = band[i][0]; y < band[i][1]; y++) { uint32_t *row = vk_row(cv, y); for (int x = 0; x < cv->w; x++) row[x] = C_BG; }
+		vui_scroll_part(&ui, a, band[i][0], band[i][1], off);
+		draw_list(last.c, a, last.lw);
+		vui_scroll_end(&ui);
+	}
+	if (t1 > t0) {
+		for (int y = t0; y < t1; y++) { uint32_t *row = vk_row(cv, y); for (int x = bx; x < bx + bw && x < cv->w; x++) row[x] = C_BG; }
+		draw_thumb(cv, a, ty, th);
+	}
+	/* the rows to send: those that came in (always: the compositor's copy has nothing there) and those that changed */
+	int in0 = d > 0 ? a.y + a.h - d : a.y, in1 = d > 0 ? a.y + a.h : d < 0 ? a.y - d : a.y;
+	int run0 = -1, runs = 0;
+	for (int y = a.y; y <= a.y + a.h; y++) {
+		int ch = 0;
+		if (y < a.y + a.h) {
+			if (y >= in0 && y < in1) ch = 1;
+			else {
+				size_t o = 0;
+				for (int i = 0; i < nr && !ch; i++) {
+					if (y >= rng[i][0] && y < rng[i][1]) ch = !was || memcmp(was + (o + (size_t)(y - rng[i][0])) * wpx, vk_row(cv, y), wpx * 4) != 0;
+					o += (size_t)(rng[i][1] - rng[i][0]);
+				}
+			}
+		}
+		if (ch && run0 < 0) run0 = y;
+		if (!ch && run0 >= 0) { vwin_touched(wv, run0, y); runs++; sent_rows += y - run0; run0 = -1; }
+	}
+	free(was);
+	if (!runs) vwin_touched(wv, 0, 0);
+	wv->touched_sure = 1;
+	if (d) vwin_moved(wv, a.y, a.h, d);
+	moved_rows += d < 0 ? -d : d;
+	last.off = off; last.ty = ty; last.th = th; last.mx = ui.mx; last.my = ui.my;
+	return 1;
+}
+
+static void draw_whole(struct vk_canvas *cv);
+static void draw_pick(struct vwin *wv, struct vk_canvas *cv);
+
+/* VACTIVITY_DUMP (tests): every picture is also written to this file (binary PPM), to be compared with what the compositor
+   shows. */
+static void dump_picture(const struct vk_canvas *cv)
+{
+	const char *path = getenv("VACTIVITY_DUMP");
+	if (!path) return;
+	char tmp[600];
+	snprintf(tmp, sizeof tmp, "%.580s.new", path);
+	FILE *f = fopen(tmp, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", cv->w, cv->h);
+	unsigned char *line = malloc((size_t)cv->w * 3);
+	for (int y = 0; line && y < cv->h; y++) {
+		const uint32_t *r = vk_row(cv, y);
+		for (int x = 0; x < cv->w; x++) { line[3 * x] = (unsigned char)(r[x] >> 16); line[3 * x + 1] = (unsigned char)(r[x] >> 8); line[3 * x + 2] = (unsigned char)r[x]; }
+		fwrite(line, 1, (size_t)cv->w * 3, f);
+	}
+	free(line);
+	fclose(f);
+	rename(tmp, path);
+}
+
+static void draw(struct vwin *wv, struct vk_canvas *cv)
+{
+	draw_pick(wv, cv);
+	dump_picture(cv);
+}
+
+static void draw_pick(struct vwin *wv, struct vk_canvas *cv)
+{
+	vui_begin(&ui, cv);
+	if (scroll_only(wv, cv)) {
+		fast_pictures++;
+		vui_end(&ui);
+		if (check_scroll) {
+			struct vk_canvas t = { cv->w, cv->h, malloc((size_t)cv->w * cv->h * 4), 0 };
+			if (t.pix) {
+				vui_begin(&ui, &t);
+				draw_whole(&t);
+				int bad = 0, first = -1;
+				for (int y = 0; y < cv->h; y++)
+					if (memcmp(vk_row(cv, y), vk_row(&t, y), (size_t)cv->w * 4)) { if (first < 0) first = y; bad++; }
+				fprintf(stderr, "activity check: picture %ld scrolled to %d: %d rows differ%s%d (so far: %ld rows moved in, %ld rows sent)\n",
+				        fast_pictures, list_off, bad, bad ? ", the first " : "", bad ? first : 0, moved_rows, sent_rows);
+				free(t.pix);
+			}
+		}
+		return;
+	}
+	draw_whole(cv);
+}
+
+/* The whole window (vui_begin done). */
+static void draw_whole(struct vk_canvas *cv)
+{
+	int had_input = ui.had_input;
+	for (int i = 0; i < cv->w * cv->h; i++) cv->pix[i] = C_BG;
+	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 20);
+	vui_text(&ui, x, y, S(&ui, 34), "Activity", S(&ui, 24), C_TEXT, VK_SEMIBOLD, w);
+	y += S(&ui, 46);
+	int bottom;
+	draw_tiles(x, y, w, &bottom);
+	y = bottom + S(&ui, 6);
+	struct cols c;
+	c.name = x + S(&ui, 14);
+	c.right = x + w - S(&ui, 14);
+	c.end = c.right - S(&ui, 144);                                 /* room for "Cancel  End" (the columns do not move) */
+	c.disk = c.end - S(&ui, 190);
+	c.mem = c.disk - S(&ui, 100);
+	c.cpu = c.mem - S(&ui, 80);
+	header(c, y);
+	y += S(&ui, 34);
+	vk_rrect(cv, (float)x, (float)y, (float)w, (float)S(&ui, 1), 0, C_LINE);
+	int note_h = note[0] ? S(&ui, 30) : 0;
+	struct vui_rect area = R(x, y + S(&ui, 2), w, cv->h - y - S(&ui, 2) - note_h - S(&ui, 8));
+	if (area.h < S(&ui, 40)) area.h = S(&ui, 40);
+	vui_scroll_begin(&ui, area, list_h, &list_off);
+	list_h = draw_list(c, area, w);
+	vui_scroll_end(&ui);
+	int ty, th;
+	thumb_of(area, list_h, list_off, &ty, &th);
+	draw_thumb(cv, area, ty, th);
 	if (note[0]) vui_text(&ui, x, cv->h - note_h - S(&ui, 4), note_h, note, S(&ui, 13), confirm_key[0] ? C_TEXT : C_LIGHT, VK_REGULAR, w);
 	vui_end(&ui);
+	/* what the next picture may build on (a click may have changed what is shown: the picture after it is drawn whole) */
+	last.valid = 1; last.w = cv->w; last.h = cv->h; last.off = list_off; last.list_h = list_h; last.area = area; last.c = c; last.lw = w;
+	last.ty = ty; last.th = th; last.mx = ui.mx; last.my = ui.my;
+	full_due = had_input;
 }
 
 static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
@@ -928,10 +1114,11 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w;
 	if ((mods & VW_CTRL) && code == KEY_W) { vwin_quit(win); return; }
+	full_due = 1;
 	if (code == KEY_ESC && confirm_key[0]) { confirm_key[0] = 0; note[0] = 0; vwin_redraw(win); return; }
 	vui_key(&ui, code, ch, mods);
 }
-static void on_resized(struct vwin *w) { ui.s = w->scale; }
+static void on_resized(struct vwin *w) { ui.s = w->scale; full_due = 1; }
 static void on_timer(struct vwin *w)
 {
 	(void)w;
@@ -940,12 +1127,13 @@ static void on_timer(struct vwin *w)
 	if (now >= next_at) {
 		sample();
 		if (!confirm_key[0] && note[0] && note_until && now >= note_until) { note[0] = 0; note_until = 0; }
-		next_at = now + INTERVAL_MS;
+		next_at = now + interval_ms;
+		full_due = 1;                                              /* new numbers everywhere */
 		vwin_redraw(win);
 	}
 	vwin_wake_at(win, quit_at && quit_at < next_at ? quit_at : next_at);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; (void)has; vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; (void)has; full_due = 1; vwin_redraw(win); }
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };
@@ -1001,6 +1189,9 @@ int main(int argc, char **argv)
 	if (getenv("VACTIVITY_STATUS")) status_file = getenv("VACTIVITY_STATUS");
 	if (getenv("VACTIVITY_APPDIR")) app_dir = getenv("VACTIVITY_APPDIR");
 	if (getenv("VACTIVITY_MEMINFO")) meminfo_file = getenv("VACTIVITY_MEMINFO");
+	if (getenv("VACTIVITY_INTERVAL_MS")) interval_ms = atoi(getenv("VACTIVITY_INTERVAL_MS")) > 0 ? atoi(getenv("VACTIVITY_INTERVAL_MS")) : INTERVAL_MS;
+	force_full = getenv("VACTIVITY_FULL") != NULL;
+	check_scroll = getenv("VACTIVITY_CHECK") != NULL;
 	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
 	if (ncpu < 1) ncpu = 1;
 	hz = sysconf(_SC_CLK_TCK);

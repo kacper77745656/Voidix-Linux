@@ -200,7 +200,8 @@ void srv_render_window_plain(struct srv *s, struct window *w)
 /* Skipping what cannot be seen (2026-11-22, maintainer: 40 % GPU while scrolling a maximised Terminal; every frame drew the whole
    wallpaper, since that day a full-size picture, under the window that hides it). The topmost window that hides everything
    under it inside `clip` (physical pixels, the part of the screen this frame draws): shown as it is (not minimised, no
-   animation), its picture opaque, no round corners the picture is cut to, and the picture covering the clip. NULL: none;
+   animation), its picture opaque (no alpha channel, or the app's opaque region covering the clip, 2026-11-22), the clip clear
+   of the round corners the picture is cut to, and the picture covering the clip. NULL: none;
    then everything is drawn as before. */
 struct window *srv_cover(struct srv *s, struct rect clip)
 {
@@ -210,12 +211,26 @@ struct window *srv_cover(struct srv *s, struct rect clip)
 	wl_list_for_each(w, &s->windows, link) {                  /* top first */
 		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf) || w->an.active) continue;
 		struct surface *sf = w->surf;
-		if (sf->has_alpha || window_corner_phys(s, w) || !surface_texture(s, sf)) continue;
+		if (!surface_texture(s, sf)) continue;
 		struct rect c = window_content_rect(w), pr = surface_phys_rect(s, sf);
 		c = (struct rect){ c.x * sc, c.y * sc, c.w * sc, c.h * sc };
 		int x0 = c.x > pr.x ? c.x : pr.x, y0 = c.y > pr.y ? c.y : pr.y;
 		int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w, y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
-		if (x0 <= clip.x && y0 <= clip.y && x1 >= clip.x + clip.w && y1 >= clip.y + clip.h) return w;
+		if (!(x0 <= clip.x && y0 <= clip.y && x1 >= clip.x + clip.w && y1 >= clip.y + clip.h)) continue;
+		/* Round corners cut the picture at its two bottom corners (srv_render_surface): what lies under them shows. The
+		   window still hides the clip when the clip stays clear of both corner squares (2026-11-22: a floating Activity
+		   scrolling its list, which stops short of the window's sides, was drawn over the whole wallpaper every time). */
+		int r = window_corner_phys(s, w);
+		if (r > 0) {
+			struct rect bl = { c.x, c.y + c.h - r, r, r }, br = { c.x + c.w - r, c.y + c.h - r, r, r };
+			if (!rect_empty(rect_intersect(clip, bl)) || !rect_empty(rect_intersect(clip, br))) continue;
+		}
+		if (!sf->has_alpha) return w;
+		/* A picture with an alpha channel hides what is under it only where the app says it is solid (its opaque region, in
+		   surface units: the clip's part of the surface, rounded outwards). */
+		int lx0 = (clip.x - pr.x) / sc, ly0 = (clip.y - pr.y) / sc;
+		int lx1 = (clip.x + clip.w - pr.x + sc - 1) / sc, ly1 = (clip.y + clip.h - pr.y + sc - 1) / sc;
+		if (rgn_covers(sf->opaque, (struct rect){ lx0, ly0, lx1 - lx0, ly1 - ly0 })) return w;
 	}
 	return NULL;
 }
@@ -519,6 +534,28 @@ int rgn_contains(const struct rgn *r, int x, int y)
 	return in;
 }
 
+/* Every point of b inside r. The region is a list of adds and subtractions: b is cut along every edge of r's rectangles that
+   crosses it, and one point of each piece is looked up (a piece lies wholly inside or wholly outside each rectangle). r NULL
+   (no opaque region): never. A long list (more than 16 steps) is not looked at: then never, which only means drawing more. */
+int rgn_covers(const struct rgn *r, struct rect b)
+{
+	if (!r || r->n < 1 || r->n > 16 || b.w <= 0 || b.h <= 0) return 0;
+	int xs[34], ys[34], nx = 0, ny = 0;
+	xs[nx++] = b.x; ys[ny++] = b.y;
+	for (int i = 0; i < r->n; i++) {
+		const struct rect *q = &r->op[i].r;
+		int ex[2] = { q->x, q->x + q->w }, ey[2] = { q->y, q->y + q->h };
+		for (int k = 0; k < 2; k++) {
+			if (ex[k] > b.x && ex[k] < b.x + b.w) xs[nx++] = ex[k];
+			if (ey[k] > b.y && ey[k] < b.y + b.h) ys[ny++] = ey[k];
+		}
+	}
+	for (int i = 0; i < nx; i++)                     /* each piece starts at one of these; its first point stands for it */
+		for (int j = 0; j < ny; j++)
+			if (!rgn_contains(r, xs[i], ys[j])) return 0;
+	return 1;
+}
+
 static const struct wl_region_interface region_impl;
 
 struct rgn *region_of(struct wl_resource *res)
@@ -591,6 +628,8 @@ static void ps_free(struct pstate *ps)
 	wl_list_for_each_safe(cb, tmp, &ps->frames, link) wl_resource_destroy(cb->res);
 	free(ps->input);
 	ps->input = NULL;
+	free(ps->opaque);
+	ps->opaque = NULL;
 }
 
 static void surface_destroy_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
@@ -638,7 +677,21 @@ static void surface_frame(struct wl_client *client, struct wl_resource *res, uin
 	wl_list_insert(s->p.frames.prev, &cb->link);
 }
 
-static void surface_set_opaque_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region) { (void)c; (void)res; (void)region; }
+/* Where the picture is solid (2026-11-22: a full-screen browser has a picture with an alpha channel, so the wallpaper was
+   drawn under it at every frame; Chromium says its window is solid). Takes effect at the next commit; NULL: nothing is. Only
+   used to skip drawing what lies under it (srv_cover), never to draw the picture itself differently. */
+static void surface_set_opaque_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region)
+{
+	struct surface *s = wl_resource_get_user_data(res);
+	struct rgn *copy = NULL;
+	if (region) {
+		copy = rgn_copy(region_of(region));
+		if (!copy) { wl_client_post_no_memory(c); return; }
+	}
+	free(s->p.opaque);
+	s->p.opaque = copy;
+	s->p.has_opaque = 1;
+}
 
 /* The input region takes effect at the next commit; no region (NULL) means the whole surface. */
 static void surface_set_input_region(struct wl_client *c, struct wl_resource *res, struct wl_resource *region)
@@ -916,6 +969,12 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 		ps->input = NULL;
 		ps->has_input = 0;
 	}
+	if (ps->has_opaque) {
+		free(s->opaque);
+		s->opaque = ps->opaque;
+		ps->opaque = NULL;
+		ps->has_opaque = 0;
+	}
 	if (!wl_list_empty(&ps->frames)) {
 		if (wl_list_empty(&s->frames)) { s->frames_since = seat_now(); s->frames_warned = 0; }
 		wl_list_insert_list(s->frames.prev, &ps->frames);
@@ -980,6 +1039,13 @@ void surface_cache_commit(struct surface *s)
 		dst->has_input = 1;
 		src->input = NULL;
 		src->has_input = 0;
+	}
+	if (src->has_opaque) {
+		free(dst->opaque);
+		dst->opaque = src->opaque;
+		dst->has_opaque = 1;
+		src->opaque = NULL;
+		src->has_opaque = 0;
 	}
 	if (!wl_list_empty(&src->frames)) {
 		wl_list_insert_list(dst->frames.prev, &src->frames);
@@ -1047,6 +1113,7 @@ static void surface_resource_destroy(struct wl_resource *res)
 	surface_free_texture(s);
 	if (s->dbuf) dbuf_unref(s->dbuf);
 	free(s->input);
+	free(s->opaque);
 	surface_free_pix(s);
 	wl_list_remove(&s->link);
 	free(s);

@@ -78,6 +78,7 @@ struct rgn { int n; struct { int add; struct rect r; } op[]; };
 struct rgn *rgn_new(void);
 struct rgn *rgn_copy(const struct rgn *r);
 int rgn_contains(const struct rgn *r, int x, int y);                   /* r == NULL: everything */
+int rgn_covers(const struct rgn *r, struct rect b);                     /* every point of b inside r (r == NULL: none) */
 
 /* Cropping and scaling set through wp_viewport (viewport.c): the part of the picture to show (in surface units, so after the
    buffer scale) and the size it gets on the screen. Both unset: the whole picture at its own size. */
@@ -99,6 +100,8 @@ struct pstate {
 	struct wl_list frames;
 	int has_input;                          /* set_input_region was called */
 	struct rgn *input;                      /* NULL with has_input: the whole surface */
+	int has_opaque;                         /* set_opaque_region was called */
+	struct rgn *opaque;                     /* NULL with has_opaque: nothing is opaque */
 	int mv_set, mv_y, mv_h, mv_dy;          /* voidix_scroll_v1.moved (scroll.c): rows moved since the last picture */
 };
 
@@ -137,6 +140,7 @@ struct surface {
 	struct pstate cache;                    /* a synchronized subsurface: what its last commit changed, until the parent commits */
 	int has_cache;
 	struct rgn *input;                      /* where the surface takes pointer input; NULL: everywhere */
+	struct rgn *opaque;                     /* where the app says its picture is solid (set_opaque_region); NULL: nowhere */
 
 	struct subsurf *sub;                    /* set when this surface is a subsurface */
 	struct subsurf self;                    /* this surface's own place in `stack` */

@@ -16,6 +16,8 @@
         --max W H     largest size (xdg_toplevel.set_max_size)
         --csd         ask for client-side decorations (the server answers server-side anyway)
         --nodeco      do not use the decoration protocol at all
+        --argb        the picture in ARGB8888 (alpha 255 everywhere), like a browser's
+        --opaque WHAT set_opaque_region with each picture: all (the whole window), left (its left half) or none (an empty region)
         --no-pong SEC do not answer the compositor's pings for SEC seconds (then answer the last one)
      wltest abuse CASE                     do something a good app would not; expect to be thrown out
    Keys in the window: Q quit, C copy "voidix-clipboard-test", V print the clipboard,
@@ -55,6 +57,8 @@ struct app {
 	struct zxdg_toplevel_decoration_v1 *deco;
 	const char *title, *app_id;
 	int min_w, min_h, max_w, max_h, want_csd, no_deco, fullscreen;
+	int argb;
+	const char *opaque;
 	struct wl_surface *surf;
 	struct xdg_surface *xs;
 	struct xdg_toplevel *top;
@@ -120,7 +124,7 @@ static void paint_window(struct app *a)
 	int s = a->scale, w = a->lw * s, h = a->lh * s;
 	if (!a->buf || a->buf_w != w || a->buf_h != h) {
 		if (a->buf) { wl_buffer_destroy(a->buf); munmap(a->map, a->map_size); }
-		a->buf = make_buffer(a, w, h, WL_SHM_FORMAT_XRGB8888, &a->map, &a->map_size);
+		a->buf = make_buffer(a, w, h, a->argb ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888, &a->map, &a->map_size);
 		wl_buffer_add_listener(a->buf, &buffer_listener, a);
 		a->buf_w = w; a->buf_h = h;
 	}
@@ -130,6 +134,14 @@ static void paint_window(struct app *a)
 		for (int x = 0; x < 20 * s && x < w; x++) p[y * w + x] = 0xffffff;
 	for (int y = h - 20 * s; y < h; y++)
 		for (int x = w - 20 * s; x < w; x++) if (x >= 0 && y >= 0) p[y * w + x] = 0xffff00;
+	if (a->argb) for (int i = 0; i < w * h; i++) p[i] |= 0xff000000u;
+	if (a->opaque) {
+		struct wl_region *r = wl_compositor_create_region(a->comp);
+		if (!strcmp(a->opaque, "all")) wl_region_add(r, 0, 0, a->lw, a->lh);
+		else if (!strcmp(a->opaque, "left")) wl_region_add(r, 0, 0, a->lw / 2, a->lh);
+		wl_surface_set_opaque_region(a->surf, r);
+		wl_region_destroy(r);
+	}
 }
 
 static void box_rect(struct app *a, int x, int *bx, int *by)   /* the moving box, buffer pixels */
@@ -829,7 +841,7 @@ int main(int argc, char **argv)
 		if (connect_app(&a)) return 2;
 		return abuse(&a, argv[2]);
 	}
-	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] | abuse CASE\n"); return 2; }
+	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] [--argb] [--opaque all|left|none] | abuse CASE\n"); return 2; }
 	a.name = argv[2];
 	a.lw = atoi(argv[3]); a.lh = atoi(argv[4]);
 	a.color = strtoul(argv[5], NULL, 16);
@@ -846,6 +858,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--max") && i + 2 < argc) { a.max_w = atoi(argv[i + 1]); a.max_h = atoi(argv[i + 2]); i += 2; }
 		else if (!strcmp(argv[i], "--csd")) a.want_csd = 1;
 		else if (!strcmp(argv[i], "--nodeco")) a.no_deco = 1;
+		else if (!strcmp(argv[i], "--argb")) a.argb = 1;
+		else if (!strcmp(argv[i], "--opaque") && i + 1 < argc) a.opaque = argv[++i];
 	}
 	if (connect_app(&a)) return 2;
 	if (force_scale1) a.scale = 1;

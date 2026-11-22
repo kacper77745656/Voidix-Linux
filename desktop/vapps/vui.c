@@ -184,7 +184,11 @@ static void state(struct vui *ui, int id, struct vui_rect r, int *hover, int *he
 
 int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint32_t col, int weight, int maxw)
 {
-	return vk_text(ui->cv, ui->font, weight, px, VX(ui, x), VY(ui, y), h, text, col, maxw);
+	/* Wholly above or below the picture being drawn (a long scrolled list): nothing would land, so the text is not even
+	   shaped (2026-11-22: Activity shaped every row of its list for every picture). A letter stays within its size of its box. */
+	int top = VY(ui, y);
+	if (top + h + px <= 0 || top - px >= ui->cv->h) return 0;
+	return vk_text(ui->cv, ui->font, weight, px, VX(ui, x), top, h, text, col, maxw);
 }
 
 void vui_divider(struct vui *ui, int x, int y, int w)
@@ -467,6 +471,26 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	ui->ox += x0;
 	ui->oy += y0 - ui->shy;
 	ui->shy = -*offset;
+	ui->clip = r;
+	ui->clip_on = 1;
+}
+
+void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offset)
+{
+	struct vk_canvas *w = ui->cv;
+	int sx = VX(ui, r.x), sy = VY(ui, r.y);
+	int top = sy > y0 ? sy : y0, bot = sy + r.h < y1 ? sy + r.h : y1;
+	int x0 = sx < 0 ? 0 : sx > w->w ? w->w : sx, x1 = sx + r.w < x0 ? x0 : sx + r.w > w->w ? w->w : sx + r.w;
+	if (top < 0) top = 0;
+	if (bot > w->h) bot = w->h;
+	if (bot < top) bot = top;
+	ui->saved_ptr = w;
+	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
+	ui->area = (struct vk_canvas){ x1 - x0, bot - top, vk_row(w, top) + x0, w->stride ? w->stride : w->w };
+	ui->cv = &ui->area;
+	ui->ox += x0;
+	ui->oy += top - ui->shy;
+	ui->shy = -offset;
 	ui->clip = r;
 	ui->clip_on = 1;
 }

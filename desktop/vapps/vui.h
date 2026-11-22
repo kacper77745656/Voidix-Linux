@@ -102,6 +102,10 @@ long long vui_caret_due(struct vui *ui);
    widgets inside use window coordinates as if the area was not scrolled and started at r.x, r.y. */
 void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset);
 void vui_scroll_end(struct vui *ui);
+/* Only rows y0 .. y1 - 1 (of the picture) of a scroll area r are drawn: the widgets are placed as between vui_scroll_begin
+   and vui_scroll_end with this offset, but only that part of the picture is drawn into (the rest is left as it is). The
+   offset is not changed (the app applied the scrolling itself). Ends with vui_scroll_end. */
+void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offset);
 void vui_divider(struct vui *ui, int x, int y, int w);
 
 #endif

@@ -14,6 +14,7 @@ uint32_t vk_blend(uint32_t dst, uint32_t col, unsigned cov)
 {
 	unsigned a = ((col >> 24) * cov + 127) / 255;
 	if (!a) return dst;
+	if (a == 255) return col | 0xff000000u;     /* covers it (the sums below give exactly this; 2026-11-22: most of Activity's time) */
 	unsigned inv = 255 - a;
 	uint32_t out = 0;
 	for (int sh = 0; sh <= 16; sh += 8)
