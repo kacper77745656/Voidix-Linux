@@ -498,6 +498,12 @@ static void power_line(struct shell *sh, char *line)
 	} else if (!strcmp(line, "notice restarted")) {
 		cards_notify(sh, "restart", "Desktop restarted", "It stopped because of a problem and was started again.");
 		return;
+	} else if (sscanf(line, "notice wifi-off %d", &a) == 1) {    /* vpower's search time limit (2026-11-22) */
+		char d[160];
+		snprintf(d, sizeof d, "No saved network was found for %d minute%s. It comes on again when you unlock, or with the Wi-Fi tile.",
+		         a, a == 1 ? "" : "s");
+		cards_notify(sh, "wifi-off", "Wi-Fi turned off", d);
+		return;
 	} else if (!strncmp(line, "osd ", 4)) {
 		char text[64];
 		int v, m;

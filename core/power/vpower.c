@@ -316,10 +316,18 @@ static int wifi_cmd(const char *cmd)
    stopped through vinit; they are started again when Wi-Fi comes back on. At start-up Wi-Fi is always on. */
 static int wifi_user_off;               /* the shell's Wi-Fi switch is off */
 static int net_running = 1;             /* the network programs are running */
+/* Searching has a time limit (maintainer, 2026-11-22: "searches for a certain amount of time then turns wifi off if it finds
+   nothing"): Wi-Fi that has been on for this long without being connected is turned off (the radio and the network
+   programs, as the switch does) and the shell shows a card. It comes on again by itself at the next unlock (waking up
+   always shows the lock screen), and with the switch or when airplane mode ends. Turned off by the user, it stays off. */
+#define WIFI_SEARCH_S 600
+static int wifi_search_s = WIFI_SEARCH_S;  /* (the test sets VPOWER_WIFI_SEARCH_S) */
+static int wifi_auto_off;               /* turned off by the time limit, not by the user */
+static long long wifi_search_since;     /* when the current search began (0: not searching: connected, paused or off) */
 
 static void net_services(void)
 {
-	int want = !airplane && !wifi_user_off;
+	int want = !airplane && !wifi_user_off && !wifi_auto_off;
 	if (want == net_running) return;
 	net_running = want;
 	FILE *f = fopen(p_request, "w");
@@ -353,12 +361,23 @@ static void wifi_line(char *out, size_t size)
 	snprintf(out, size, "%s %s", state, !strcmp(state, "connected") && ssid[0] ? ssid : "-");
 }
 
-/* Tell the shell the Wi-Fi state if it changed (or always when force). */
+/* The search's clock (see WIFI_SEARCH_S): runs from the moment vwifi is on and not connected; stops while connected, paused
+   (locked or asleep) or with the network programs stopped. */
+static void wifi_search_track(const char *line)
+{
+	int searching = net_running && strncmp(line, "connected ", 10) && strncmp(line, "paused ", 7);
+	if (!searching) wifi_search_since = 0;
+	else if (!wifi_search_since) wifi_search_since = now_ms();
+}
+
+/* Tell the shell the Wi-Fi state if it changed (or always when force). The state is also what the search's clock goes by,
+   so it is read on every change from vwifi even with no shell connected. */
 static void wifi_publish(int force)
 {
-	if (!shell_connected()) return;
 	char line[160];
 	wifi_line(line, sizeof line);
+	wifi_search_track(line);
+	if (!shell_connected()) return;
 	if (!force && !strcmp(line, wifi_sent)) return;
 	snprintf(wifi_sent, sizeof wifi_sent, "%s", line);
 	shell_send("wifi %s", line);
@@ -401,6 +420,28 @@ static void wifi_pause(const char *why, int on)
 	char c[48];
 	snprintf(c, sizeof c, "%s %s\n", on ? "pause" : "resume", why);
 	if (wifi_cmd(c)) say("Wi-Fi (%s %s): not reachable", on ? "pause" : "resume", why);
+}
+
+/* The search found nothing in time: Wi-Fi off as by the switch (vwifi switches the radio off, then the programs stop). */
+static void wifi_search_timeout(void)
+{
+	say("no saved Wi-Fi network found for %d s: Wi-Fi off until the next unlock", wifi_search_s);
+	wifi_search_since = 0;
+	wifi_auto_off = 1;
+	wifi_pause("user", 1);
+	net_services();
+	wifi_poll_at = now_ms();
+	shell_send("notice wifi-off %d", (wifi_search_s + 59) / 60);
+}
+
+/* The time limit's own "off" ends (unlock, the switch, airplane mode off): the programs start and the search begins again. */
+static void wifi_auto_on(const char *why)
+{
+	if (!wifi_auto_off) return;
+	wifi_auto_off = 0;
+	say("Wi-Fi on again (%s): searching again", why);
+	net_services();
+	wifi_poll_at = now_ms();
 }
 
 /* ---- sound controls ------------------------------------------------------- */
@@ -622,6 +663,7 @@ static void net_services(void);
 static void set_airplane(int on, int show)
 {
 	airplane = on;
+	if (!on) wifi_auto_off = 0;                                  /* "Airplane mode off: Wi-Fi on" */
 	if (net_running) wifi_pause("airplane", airplane);
 	net_services();
 	shell_airplane();
@@ -1016,6 +1058,7 @@ static void handle_shell_line(char *line)
 		save_soon();
 	} else if (!strcmp(line, "wifi on") || !strcmp(line, "wifi off")) {
 		wifi_user_off = line[6] == 'f';
+		wifi_auto_off = 0;                               /* the user decides now */
 		if (net_running) wifi_pause("user", wifi_user_off);
 		net_services();
 		wifi_poll_at = now_ms();
@@ -1095,6 +1138,7 @@ static void handle_vterm_line(char *line)
 		locked = 0;
 		last_input = now_ms();                          /* typing the password is the user doing something: the idle times start again */
 		wifi_pause("sleep", 0);
+		wifi_auto_on("unlocked");
 		want_settle = 1;                                /* the desktop may come back now */
 		if (crash_hold && !crash_restart_at && desk_fd < 0) vterm_send("crash %d 0", crash_count);
 	} else if (!strcmp(line, "locked")) {
@@ -1750,6 +1794,7 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "--test")) {
 		testing = 1;
 		idle_recheck_ms = 1000;
+		if (getenv("VPOWER_WIFI_SEARCH_S")) wifi_search_s = atoi(getenv("VPOWER_WIFI_SEARCH_S"));
 		set_paths(argv[2]);
 	} else if (argc != 1) {
 		fprintf(stderr, "usage: vpower [--test DIR]\n");
@@ -1850,6 +1895,11 @@ int main(int argc, char **argv)
 			long long due = idle_asked_at ? idle_asked_at + IDLE_ANSWER_MS : idle_due();
 			if (due) { long long d = due - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		}
+		if (wifi_search_since && net_running) {         /* the search's time limit */
+			long long d = wifi_search_since + wifi_search_s * 1000LL - now_ms();
+			if (d < 0) d = 0;
+			if (wait < 0 || d < wait) wait = (int)d;
+		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (want_settle || relock || idle_answered) wait = 0;
@@ -1895,6 +1945,7 @@ int main(int argc, char **argv)
 		if (crash_restart_now) { crash_restart_now = 0; if (crash_hold && desk_fd < 0) restart_desktop(); }
 		if (crash_restart_at && now_ms() >= crash_restart_at) { if (crash_hold && desk_fd < 0) restart_desktop(); else crash_restart_at = 0; }
 		if (start_wait_until && now_ms() >= start_wait_until) { start_wait_until = 0; desktop_gone(0, "did not start"); }
+		if (wifi_search_since && net_running && now_ms() >= wifi_search_since + wifi_search_s * 1000LL) wifi_search_timeout();
 		if (want_settle) settle();
 		if (save_at && now_ms() >= save_at) save_state();
 		if (!bl_path[0] && now_ms() < look_until) { bl_find(); if (bl_path[0]) bl_apply(); }

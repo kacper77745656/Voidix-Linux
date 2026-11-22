@@ -235,7 +235,7 @@ clean:
 
 # 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
 # Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
-VERSION = 0.43
+VERSION = 0.44
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude=mistral/crash.so --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' \

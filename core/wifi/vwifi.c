@@ -547,16 +547,26 @@ static void apply_pause(void)
 			supp_clear(&supp);
 		}
 		rtnl_set_operstate(&rt, wl.ifindex, IF_OPER_DORMANT);
+		/* Airplane mode and the Wi-Fi switch: the radio itself goes off (the interface down: the driver stops the card's
+		   firmware and the card can sleep). Before 2026-11-22 only the programs were stopped and the card stayed on.
+		   While locked or asleep it stays up: waking reconnects at once. */
+		if (pause_mask & (PAUSE_AIRPLANE | PAUSE_USER)) {
+			int r = rtnl_link_up(&rt, wl.ifindex, 0);
+			if (r) say("cannot switch the Wi-Fi radio off: %s", strerror(-r));
+		}
 		curnet = -1;
 		attempts = 0;
 		state = ST_PAUSED;
 		deadline = 0;
 		snprintf(note, sizeof note, "paused: %s", pause_why(1));
 		say("Wi-Fi paused (%s)", pause_why(0));
+	} else if (pause_mask && state == ST_PAUSED && (pause_mask & (PAUSE_AIRPLANE | PAUSE_USER))) {
+		rtnl_link_up(&rt, wl.ifindex, 0);           /* paused for sleep first, then airplane mode or the switch: radio off now */
 	} else if (!pause_mask && state == ST_PAUSED) {
 		say("Wi-Fi resumed");
 		state = ST_IDLE;
 		attempts = 0;
+		if (!usable_networks()) new_mac();          /* the radio back on (for `wifi scan`) even with nothing to join */
 		start_attempt();
 	}
 }

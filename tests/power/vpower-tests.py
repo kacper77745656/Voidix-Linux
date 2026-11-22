@@ -239,6 +239,18 @@ pump_wifi()
 ok("airplane key: Wi-Fi told to pause (airplane)", wifi_cmds[-1:] == ["pause airplane"], wifi_cmds)
 ok("airplane key: bar says Wi-Fi off", any("Airplane mode on" in l for l in o), o)
 ok("airplane key: the network programs are stopped through vinit", vreq() == "stop vwifi vdhcp vdns vtime", vreq())
+
+
+def cpu_ticks(pid):
+    with open(f"/proc/{pid}/stat") as f:
+        s = f.read().rsplit(")", 1)[1].split()
+    return int(s[11]) + int(s[12])
+
+
+# (2026-11-22, maintainer: "turning on airplane mode actually uses a lot") vpower sleeps while airplane mode is on
+t0 = cpu_ticks(proc.pid)
+time.sleep(3)
+ok("airplane mode on: vpower uses no processor time (3 s)", cpu_ticks(proc.pid) - t0 <= 3, cpu_ticks(proc.pid) - t0)
 ev(fifo, "key rfkill")
 o = lines(v)
 pump_wifi()
@@ -1021,6 +1033,67 @@ err = stop()
 ok("... and it is logged", "took the screen while it was locked" in err, err[-300:])
 t.close()
 print("--- end of hand-over scenarios")
+
+# --- (2026-11-22) the Wi-Fi search's time limit (VPOWER_WIFI_SEARCH_S=2 here; 600 s on the laptop) ------------------------
+print("--- Wi-Fi search time limit")
+os.environ["VPOWER_WIFI_SEARCH_S"] = "2"
+new_request()
+wifi_state[:] = ["connected", "486f6d652d3547"]
+del wifi_cmds[:]
+proc, fifo = start()
+vt = vterm_connect()                               # the lock screen says "unlocked" over it
+sh = shell_connect()
+o = lines(sh, 3.0)
+ok("connected: Wi-Fi stays on past the time limit", not has(o, "notice wifi-off") and vreq() == "" and "pause user" not in wifi_cmds,
+   (o, vreq(), wifi_cmds))
+wifi_state[:] = ["waiting", ""]                    # out of range: vwifi searches and finds nothing
+wifi_changed()
+o = lines(sh, 1.0)
+ok("searching: still on before the time limit", vreq() == "" and not has(o, "notice wifi-off"), (o, vreq()))
+o += lines(sh, 2.0)
+ok("searching for 2 s: the radio off (pause user), the network programs stopped, the shell told",
+   wifi_cmds[-1:] == ["pause user"] and vreq() == "stop vwifi vdhcp vdns vtime" and has(o, "notice wifi-off 1") and has(o, "wifi paused -"),
+   (wifi_cmds, vreq(), o))
+t0 = cpu_ticks(proc.pid)
+time.sleep(2)
+ok("after that: vpower sleeps (no processor time in 2 s)", cpu_ticks(proc.pid) - t0 <= 2, cpu_ticks(proc.pid) - t0)
+new_request()
+vt.sendall(b"unlocked\n")
+o = lines(sh, 0.8)
+ok("unlocked: Wi-Fi on again (the network programs started)", vreq() == "start vwifi vdhcp vdns vtime", vreq())
+o += lines(sh, 2.5)
+ok("... and searching again for the full time: off again after it", vreq() == "stop vwifi vdhcp vdns vtime" and has(o, "notice wifi-off"),
+   (vreq(), o))
+new_request()
+sh.sendall(b"wifi on\n")
+o = lines(sh, 0.6)
+ok("the quick panel's switch turns it on again too", vreq() == "start vwifi vdhcp vdns vtime", vreq())
+wifi_state[:] = ["connected", "486f6d652d3547"]
+wifi_changed()
+o = lines(sh, 3.0)
+ok("connected within the time: it stays on", vreq() == "start vwifi vdhcp vdns vtime" and not has(o, "notice wifi-off"), (vreq(), o))
+sh.sendall(b"wifi off\n")
+time.sleep(0.4)
+new_request()
+vt.sendall(b"unlocked\n")
+time.sleep(0.6)
+ok("turned off by the user: an unlock does not turn it on", vreq() == "", vreq())
+sh.sendall(b"wifi on\n")
+time.sleep(0.4)
+wifi_state[:] = ["waiting", ""]
+wifi_changed()
+time.sleep(2.6)
+new_request()
+sh.sendall(b"airplane 1\n")
+time.sleep(0.4)
+sh.sendall(b"airplane 0\n")
+time.sleep(0.6)
+ok("turned off by the time limit, then airplane mode on and off: Wi-Fi on again", vreq() == "start vwifi vdhcp vdns vtime", vreq())
+sh.close()
+vt.close()
+proc.terminate()
+proc.wait()
+del os.environ["VPOWER_WIFI_SEARCH_S"]
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"RESULT SUMMARY pass={passed} fail={failed}")
