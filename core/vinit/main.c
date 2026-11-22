@@ -631,16 +631,6 @@ static void thaw_apps(void)
 	closedir(dir);
 }
 
-/* Wait until no other process is left, at most `tenths` tenths of a second. */
-static void wait_all_gone(int tenths)
-{
-	for (int t = 0; t < tenths; t++) {
-		while (waitpid(-1, NULL, WNOHANG) > 0) {}
-		if (kill(-1, 0) && errno == ESRCH) return;
-		usleep(100000);
-	}
-}
-
 static void shutdown_all(int how)
 {
 	logmsg("%s\n", how == RB_POWER_OFF ? "powering off" : "restarting");
@@ -650,9 +640,15 @@ static void shutdown_all(int how)
 	}
 	thaw_apps();
 	kill(-1, SIGTERM);                     /* everything else too */
-	wait_all_gone(50);                     /* up to 5 s */
-	kill(-1, SIGKILL);
-	wait_all_gone(10);                     /* ended processes must be gone before the disk goes read-only */
+	struct timespec t0, t1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	if (!stop_wait_gone(50)) {             /* up to 5 s (stop.c) */
+		stop_log_left("5 s after being asked to end (ended now)");
+		kill(-1, SIGKILL);
+		if (!stop_wait_gone(10)) stop_log_left("after being ended");   /* they must be gone before the disk goes read-only */
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	logmsg("ending the processes took %ld ms\n", (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
 	sync();
 	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL)) logmsg("read-only remount: %s\n", strerror(errno));
 	sync();

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m15o's artifacts commit
+Faster scrolling and power off; core 0.29, desktop 0.50; kit m15p

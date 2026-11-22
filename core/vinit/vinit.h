@@ -64,6 +64,10 @@ int service_parse(struct service *s, const char *name, const char *path, char *e
 
 /* main.c */
 void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* stop.c: at power off and restart. stop_wait_gone: wait until no other process is left, at most `tenths` tenths of a
+   second; 1 when none is left. stop_log_left: log the processes still there. */
+int stop_wait_gone(int tenths);
+void stop_log_left(const char *when);
 int split_args(char *cmd, char **argv, int max);
 
 /* launch.c: the socket the desktop shell asks to start apps */

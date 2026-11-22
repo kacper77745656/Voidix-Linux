@@ -28,7 +28,7 @@ all: $(PROGS)
 vunlock/vunlock: vunlock/main.o vunlock/dm.o $(LIB) $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static-pie -o $@ $^ $(CRYPTO) -lm
 
-vinit/vinit: vinit/main.o vinit/service.o vinit/launch.o
+vinit/vinit: vinit/main.o vinit/service.o vinit/launch.o vinit/stop.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 vapp/vapp: vapp/vapp.o
@@ -122,7 +122,7 @@ clean:
 	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.28
+VERSION = 0.29
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vapp/vapp --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=power/vpower --exclude=vdiskpw/vdiskpw --exclude=vaudio/vaudio --exclude='*.so' \
