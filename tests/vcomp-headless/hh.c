@@ -59,6 +59,7 @@ static void blit(const struct surface *sf, int ox, int oy)
 			int bx = (int)(vx + x * vw / w) * sf->scale, by = (int)(vy + y * vh / h) * sf->scale;
 			if (bx >= sf->bw) bx = sf->bw - 1;
 			if (by >= sf->bh) by = sf->bh - 1;
+			if (!sf->pix) by = surface_tex_row(sf, by);       /* (HH_GPU_TEX: the ring of scrolling on the GPU, scroll.c) */
 			uint32_t s = pix[(size_t)by * sf->bw + (size_t)bx];
 			uint32_t *d = &canvas[(size_t)cy * W + cx];
 			if (!sf->has_alpha) { *d = s | 0xff000000u; continue; }
@@ -300,7 +301,25 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
-	else if (!strcmp(st->cmd, "cover")) {               /* "cover X Y W H" (physical px): which window srv_cover finds (HH_GPU_TEX) */
+	else if (!strcmp(st->cmd, "rshot")) {               /* the windows as vcomp's drawing code puts them (gpu_stub.c), physical px */
+		extern uint32_t *hh_rcanvas;
+		extern int hh_rw, hh_rh;
+		hh_rw = W; hh_rh = H;                               /* (W x H is the screen in physical pixels) */
+		hh_rcanvas = calloc((size_t)hh_rw * hh_rh, 4);
+		if (hh_rcanvas) {
+			struct window *w;
+			wl_list_for_each_reverse(w, &srv->windows, link)
+				if (w->mapped && w->surf && !w->minimized && surface_has_picture(w->surf)) srv_render_window_plain(srv, w);
+			write_ppm_buf(st->arg, hh_rcanvas, hh_rw, hh_rh);
+			free(hh_rcanvas);
+			hh_rcanvas = NULL;
+		}
+	} else if (!strcmp(st->cmd, "texrows")) {             /* rows sent to textures since the last "texrows" (HH_GPU_TEX) */
+		extern unsigned long long hh_tex_rows;
+		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);
+		fflush(stdout);
+		hh_tex_rows = 0;
+	} else if (!strcmp(st->cmd, "cover")) {               /* "cover X Y W H" (physical px): which window srv_cover finds (HH_GPU_TEX) */
 		int cx, cy, cw, ch;
 		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {
 			struct window *cw_ = srv_cover(srv, (struct rect){ cx, cy, cw, ch });

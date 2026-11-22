@@ -99,6 +99,7 @@ struct pstate {
 	struct wl_list frames;
 	int has_input;                          /* set_input_region was called */
 	struct rgn *input;                      /* NULL with has_input: the whole surface */
+	int mv_set, mv_y, mv_h, mv_dy;          /* voidix_scroll_v1.moved (scroll.c): rows moved since the last picture */
 };
 
 /* A subsurface (wl_subsurface): a surface drawn at a place inside another surface. Every surface has one of these for itself
@@ -152,6 +153,8 @@ struct surface {
 	unsigned tex;                           /* the same picture in GPU memory (made when it is first drawn), tex_w x tex_h */
 	int tex_w, tex_h;
 	int dirty_y0, dirty_y1;                 /* rows of `pix` the GPU copy lacks (none when y1 <= y0; only with `pix`) */
+	int ring_y, ring_h, ring_off;           /* scrolling on the GPU (scroll.c): buffer rows ring_y .. ring_y + ring_h - 1 lie in
+	                                           the texture turned round by ring_off rows (ring_h 0: in order) */
 	int scale;                              /* buffer scale */
 	struct vport vp;                        /* cropping and scaling that is in force */
 	struct wl_resource *viewport;           /* its wp_viewport, if any (viewport.c) */
@@ -477,6 +480,9 @@ int dmabuf_init(struct srv *s);
 int viewport_init(struct srv *s);
 /* capture.c, seat.c, anim.c: screen pictures for the Snipping app */
 int capture_init(struct srv *s);
+int scroll_init(struct srv *s);                                                       /* scroll.c */
+int surface_tex_row(const struct surface *s, int y);
+int surface_tex_runs(const struct surface *s, int y0, int y1, int out[][3]);
 void capture_finish(struct srv *s);
 void capture_hotkey(struct srv *s);                                                     /* Windows + Shift + S */
 void capture_tick(struct srv *s, uint32_t now);

@@ -14,6 +14,7 @@
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "voidix-scroll-v1-client-protocol.h"
 
 #define MAX_FDS 40                      /* the Terminal app watches one per tab */
 
@@ -71,6 +72,9 @@ struct priv {
 	const struct vwin_raw *raw;       /* Mistral: the keyboard and clipboard as they arrive (vwin_set_raw) */
 	int broken;                       /* the connection to the compositor is gone */
 	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
+	struct voidix_scroll_v1 *scroll;  /* scrolling on the GPU (vwin_moved); NULL: the compositor has none */
+	int touch[16][2], ntouch;         /* rows the app says it changed in this draw call (vwin_touched); ntouch < 0: any */
+	int mv_set, mv_y, mv_h, mv_dy;    /* vwin_moved in this draw call */
 };
 
 static const struct vwin_raw *raw_ops;          /* vwin_set_raw (Mistral) */
@@ -137,22 +141,56 @@ static uint64_t row_number(const uint32_t *px, int w)
 }
 
 static int p_only_top;                 /* the window's only_top for this picture (do_draw) */
-static int changed_rows(struct buf *b, int run[][2], int max)
+/* The rows to look at: the app's list (vwin_touched; ntouch < 0: all rows). sure: the app knows they changed, so they are
+   sent without looking, and their numbers become "not known" (0; row_number never gives 0 for a row it looked at). */
+static int changed_rows(struct buf *b, int run[][2], int max, const int (*touch)[2], int ntouch, int sure)
 {
 	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
 	if (!b->rows) return -1;
 	int n = 0, known = b->rows_known;
 	int last = known && p_only_top > 0 && p_only_top < b->h ? p_only_top : b->h;
-	for (int y = 0; y < last; y++) {
-		uint64_t v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
-		if (known && v == b->rows[y]) continue;
-		b->rows[y] = v;
-		if (n && run[n - 1][0] + run[n - 1][1] == y) run[n - 1][1]++;            /* the run goes on */
-		else if (n < max) { run[n][0] = y; run[n][1] = 1; n++; }
-		else run[n - 1][1] = y + 1 - run[n - 1][0];                              /* too many runs: the last one takes the rest */
+	int all[1][2] = { { 0, last } };
+	if (!known || ntouch < 0) { touch = (const int (*)[2])all; ntouch = 1; sure = 0; }
+	for (int k = 0; k < ntouch; k++) {
+		int y0 = touch[k][0] < 0 ? 0 : touch[k][0], y1 = touch[k][1] > last ? last : touch[k][1];
+		for (int y = y0; y < y1; y++) {
+			uint64_t v = 0;
+			if (!sure) {
+				v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
+				if (!v) v = 1;
+				if (known && v == b->rows[y]) continue;
+			}
+			b->rows[y] = v;
+			if (n && run[n - 1][0] + run[n - 1][1] == y) run[n - 1][1]++;            /* the run goes on */
+			else if (n < max) { run[n][0] = y; run[n][1] = 1; n++; }
+			else run[n - 1][1] = y + 1 - run[n - 1][0];                              /* too many runs: the last one takes the rest */
+		}
 	}
 	b->rows_known = 1;
 	return known ? n : -1;
+}
+
+void vwin_touched(struct vwin *w, int y0, int y1)
+{
+	struct priv *p = w->priv;
+	if (p->ntouch < 0) p->ntouch = 0;
+	if (y1 <= y0) return;
+	for (int i = 0; i < p->ntouch; i++)                         /* joined with one it overlaps or touches */
+		if (y0 <= p->touch[i][1] && y1 >= p->touch[i][0]) {
+			if (y0 < p->touch[i][0]) p->touch[i][0] = y0;
+			if (y1 > p->touch[i][1]) p->touch[i][1] = y1;
+			return;
+		}
+	if (p->ntouch < 16) { p->touch[p->ntouch][0] = y0; p->touch[p->ntouch][1] = y1; p->ntouch++; return; }
+	if (y0 < p->touch[15][0]) p->touch[15][0] = y0;              /* (too many: the last one grows) */
+	if (y1 > p->touch[15][1]) p->touch[15][1] = y1;
+}
+
+void vwin_moved(struct vwin *w, int y, int h, int dy)
+{
+	struct priv *p = w->priv;
+	if (p->mv_set || h <= 0 || !dy || dy <= -h || dy >= h) { vwin_touched(w, y, y + h); return; }   /* (a second one: all of it) */
+	p->mv_set = 1; p->mv_y = y; p->mv_h = h; p->mv_dy = dy;
 }
 
 static void do_draw(struct priv *p)
@@ -171,12 +209,30 @@ static void do_draw(struct priv *p)
 	/* Cleared before the app draws, so that a click handled while drawing (the app changes what it shows after the widgets
 	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
 	p->dirty = 0;
+	w->fresh = !b->rows || !b->rows_known;
+	w->touched_sure = 0;
+	p->ntouch = -1;
+	p->mv_set = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
+	int mv = p->mv_set && !w->fresh && p->mv_y >= 0 && p->mv_y + p->mv_h <= w->h;
+	if (p->mv_set && !mv) vwin_touched(w, p->mv_y, p->mv_y + p->mv_h);
+	if (mv && !p->scroll) { vwin_touched(w, p->mv_y, p->mv_y + p->mv_h); mv = 0; }      /* (no scrolling on the GPU: send the rows) */
+	if (mv && b->rows && b->rows_known) {                          /* the row numbers move with the rows */
+		int y = p->mv_y, h = p->mv_h, d = p->mv_dy, k = d > 0 ? d : -d;
+		uint64_t *r = b->rows + y;
+		if (d > 0) memmove(r, r + d, sizeof *r * (size_t)(h - d)); else memmove(r + k, r, sizeof *r * (size_t)(h - k));
+		memset(d > 0 ? r + h - d : r, 0, sizeof *r * (size_t)k);  /* the rows that came in: not known */
+	}
+	if (mv && p->ntouch >= 0) {                                    /* the rows that came in are always sent */
+		int y = p->mv_y, h = p->mv_h, d = p->mv_dy;
+		if (d > 0) vwin_touched(w, y + h - d, y + h); else vwin_touched(w, y, y - d);
+	}
 	p_only_top = w->only_top;
-	int run[16][2], n = changed_rows(b, run, 16);
-	if (n == 0) return;                              /* the same picture as last time: nothing to tell the compositor */
+	int run[16][2], n = changed_rows(b, run, 16, (const int (*)[2])p->touch, p->ntouch, w->touched_sure);
+	if (n == 0 && !mv) return;                       /* the same picture as last time: nothing to tell the compositor */
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
+	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
 	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
 	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, 0, run[i][0], w->w, run[i][1]);
 	wl_surface_commit(p->surf);
@@ -548,6 +604,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 	else if (!strcmp(iface, "wl_seat")) p->seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 7 ? version : 7);
 	else if (!strcmp(iface, "wl_data_device_manager")) p->ddm = wl_registry_bind(reg, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
 	else if (!strcmp(iface, "zxdg_decoration_manager_v1")) p->dm = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+	else if (!strcmp(iface, "voidix_scroll_v1")) p->scroll = wl_registry_bind(reg, name, &voidix_scroll_v1_interface, 1);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
@@ -785,6 +842,7 @@ void vwin_destroy(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	buf_free(&p->buf);
+	if (p->scroll) voidix_scroll_v1_destroy(p->scroll);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
 	xdg_toplevel_destroy(p->top);
 	xdg_surface_destroy(p->xs);

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m15q's artifacts commit
+GPU fixes: skip hidden drawing, scroll on the GPU (voidix_scroll_v1); desktop 0.52; kit m15r

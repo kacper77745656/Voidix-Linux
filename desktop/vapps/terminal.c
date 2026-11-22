@@ -279,7 +279,12 @@ static int selected(int x, int y)
 	return k >= a0 && k <= a1;
 }
 
-static void draw_cell(struct vk_canvas *c, int px, int py, const struct cell *ce, int cursor, int focused, int is_sel)
+/* A cell as it looks: the character, its final colours (reverse, dim, hidden, selection and the cursor worked in), bold,
+   underline, strike-through, and the cursor's outline (window not focused). Two cells that look the same compare equal
+   with memcmp (every byte is set). */
+struct look { uint32_t ch, fg, bg; uint16_t attr; uint8_t outline, pad; };
+
+static void cell_look(const struct cell *ce, int cursor, int focused, int is_sel, struct look *o)
 {
 	uint32_t fg = colour(ce->fg, 1), bg = colour(ce->bg, 0);
 	if (ce->attr & A_REVERSE) { uint32_t s = fg; fg = bg; bg = s; }
@@ -287,18 +292,29 @@ static void draw_cell(struct vk_canvas *c, int px, int py, const struct cell *ce
 	if (ce->attr & A_HIDDEN) fg = bg;
 	if (is_sel) bg = C_SEL;
 	if (cursor && focused) { uint32_t s = fg; fg = bg; bg = s; if (fg == bg) { fg = BG; bg = FG; } }
-	const uint16_t *g = font_glyph(ce->ch ? ce->ch : ' ');
-	int bold = (ce->attr & A_BOLD) != 0;
+	o->ch = ce->ch ? ce->ch : ' ';
+	o->fg = fg;
+	o->bg = bg;
+	o->attr = ce->attr & (A_BOLD | A_UNDERLINE | A_STRIKE);
+	o->outline = cursor && !focused;
+	o->pad = 0;
+}
+
+static void draw_cell(struct vk_canvas *c, int px, int py, const struct look *lk)
+{
+	const uint16_t *g = font_glyph(lk->ch);
+	int bold = (lk->attr & A_BOLD) != 0;
+	uint32_t fg = rgb(lk->fg), bg = rgb(lk->bg);
 	for (int r = 0; r < FONT_H; r++) {
 		if (py + r < 0 || py + r >= c->h) continue;
 		uint32_t *row = vk_row(c, py + r) + px;
 		uint16_t bits = g[r];
 		if (bold) bits |= bits >> 1;
-		for (int i = 0; i < FONT_W; i++) row[i] = rgb((bits & (0x8000u >> i)) ? fg : bg);
+		for (int i = 0; i < FONT_W; i++) row[i] = (bits & (0x8000u >> i)) ? fg : bg;
 	}
-	if (ce->attr & A_UNDERLINE) fill(c, px, py + FONT_H - 4, FONT_W, 2, fg);
-	if (ce->attr & A_STRIKE) fill(c, px, py + FONT_H / 2, FONT_W, 2, fg);
-	if (cursor && !focused) {                     /* the window is not the one typed into: an outline */
+	if (lk->attr & A_UNDERLINE) fill(c, px, py + FONT_H - 4, FONT_W, 2, lk->fg);
+	if (lk->attr & A_STRIKE) fill(c, px, py + FONT_H / 2, FONT_W, 2, lk->fg);
+	if (lk->outline) {                            /* the window is not the one typed into: an outline */
 		fill(c, px, py, FONT_W, 2, FG); fill(c, px, py + FONT_H - 2, FONT_W, 2, FG);
 		fill(c, px, py, 2, FONT_H, FG); fill(c, px + FONT_W - 2, py, 2, FONT_H, FG);
 	}
@@ -327,13 +343,11 @@ static void draw_button(struct vk_canvas *c, int i, int focused)
 	}
 }
 
-static void draw(struct vwin *w, struct vk_canvas *c)
+/* The tab row: the tabs, + and the window buttons. */
+static void draw_chrome(struct vk_canvas *c, int focused)
 {
-	(void)w;
-	int s = win->scale, focused = win->active;
+	int s = win->scale;
 	fill(c, 0, 0, c->w, S(ROW_H), C_ROW);
-	fill(c, 0, S(ROW_H), c->w, c->h - S(ROW_H), BG);
-	/* the tabs */
 	for (int i = 0; i < ntabs; i++) {
 		struct rect t = tab_rect(i);
 		int active = i == cur, hov = hover_kind == P_TAB && hover_arg == i;
@@ -361,21 +375,174 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		vk_line(c, (float)cx, (float)(cy - 6 * s), (float)cx, (float)(cy + 6 * s), (float)s * 1.5f, col);
 	}
 	for (int i = 0; i < 3; i++) draw_button(c, i, focused);
-	/* the text */
-	if (!ntabs) return;
-	struct tab *tb = tabs[cur];
+}
+
+/* What the tab row shows depends on these: drawn again only when they change. */
+static void chrome_key(char *k, size_t n, int focused)
+{
+	int o = snprintf(k, n, "%d %d %d %d %d %d %d %d %d:", ntabs, cur, hover_kind, hover_arg, pjob, pjob_arg, focused, win->maximized, win->w);
+	for (int i = 0; i < ntabs && o > 0 && (size_t)o < n; i++) o += snprintf(k + o, n - (size_t)o, " %d", tabs[i]->num);
+}
+
+/* Drawing only what changed (2026-11-22, maintainer: scrolling in Terminal cost over 10 % of the processor and the GPU). The
+   picture keeps what was drawn last (vwin's `fresh` says when it does not), and `shown` keeps how every cell of it looks. A
+   new picture: the looks of all cells now; if the text moved up or down as a whole (scrolling back, or new lines at the
+   bottom), the pixels are moved with one memmove and the compositor is told (vwin_moved: it moves its own copy on the GPU
+   instead of taking the whole picture again); then only the cells that look different are drawn, and only their rows are
+   sent. Before, every picture drew all ~9000 cells and the background (about 9 ms at 2880 x 1800 here) and vwin looked at
+   every row for changes (8 ms), and the compositor copied the whole picture to the GPU (about 20 MB). */
+static struct look *shown, *now_look;
+static uint64_t *shown_row, *now_row;          /* a number for each row's looks; shown_row 0: not known */
+static int shown_cols, shown_rows, shown_w, shown_h, shown_scale, shown_empty;
+static int shown_bar_y = -1, shown_bar_h;      /* the scroll-back bar as drawn (-1: none) */
+static char shown_chrome[200];
+
+static uint64_t row_key(const struct look *l, int n)
+{
+	uint64_t h = 0x9e3779b97f4a7c15ull;
+	for (int i = 0; i < n; i++) {
+		uint64_t v = (uint64_t)l[i].ch << 32 ^ (uint64_t)l[i].fg << 8 ^ (uint64_t)l[i].bg * 0x100000001b3ull ^ (uint64_t)l[i].attr << 56 ^ (uint64_t)l[i].outline << 62;
+		h = (h ^ v) * 0xff51afd7ed558ccdull;
+		h ^= h >> 31;
+	}
+	return h ? h : 1;
+}
+
+/* The bar's strip (the margin right of the text) from row a to b: background again. */
+static void clear_strip(struct vk_canvas *c, int a, int b)
+{
 	struct rect r = text_rect();
+	if (a < r.y) a = r.y;
+	if (b > r.y + r.h) b = r.y + r.h;
+	if (b > a) { fill(c, c->w - S(PAD), a, S(PAD), b - a, BG); vwin_touched(win, a, b); }
+}
+
+static void draw(struct vwin *w, struct vk_canvas *c)
+{
+	int focused = win->active;
+	struct rect r = text_rect();
+	static int always_full = -1;                  /* tests: VTERMINAL_FULL=1 draws everything every time, as before */
+	if (always_full < 0) always_full = getenv("VTERMINAL_FULL") != NULL;
+	int full = always_full || w->fresh || !shown || shown_cols != cols || shown_rows != rows || shown_w != c->w || shown_h != c->h || shown_scale != win->scale;
+	if (full) {
+		size_t nc = (size_t)cols * rows;
+		struct look *a = realloc(shown, nc * sizeof *a), *b2 = a ? realloc(now_look, nc * sizeof *b2) : NULL;
+		if (a) shown = a;
+		if (b2) now_look = b2;
+		uint64_t *ra = realloc(shown_row, (size_t)rows * sizeof *ra), *rb = ra ? realloc(now_row, (size_t)rows * sizeof *rb) : NULL;
+		if (ra) shown_row = ra;
+		if (rb) now_row = rb;
+		if (!a || !b2 || !ra || !rb) { free(shown); shown = NULL; fill(c, 0, 0, c->w, c->h, BG); return; }   /* (no memory: try again next time) */
+		shown_cols = cols; shown_rows = rows; shown_w = c->w; shown_h = c->h; shown_scale = win->scale;
+		memset(shown_row, 0, (size_t)rows * sizeof *shown_row);
+		shown_bar_y = -1;
+		shown_chrome[0] = 0;
+		shown_empty = 0;
+		fill(c, 0, S(ROW_H), c->w, c->h - S(ROW_H), BG);
+		/* (everything is sent: no vwin_touched) */
+	} else vwin_touched(win, 0, 0);               /* only what is named below */
+	w->touched_sure = 1;
+	char ck[200];
+	chrome_key(ck, sizeof ck, focused);
+	if (full || strcmp(ck, shown_chrome)) {
+		draw_chrome(c, focused);
+		snprintf(shown_chrome, sizeof shown_chrome, "%s", ck);
+		vwin_touched(win, 0, S(ROW_H));
+	}
+	if (!ntabs) {                                 /* no tab left (the window is closing): the text area cleared, once */
+		if (!full && !shown_empty) {
+			fill(c, 0, S(ROW_H), c->w, c->h - S(ROW_H), BG);
+			memset(shown_row, 0, (size_t)rows * sizeof *shown_row);
+			vwin_touched(win, S(ROW_H), c->h);
+		}
+		shown_empty = 1;
+		shown_bar_y = -1;
+		return;
+	}
+	shown_empty = 0;
+	struct tab *tb = tabs[cur];
 	for (int y = 0; y < rows; y++) {
 		const struct cell *row = term_row(&tb->t, y);
 		for (int x = 0; x < cols; x++) {
 			int cursor = tb->t.cursor_visible && !tb->t.view && x == tb->t.x && y == tb->t.y;
-			draw_cell(c, r.x + x * FONT_W, r.y + y * FONT_H, &row[x], cursor, focused, selected(x, y));
+			cell_look(&row[x], cursor, focused, selected(x, y), &now_look[(size_t)y * cols + x]);
+		}
+		now_row[y] = row_key(now_look + (size_t)y * cols, cols);
+	}
+	/* moved as a whole? the shift d (new row y shows what old row y + d showed) that matches most rows that are not blank,
+	   if it matches clearly more than staying put */
+	int shift = 0;                                /* pixels, as for vwin_moved */
+	if (!full) {
+		struct look blank;
+		struct cell bc = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
+		int bd = 0, best = 0, here = 0;
+		uint64_t bk = 0;
+		cell_look(&bc, 0, focused, 0, &blank);
+		struct look *tmp = malloc((size_t)cols * sizeof *tmp);
+		if (tmp) { for (int x = 0; x < cols; x++) tmp[x] = blank; bk = row_key(tmp, cols); free(tmp); }
+		for (int y = 0; y < rows; y++) if (now_row[y] == shown_row[y] && now_row[y] != bk) here++;
+		for (int d = -(rows - 1); d <= rows - 1; d++) {
+			if (!d) continue;
+			int m = 0;
+			for (int y = d < 0 ? -d : 0; y < rows && y + d < rows; y++) if (now_row[y] == shown_row[y + d] && now_row[y] != bk) m++;
+			if (m > best) { best = m; bd = d; }
+		}
+		if (bd && best >= 2 && best > here) {
+			int k = bd > 0 ? bd : -bd, dst = bd > 0 ? 0 : k, src = bd > 0 ? bd : 0, n = rows - k;
+			size_t W = (size_t)(c->stride ? c->stride : c->w);
+			/* the whole text band: the rows of cells, the margins beside them and the bar's strip */
+			memmove(c->pix + (size_t)(r.y + dst * FONT_H) * W, c->pix + (size_t)(r.y + src * FONT_H) * W, (size_t)n * FONT_H * W * 4);
+			memmove(shown + (size_t)dst * cols, shown + (size_t)src * cols, (size_t)n * cols * sizeof *shown);
+			memmove(shown_row + dst, shown_row + src, (size_t)n * sizeof *shown_row);
+			memset(shown_row + (bd > 0 ? n : 0), 0, (size_t)k * sizeof *shown_row);      /* the rows that came in: drawn whole */
+			shift = bd * FONT_H;
+			vwin_moved(win, r.y, rows * FONT_H, shift);
 		}
 	}
-	if (tb->t.view) {                             /* how far back: a thin bar on the right */
-		int total = tb->t.sb_count + rows, h = r.h * rows / total, y = r.y + (r.h - h) * (tb->t.sb_count - tb->t.view) / (tb->t.sb_count ? tb->t.sb_count : 1);
-		vk_rrect(c, (float)(c->w - S(5)), (float)y, (float)S(3), (float)h, (float)S(2), rgb(0x565f89));
+	for (int y = 0; y < rows; y++) {
+		if (!full && now_row[y] == shown_row[y]) continue;
+		struct look *nl = now_look + (size_t)y * cols, *sl = shown + (size_t)y * cols;
+		int any = 0;
+		for (int x = 0; x < cols; x++) {
+			if (!full && shown_row[y] && !memcmp(&nl[x], &sl[x], sizeof *nl)) continue;
+			draw_cell(c, r.x + x * FONT_W, r.y + y * FONT_H, &nl[x]);
+			sl[x] = nl[x];
+			any = 1;
+		}
+		shown_row[y] = now_row[y];
+		if (any) vwin_touched(win, r.y + y * FONT_H, r.y + (y + 1) * FONT_H);
 	}
+	/* how far back: a thin bar on the right, in the margin beside the text (it moved with the band: where it is now, and
+	   where it is to be, are drawn again) */
+	int bar_y = -1, bar_h = 0;
+	if (tb->t.view) {
+		int total = tb->t.sb_count + rows;
+		bar_h = r.h * rows / total;
+		bar_y = r.y + (r.h - bar_h) * (tb->t.sb_count - tb->t.view) / (tb->t.sb_count ? tb->t.sb_count : 1);
+	}
+	int band1 = r.y + rows * FONT_H;              /* the moved band ends here (the strip below it did not move) */
+	if (full) {
+		clear_strip(c, r.y, r.y + r.h);
+	} else if (shift || bar_y != shown_bar_y || bar_h != shown_bar_h) {
+		if (shown_bar_y >= 0) {                   /* the old bar: moved with the band (inside it), or where it was */
+			int a = shown_bar_y, b = shown_bar_y + shown_bar_h;
+			if (shift) {
+				int ma = a - shift, mb = b - shift;          /* the part inside the band moved by -shift */
+				if (ma < r.y) ma = r.y;
+				if (mb > band1) mb = band1;
+				clear_strip(c, ma, mb);
+				if (b > band1) clear_strip(c, band1 > a ? band1 : a, b);   /* (a part below the band stayed) */
+			} else clear_strip(c, a, b);
+		}
+		if (shift) {                              /* the band's strip may hold any old bar pixels that moved in: the rows that came in */
+			if (shift > 0) clear_strip(c, band1 - shift, band1); else clear_strip(c, r.y, r.y - shift);
+		}
+	}
+	if (bar_y >= 0 && (full || shift || bar_y != shown_bar_y || bar_h != shown_bar_h)) {
+		clear_strip(c, bar_y, bar_y + bar_h);
+		vk_rrect(c, (float)(c->w - S(5)), (float)bar_y, (float)S(3), (float)bar_h, (float)S(2), rgb(0x565f89));
+	}
+	shown_bar_y = bar_y; shown_bar_h = bar_h;
 }
 
 /* ---- copy and paste ------------------------------------------------------------------------------------------------------ */

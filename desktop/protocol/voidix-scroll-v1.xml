@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- voidix-scroll-v1: scrolling on the GPU (2026-11-22, maintainer: scrolling a maximised Terminal kept the GPU at 40 %; every
+     step sent the compositor the whole picture again, about 20 MB). This file is ours (Voidix), not a copy of a published one.
+     Any client may use it, for its own surfaces only. -->
+<protocol name="voidix_scroll_v1">
+
+  <interface name="voidix_scroll_v1" version="1">
+    <description summary="say that part of a picture moved">
+      Instead of sending the whole picture again when its text scrolls, an app says which rows of its next picture are the
+      last picture's rows moved up or down. The compositor moves its own copy (it keeps it as a ring, so nothing is copied)
+      and takes only the rows the damage names from the new buffer.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="moved">
+      <description summary="rows of the next picture are rows of the last one, moved">
+        Pending state of the surface, applied by its next commit that attaches a buffer of the same size as the last one
+        (otherwise it is ignored): rows y .. y + height - 1 of the new picture (buffer pixels) show what rows y + dy ..
+        y + height - 1 + dy of the last picture showed, where those lie inside y .. y + height - 1. The |dy| rows that
+        come in at one edge are new and must be in the damage. The damage of that commit says what differs from the last
+        picture after this move. The compositor may instead take every row of y .. y + height - 1 from the buffer, so
+        the buffer must always hold the whole new picture. At most one move per commit (a second one replaces the first).
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="y" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="dy" type="int"/>
+    </request>
+  </interface>
+</protocol>

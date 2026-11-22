@@ -44,6 +44,12 @@ struct vwin {
 	int only_top;                  /* >0: the app changes only the rows above this (physical px) once its first picture is out;
 	                                  the rest is under something else (Mistral: the page). Saves looking at every row. */
 	struct vk_font *font;          /* Inter */
+	/* For apps that draw only what changed (2026-11-22, Terminal). Before each draw call vwin sets `fresh`: 1 when the
+	   picture is new or its contents are not known (draw all of it), 0 when it still holds the last picture drawn. An app
+	   that changed only some rows says which with vwin_touched (once or more per draw call; vwin then looks only there for
+	   changes, or, with touched_sure set, does not look at all and sends those rows). */
+	int fresh;
+	int touched_sure;
 	void *priv;
 };
 
@@ -55,6 +61,13 @@ struct vwin *vwin_create(const char *title, const char *app_id, int logical_w, i
 void vwin_run(struct vwin *w);
 void vwin_quit(struct vwin *w);
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */
+/* In the draw call (see `fresh` above): rows y0 .. y1 - 1 (physical px) may have changed; vwin_touched(w, 0, 0): nothing
+   changed. Without a call, any row may have. */
+void vwin_touched(struct vwin *w, int y0, int y1);
+/* In the draw call: rows y .. y + h - 1 of the picture now show what rows y + dy .. of the last picture showed (the app
+   moved them itself, e.g. with memmove); the |dy| rows that came in at one edge must be drawn and touched. The compositor
+   moves its own copy (voidix_scroll_v1, scrolling on the GPU), so the moved rows need not be touched. One per picture. */
+void vwin_moved(struct vwin *w, int y, int h, int dy);
 void vwin_wake_at(struct vwin *w, long long ms);   /* call ops->timer at this time (vwin_now_ms), 0 cancels */
 void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a time before `ms` is already set */
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */

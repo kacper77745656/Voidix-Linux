@@ -134,6 +134,7 @@ static void surface_free_texture(struct surface *sf)
 	sf->tex = 0;
 	sf->tex_w = sf->tex_h = 0;
 	sf->dirty_y0 = sf->dirty_y1 = 0;
+	sf->ring_y = sf->ring_h = sf->ring_off = 0;
 }
 
 void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int corner, float alpha)
@@ -167,6 +168,24 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 		d.v1 = (float)((by + (y1 - pr.y) * bhei / pr.h) / sf->bh);
 	}
 	if (corner > 0) { d.mask = only; d.rad_br = d.rad_bl = corner; }
+	if (sf->ring_h > 0 && !sf->vp.has_src && !sf->vp.has_dst && !sf->dbuf) {
+		/* Scrolling on the GPU (scroll.c): the band's rows lie turned round in the texture; drawn in up to 4 pieces, each a
+		   run of rows that lie together. Screen row y shows buffer row (y - pr.y) * k. */
+		int run[4][3], nr = surface_tex_runs(sf, 0, sf->bh, run);
+		for (int i = 0; i < nr; i++) {
+			int sy0 = pr.y + (int)((float)run[i][0] / k + 0.5f), sy1 = pr.y + (int)((float)(run[i][0] + run[i][1]) / k + 0.5f);
+			if (sy0 < y0) sy0 = y0;
+			if (sy1 > y1) sy1 = y1;
+			if (sy1 <= sy0) continue;
+			struct gpu_tex_draw p = d;
+			float b0 = (float)(sy0 - pr.y) * k, b1 = (float)(sy1 - pr.y) * k;          /* buffer rows */
+			p.dst = (struct rect){ x0, sy0, x1 - x0, sy1 - sy0 };
+			p.v0 = ((float)run[i][2] + (b0 - (float)run[i][0])) / (float)sf->bh;
+			p.v1 = ((float)run[i][2] + (b1 - (float)run[i][0])) / (float)sf->bh;
+			gpu_draw_tex(s->gpu, &p);
+		}
+		return;
+	}
 	gpu_draw_tex(s->gpu, &d);
 }
 
@@ -339,18 +358,21 @@ int surface_clear_at(const struct surface *sf, long bx, long by)
    OpenGL ES 2 cannot skip bytes between rows. */
 static void send_rows(struct surface *s, const uint8_t *data, int stride, int y0, int y1)
 {
-	int w = s->bw;
-	if (stride == w * 4) gpu_texture_update_rows(s->tex, w, y0, y1 - y0, (const uint32_t *)(data + (size_t)y0 * stride));
-	else {
-		enum { CHUNK = 32 };
-		uint32_t *tmp = malloc((size_t)w * 4 * CHUNK);
-		if (tmp)
-			for (int y = y0; y < y1; y += CHUNK) {
-				int n = y1 - y < CHUNK ? y1 - y : CHUNK;
-				for (int r = 0; r < n; r++) memcpy(tmp + (size_t)r * w, data + (size_t)(y + r) * stride, (size_t)w * 4);
-				gpu_texture_update_rows(s->tex, w, y, n, tmp);
-			}
-		free(tmp);
+	int w = s->bw, run[4][3], nr = surface_tex_runs(s, y0, y1, run);   /* (the ring of scroll.c: rows may lie elsewhere) */
+	for (int k = 0; k < nr; k++) {
+		int a = run[k][0], n = run[k][1], t = run[k][2];
+		if (stride == w * 4) gpu_texture_update_rows(s->tex, w, t, n, (const uint32_t *)(data + (size_t)a * stride));
+		else {
+			enum { CHUNK = 32 };
+			uint32_t *tmp = malloc((size_t)w * 4 * CHUNK);
+			if (tmp)
+				for (int y = 0; y < n; y += CHUNK) {
+					int m = n - y < CHUNK ? n - y : CHUNK;
+					for (int r = 0; r < m; r++) memcpy(tmp + (size_t)r * w, data + (size_t)(a + y + r) * stride, (size_t)w * 4);
+					gpu_texture_update_rows(s->tex, w, t + y, m, tmp);
+				}
+			free(tmp);
+		}
 	}
 	if (s->amask) {
 		size_t rb = (size_t)(w + 7) / 8;
@@ -738,15 +760,44 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		if (x1 > x0 && y1 > y0) list[n++] = (struct rect){ (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
 	}
 	if (!n && !all && ps->ndmg == 0 && !s->shm) all = 1;
-	/* The rows that changed. */
-	int ry0 = 0, ry1 = h;
-	if (!all) {
-		ry0 = h; ry1 = 0;
-		for (int i = 0; i < n; i++) {
-			if (list[i].y < ry0) ry0 = list[i].y;
-			if (list[i].y + list[i].h > ry1) ry1 = list[i].y + list[i].h;
+	/* Scrolling on the GPU (voidix_scroll_v1.moved, scroll.c): the band's rows are turned round in the texture instead of
+	   being taken again; only the rows the damage names come from the buffer. Possible for an opaque picture of the same
+	   size already in the texture; the band must be the one already turned, or the texture must still be in order. When
+	   it is not possible, the whole band is taken from the buffer (the app's damage leaves the moved rows out). */
+	int moved = 0;
+	struct rect band = { 0, 0, 0, 0 };
+	if (ps->mv_set) {
+		int my = ps->mv_y, mh = ps->mv_h, md = ps->mv_dy;
+		ps->mv_set = 0;
+		if (my >= 0 && mh > 0 && my <= h - mh && md != 0 && md > -mh && md < mh) {
+			band = (struct rect){ 0, my, w, mh };
+			if (gpu && !alpha && !resized && !all && s->tex && (s->ring_h == 0 || s->ring_off == 0 || (s->ring_y == my && s->ring_h == mh))) {
+				if (s->ring_y != my || s->ring_h != mh) { s->ring_y = my; s->ring_h = mh; s->ring_off = 0; }
+				s->ring_off = ((s->ring_off + md) % mh + mh) % mh;
+				if (s->ring_off == 0) s->ring_h = 0;                 /* (back in order) */
+				moved = 1;
+			} else if (!all && n < SRV_MAX_DMG) list[n++] = band;   /* take the whole band */
+			else all = 1;
 		}
 	}
+	if (all && gpu && s->ring_h) { s->ring_y = s->ring_h = s->ring_off = 0; }   /* everything is taken again: in order */
+	/* The rows that changed: runs of rows, in order, joined where they touch. */
+	int runs[SRV_MAX_DMG][2], nruns = 0;
+	if (all) { runs[0][0] = 0; runs[0][1] = h; nruns = 1; }
+	else {
+		for (int i = 0; i < n; i++) {
+			int a = list[i].y, b = list[i].y + list[i].h, j = nruns;
+			while (j > 0 && runs[j - 1][0] > a) { runs[j][0] = runs[j - 1][0]; runs[j][1] = runs[j - 1][1]; j--; }
+			runs[j][0] = a; runs[j][1] = b; nruns++;
+		}
+		int m = 0;
+		for (int i = 0; i < nruns; i++) {
+			if (m && runs[i][0] <= runs[m - 1][1]) { if (runs[i][1] > runs[m - 1][1]) runs[m - 1][1] = runs[i][1]; }
+			else { runs[m][0] = runs[i][0]; runs[m][1] = runs[i][1]; m++; }
+		}
+		nruns = m;
+	}
+	int ry0 = nruns ? runs[0][0] : h, ry1 = nruns ? runs[nruns - 1][1] : 0;
 	wl_shm_buffer_begin_access(sb);
 	const uint8_t *data = wl_shm_buffer_get_data(sb);
 	if (gpu) {
@@ -760,7 +811,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		if (nm) { free(s->amask); s->amask = nm; }
 		if (!alpha) { free(s->amask); s->amask = NULL; }
 		s->bw = w; s->bh = h;
-		if (ry1 > ry0 && s->tex) send_rows(s, data, stride, ry0, ry1);
+		if (s->tex) for (int i = 0; i < nruns; i++) send_rows(s, data, stride, runs[i][0], runs[i][1]);   /* (each run: not all rows between) */
 	} else if (all) {
 		for (int y = 0; y < h; y++) memcpy(np + (size_t)y * w, data + (size_t)y * stride, (size_t)w * 4);
 	} else {
@@ -781,6 +832,8 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	}
 	s->shm = 1;
 	s->has_alpha = fmt == WL_SHM_FORMAT_ARGB8888;
+	if (moved && !all && n < SRV_MAX_DMG) list[n++] = band;      /* the screen shows the band moved */
+	else if (moved) all = 1;
 	if (all) { *full = 1; *nout = 0; }
 	else { *full = 0; memcpy(out, list, (size_t)n * sizeof *list); *nout = n; }
 	return 0;
@@ -856,6 +909,7 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 		if (s->vp.has_src || s->vp.has_dst) full = 1;           /* damage is in buffer pixels: a scaled picture is redrawn whole */
 	}
 	ps->ndmg = 0; ps->dmg_full = 0;
+	ps->mv_set = 0;                                         /* (a move without a new picture means nothing) */
 	if (ps->has_input) {
 		free(s->input);
 		s->input = ps->input;
@@ -916,6 +970,7 @@ void surface_cache_commit(struct surface *s)
 	}
 	dst->scale = src->scale;
 	dst->vp = src->vp;
+	if (src->mv_set) { src->mv_set = 0; dst->dmg_full = 1; }      /* a synchronized subsurface does not scroll on the GPU: taken whole */
 	if (dst->dmg_full || src->dmg_full || dst->ndmg + src->ndmg > SRV_MAX_DMG) { dst->dmg_full = 1; dst->ndmg = 0; }
 	else { memcpy(dst->dmg + dst->ndmg, src->dmg, (size_t)src->ndmg * sizeof src->dmg[0]); dst->ndmg += src->ndmg; }
 	src->ndmg = 0; src->dmg_full = 0;
@@ -1115,7 +1170,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 
 	if (!wl_global_create(s->display, &wl_compositor_interface, 6, s, compositor_bind) ||
 	    !wl_global_create(s->display, &wl_output_interface, 4, s, output_bind) ||
-	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s) || capture_init(s) ||
+	    wl_display_init_shm(s->display) || xdg_init(s) || seat_init(s) || panel_init(s) || sub_init(s) || viewport_init(s) || capture_init(s) || scroll_init(s) ||
 	    xwl_init(s)) {
 		fprintf(stderr, "vcomp: cannot set up the Wayland server\n");
 		wl_display_destroy(s->display);
