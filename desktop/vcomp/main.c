@@ -85,6 +85,7 @@ struct vcomp {
 	struct region dmg;
 	int hwcur;                     /* the display shows the pointer (kms cursor plane): it is not in the picture */
 	struct rect hist[4];           /* what changed in each of the last frames (newest first), for drawing only part of the screen */
+	struct rect clip;              /* the part of the screen the frame being drawn covers (frame_clip) */
 	int nhist;
 
 	int test, trace, stress, nobox;
@@ -513,8 +514,9 @@ static void scene(struct vcomp *v)
 {
 	struct gpu *g = &v->gpu;
 	gpu_begin(g);
-	gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
-	srv_render(v->srv);                      /* windows, popups, the shell's panels, overlays */
+	struct window *cover = srv_cover(v->srv, v->clip);       /* a window that hides all under it in this frame's part */
+	if (!cover) gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
+	srv_render(v->srv, cover);               /* windows, popups, the shell's panels, overlays */
 	if (v->box.w > 0) {
 		if (v->box_tex_dirty) gpu_make_box(v);
 		if (v->box_tex) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
@@ -537,6 +539,7 @@ static void frame_clip(struct vcomp *v)
 	if (age < 1 || age - 1 > v->nhist) clip = (struct rect){ 0, 0, v->kms.width, v->kms.height };
 	else for (int i = 0; i < age - 1; i++) if (!rect_empty(v->hist[i])) clip = rect_empty(clip) ? v->hist[i] : rect_union(clip, v->hist[i]);
 	gpu_set_clip(&v->gpu, clip.x, clip.y, clip.w, clip.h);
+	v->clip = clip;
 	memmove(v->hist + 1, v->hist, sizeof v->hist[0] * 3);    /* remember this frame's change for the buffers after it */
 	v->hist[0] = now;
 	if (v->nhist < 4) v->nhist++;

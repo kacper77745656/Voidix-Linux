@@ -300,6 +300,14 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
+	else if (!strcmp(st->cmd, "cover")) {               /* "cover X Y W H" (physical px): which window srv_cover finds (HH_GPU_TEX) */
+		int cx, cy, cw, ch;
+		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {
+			struct window *cw_ = srv_cover(srv, (struct rect){ cx, cy, cw, ch });
+			printf("hh: cover %d %d %d %d: %s\n", cx, cy, cw, ch, cw_ ? (cw_->app_id[0] ? cw_->app_id : "?") : "none");
+			fflush(stdout);
+		}
+	}
 	else if (!strcmp(st->cmd, "panelgrid")) panelgrid(st->arg);
 	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {

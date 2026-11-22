@@ -19,6 +19,7 @@
 #include "region.h"
 
 struct srv;
+struct window;
 struct gpu;
 struct wl_client;
 
@@ -53,7 +54,9 @@ void srv_set_gpu(struct srv *s, struct gpu *g);
 
 /* Draw the windows, popups, the shell's panels and the overlays on the GPU's current target (the screen, after gpu_begin),
    above whatever is there (the background). Windows that fade are drawn through a picture off-screen. */
-void srv_render(struct srv *s);
+/* Draw windows, popups, panels and overlays; `from`: start at this window (the ones under it are hidden, see srv_cover). */
+void srv_render(struct srv *s, struct window *from);
+struct window *srv_cover(struct srv *s, struct rect clip);
 
 /* Pictures of the screen for the Snipping app (capture.c). `grab` takes a picture of the whole screen without the windows of
    `skip` (a client; NULL: all windows) and without the pointer: w * h pixels, 4 bytes each (B, G, R, X), top row first, into

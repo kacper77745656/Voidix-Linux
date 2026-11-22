@@ -178,11 +178,37 @@ void srv_render_window_plain(struct srv *s, struct window *w)
 	sub_render(s, w->surf, only, window_corner_phys(s, w), 1.0f);
 }
 
-void srv_render(struct srv *s)
+/* Skipping what cannot be seen (2026-11-22, maintainer: 40 % GPU while scrolling a maximised Terminal; every frame drew the whole
+   wallpaper, since that day a full-size picture, under the window that hides it). The topmost window that hides everything
+   under it inside `clip` (physical pixels, the part of the screen this frame draws): shown as it is (not minimised, no
+   animation), its picture opaque, no round corners the picture is cut to, and the picture covering the clip. NULL: none;
+   then everything is drawn as before. */
+struct window *srv_cover(struct srv *s, struct rect clip)
+{
+	if (!s->gpu || rect_empty(clip)) return NULL;
+	struct window *w;
+	int sc = s->out.scale;
+	wl_list_for_each(w, &s->windows, link) {                  /* top first */
+		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf) || w->an.active) continue;
+		struct surface *sf = w->surf;
+		if (sf->has_alpha || window_corner_phys(s, w) || !surface_texture(s, sf)) continue;
+		struct rect c = window_content_rect(w), pr = surface_phys_rect(s, sf);
+		c = (struct rect){ c.x * sc, c.y * sc, c.w * sc, c.h * sc };
+		int x0 = c.x > pr.x ? c.x : pr.x, y0 = c.y > pr.y ? c.y : pr.y;
+		int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w, y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
+		if (x0 <= clip.x && y0 <= clip.y && x1 >= clip.x + clip.w && y1 >= clip.y + clip.h) return w;
+	}
+	return NULL;
+}
+
+void srv_render(struct srv *s, struct window *from)
 {
 	if (!s->gpu) return;
 	struct window *w;
-	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first */
+	int skip = from != NULL;
+	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first; with `from`, the ones under it are hidden */
+		if (skip && w != from) continue;
+		skip = 0;
 		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
 		if (w->an.active) anim_render_window(s, w);
 		else srv_render_window_plain(s, w);
