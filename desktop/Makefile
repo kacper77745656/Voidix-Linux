@@ -101,7 +101,7 @@ vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
-		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
+		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/measure.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lEGL -lGLESv2 -lgbm -lxcb -lxcb-composite -lxcb-xfixes -lxcb-res -lpthread -lm
 
 vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
@@ -248,7 +248,7 @@ clean:
 
 # 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
 # Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
-VERSION = 0.52
+VERSION = 0.53
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude=mistral/crash.so --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vapps/voidix-scroll-v1-*' \
