@@ -37,8 +37,8 @@ try:
 except OSError as e:
     ok(False, "the prepared wallpaper exists (%s)" % e)
 c = kv(read("look-after-clicks"))
-ok(c.get("style") == "bar" and c.get("apps") == "left" and c.get("size") == "72" and c.get("opacity") == "50" and c.get("wallpaper") == "waves-blue",
-   "after the clicks: bar, apps left, size 72, background 50%%, Blue waves (%s)" % c)
+ok(c.get("style") == "bar" and c.get("apps") == "left" and c.get("size") == "72" and c.get("opacity") == "50" and c.get("wallpaper") == "dunes",
+   "after the clicks: bar, apps left, size 72, background 50%%, Dunes (%s)" % c)
 vs = read("vshell.log")
 seq = re.findall(r"look: (\w+), apps (\w+), size (\d+), opacity (\d+)%", vs)
 ok(("bar", "centre", "56", "100") in seq and ("bar", "left", "56", "100") in seq and ("bar", "left", "72", "100") in seq and seq[-1] == ("bar", "left", "72", "50"),

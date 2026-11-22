@@ -1,5 +1,5 @@
-/* (2026-11-22) Draws the built-in wallpapers the way the compositor makes them (a quarter of the screen each way, stretched by
-   the GPU) and at full size, as PPM files, for looking at them and for tests/wallpaper/run.sh. Also fits a test picture with
+/* (2026-11-22) Draws the built-in wallpapers the way the compositor makes them (smaller than the screen by draw_wallpaper_div(),
+   stretched by the GPU), as PPM files, for looking at them and for tests/wallpaper/run.sh. Also fits a test picture with
    draw_fill_picture. Usage: render OUTDIR [W H] */
 #include "draw.h"
 #include <stdio.h>
@@ -20,7 +20,8 @@ int main(int argc, char **argv)
 	int W = argc > 3 ? atoi(argv[2]) : 2880, H = argc > 3 ? atoi(argv[3]) : 1800;
 	char p[512];
 	for (int k = 0; k < WP_COUNT; k++) {
-		struct canvas c = { (W + 3) / 4, (H + 3) / 4, NULL };
+		int dv = draw_wallpaper_div(k);
+		struct canvas c = { (W + dv - 1) / dv, (H + dv - 1) / dv, NULL };
 		c.pix = calloc((size_t)c.w * c.h, 4);
 		draw_wallpaper(&c, k, W, H);
 		snprintf(p, sizeof p, "%s/wp%d-small.ppm", argv[1], k);

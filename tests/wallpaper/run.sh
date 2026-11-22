@@ -12,5 +12,5 @@ cc $CF -o $B/look-tests $R/tests/wallpaper/look-tests.c $R/desktop/vcomp/look.c 
 cc $CF -o $B/render $R/tests/wallpaper/render.c $R/desktop/vcomp/draw.c $SP -lm || exit 1
 D=$(mktemp -d /tmp/claude-0/lookt.XXXXXX)
 ASAN_OPTIONS=detect_leaks=0 $B/look-tests $D; rc=$?
-ASAN_OPTIONS=detect_leaks=0 $B/render $OUT > /dev/null && echo "wallpapers drawn into $OUT (wp0..wp4-small.ppm: a quarter of the screen, as the compositor makes them)"
+ASAN_OPTIONS=detect_leaks=0 $B/render $OUT > /dev/null && echo "wallpapers drawn into $OUT (wp0..wp7-small.ppm, each at the size the compositor makes it: draw_wallpaper_div)"
 exit $rc

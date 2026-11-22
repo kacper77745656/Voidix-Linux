@@ -12,10 +12,13 @@
 
 const struct look_wallpaper look_wallpapers[] = {
 	{ "slant", "Slant", WP_SLANT },
-	{ "waves-blue", "Blue waves", WP_WAVES_BLUE },
-	{ "waves-purple", "Purple waves", WP_WAVES_PURPLE },
-	{ "waves-teal", "Teal waves", WP_WAVES_TEAL },
-	{ "waves-amber", "Amber waves", WP_WAVES_AMBER },
+	{ "dunes", "Dunes", WP_DUNES },
+	{ "dusk", "Dusk", WP_DUSK },
+	{ "smoke", "Smoke", WP_SMOKE },
+	{ "glow", "Glow", WP_GLOW },
+	{ "night", "Night", WP_NIGHT },
+	{ "shapes", "Shapes", WP_SHAPES },
+	{ "hills", "Hills", WP_HILLS },
 };
 const int look_nwallpapers = sizeof look_wallpapers / sizeof look_wallpapers[0];
 

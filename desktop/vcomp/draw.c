@@ -327,28 +327,7 @@ void sprite_free(struct sprite *s)
 	memset(s, 0, sizeof *s);
 }
 
-/* ---- the abstract wallpapers (2026-11-22) ----------------------------------------------------------------------------- */
-
-struct wp_theme {
-	float top[3], bottom[3];           /* the dark base, from the top of the screen to the bottom */
-	float glow[3][3];                  /* the colours of the blurred shapes */
-	float wave[3][3];                  /* the colours of the three waves, back to front */
-};
-
-static const struct wp_theme wp_themes[] = {
-	/* blue */
-	{ { 7, 11, 20 }, { 13, 22, 40 }, { { 43, 95, 179 }, { 63, 122, 214 }, { 27, 58, 112 } },
-	  { { 24, 48, 92 }, { 35, 70, 132 }, { 54, 104, 186 } } },
-	/* purple */
-	{ { 12, 8, 20 }, { 23, 15, 38 }, { { 107, 63, 184 }, { 154, 85, 214 }, { 58, 34, 112 } },
-	  { { 50, 30, 92 }, { 76, 44, 134 }, { 112, 66, 186 } } },
-	/* teal */
-	{ { 6, 17, 16 }, { 10, 29, 28 }, { { 31, 143, 134 }, { 47, 179, 165 }, { 19, 90, 85 } },
-	  { { 16, 64, 62 }, { 24, 94, 90 }, { 38, 138, 130 } } },
-	/* amber */
-	{ { 18, 11, 5 }, { 31, 20, 8 }, { { 184, 107, 31 }, { 214, 145, 58 }, { 110, 62, 18 } },
-	  { { 78, 44, 14 }, { 116, 66, 20 }, { 168, 98, 32 } } },
-};
+/* ---- the wallpapers (2026-11-22) -------------------------------------------------------------------------------------- */
 
 static float wp_smooth(float e0, float e1, float x)
 {
@@ -364,51 +343,6 @@ static float wp_noise(int x, int y)
 	h = (h ^ (h >> 13)) * 1274126177u;
 	return (float)((h >> 16) & 255) / 255.0f - 0.5f;
 }
-
-static void wp_abstract(struct canvas *c, const struct wp_theme *t, int full_w, int full_h)
-{
-	float aspect = (float)full_w / (float)full_h;
-	/* the blurred shapes: centre (u, v in screen widths and heights), radius (screen heights), strength */
-	static const struct { float u, v, r, s; int col; } glows[] = {
-		{ 0.82f, 0.18f, 0.42f, 0.55f, 0 }, { 0.18f, 0.30f, 0.30f, 0.30f, 2 }, { 0.62f, 0.55f, 0.24f, 0.35f, 1 },
-		{ 0.08f, 0.85f, 0.35f, 0.25f, 0 },
-	};
-	/* the waves: middle height, two swings (amplitude, waves across the screen, phase), how much lighter below the edge */
-	static const struct { float v, a1, f1, p1, a2, f2, p2, s; } waves[] = {
-		{ 0.58f, 0.060f, 0.9f, 0.6f, 0.025f, 2.3f, 1.9f, 0.30f },
-		{ 0.70f, 0.050f, 1.2f, 2.4f, 0.020f, 2.9f, 0.4f, 0.32f },
-		{ 0.82f, 0.040f, 0.7f, 4.1f, 0.018f, 3.4f, 2.8f, 0.36f },
-	};
-	for (int y = 0; y < c->h; y++) {
-		float v = (y + 0.5f) / (float)c->h;
-		uint32_t *row = c->pix + (size_t)y * c->w;
-		for (int x = 0; x < c->w; x++) {
-			float u = (x + 0.5f) / (float)c->w;
-			float col[3];
-			for (int k = 0; k < 3; k++) col[k] = t->top[k] + (t->bottom[k] - t->top[k]) * v;
-			for (size_t g = 0; g < sizeof glows / sizeof glows[0]; g++) {
-				float dx = (u - glows[g].u) * aspect, dy = v - glows[g].v;
-				float f = expf(-(dx * dx + dy * dy) / (glows[g].r * glows[g].r)) * glows[g].s * 0.35f;
-				for (int k = 0; k < 3; k++) col[k] += t->glow[glows[g].col][k] * f;
-			}
-			for (size_t w = 0; w < sizeof waves / sizeof waves[0]; w++) {
-				float th = 6.2831853f * u * aspect;
-				float edge = waves[w].v + waves[w].a1 * sinf(th * waves[w].f1 / aspect + waves[w].p1) + waves[w].a2 * sinf(th * waves[w].f2 / aspect + waves[w].p2);
-				float d = v - edge;
-				float below = wp_smooth(-0.004f, 0.004f, d) * (1.0f - wp_smooth(0.0f, 0.45f, d) * 0.6f);   /* the body, fading downwards */
-				float rim = expf(-(d * d) / (0.006f * 0.006f)) * 0.45f;                                        /* a soft light along the edge */
-				float a = below * waves[w].s;
-				for (int k = 0; k < 3; k++) col[k] = col[k] * (1 - a) + t->wave[w][k] * a + t->wave[w][k] * rim * 0.6f;
-			}
-			float n = wp_noise(x, y);
-			int r = (int)(col[0] + n + 0.5f), gg = (int)(col[1] + n + 0.5f), b = (int)(col[2] + n + 0.5f);
-			r = r < 0 ? 0 : r > 255 ? 255 : r; gg = gg < 0 ? 0 : gg > 255 ? 255 : gg; b = b < 0 ? 0 : b > 255 ? 255 : b;
-			row[x] = RGB(r, gg, b);
-		}
-	}
-}
-
-
 
 uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh)
 {
@@ -779,14 +713,14 @@ static void wp_draw_hills(struct canvas *c, float aspect)
 	free(cy);
 }
 
-/* The slant and the soft blurred ones lose nothing when drawn small and stretched; the ones with sharp edges, thin lines or
+/* The slant and the soft blurred one lose nothing when drawn small and stretched; the ones with sharp edges, thin lines or
    stars are drawn at half the screen's size (each takes well under 0.1 s there). */
 int draw_wallpaper_div(int kind)
 {
 	if (kind < 0 || kind >= WP_COUNT) return 8;              /* (drawn as the slant) */
 	switch (kind) {
 	case WP_SLANT: return 8;
-	case WP_WAVES_BLUE: case WP_WAVES_PURPLE: case WP_WAVES_TEAL: case WP_WAVES_AMBER: case WP_GLOW: return 4;
+	case WP_GLOW: return 4;
 	default: return 2;
 	}
 }
@@ -797,8 +731,6 @@ void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h)
 	static const struct wp_dunes dunes = { { 5, 8, 16 }, { 16, 26, 48 }, { 6, 10, 22 }, { 26, 42, 76 }, { 70, 104, 160 }, 0.42f, 0.35f };
 	static const struct wp_dunes dusk = { { 20, 23, 30 }, { 72, 64, 62 }, { 4, 6, 12 }, { 14, 22, 42 }, { 60, 80, 120 }, 0.50f, 0.25f };
 	switch (kind) {
-	case WP_WAVES_BLUE: case WP_WAVES_PURPLE: case WP_WAVES_TEAL: case WP_WAVES_AMBER:
-		wp_abstract(c, &wp_themes[kind - WP_WAVES_BLUE], full_w, full_h); break;
 	case WP_DUNES: wp_draw_dunes(c, &dunes, aspect); break;
 	case WP_DUSK: wp_draw_dunes(c, &dusk, aspect); break;
 	case WP_SMOKE: wp_draw_smoke(c, aspect); break;
