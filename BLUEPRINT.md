@@ -1,3 +1,3 @@
 # Development notes
 
-vcomp: remove the temporary measuring code (measure.c/.h, calls, Makefile entry); notes
+Notes: kit m15y (voidix-desktop 0.57)
