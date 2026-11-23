@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: git installed, kit scripts, kit m15x
+Copy the workspace helper scripts into tools/workspace (not ported to Voidix yet)
