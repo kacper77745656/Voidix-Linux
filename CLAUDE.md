@@ -1,3 +1,3 @@
 # Development workflow
 
-Copy the workspace helper scripts into tools/workspace (not ported to Voidix yet)
+tools/voidix/check.sh: lists what the desktop build and tests need on Voidix
