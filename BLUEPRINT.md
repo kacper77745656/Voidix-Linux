@@ -1,3 +1,3 @@
 # Development notes
 
-Consolidate project notes
+Notes: Claude Code runs on Voidix; memory check later
