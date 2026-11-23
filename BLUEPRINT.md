@@ -1,3 +1,3 @@
 # Development notes
 
-Writer's Open: Files picks a document and closes; it replaces a blank Writer window (voidix-desktop 0.56, kit m15v)
+Notes: m15v installed and Writer's Open confirmed; install steps needed the /boot mount
