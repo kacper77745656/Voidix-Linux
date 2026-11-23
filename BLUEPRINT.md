@@ -1,3 +1,3 @@
 # Development notes
 
-tools/voidix: bd.sh and bhh.sh ported to /usr (no rsync), README; check.sh fixed
+Notes: desktop build and hh build verified on Voidix
