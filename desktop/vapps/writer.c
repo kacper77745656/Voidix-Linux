@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -1087,15 +1088,17 @@ static void launch_cb(struct vwin *w, int fd, void *ud)
 	if (strncmp(launch_buf, "ok", 2)) show_message("Cannot start the app", "%s", !strncmp(launch_buf, "error ", 6) ? launch_buf + 6 : "The app did not start.");
 }
 
-static void launch_app(const char *id)
+/* Start an app through process 1 (/run/vinit/apps), with a file for it to open (NULL: none). */
+static void launch_with(const char *id, const char *file)
 {
 	if (launch_fd >= 0) { vwin_unwatch_fd(win, launch_fd); close(launch_fd); launch_fd = -1; }
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) { show_message("Cannot start the app", "%s", strerror(errno)); return; }
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s/run/vinit/apps", root);
-	char req[100];
-	int rl = snprintf(req, sizeof req, "launch %s\n", id);
+	char req[PATH_MAX + 100];
+	int rl = file ? snprintf(req, sizeof req, "launch %s %s\n", id, file) : snprintf(req, sizeof req, "launch %s\n", id);
+	if (rl < 0 || (size_t)rl >= sizeof req) { close(fd); show_message("Cannot start the app", "The file's name is too long."); return; }
 	if (connect(fd, (struct sockaddr *)&a, sizeof a) || write(fd, req, (size_t)rl) != rl) {
 		show_message("Cannot start the app", "The app launcher does not answer (%s).", strerror(errno));
 		close(fd);
@@ -1104,6 +1107,95 @@ static void launch_app(const char *id)
 	launch_fd = fd;
 	launch_len = 0;
 	vwin_watch_fd(win, fd, launch_cb, NULL);
+}
+
+static void launch_app(const char *id) { launch_with(id, NULL); }
+
+/* ---- Open: the Files app picks the document (maintainer, 2026-11-23) ------------------------------------------------------------
+   "When i click open files loads up and when i press a document to open it opens but the files app and the blank document
+   remain, they should be closed unless the ducucument has writing on it then only files closes"; and the Files window opened
+   for this shows only folders and documents Writer can open ("Show only documents").
+   Open makes a socket /run/vwriter/open-PID (once; the folder only root can enter) and starts Files with that socket as the
+   file to open: Files then lists only folders, .vxd and .txt files, and when a document is opened there it sends
+   "open PATH" here and closes. This window opens the document itself if it is still an empty, unsaved one (it is replaced, so
+   no blank window is left); otherwise the document gets a new Writer window. Only root (Files runs as root) may talk to it. */
+static int open_lfd = -1;
+static char open_sock[PATH_MAX];
+
+static void open_conn(struct vwin *w, int fd, void *ud);
+
+static int open_socket(void)
+{
+	if (open_lfd >= 0) return 0;
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof dir, "%s/run/vwriter", root);
+	if (mkdir(dir, 0700) && errno != EEXIST) return -1;
+	struct stat st;
+	if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != getuid()) return -1;
+	int n = snprintf(open_sock, sizeof open_sock, "%s/open-%d", dir, (int)getpid());
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	if (n < 0 || (size_t)n >= sizeof a.sun_path) { open_sock[0] = 0; return -1; }
+	memcpy(a.sun_path, open_sock, (size_t)n + 1);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) return -1;
+	unlink(open_sock);
+	if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 4)) { close(fd); unlink(open_sock); open_sock[0] = 0; return -1; }
+	open_lfd = fd;
+	vwin_watch_fd(win, fd, open_conn, NULL);
+	return 0;
+}
+
+static void open_socket_gone(void)
+{
+	if (open_lfd < 0) return;
+	close(open_lfd);
+	open_lfd = -1;
+	if (open_sock[0]) unlink(open_sock);
+}
+
+/* A document with no writing on it (only spaces and empty lines, if anything) that was never saved or opened: what Open
+   replaces. */
+static int doc_blank(void)
+{
+	if (file_path[0]) return 0;
+	for (size_t i = 0; i < doc->len; i++) if (!isspace((unsigned char)doc->buf[i])) return 0;
+	return 1;
+}
+
+static void open_conn(struct vwin *w, int lfd, void *ud)
+{
+	(void)w; (void)ud;
+	int c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
+	if (c < 0) return;
+	struct ucred cr;
+	socklen_t cl = sizeof cr;
+	char line[PATH_MAX + 16];
+	size_t n = 0;
+	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) || cr.uid != getuid()) { close(c); return; }
+	struct pollfd p = { c, POLLIN, 0 };
+	while (n < sizeof line - 1 && poll(&p, 1, 1000) > 0) {     /* Files writes its line at once */
+		ssize_t r = read(c, line + n, sizeof line - 1 - n);
+		if (r <= 0) break;
+		n += (size_t)r;
+		if (memchr(line, '\n', n)) break;
+	}
+	line[n] = 0;
+	char *nl = strchr(line, '\n');
+	if (!nl || strncmp(line, "open /", 6)) { close(c); return; }
+	*nl = 0;
+	const char *path = line + 5;
+	if (dbg) fprintf(stderr, "vwriter: Files picked %s (%s)\n", path, doc_blank() ? "opened here" : "a new window");
+	if (doc_blank()) {
+		if (open_path(path) == 0) { update_title(); vwin_redraw(win); }
+	} else launch_with("writer", path);
+	(void)!write(c, "ok\n", 3);
+	close(c);
+}
+
+static void cmd_open(void)
+{
+	if (open_socket()) { if (dbg) fprintf(stderr, "vwriter: no socket for Open (%s)\n", strerror(errno)); launch_app("files"); return; }
+	launch_with("files", open_sock);
 }
 
 /* ---- the toolbar ------------------------------------------------------------------------------------------------------- */
@@ -1171,7 +1263,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		for (int i = 0; i < 3; i++) {
 			if (vui_button(&ui, R(x, y, w[i] * s, bw), lab[i], i == 2 && doc->modified ? 1 : 0, 1)) {
 				if (i == 0) launch_app("writer");
-				else if (i == 1) launch_app("files");
+				else if (i == 1) cmd_open();
 				else cmd_save(0);
 			}
 			x += (w[i] + 4) * s;
@@ -1755,7 +1847,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		switch (code) {
 		case KEY_S: cmd_save(shift); return;
 		case KEY_N: launch_app("writer"); return;
-		case KEY_O: launch_app("files"); return;
+		case KEY_O: cmd_open(); return;
 		case KEY_W: case KEY_Q: if (on_close(win)) vwin_quit(win); return;
 		case KEY_Z: case KEY_Y: {
 			size_t c = caret, a = anchor_;
@@ -1847,6 +1939,7 @@ int main(int argc, char **argv)
 	rearm();
 	vwin_run(win);
 	if (dbg) fprintf(stderr, "vwriter: leaving\n");
+	open_socket_gone();
 	vwin_destroy(win);
 	wd_free(doc);
 	return 0;

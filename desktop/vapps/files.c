@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -62,6 +63,13 @@ static int search_fid = -1, modal_fid = -1;      /* the widget numbers of the te
 static char home[PATH_MAX];
 static int dbg;                           /* VFILES_DEBUG: say what happens on stderr (for the tests) */
 static long long quit_at;
+/* Opened by Writer's Open (2026-11-23, maintainer: Files and the blank document should not stay behind; "Show only documents"):
+   the file to open given to Files is Writer's socket (writer.c, cmd_open). Then only folders and the documents Writer opens
+   (.vxd, .txt) are listed, the Trash is not offered, and opening a document sends "open PATH" to that Writer, which opens it
+   (in its own window if that is still blank), and Files closes. */
+static char pick_sock[PATH_MAX];
+static int pick_quit_after_launch;
+static int pick_shows(const char *name, int type);
 
 /* ---- small helpers ------------------------------------------------------------------------------------------------------ */
 
@@ -317,6 +325,7 @@ static int load_folder(void)
 	int in_home = !strcmp(cwd, home);
 	for (int i = 0; i < n; i++) {
 		if (in_home && !strcmp(e[i].name, "Trash")) continue;     /* the Trash is shown as a place of its own */
+		if (!pick_shows(e[i].name, e[i].type)) continue;
 		struct row *r = row_add();
 		if (!r) break;
 		snprintf(r->name, sizeof r->name, "%s", e[i].name);
@@ -324,6 +333,7 @@ static int load_folder(void)
 		r->size = e[i].size;
 		r->mtime = e[i].mtime;
 		r->type = e[i].type;
+		if (dbg) fprintf(stderr, "listed %s\n", r->name);
 	}
 	free(e);
 	return 0;
@@ -375,6 +385,7 @@ static void search_sync(void)
 	for (; search_nrows_seen < n; search_nrows_seen++) {
 		const struct fhit *x = &h[search_nrows_seen];
 		if (in_home && !strncmp(x->path, "Trash/", 6)) continue;
+		if (!pick_shows(base_of(x->path), x->type)) continue;
 		struct row *r = row_add();
 		if (!r) return;
 		size_t xl = strlen(x->path);
@@ -800,7 +811,8 @@ static size_t launch_len;
 
 static void launch_done(const char *answer)
 {
-	if (!strncmp(answer, "ok", 2)) { say("Opened."); return; }
+	if (!strncmp(answer, "ok", 2)) { say("Opened."); if (pick_quit_after_launch) vwin_quit(win); return; }
+	pick_quit_after_launch = 0;
 	const char *why = !strncmp(answer, "error ", 6) ? answer + 6 : answer;
 	show_message("Cannot open the file", "%s", why[0] ? why : "The app did not start.");
 }
@@ -875,6 +887,37 @@ static void open_with_app(const char *file, const char *id)
 	else say("Copying the file to Downloads for the app ...");
 }
 
+static int pick_shows(const char *name, int type)
+{
+	if (!pick_sock[0] || type == FT_DIR) return 1;
+	size_t n = strlen(name);
+	return type == FT_FILE && n > 4 && (!strcasecmp(name + n - 4, ".vxd") || !strcasecmp(name + n - 4, ".txt"));
+}
+
+/* Hand the document to the Writer that asked, then close. If it does not answer (it was closed meanwhile), a new Writer
+   opens the document, and Files closes once that has started. */
+static void pick_send(const char *file)
+{
+	int ok = 0;
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	char line[PATH_MAX + 16];
+	int n = snprintf(line, sizeof line, "open %s\n", file);
+	if (fd >= 0 && strlen(pick_sock) < sizeof a.sun_path && n > 0 && (size_t)n < sizeof line && !has_ctrl(file)) {
+		memcpy(a.sun_path, pick_sock, strlen(pick_sock) + 1);
+		if (!connect(fd, (struct sockaddr *)&a, sizeof a) && write(fd, line, (size_t)n) == n) {
+			char ans[8] = "";
+			struct pollfd p = { fd, POLLIN, 0 };
+			if (poll(&p, 1, 3000) > 0 && read(fd, ans, sizeof ans - 1) >= 2 && !strncmp(ans, "ok", 2)) ok = 1;
+		}
+	}
+	if (fd >= 0) close(fd);
+	if (dbg) fprintf(stderr, "pick %s: %s\n", file, ok ? "sent to Writer" : "Writer did not answer");
+	if (ok) { vwin_quit(win); return; }
+	pick_quit_after_launch = 1;
+	launch_request("writer", file);                    /* (Writer is one of our own apps: it opens the file where it is) */
+}
+
 static int ask_which_app;
 static void open_row(int i)
 {
@@ -888,6 +931,7 @@ static void open_row(int i)
 	}
 	if (view == V_TRASH) { say("Restore the file from the Trash to open it."); return; }
 	if (r->type != FT_FILE) { say("This kind of file cannot be opened."); return; }
+	if (pick_sock[0]) { pick_send(r->path); return; }
 	const char *id = opener_for(r->name);
 	if (id && find_app(id) >= 0) { open_with_app(r->path, id); return; }
 	snprintf(modal_target, sizeof modal_target, "%s", r->path);
@@ -1166,6 +1210,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
 	int y = S(&ui, 20);
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
+		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
 		int cur;
 		if (!places[i].dir) cur = view == V_TRASH;
@@ -1698,6 +1743,10 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--path") && i + 1 < argc) start = argv[++i];
 		else if (!strcmp(argv[i], "--trash")) start_trash = 1;
+		else if (argv[i][0] == '/') {                     /* the file to open: Writer's socket (opened by Writer's Open) */
+			struct stat st;
+			if (!stat(argv[i], &st) && S_ISSOCK(st.st_mode) && strlen(argv[i]) < sizeof pick_sock) snprintf(pick_sock, sizeof pick_sock, "%s", argv[i]);
+		}
 	}
 	if (fops_prepare_home(home, APPS_GID)) fprintf(stderr, "vfiles: cannot prepare %s: %s\n", home, strerror(errno));
 	win = vwin_create("Files", "files", 1000, 680, 700, 440, &ops, NULL);
@@ -1706,7 +1755,7 @@ int main(int argc, char **argv)
 	load_apps();
 	snprintf(cwd, sizeof cwd, "%s", home);
 	if (start && enter_folder(start, 0)) snprintf(cwd, sizeof cwd, "%s", home);
-	if (start_trash) enter_trash(0);
+	if (start_trash && !pick_sock[0]) enter_trash(0);
 	else if (!start) load_folder();
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;
 	vwin_redraw(win);
