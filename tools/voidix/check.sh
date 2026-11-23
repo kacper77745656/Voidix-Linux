@@ -6,15 +6,15 @@ miss=""
 ok() { echo "OK       $1"; }
 no() { echo "MISSING  $1"; miss="$miss $1"; }
 tool() { command -v "$1" >/dev/null 2>&1 && ok "tool $1" || no "tool $1"; }
-for t in cc make perl rsync; do tool $t; done
+for t in cc make perl tar; do tool $t; done
 [ -x "$P/bin/wayland-scanner" ] && ok "wayland-scanner" || no "wayland-scanner ($P/bin)"
 INC="-I$P/include -I$P/include/freetype2 -I$P/include/harfbuzz -I$P/include/libdrm"
-for h in wayland-server.h wayland-client.h ft2build.h hb.h xf86drm.h libinput.h libevdev/libevdev.h xcb/xcb.h xcb/composite.h xcb/xfixes.h xcb/res.h EGL/egl.h GLES2/gl2.h gbm.h; do
+for h in wayland-server.h wayland-client.h ft2build.h hb.h xf86drm.h libinput.h xcb/xcb.h xcb/composite.h xcb/xfixes.h xcb/res.h EGL/egl.h GLES2/gl2.h gbm.h; do
   echo "#include <$h>" | cc $INC -E -x c - >/dev/null 2>&1 && ok "header $h" || no "header $h"
 done
 for l in wayland-server harfbuzz freetype xcb xcb-composite xcb-xfixes xcb-res drm; do
   echo 'int main(void){return 0;}' | cc -x c - -L$P/lib -l$l -o /dev/null 2>/dev/null && ok "library $l" || no "library $l"
 done
-echo 'int main(void){return 0;}' | cc -x c - -fsanitize=address,undefined -o /dev/null 2>/dev/null && ok "asan/ubsan (the asan test mode)" || no "asan/ubsan (the asan test mode)"
+echo 'int main(void){return 0;}' | cc -x c - -fsanitize=address,undefined -o /dev/null 2>/dev/null && ok "asan/ubsan (only the asan test mode needs it)" || no "asan/ubsan (only the asan test mode needs it)"
 echo
 [ -z "$miss" ] && echo "ALL OK: the desktop build and the headless tests can run here." || echo "MISSING:$miss"
