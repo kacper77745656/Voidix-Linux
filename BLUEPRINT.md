@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: kit m15y (voidix-desktop 0.57)
+Notes: kit m15y on Voidix, git identity, git-lfs certificate finding
