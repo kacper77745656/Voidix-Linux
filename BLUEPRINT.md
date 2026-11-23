@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: desktop build and hh build verified on Voidix
+vcomp: remove the temporary measuring code (measure.c/.h, calls, Makefile entry); notes

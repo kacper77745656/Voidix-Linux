@@ -6,7 +6,6 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
-#include "measure.h"                 /* TEMPORARY (2026-11-22) */
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
@@ -622,9 +621,6 @@ int gpu_present(struct gpu *g, struct kms *k)
 	struct gbm_bo *bo = gbm_surface_lock_front_buffer(g->gs);
 	if (!bo) { gpu_log("gpu: no front buffer after a swap"); return -1; }
 	uint32_t fb = bo_fb(bo, k->fd);
-	static int noted;                         /* TEMPORARY measuring (2026-11-22) */
-	if (!noted) { noted = 1; measure_note("screen buffers %ux%u, layout 0x%llx, buffer age %s", gbm_bo_get_width(bo), gbm_bo_get_height(bo),
-	                                      (unsigned long long)gbm_bo_get_modifier(bo), g->have_age ? "used" : "NOT used (whole screen every picture)"); }
 	int r = fb ? kms_present_fb(k, fb) : -1;
 	if (r != 0) { gbm_surface_release_buffer(g->gs, bo); return r < 0 ? -1 : 1; }
 	if (!k->flip_pending) {                   /* the video mode was set with this buffer: it is on screen now */

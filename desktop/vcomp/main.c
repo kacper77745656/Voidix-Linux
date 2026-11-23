@@ -40,7 +40,6 @@
    lock screen or the rescue terminal (nothing may stay on the TV then) and looked for again when the screen comes back. */
 #define _GNU_SOURCE
 #include "draw.h"
-#include "measure.h"            /* TEMPORARY (2026-11-22) */
 #include "gpu.h"
 #include "input.h"
 #include "kms.h"
@@ -587,9 +586,7 @@ static void frame(struct vcomp *v, long now)
 	if (!v->dmg.n) return;
 	double t0 = mono_us();
 	frame_clip(v);
-	measure_gpu_begin();                                     /* TEMPORARY measuring */
 	scene(v);
-	measure_gpu_end();
 	double t1 = mono_us();
 	int r = gpu_present(&v->gpu, &v->kms);
 	v->present_busy = r == 1;
@@ -597,7 +594,6 @@ static void frame(struct vcomp *v, long now)
 	double t2 = mono_us();
 	v->paint_ms = (t1 - t0) / 1000;
 	v->show_ms = (t2 - t1) / 1000;
-	measure_frame(v->clip.w, v->clip.h, v->kms.width, v->kms.height, v->covered, v->paint_ms);   /* TEMPORARY measuring */
 	if (v->show_ms > v->show_worst_ms) v->show_worst_ms = v->show_ms;
 	if (!v->frames) fprintf(stderr, "vcomp: first frame: draw %.1f ms, show %.1f ms (whole screen)\n", v->paint_ms, v->show_ms);
 	if (r < 0) { fprintf(stderr, "vcomp: the display went away\n"); v->quit = 1; v->failed = 1; return; }
@@ -783,7 +779,6 @@ int main(int argc, char **argv)
 			v->fps_frames = 0; v->fps_ms = now;
 			if (v->test) v->dirty_box = 1;   /* clock and frame rate in the box */
 		}
-		measure_tick();                         /* TEMPORARY measuring (once a second) */
 		srv_tick(v->srv);                       /* animations move on (what changed is damaged); the shell hears about the windows */
 		if (v->active) frame(v, now);
 		if (v->active && !v->dmg.n && !v->kms.flip_pending && srv_wants_frame(v->srv) && now - v->last_cb_ms >= frame_ms) {
