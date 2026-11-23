@@ -1,0 +1,13 @@
+# Git's own Makefile (no configure). Git 2.55 and later build a Rust part by default (optional until Git 3.0): NO_RUST=1,
+# Voidix has no Rust yet (Git 3.0 will need it). HTTPS goes through libcurl (Mbed TLS), so no OpenSSL; no Tcl/Tk, no Python, no gettext,
+# no expat (only the old WebDAV push needs it). The default pager is cat (Voidix has no less) and the editor nano.
+# The perl modules go where Voidix's perl already looks (vendor_perl).
+mk() {
+	make -j"${JOBS:-2}" prefix=/usr CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" \
+		NO_RUST=1 NO_TCLTK=1 NO_PYTHON=1 NO_GETTEXT=1 NO_EXPAT=1 NO_OPENSSL=1 \
+		PERL_PATH=/usr/bin/perl SHELL_PATH=/usr/bin/bash perllibdir=/usr/lib/perl5/5.44/vendor_perl \
+		DEFAULT_PAGER=cat DEFAULT_EDITOR=nano "$@"
+}
+mk all
+mk DESTDIR="$DEST" install
+# no documentation on Voidix (vx drops share/man, info and doc anyway); nothing else to remove

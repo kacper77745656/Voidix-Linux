@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: Claude Code runs on Voidix; memory check later
+Add the git recipe (2.56.1, kit m15w) and notes

@@ -1,0 +1,12 @@
+name        = git
+version     = 2.56.1
+release     = 1
+description = Git: distributed version control (HTTPS through curl with Mbed TLS; the perl scripts; no GUI, no Python, no translations)
+license     = GPL-2.0-only
+url         = https://git-scm.com/
+# sha256 from kernel.org's published list https://www.kernel.org/pub/software/scm/git/sha256sums.asc (HTTPS; the list's signature was not checked)
+source      = https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
+sha256      = f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+build-needs = curl curl-libs mbedtls zlib zstd zstd-libs
+build-tools = perl
+needs       = perl bash ca-certificates
