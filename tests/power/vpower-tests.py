@@ -169,28 +169,29 @@ time.sleep(0.5)
 ok("battery charge limit set to 100", r(f"{ROOT}/sys/class/power_supply/BAT1/charge_control_end_threshold") == "100")
 
 # --- brightness ----------------------------------------------------------
-# start: 48000 of 96000 = 50% of the range -> step round(16*sqrt(.5)) = 11
+# start: 48000 of 96000 -> step round(100*sqrt((48000-960)/(96000-960))) = 70 (1 step = 1%)
+LO = MAXB // 100
+def bval(step): return round(LO + (MAXB - LO) * (step / 100) ** 2)
 ev(fifo, "key brightnessup")
 o = lines(v)
-ok("brightness up shows the bar", any(l.startswith("osd Brightness 12/16|12|16") for l in o), o)
+ok("brightness up shows the bar", any(l.startswith("osd Brightness 71%|71|100") for l in o), o)
 val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
-ok("brightness step 12 written to the raw backlight (square law)", val == round(MAXB * (12 / 16) ** 2), val)
+ok("brightness step 71 written to the raw backlight (square law)", val == bval(71), val)
 ok("the firmware backlight is left alone", r(f"{ROOT}/sys/class/backlight/acpi_video0/brightness") == "5")
-for _ in range(8):
+for _ in range(40):
     ev(fifo, "key brightnessup")
 o = lines(v)
 val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
 ok("brightness stops at the top step = maximum", val == MAXB, val)
-for _ in range(40):
+for _ in range(110):
     ev(fifo, "key brightnessdown")
 o = lines(v, 1.0)
 val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
-ok("lowest step is at least 1% and not off", val == MAXB // 100 and val > 0, val)
-ok("last bar says 1/16", any(l.startswith("osd Brightness 1/16|1|16") for l in o), o[-2:])
+ok("lowest step is at least 1% and not off", val == bval(1) and val >= MAXB // 100 and val > 0, val)
+ok("last bar says 1%", any(l.startswith("osd Brightness 1%|1|100") for l in o), o[-2:])
 vals = []
-for i in range(1, 17):
-    f = i / 16
-    vals.append(max(MAXB // 100, round(MAXB * f * f)))
+for i in range(1, 101):
+    vals.append(bval(i))
 ok("steps increase strictly", all(a < b for a, b in zip(vals, vals[1:])), vals)
 
 # --- volume (no sound card in this bench: the numbers and bars only) --------
@@ -260,7 +261,7 @@ ok("airplane key again: the network programs are started (no resume: vwifi start
 # --- saved settings ---------------------------------------------------------
 time.sleep(2.4)
 st = r(f"{ROOT}/var/power/state")
-ok("settings saved after a quiet moment", st == "volume 15\nbrightness 1\nidle-lock 0\nidle-sleep 0\npowersaver 0", st)
+ok("settings saved after a quiet moment", st == "volume 15\nbrightness-pct 1\nidle-lock 0\nidle-sleep 0\npowersaver 0", st)
 
 # --- lid: lock, pause Wi-Fi, sleep, wake ------------------------------------
 wifi_cmds.clear()
@@ -305,7 +306,7 @@ proc, fifo = start()
 v = vterm_connect()
 time.sleep(0.5)
 val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
-ok("after a restart the saved brightness (step 1) is applied", val == MAXB // 100, val)
+ok("after a restart the saved brightness (step 1) is applied", val == bval(1), val)
 ev(fifo, "key volumeup")
 o = lines(v)
 ok("after a restart the saved volume (15%) continues: 20%", any(l.startswith("osd Volume 20%|20|100") for l in o), o)
@@ -328,7 +329,7 @@ def has(o, prefix):
 
 sh = shell_connect()
 o = lines(sh, 0.8)
-ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Power Saver, microphone, Wi-Fi", o == ["volume 20 0", "brightness 1 16", "airplane 0", "idle 0 0", "powersaver 0", "mic 0", "wifi connected Home-5G"], o)
+ok("the shell is sent the state at once: volume, brightness, airplane mode, idle times, Power Saver, microphone, Wi-Fi", o == ["volume 20 0", "brightness 1 100", "airplane 0", "idle 0 0", "powersaver 0", "mic 0", "wifi connected Home-5G"], o)
 ok("the shell socket is for the shell only: mode 0600", oct(os.stat(f"{ROOT}/run/vpower/shell").st_mode & 0o777) == "0o600")
 
 sh.sendall(b"volume 70\n")
@@ -349,10 +350,10 @@ lines(sh)
 sh.sendall(b"brightness 9\n")
 o = lines(sh)
 val = int(r(f"{ROOT}/sys/class/backlight/intel_backlight/brightness"))
-ok("shell: brightness step 9 is written (square law) and confirmed", o == ["brightness 9 16"] and val == round(MAXB * (9 / 16) ** 2), (o, val))
-sh.sendall(b"brightness 99\nbrightness 0\n")
+ok("shell: brightness step 9 is written (square law) and confirmed", o == ["brightness 9 100"] and val == bval(9), (o, val))
+sh.sendall(b"brightness 999\nbrightness 0\n")
 o = lines(sh)
-ok("shell: brightness is kept between 1 and 16", o == ["brightness 16 16", "brightness 1 16"], o)
+ok("shell: brightness is kept between 1 and 100", o == ["brightness 100 100", "brightness 1 100"], o)
 sh.sendall(b"brightness 9\n")
 lines(sh)
 
@@ -362,7 +363,7 @@ o = lines(sh)
 ok("key: the shell gets the level bar ('Volume|25|100') and the new value", o == ["osd Volume|25|100", "volume 25 0"], o)
 ev(fifo, "key brightnessup")
 o = lines(sh)
-ok("key: brightness bar for the shell", o == ["osd Brightness|10|16", "brightness 10 16"], o)
+ok("key: brightness bar for the shell", o == ["osd Brightness|10|100", "brightness 10 100"], o)
 ev(fifo, "key mute")
 o = lines(sh)
 ok("key: mute shows an empty bar for the shell", o == ["osd Volume|0|100", "volume 25 1"], o)

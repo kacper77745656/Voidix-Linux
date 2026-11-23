@@ -7,11 +7,12 @@
  *   style pill|bar
  *   apps centre|left
  *   size 40..80            (the height of the pill or bar in logical pixels; 56 is the mock-up's)
+ *   icons 60..160          (the app icons in the pill or bar, in % of their normal size for that height; 100 is normal)
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
  *   wallpaper ID           (slant, one of the built-in ones below, or picture)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
  *
- * Anything missing or out of range is the default: pill, centre, 56, 100, slant. Shared by vcomp, vshell and Settings. */
+ * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
 #include <stdint.h>
@@ -21,11 +22,15 @@
 #define LOOK_SIZE_MIN 40
 #define LOOK_SIZE_MAX 80
 #define LOOK_SIZE_DEFAULT 56
+#define LOOK_ICONS_MIN 60
+#define LOOK_ICONS_MAX 160
+#define LOOK_ICONS_DEFAULT 100
 
 struct look {
 	int bar;                       /* 0: the two pills, 1: one bar across the bottom */
 	int left;                      /* bar only: the apps on the left (else centred) */
 	int size;                      /* LOOK_SIZE_MIN..LOOK_SIZE_MAX */
+	int icons;                     /* LOOK_ICONS_MIN..LOOK_ICONS_MAX: the app icons' size in % of normal */
 	int opacity;                   /* 0..100 */
 	char wallpaper[32];            /* an id of look_wallpapers[], or "picture" */
 	char picture[512];

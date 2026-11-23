@@ -1161,7 +1161,7 @@ static void draw_look(int x, int y, int w)
 	/* the pill or the bar */
 	y = section(x, y, w, "BOTTOM OF THE SCREEN");
 	int rowh = S(&ui, 72), lw = w - S(&ui, 32);
-	card(x, y, w, 4 * rowh);
+	card(x, y, w, 5 * rowh);
 	int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "Two floating pills, or one bar across the bottom", S(&ui, 12), C_TEXT2, VK_REGULAR, w / 2 - S(&ui, 24));
@@ -1186,7 +1186,17 @@ static void draw_look(int x, int y, int w)
 		look_changed();
 	}
 	vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, lw);
-	int oy = y + 3 * rowh;
+	int iy = y + 3 * rowh;
+	snprintf(t, sizeof t, "App icons  %d%%", look.icons);
+	vui_text(&ui, x + S(&ui, 16), iy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 200), iy + S(&ui, 10), S(&ui, 24), "The size of the app icons in the pill or bar", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
+	v = look.icons - LOOK_ICONS_MIN;
+	if (vui_slider(&ui, R(x + S(&ui, 8), iy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, LOOK_ICONS_MAX - LOOK_ICONS_MIN) && v + LOOK_ICONS_MIN != look.icons) {
+		look.icons = v + LOOK_ICONS_MIN;
+		look_changed();
+	}
+	vui_divider(&ui, x + S(&ui, 16), y + 4 * rowh, lw);
+	int oy = y + 4 * rowh;
 	snprintf(t, sizeof t, "Background  %d%%", look.opacity);
 	vui_text(&ui, x + S(&ui, 16), oy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
 	vui_text(&ui, x + S(&ui, 200), oy + S(&ui, 10), S(&ui, 24), "100% solid, 0% see-through; icons and text stay solid", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
@@ -1195,7 +1205,7 @@ static void draw_look(int x, int y, int w)
 		look.opacity = v;
 		look_changed();
 	}
-	y += 4 * rowh + S(&ui, 24);
+	y += 5 * rowh + S(&ui, 24);
 	/* the wallpaper */
 	y = section(x, y, w, "WALLPAPER");
 	thumbs_make();

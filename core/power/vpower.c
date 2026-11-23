@@ -68,7 +68,8 @@
 #include <unistd.h>
 #include <sound/asound.h>
 
-#define BRIGHT_STEPS 16
+#define BRIGHT_STEPS 100                /* 1% per step (was 16 until voidix-core 0.30) */
+#define OLD_BRIGHT_STEPS 16             /* the old saved "brightness N" (N of 16) is converted */
 #define VOLUME_STEP 5
 #define VOLUME_DEFAULT 40
 #define WAKE_IGNORE_POWER_MS 2000
@@ -155,7 +156,11 @@ static void load_state(void)
 	while (fgets(line, sizeof line, f)) {
 		int v;
 		if (sscanf(line, "volume %d", &v) == 1 && v >= 0 && v <= 100) { volume = v; have_saved_volume = 1; }
-		else if (sscanf(line, "brightness %d", &v) == 1 && v >= 1 && v <= BRIGHT_STEPS) { bright_step = v; have_saved_bright = 1; }
+		else if (sscanf(line, "brightness-pct %d", &v) == 1 && v >= 1 && v <= BRIGHT_STEPS) { bright_step = v; have_saved_bright = 1; }
+		else if (sscanf(line, "brightness %d", &v) == 1 && v >= 1 && v <= OLD_BRIGHT_STEPS && !have_saved_bright) {
+			bright_step = (v * BRIGHT_STEPS + OLD_BRIGHT_STEPS / 2) / OLD_BRIGHT_STEPS;      /* same place on the same curve */
+			have_saved_bright = 1;
+		}
 		else if (sscanf(line, "powersaver %d", &v) == 1) saver = v != 0;
 		else if (sscanf(line, "idle-lock %d", &v) == 1 && v >= 0 && v <= 86400) idle_lock_s = v;
 		else if (sscanf(line, "idle-sleep %d", &v) == 1 && v >= 0 && v <= 86400) idle_sleep_s = v;
@@ -169,7 +174,7 @@ static void save_state(void)
 	snprintf(tmp, sizeof tmp, "%s.new", p_state);
 	FILE *f = fopen(tmp, "w");
 	if (!f) { say("cannot save settings: %s", strerror(errno)); return; }
-	fprintf(f, "volume %d\nbrightness %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver);
+	fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver);
 	if (fclose(f) || rename(tmp, p_state)) say("cannot save settings: %s", strerror(errno));
 	save_at = 0;
 }
@@ -697,13 +702,16 @@ static void bl_find(void)
 	say("backlight %s (0-%ld)", best_name, bl_max);
 }
 
-/* Steps are spaced for the eye (square law), the lowest one at least 1%. */
+/* Steps are spaced for the eye (square law) between the lowest level (1% of the maximum, at least 1) and the maximum, so
+   with 100 steps the low ones are still different from each other (as far as the hardware's own steps allow). */
+static long bl_floor(void) { return bl_max / 100 > 1 ? bl_max / 100 : 1; }
+
 static long bl_value(int step)
 {
 	double f = (double)step / BRIGHT_STEPS;
-	long v = lround(bl_max * f * f);
-	long floor_v = bl_max / 100 > 1 ? bl_max / 100 : 1;
-	if (v < floor_v) v = floor_v;
+	long lo = bl_floor();
+	long v = lround(lo + (double)(bl_max - lo) * f * f);
+	if (v < lo) v = lo;
 	if (v > bl_max) v = bl_max;
 	return v;
 }
@@ -716,7 +724,9 @@ static void bl_apply(void)
 		char p[600];
 		snprintf(p, sizeof p, "%s", bl_path);
 		long cur = read_long(p, bl_max);
-		bright_step = (int)lround(BRIGHT_STEPS * sqrt((double)cur / bl_max));
+		long lo = bl_floor();
+		double f = bl_max > lo && cur > lo ? sqrt((double)(cur - lo) / (double)(bl_max - lo)) : 0;
+		bright_step = (int)lround(BRIGHT_STEPS * f);
 		if (bright_step < 1) bright_step = 1;
 		if (bright_step > BRIGHT_STEPS) bright_step = BRIGHT_STEPS;
 		return;
@@ -736,7 +746,7 @@ static void bright_key(int key)
 	else if (key == KEY_BRIGHTNESSDOWN && bright_step > 1) bright_step--;
 	bl_apply();
 	char t[48];
-	snprintf(t, sizeof t, "Brightness %d/%d", bright_step, BRIGHT_STEPS);
+	snprintf(t, sizeof t, "Brightness %d%%", bright_step);
 	osd(t, bright_step, BRIGHT_STEPS);
 	shell_osd("Brightness", bright_step, BRIGHT_STEPS);
 	shell_brightness();
@@ -1843,7 +1853,7 @@ int main(int argc, char **argv)
 	snd_apply_volume();                 /* the saved volume, or 40% (what vsound used to set at every start) */
 	snd_apply_mic();
 	mic_flag();                         /* "0": vaudio lets nothing record */
-	say("volume %d%%, brightness %d/%d, microphone off", volume, bright_step ? bright_step : 0, BRIGHT_STEPS);
+	say("volume %d%%, brightness %d%%, microphone off", volume, bright_step ? bright_step : 0);
 	if (!testing) drop_everything();
 	look_until = now_ms() + 120000;
 

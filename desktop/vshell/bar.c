@@ -27,7 +27,7 @@ void bar_metrics(struct shell *sh)
 	m->h = sh->look.size;
 	m->k = (float)m->h / 56.0f;
 	m->item = rnd(40 * m->k);
-	m->icon = rnd(20 * m->k);
+	m->icon = rnd(20 * m->k * (float)sh->look.icons / 100.0f);     /* (the Icons slider: 60..160% of normal; 160% fills the 40-wide button) */
 	m->pad = rnd(8 * m->k);
 	m->gap = rnd(4 * m->k);
 	m->div_h = rnd(24 * m->k);
@@ -489,7 +489,7 @@ void look_event(struct shell *sh)
 	while (read(sh->look_fd, buf, sizeof buf) > 0) {}
 	struct look l;
 	look_read(sh->look_dir, &l);
-	if (l.bar == sh->look.bar && l.left == sh->look.left && l.size == sh->look.size && l.opacity == sh->look.opacity) {
+	if (l.bar == sh->look.bar && l.left == sh->look.left && l.size == sh->look.size && l.icons == sh->look.icons && l.opacity == sh->look.opacity) {
 		sh->look = l;                                        /* (only the wallpaper changed: that is the compositor's) */
 		return;
 	}
