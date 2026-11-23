@@ -6,9 +6,14 @@
 #   maximised: nearly the whole screen -> terminal;
 #   Activity opened on top (compositor title bar, round bottom corners; its content at 640,364, 1760 x 1280 physical): a
 #   part inside it -> activity; a part along its bottom edge but clear of the corners -> activity (2026-11-22: before,
-#   any window with round corners never counted); a part over its bottom left corner -> terminal (the corner shows what
-#   is under it; the maximised Terminal hides the wallpaper there);
-#   Terminal minimised (its own button at 1364,18): the corner part -> none; the inside part -> still activity.
+#   any window with round corners never counted); a part over its bottom left corner -> activity with one "hole" (the
+#   corner square, where what is under it is drawn first; 2026-11-23, kit m15t's log: Activity sends whole rows down to
+#   its bottom edge, so before the holes the whole wallpaper was drawn under it);
+#   Terminal minimised (its own button at 1364,18): the same.
+# And "scenecheck X Y W H": that part drawn by srv_render_frame (the wallpaper, a made-up pattern here, and the windows
+# under the hiding window only in its holes) into a picture full of junk must equal the whole screen drawn with
+# everything (the stub cuts pictures to their round corners and to the clip): over the corner, a whole-width band along
+# Activity's bottom (two holes), a part inside Activity, a part crossing its edges; with Terminal maximised, then minimised.
 # Usage: sh tests/vcomp-headless/cover.sh   (after bd.sh plain and bhh.sh plain)
 R=$(cd "$(dirname "$0")/../.." && pwd)
 HH=${HH:-/home/claude/build/work-plain/hh}
@@ -26,9 +31,16 @@ cat > $T/script <<S
 4600 cover 1300 800 200 100
 4610 cover 1000 1560 400 84
 4620 cover 640 1560 200 84
+4630 scenecheck 640 1560 200 84
+4640 scenecheck 640 1500 1760 144
+4650 scenecheck 1300 800 200 100
+4660 scenecheck 500 300 2000 1500
 4700 click 1364 18
 5500 cover 640 1560 200 84
 5510 cover 1300 800 200 100
+5520 scenecheck 640 1560 200 84
+5530 scenecheck 640 1500 1760 144
+5540 scenecheck 500 300 2000 1500
 6000 quit
 S
 HH_GPU_TEX=1 HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
@@ -46,7 +58,14 @@ chk "600 400 100 100" terminal "a part inside the floating Terminal: Terminal hi
 chk "500 400 200 100" none "a part across its edge: nothing hides all of it"
 chk "10 10 2800 1700" terminal "maximised: nearly the whole screen is hidden by Terminal"
 chk "1000 1560 400 84" activity "Activity on top: a part along its bottom edge, clear of its round corners: Activity hides it"
-chk "640 1560 200 84" terminal "a part over Activity's bottom left corner: the corner shows the maximised Terminal, which hides it"
-[ "$(grep -c "hh: cover 1300 800 200 100: activity" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part inside Activity: Activity hides it (with Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL a part inside Activity ($(grep "hh: cover 1300 800" $T/hh.log | tr '\n' ' '))"; }
-[ "$(grep -c "hh: cover 640 1560 200 84: none" $T/hh.log)" = 1 ] && { pass=$((pass+1)); echo "ok   Terminal minimised: nothing hides the corner part"; } || { fail=$((fail+1)); echo "FAIL Terminal minimised ($(grep "hh: cover 640 1560" $T/hh.log | tr '\n' ' '))"; }
+[ "$(grep -c "hh: cover 640 1560 200 84: activity hole 640,1626 18x18\$" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part over Activity's bottom left corner: Activity, with the corner square as a hole (Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL the corner part ($(grep "hh: cover 640 1560" $T/hh.log | tr '\n' ' '))"; }
+[ "$(grep -c "hh: cover 1300 800 200 100: activity\$" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part inside Activity: Activity hides it (with Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL a part inside Activity ($(grep "hh: cover 1300 800" $T/hh.log | tr '\n' ' '))"; }
+sc() {   # RECT WANT-WINDOW WANT-HOLES COUNT TEXT
+	if [ "$(grep -c "hh: scenecheck $1: $2, $3 holes, 0 pixels differ" $T/hh.log)" = "$4" ]; then pass=$((pass+1)); echo "ok   $5"; else fail=$((fail+1)); echo "FAIL $5 ($(grep "hh: scenecheck $1:" $T/hh.log | tr '\n' ' '))"; fi
+}
+sc "640 1560 200 84" activity 1 2 "drawn with the corner hole: the same as everything drawn (Terminal maximised and minimised)"
+sc "640 1500 1760 144" activity 2 2 "a whole-width band along Activity's bottom: two holes, the same as everything drawn"
+sc "1300 800 200 100" activity 0 1 "a part inside Activity: only Activity drawn, the same as everything drawn"
+sc "500 300 2000 1500" terminal 0 1 "a part crossing Activity's edges: the maximised Terminal hides it, the same as everything drawn"
+sc "500 300 2000 1500" none 0 1 "the same with Terminal minimised: the wallpaper and Activity, the same as everything drawn"
 echo "$pass passed, $fail failed (files in $T)"

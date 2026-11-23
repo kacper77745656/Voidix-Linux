@@ -4,6 +4,7 @@
    the video mode is set again for every frame instead. */
 #ifndef VCOMP_KMS_H
 #define VCOMP_KMS_H
+#include <stddef.h>
 #include <stdint.h>
 #include <drm/drm_mode.h>
 
@@ -58,6 +59,11 @@ struct kms {
 int kms_open(struct kms *k, int wait_ms);
 /* Close the display (the GPU path must be closed before). */
 void kms_close(struct kms *k);
+/* The layouts (modifiers) the screen's main plane takes for pictures of this format (the plane's IN_FORMATS list), at most
+   max of them in out. Returns how many, or -1 if the kernel does not say. */
+int kms_plane_modifiers(struct kms *k, uint32_t fourcc, uint64_t *out, int max);
+/* The same from an IN_FORMATS blob (len bytes): -1 if it is not a valid one (the tests use it on made-up blobs). */
+int kms_in_formats(const uint8_t *data, size_t len, uint32_t fourcc, uint64_t *out, int max);
 /* Hand the screen over (to the rescue terminal or the lock screen): stop being the master of the display. Nothing may be
    shown between kms_release and kms_take. */
 void kms_release(struct kms *k);

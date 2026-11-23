@@ -25,6 +25,9 @@ void gpu_line(struct gpu *g, float a, float b, float c, float d, float e, uint32
 unsigned gpu_picture_new(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
 int gpu_target_picture(struct gpu *g, unsigned t, struct rect a) { (void)g; (void)t; (void)a; return 0; }
 void gpu_target_screen(struct gpu *g) { (void)g; }
+/* The GPU's clip (gpu_set_clip; "scenecheck" in hh): drawing outside it does nothing. */
+struct rect hh_clip = { -100000, -100000, 200000, 200000 };
+void gpu_set_clip(struct gpu *g, int x, int y, int w, int h) { (void)g; hh_clip = (struct rect){ x, y, w, h }; }
 unsigned gpu_scratch(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
 /* HH_GPU_TEX=1: textures are kept here in plain memory, so the server's GPU path for shared-memory pictures (sent straight to
    the texture at the commit, no copy of vcomp's own) can be drawn by hh and compared with the CPU path (hh_tex). */
@@ -68,6 +71,27 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 #include <math.h>
 uint32_t *hh_rcanvas;
 int hh_rw, hh_rh;
+/* The round corners a picture is cut to (u_box, u_rad in the shader): a pixel is drawn when its centre is inside (the GPU
+   blends the edge pixels; here they are in or out). */
+static int in_mask(const struct gpu_tex_draw *d, int x, int y)
+{
+	const struct rect *m = &d->mask;
+	float px = (float)x + 0.5f, py = (float)y + 0.5f;
+	if (px < m->x || py < m->y || px > m->x + m->w || py > m->y + m->h) return 0;
+	int rad[4] = { d->rad_tl, d->rad_tr, d->rad_br, d->rad_bl };
+	float cx[4] = { m->x + rad[0], m->x + m->w - rad[1], m->x + m->w - rad[2], m->x + rad[3] };
+	float cy[4] = { m->y + rad[0], m->y + rad[1], m->y + m->h - rad[2], m->y + m->h - rad[3] };
+	for (int k = 0; k < 4; k++) {
+		if (rad[k] <= 0) continue;
+		int left = k == 0 || k == 3, top = k < 2;
+		if ((left ? px < cx[k] : px > cx[k]) && (top ? py < cy[k] : py > cy[k])) {
+			float dx = px - cx[k], dy = py - cy[k];
+			if (dx * dx + dy * dy > (float)rad[k] * rad[k]) return 0;
+		}
+	}
+	return 1;
+}
+
 void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 {
 	(void)g;
@@ -79,8 +103,10 @@ void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 		int ty = (int)floorf(v * (float)th);
 		if (ty < 0) ty = 0;
 		if (ty >= th) ty = th - 1;
+		if (y < hh_clip.y || y >= hh_clip.y + hh_clip.h) continue;
 		for (int x = d->dst.x; x < d->dst.x + d->dst.w; x++) {
-			if (x < 0 || x >= hh_rw) continue;
+			if (x < 0 || x >= hh_rw || x < hh_clip.x || x >= hh_clip.x + hh_clip.w) continue;
+			if (d->mask.w > 0 && !in_mask(d, x, y)) continue;
 			float u = d->u0 + ((float)(x - d->dst.x) + 0.5f) / (float)d->dst.w * (d->u1 - d->u0);
 			int tx = (int)floorf(u * (float)tw);
 			if (tx < 0) tx = 0;

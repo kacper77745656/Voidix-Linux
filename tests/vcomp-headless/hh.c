@@ -299,6 +299,7 @@ static int dmg_any;
 static unsigned long long dmg_frames, dmg_area, dmg_max;
 static struct rect dmg_maxr;
 
+static void hh_bg(void *ctx);
 static void run_step(struct step *st)
 {
 	long t = now_ms() - t0;
@@ -330,11 +331,48 @@ static void run_step(struct step *st)
 		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);
 		fflush(stdout);
 		hh_tex_rows = 0;
+	} else if (!strcmp(st->cmd, "scenecheck")) {          /* "scenecheck X Y W H": srv_render_frame for that part, against everything */
+		int cx, cy, cw, ch;                                 /* drawn whole (HH_GPU_TEX; only pictures are drawn by the stub) */
+		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {
+			extern uint32_t *hh_rcanvas;
+			extern int hh_rw, hh_rh;
+			extern struct rect hh_clip;
+			size_t n = (size_t)W * H;
+			uint32_t *ref = malloc(n * 4), *got = malloc(n * 4);
+			if (ref && got) {
+				hh_rw = W; hh_rh = H;
+				hh_rcanvas = ref;
+				hh_clip = (struct rect){ 0, 0, W, H };
+				hh_bg(NULL);
+				srv_render(srv, NULL);
+				hh_rcanvas = got;
+				for (size_t i = 0; i < n; i++) got[i] = 0xffff00ffu;    /* what an old buffer might hold */
+				hh_clip = (struct rect){ cx, cy, cw, ch };
+				struct window *cov = srv_render_frame(srv, hh_clip, hh_bg, NULL);
+				long diff = 0;
+				for (int yy = cy; yy < cy + ch && yy < H; yy++)
+					for (int xx = cx; xx < cx + cw && xx < W; xx++)
+						if (xx >= 0 && yy >= 0 && ref[(size_t)yy * W + xx] != got[(size_t)yy * W + xx]) diff++;
+				struct rect holes[2];
+				int nh = 0;
+				srv_cover(srv, (struct rect){ cx, cy, cw, ch }, holes, &nh);
+				printf("hh: scenecheck %d %d %d %d: %s, %d holes, %ld pixels differ\n", cx, cy, cw, ch,
+				       cov ? (cov->app_id[0] ? cov->app_id : "?") : "none", nh, diff);
+				fflush(stdout);
+				hh_clip = (struct rect){ -100000, -100000, 200000, 200000 };
+			}
+			hh_rcanvas = NULL;
+			free(ref); free(got);
+		}
 	} else if (!strcmp(st->cmd, "cover")) {               /* "cover X Y W H" (physical px): which window srv_cover finds (HH_GPU_TEX) */
 		int cx, cy, cw, ch;
 		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {
-			struct window *cw_ = srv_cover(srv, (struct rect){ cx, cy, cw, ch });
-			printf("hh: cover %d %d %d %d: %s\n", cx, cy, cw, ch, cw_ ? (cw_->app_id[0] ? cw_->app_id : "?") : "none");
+			struct rect holes[2];
+			int nh = 0;
+			struct window *cw_ = srv_cover(srv, (struct rect){ cx, cy, cw, ch }, holes, &nh);
+			printf("hh: cover %d %d %d %d: %s", cx, cy, cw, ch, cw_ ? (cw_->app_id[0] ? cw_->app_id : "?") : "none");
+			for (int k = 0; k < nh; k++) printf(" hole %d,%d %dx%d", holes[k].x, holes[k].y, holes[k].w, holes[k].h);
+			printf("\n");
 			fflush(stdout);
 		}
 	}
@@ -399,6 +437,19 @@ static void dmg_tick(long t)
 	if (a > dmg_max) { dmg_max = a; dmg_maxr = dmg_now; }
 	if (getenv("HH_DMG_LOG")) printf("hh: dmg %ld %d,%d %dx%d\n", t, dmg_now.x, dmg_now.y, dmg_now.w, dmg_now.h);
 	dmg_any = 0;
+}
+
+/* The wallpaper for "scenecheck": a fixed pattern over the whole screen, cut by the clip. */
+static void hh_bg(void *ctx)
+{
+	(void)ctx;
+	extern uint32_t *hh_rcanvas;
+	extern int hh_rw, hh_rh;
+	extern struct rect hh_clip;
+	for (int y = 0; y < hh_rh; y++)
+		for (int x = 0; x < hh_rw; x++)
+			if (x >= hh_clip.x && x < hh_clip.x + hh_clip.w && y >= hh_clip.y && y < hh_clip.y + hh_clip.h)
+				hh_rcanvas[(size_t)y * hh_rw + x] = 0xff000000u | (uint32_t)((x * 7 + y * 13) & 0xffffff);
 }
 
 static int on_tick(void *data)

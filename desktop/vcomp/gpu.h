@@ -35,6 +35,7 @@ struct gpu {
 	struct gprog p_tex, p_rr, p_line, p_text;
 	unsigned long frames;
 	int linear;                      /* buffers made with the linear layout (fallback when the first layout cannot be shown) */
+	int tiled;                       /* buffers made with one of the screen's own layouts (kms_plane_modifiers) */
 	/* where drawing goes now: the screen, or a picture (gpu_target_picture) */
 	float tw, th, ox, oy, flip;
 	int on_screen;

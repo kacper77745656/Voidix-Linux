@@ -563,3 +563,90 @@ int kms_uevent_drm(int fd)
 	}
 	return drm;
 }
+
+/* ---- the layouts the screen's main plane takes (2026-11-23, tiled screen buffers) ----------------------------------------- */
+
+#define PLANE_TYPE_PRIMARY 1          /* the plane property "type": 0 overlay, 1 primary, 2 cursor (the kernel's enum) */
+
+/* A plane's property by name: its value (for IN_FORMATS the number of the blob that holds the list). 0 if found. */
+int kms_in_formats(const uint8_t *data, size_t len, uint32_t fourcc, uint64_t *out, int max)
+{
+	if (len < sizeof(struct drm_format_modifier_blob)) return -1;
+	struct drm_format_modifier_blob h;
+	memcpy(&h, data, sizeof h);
+	if ((uint64_t)h.formats_offset + (uint64_t)h.count_formats * 4 > len ||
+	    (uint64_t)h.modifiers_offset + (uint64_t)h.count_modifiers * sizeof(struct drm_format_modifier) > len) return -1;
+	int fi = -1, n = 0;
+	for (uint32_t f = 0; f < h.count_formats && fi < 0; f++) {
+		uint32_t v;
+		memcpy(&v, data + h.formats_offset + 4 * (size_t)f, 4);
+		if (v == fourcc) fi = (int)f;
+	}
+	if (fi < 0) return 0;
+	for (uint32_t m = 0; m < h.count_modifiers && n < max; m++) {
+		struct drm_format_modifier dm;
+		memcpy(&dm, data + h.modifiers_offset + sizeof dm * (size_t)m, sizeof dm);
+		if ((uint64_t)fi < dm.offset || (uint64_t)fi >= (uint64_t)dm.offset + 64) continue;
+		if (dm.formats & (1ull << ((uint64_t)fi - dm.offset))) out[n++] = dm.modifier;
+	}
+	return n;
+}
+
+static int plane_prop(int fd, uint32_t plane, const char *name, uint64_t *val)
+{
+	struct drm_mode_obj_get_properties op = { .obj_id = plane, .obj_type = DRM_MODE_OBJECT_PLANE };
+	if (xioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) || !op.count_props || op.count_props > 64) return -1;
+	uint32_t ids[64];
+	uint64_t vals[64];
+	op.props_ptr = (uint64_t)(uintptr_t)ids;
+	op.prop_values_ptr = (uint64_t)(uintptr_t)vals;
+	if (xioctl(fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) || op.count_props > 64) return -1;
+	for (uint32_t i = 0; i < op.count_props; i++) {
+		struct drm_mode_get_property gp = { .prop_id = ids[i] };
+		if (xioctl(fd, DRM_IOCTL_MODE_GETPROPERTY, &gp)) continue;
+		gp.name[DRM_PROP_NAME_LEN - 1] = 0;
+		if (!strcmp(gp.name, name)) { *val = vals[i]; return 0; }
+	}
+	return -1;
+}
+
+int kms_plane_modifiers(struct kms *k, uint32_t fourcc, uint64_t *out, int max)
+{
+	int n = -1;
+	struct drm_set_client_cap cap = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+	if (xioctl(k->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap)) return -1;
+	/* which CRTC ours is in the card's list (planes name the CRTCs they can serve by that place) */
+	struct drm_mode_card_res res = { 0 };
+	uint32_t crtcs[32];
+	int idx = -1;
+	if (!xioctl(k->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) && res.count_crtcs > 0 && res.count_crtcs <= 32) {
+		struct drm_mode_card_res r2 = { 0 };
+		r2.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs;
+		r2.count_crtcs = res.count_crtcs;
+		if (!xioctl(k->fd, DRM_IOCTL_MODE_GETRESOURCES, &r2))
+			for (uint32_t i = 0; i < r2.count_crtcs && i < 32; i++) if (crtcs[i] == k->crtc_id) idx = (int)i;
+	}
+	struct drm_mode_get_plane_res pr = { 0 };
+	uint32_t planes[64];
+	if (idx < 0 || xioctl(k->fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) || !pr.count_planes || pr.count_planes > 64) goto out;
+	pr.plane_id_ptr = (uint64_t)(uintptr_t)planes;
+	if (xioctl(k->fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) || pr.count_planes > 64) goto out;
+	for (uint32_t i = 0; i < pr.count_planes && n < 0; i++) {
+		struct drm_mode_get_plane gp = { .plane_id = planes[i] };
+		if (xioctl(k->fd, DRM_IOCTL_MODE_GETPLANE, &gp) || !(gp.possible_crtcs & (1u << idx))) continue;
+		uint64_t type = 0, blob = 0;
+		if (plane_prop(k->fd, planes[i], "type", &type) || type != PLANE_TYPE_PRIMARY) continue;
+		if (plane_prop(k->fd, planes[i], "IN_FORMATS", &blob) || !blob) { n = -1; break; }
+		struct drm_mode_get_blob gb = { .blob_id = (uint32_t)blob };
+		if (xioctl(k->fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) || gb.length < sizeof(struct drm_format_modifier_blob) || gb.length > (1u << 20)) break;
+		uint8_t *data = malloc(gb.length);
+		if (!data) break;
+		gb.data = (uint64_t)(uintptr_t)data;
+		if (!xioctl(k->fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb)) n = kms_in_formats(data, gb.length, fourcc, out, max);
+		free(data);
+	}
+out:
+	cap.value = 0;                               /* back as it was: the rest of vcomp uses the old calls */
+	xioctl(k->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap);
+	return n;
+}

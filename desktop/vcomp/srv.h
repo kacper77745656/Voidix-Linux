@@ -56,7 +56,16 @@ void srv_set_gpu(struct srv *s, struct gpu *g);
    above whatever is there (the background). Windows that fade are drawn through a picture off-screen. */
 /* Draw windows, popups, panels and overlays; `from`: start at this window (the ones under it are hidden, see srv_cover). */
 void srv_render(struct srv *s, struct window *from);
-struct window *srv_cover(struct srv *s, struct rect clip);
+/* The topmost window that hides everything under it in `clip` (see srv.c), or NULL. With `holes`: such a window may still
+   show what is under it in up to two small parts of the clip (its round corners), returned there (*nholes of them); the
+   caller draws the wallpaper and srv_render_below in those parts first. */
+struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], int *nholes);
+/* The windows under `upto` (bottom first), not `upto` itself. */
+void srv_render_below(struct srv *s, struct window *upto);
+/* One frame's part `clip` (physical px; the GPU's clip is already set to it): draw_bg (the wallpaper, drawn over the whole
+   screen and cut by the GPU's clip) where nothing hides it, then the windows and all above them (srv_render), skipping what a
+   window hides (srv_cover, with its corner holes). Returns that window (NULL: none). */
+struct window *srv_render_frame(struct srv *s, struct rect clip, void (*draw_bg)(void *ctx), void *ctx);
 
 /* Pictures of the screen for the Snipping app (capture.c). `grab` takes a picture of the whole screen without the windows of
    `skip` (a client; NULL: all windows) and without the pointer: w * h pixels, 4 bytes each (B, G, R, X), top row first, into

@@ -203,8 +203,9 @@ void srv_render_window_plain(struct srv *s, struct window *w)
    animation), its picture opaque (no alpha channel, or the app's opaque region covering the clip, 2026-11-22), the clip clear
    of the round corners the picture is cut to, and the picture covering the clip. NULL: none;
    then everything is drawn as before. */
-struct window *srv_cover(struct srv *s, struct rect clip)
+struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], int *nholes)
 {
+	if (nholes) *nholes = 0;
 	if (!s->gpu || rect_empty(clip)) return NULL;
 	struct window *w;
 	int sc = s->out.scale;
@@ -218,21 +219,63 @@ struct window *srv_cover(struct srv *s, struct rect clip)
 		int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w, y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
 		if (!(x0 <= clip.x && y0 <= clip.y && x1 >= clip.x + clip.w && y1 >= clip.y + clip.h)) continue;
 		/* Round corners cut the picture at its two bottom corners (srv_render_surface): what lies under them shows. The
-		   window still hides the clip when the clip stays clear of both corner squares (2026-11-22: a floating Activity
-		   scrolling its list, which stops short of the window's sides, was drawn over the whole wallpaper every time). */
-		int r = window_corner_phys(s, w);
+		   window still hides the rest of the clip: the parts of the clip in the two corner squares are "holes", where the
+		   caller draws what is under the window (2026-11-22, the measuring log of kit m15t: a floating Activity sends whole
+		   rows down to its bottom edge, so every frame's part touched a corner and the whole wallpaper was drawn under it).
+		   Without room for holes (holes NULL), a clip that touches a corner is not hidden. */
+		int r = window_corner_phys(s, w), nh = 0;
+		struct rect hl[2];
 		if (r > 0) {
-			struct rect bl = { c.x, c.y + c.h - r, r, r }, br = { c.x + c.w - r, c.y + c.h - r, r, r };
-			if (!rect_empty(rect_intersect(clip, bl)) || !rect_empty(rect_intersect(clip, br))) continue;
+			struct rect sq[2] = { { c.x, c.y + c.h - r, r, r }, { c.x + c.w - r, c.y + c.h - r, r, r } };
+			for (int k = 0; k < 2; k++) {
+				struct rect h = rect_intersect(clip, sq[k]);
+				if (!rect_empty(h)) hl[nh++] = h;
+			}
+			if (nh && !holes) continue;
 		}
-		if (!sf->has_alpha) return w;
 		/* A picture with an alpha channel hides what is under it only where the app says it is solid (its opaque region, in
 		   surface units: the clip's part of the surface, rounded outwards). */
 		int lx0 = (clip.x - pr.x) / sc, ly0 = (clip.y - pr.y) / sc;
 		int lx1 = (clip.x + clip.w - pr.x + sc - 1) / sc, ly1 = (clip.y + clip.h - pr.y + sc - 1) / sc;
-		if (rgn_covers(sf->opaque, (struct rect){ lx0, ly0, lx1 - lx0, ly1 - ly0 })) return w;
+		if (sf->has_alpha && !rgn_covers(sf->opaque, (struct rect){ lx0, ly0, lx1 - lx0, ly1 - ly0 })) continue;
+		for (int k = 0; k < nh; k++) holes[k] = hl[k];
+		if (nholes) *nholes = nh;
+		return w;
 	}
 	return NULL;
+}
+
+void srv_render_below(struct srv *s, struct window *upto)
+{
+	if (!s->gpu) return;
+	struct window *w;
+	wl_list_for_each_reverse(w, &s->windows, link) {          /* bottom first, up to (not with) `upto` */
+		if (w == upto) break;
+		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
+		if (w->an.active) anim_render_window(s, w);
+		else srv_render_window_plain(s, w);
+	}
+}
+
+struct window *srv_render_frame(struct srv *s, struct rect clip, void (*draw_bg)(void *ctx), void *ctx)
+{
+	if (!s->gpu) return NULL;
+	struct rect holes[2];
+	int nh = 0;
+	struct window *cover = srv_cover(s, clip, holes, &nh);
+	if (!cover) draw_bg(ctx);
+	for (int i = 0; i < nh; i++) {                           /* its round corners show what is under it: only there */
+		gpu_set_clip(s->gpu, holes[i].x, holes[i].y, holes[i].w, holes[i].h);
+		gpu_target_screen(s->gpu);
+		draw_bg(ctx);
+		srv_render_below(s, cover);
+	}
+	if (nh) {                                                /* back to the frame's part */
+		gpu_set_clip(s->gpu, clip.x, clip.y, clip.w, clip.h);
+		gpu_target_screen(s->gpu);
+	}
+	srv_render(s, cover);
+	return cover;
 }
 
 void srv_render(struct srv *s, struct window *from)

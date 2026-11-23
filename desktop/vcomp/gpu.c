@@ -182,11 +182,13 @@ static void destroy_surface(struct gpu *g)
 }
 
 /* Make the buffers and the EGL surface on them, draw one black frame and check that the display can show it. */
-static int try_surface(struct gpu *g, struct kms *k, EGLConfig cfg, int linear, char *err, size_t errn)
+static int try_surface(struct gpu *g, struct kms *k, EGLConfig cfg, int linear, const uint64_t *mods, int nmods, char *err, size_t errn)
 {
 	uint32_t flags = GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | (linear ? GBM_BO_USE_LINEAR : 0);
-	g->gs = gbm_surface_create(g->gbm, g->w, g->h, GBM_FORMAT_XRGB8888, flags);
-	if (!g->gs) { snprintf(err, errn, "gbm_surface_create failed (%s layout)", linear ? "linear" : "default"); return -1; }
+	const char *what = nmods ? "the screen's own" : linear ? "linear" : "default";
+	if (nmods) g->gs = gbm_surface_create_with_modifiers2(g->gbm, g->w, g->h, GBM_FORMAT_XRGB8888, mods, (unsigned)nmods, flags);
+	else g->gs = gbm_surface_create(g->gbm, g->w, g->h, GBM_FORMAT_XRGB8888, flags);
+	if (!g->gs) { snprintf(err, errn, "gbm_surface_create failed (%s layout)", what); return -1; }
 	g->surf = eglCreateWindowSurface(EGLDPY(g), cfg, (EGLNativeWindowType)g->gs, NULL);
 	if (g->surf == EGL_NO_SURFACE) {
 		g->surf = NULL;
@@ -212,10 +214,10 @@ static int try_surface(struct gpu *g, struct kms *k, EGLConfig cfg, int linear, 
 	if (!bo) { snprintf(err, errn, "no front buffer after the first swap"); destroy_surface(g); return -1; }
 	uint32_t fb = bo_fb(bo, k->fd);
 	uint64_t mod = gbm_bo_get_modifier(bo);
-	gpu_log("gpu: first buffer: %s layout, modifier 0x%llx, %d plane(s), stride %u, framebuffer %s", linear ? "linear" : "default",
+	gpu_log("gpu: first buffer: %s layout, modifier 0x%llx, %d plane(s), stride %u, framebuffer %s", what,
 		(unsigned long long)mod, gbm_bo_get_plane_count(bo), gbm_bo_get_stride(bo), fb ? "ok" : "REFUSED");
 	gbm_surface_release_buffer(g->gs, bo);
-	if (!fb) { snprintf(err, errn, "the display refused the first buffer (%s layout)", linear ? "linear" : "default"); destroy_surface(g); return -1; }
+	if (!fb) { snprintf(err, errn, "the display refused the first buffer (%s layout)", what); destroy_surface(g); return -1; }
 	return 0;
 }
 
@@ -274,10 +276,33 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	g->ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
 	if (g->ctx == EGL_NO_CONTEXT) { g->ctx = NULL; snprintf(err, errn, "eglCreateContext failed (0x%x)", eglGetError()); goto fail; }
 
-	char e1[160] = "", e2[160] = "";
-	if (try_surface(g, k, cfg, 0, e1, sizeof e1)) {
+	/* The screen's own (tiled) layouts first (maintainer, 2026-11-23: "Try tiled screen buffers"; the measuring log of kit m15s
+	   showed the default layout here is linear, 0x0, and a full-screen picture cost the GPU about 2 ms): the layouts the
+	   screen's main plane takes for XRGB8888 (its IN_FORMATS), without the linear one; Mesa picks the best it can draw into.
+	   If anything about it fails (no list, no surface, the display refuses the first buffer) it goes on as before: the
+	   default layout, then the linear one. The file /etc/voidix/vcomp-linear-screen turns it off (the way back if the
+	   picture looks wrong: from the rescue terminal, touch the file and restart the desktop). */
+	char e0[160] = "", e1[160] = "", e2[160] = "";
+	uint64_t all[64], mods[32];
+	int nm = 0, done = 0;
+	if (access("/etc/voidix/vcomp-linear-screen", F_OK) == 0) gpu_log("gpu: /etc/voidix/vcomp-linear-screen exists: the screen's own layouts are not tried");
+	else {
+		int na = kms_plane_modifiers(k, GBM_FORMAT_XRGB8888, all, 64);
+		char list[600] = "";
+		size_t o = 0;
+		for (int i = 0; i < na && o < sizeof list - 24; i++) {
+			o += (size_t)snprintf(list + o, sizeof list - o, " 0x%llx", (unsigned long long)all[i]);
+			if (all[i] != DRM_FORMAT_MOD_LINEAR && all[i] != DRM_FORMAT_MOD_INVALID && nm < 32) mods[nm++] = all[i];
+		}
+		gpu_log("gpu: the screen's main plane takes %d layouts for XRGB8888:%s", na, na > 0 ? list : " (not known)");
+	}
+	if (nm) {
+		if (!try_surface(g, k, cfg, 0, mods, nm, e0, sizeof e0)) { done = 1; g->tiled = 1; }
+		else gpu_log("gpu: %s; trying the default layout", e0);
+	}
+	if (!done && try_surface(g, k, cfg, 0, NULL, 0, e1, sizeof e1)) {
 		gpu_log("gpu: %s; trying the linear layout", e1);
-		if (try_surface(g, k, cfg, 1, e2, sizeof e2)) { snprintf(err, errn, "%s; %s", e1, e2); goto fail; }
+		if (try_surface(g, k, cfg, 1, NULL, 0, e2, sizeof e2)) { snprintf(err, errn, "%s; %s", e1, e2); goto fail; }
 		g->linear = 1;
 	}
 

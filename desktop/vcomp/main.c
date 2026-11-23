@@ -512,14 +512,18 @@ static void look_event(struct vcomp *v)
 	bg_make(v, 0);
 }
 
+/* The wallpaper over the whole screen (cut by the GPU's clip): what is under every window. */
+static void draw_bg(void *ctx)
+{
+	struct vcomp *v = ctx;
+	gpu_draw_texture(&v->gpu, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
+}
+
 static void scene(struct vcomp *v)
 {
 	struct gpu *g = &v->gpu;
 	gpu_begin(g);
-	struct window *cover = srv_cover(v->srv, v->clip);       /* a window that hides all under it in this frame's part */
-	v->covered = cover != NULL;                              /* (TEMPORARY measuring) */
-	if (!cover) gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
-	srv_render(v->srv, cover);               /* windows, popups, the shell's panels, overlays */
+	v->covered = srv_render_frame(v->srv, v->clip, draw_bg, v) != NULL;   /* (covered: TEMPORARY measuring) */
 	if (v->box.w > 0) {
 		if (v->box_tex_dirty) gpu_make_box(v);
 		if (v->box_tex) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
