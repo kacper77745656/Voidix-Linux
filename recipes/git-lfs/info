@@ -1,0 +1,11 @@
+name        = git-lfs
+version     = 3.8.1
+release     = 1
+description = Git LFS: large files in git (the official prebuilt static program, repackaged; so kits can be pushed to the artifacts branch from Voidix)
+license     = MIT
+url         = https://git-lfs.com/
+# maintainer chose the prebuilt official binary (2026-11-23): Voidix has no Go. sha256 is the one in the release's sha256sums.asc
+# (https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/sha256sums.asc; the list's signature was not checked).
+source      = https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz
+sha256      = e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75
+needs       = git

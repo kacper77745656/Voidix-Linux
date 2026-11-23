@@ -1,0 +1,4 @@
+# The release is one static program (no libraries). Man pages and install.sh are left out (install.sh would write /etc/gitconfig;
+# on Voidix each user runs `git lfs install` once, which writes ~/.gitconfig).
+[ -x ./git-lfs ] || { echo "git-lfs: the program is not in the archive"; exit 1; }
+install -Dm755 ./git-lfs "$DEST/usr/bin/git-lfs"

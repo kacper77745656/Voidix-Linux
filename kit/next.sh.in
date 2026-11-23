@@ -1,0 +1,45 @@
+K=${KIT:-/root/kit}
+OUT=$K/out
+TOOLS=${TOOLS:-/boot/tools}
+fail() { echo "ROUND FAILED: $*"; exit 1; }
+echo "round @NAME@ started $(date +%H:%M:%S); keep the laptop plugged in and awake"
+start=$(date +%s)
+. "$K/boot-part.sh" && boot_part || fail "cannot mount the boot partition on /boot"
+ROUND="@ROUND@"
+REMOVE="@REMOVE@"
+field() { sed -n "s/^$2 *= *//p" "$K/recipes/$1/info" | head -1; }
+# A package file for NAME (the newest) among the places builds leave them in.
+pkgfile() { ls "$OUT/$1"-[0-9]*.vx "$TOOLS/$1"-[0-9]*.vx "$K/repo/$1"-[0-9]*.vx 2>/dev/null | sort -V | tail -1; }
+have() { [ -n "$(pkgfile "$1")" ]; }
+inround() { for x in $ROUND; do [ "$x" = "$1" ] && return 0; done; return 1; }
+for r in $ROUND; do
+	for d in $(field $r build-needs) $(field $r build-tools); do inround "$d" || have "$d" || fail "$d is not on this system (needed to build $r)"; done
+done
+JOBS=${JOBS:-6} sh $K/build-set.sh $ROUND || fail "see the lines above"
+files=""
+for r in $ROUND; do
+	f=$OUT/$r-$(field $r version)-$(field $r release).vx
+	[ -f "$f" ] || fail "missing $f after the build"
+	files="$files $f"
+done
+# What the new packages need at run time (needs = ...) and is not installed yet: its package file goes in too.
+inst=$(vx list | awk '{print $1}')
+for r in $ROUND; do
+	for n in $(field $r needs); do
+		printf '%s\n' "$inst" | grep -qx "$n" && continue
+		inround "$n" && continue
+		pf=$(pkgfile "$n"); [ -n "$pf" ] || fail "$r needs $n, which is not installed and has no package file here"
+		case " $files " in *" $pf "*) ;; *) files="$files $pf";; esac
+	done
+done
+echo "-- installing:$(for f in $files; do printf ' %s' "$(basename $f)"; done)"
+vx install $files || fail "vx install did not work (see the lines above)"
+# Only what is installed (vx remove stops at a name it does not know).
+inst=$(vx list | awk '{print $1}')
+rm_list=""
+for p in $REMOVE; do printf '%s\n' "$inst" | grep -qx "$p" && rm_list="$rm_list $p"; done
+if [ -n "$rm_list" ]; then
+	echo "-- removing:$rm_list"
+	vx remove $rm_list || fail "The new packages are installed, but removing was refused (see the lines above); reboot anyway, it is safe"
+fi
+echo "ROUND OK: took $(( ($(date +%s) - start) / 60 )) minutes. Next: type  reboot"
