@@ -1,3 +1,3 @@
 # Development notes
 
-voidix-desktop 0.59 (kit m16) and notes
+Notes: kit m16 published (artifacts 1fa75a8)
