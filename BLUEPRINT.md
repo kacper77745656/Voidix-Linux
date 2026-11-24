@@ -1,3 +1,3 @@
 # Development notes
 
-Flicker: PSR and Panel Replay off in the Galaxy Book5 Pro command line (test); blueprint explains kits and boot files
+Blueprint: boot file m20 built on Voidix (PSR off test), how it was built
