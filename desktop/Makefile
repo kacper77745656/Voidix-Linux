@@ -19,7 +19,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet
+PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet vapps/vdatabase
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
 all: $(PROGS)
@@ -175,6 +175,8 @@ vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
@@ -231,6 +233,8 @@ install: all
 	install -Dm644 apps/writer.app $(DESTDIR)/usr/share/apps/writer.app
 	install -Dm755 vapps/vspreadsheet $(DESTDIR)/usr/bin/vspreadsheet
 	install -Dm644 apps/spreadsheet.app $(DESTDIR)/usr/share/apps/spreadsheet.app
+	install -Dm755 vapps/vdatabase $(DESTDIR)/usr/bin/vdatabase
+	install -Dm644 apps/database.app $(DESTDIR)/usr/share/apps/database.app
 	install -Dm755 vapps/vsnip $(DESTDIR)/usr/bin/vsnip
 	install -Dm644 apps/snipping.app $(DESTDIR)/usr/share/apps/snipping.app
 	install -Dm755 vapps/vactivity $(DESTDIR)/usr/bin/vactivity
