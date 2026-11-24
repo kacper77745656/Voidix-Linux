@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: kit m19 published (artifacts 268568c)
+Notes: how a kernel or command-line change is built and shipped
