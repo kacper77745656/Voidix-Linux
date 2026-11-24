@@ -11,6 +11,7 @@
  */
 #define _GNU_SOURCE
 #include "fops.h"
+#include "look.h"
 #include "vui.h"
 #include "wdoc.h"
 #include <ctype.h>
@@ -25,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -95,7 +97,31 @@ static void say(const char *fmt, ...)
 /* ---- colours ----------------------------------------------------------------------------------------------------------- */
 
 static const uint32_t pal[WD_NCOLOURS] = { 0x1b1d22, 0x6b7280, 0xc0392b, 0xd97706, 0x2e7d32, 0x1d4ed8, 0x7e22ce, 0xbe185d };
-#define C_PAPER VK_RGB(0xffffff)
+/* The page follows Personalisation's Light/Dark (maintainer, 2026-11-24; the look file, vcomp/look.h): dark grey with the
+   default colour (pal[0]) drawn white; the other colours and the saved file stay as they are. */
+static int dark;
+#define C_PAPER VK_RGB(dark ? 0x2b2d33 : 0xffffff)
+static uint32_t ink(int k) { k = k >= 0 && k < WD_NCOLOURS ? k : 0; return VK_RGB(dark && k == 0 ? 0xeef0f4 : pal[k]); }
+
+static int look_fd = -1;
+static void look_load(void)
+{
+	struct look l;
+	const char *r = getenv("VWRITER_ROOT");
+	char d[600];
+	snprintf(d, sizeof d, "%s%s", r ? r : "", LOOK_DIR);
+	look_read(d, &l);
+	dark = l.dark;
+}
+static void look_cb(struct vwin *w, int fd, void *ud)
+{
+	(void)ud;
+	char buf[4096];
+	while (read(fd, buf, sizeof buf) > 0) { }
+	int was = dark;
+	look_load();
+	if (was != dark) vwin_redraw(w);
+}
 static const int sizes[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 };
 #define NSIZES ((int)(sizeof sizes / sizeof sizes[0]))
 static const int head_pt[3] = { 22, 17, 14 };
@@ -1425,7 +1451,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 			for (int k = ln->p0; k < ln->p1; k++) {
 				struct piece *pc = &L->pieces[k];
 				int x = G.text_x + pc->x;
-				uint32_t col = VK_RGB(pal[pc->k.col < WD_NCOLOURS ? pc->k.col : 0]);
+				uint32_t col = ink(pc->k.col);
 				if (pc->kind == PK_WORD) {
 					char b[TOK_MAX + 8];
 					int n = pc->e - pc->s;
@@ -1446,7 +1472,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 				struct skey mk = L->npieces ? L->pieces[0].k : skey_of(&doc->para[pi], doc->sty[wd_para_end(doc, pi)]);
 				mk.fstyle &= ~VK_SEMIBOLD;
 				int tw = vk_text_width(ui.font, mk.fstyle, mk.px, lab);
-				vk_text_at(c, ui.font, mk.fstyle, mk.px, G.text_x + L->indent - 8 * s - tw, baseline, lab, VK_RGB(pal[mk.col < WD_NCOLOURS ? mk.col : 0]), 0, top, c->w, dr.h);
+				vk_text_at(c, ui.font, mk.fstyle, mk.px, G.text_x + L->indent - 8 * s - tw, baseline, lab, ink(mk.col), 0, top, c->w, dr.h);
 			}
 		}
 	}
@@ -1457,7 +1483,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 			caret_point(caret, caret_eol, &x, &y, &h);
 			if (y + h > top && y < bot) {
 				int y0 = y < top ? top : y, y1 = y + h > bot ? bot : y + h;
-				vk_rrect(c, (float)x, (float)y0, (float)(s + s / 2 + 1), (float)(y1 - y0), 0, VK_RGB(0x111318));
+				vk_rrect(c, (float)x, (float)y0, (float)(s + s / 2 + 1), (float)(y1 - y0), 0, VK_RGB(dark ? 0xeef0f4 : 0x111318));
 			}
 		}
 	}
@@ -1933,6 +1959,13 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Writer", "writer", lw, lh, 600, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	look_load();
+	if ((look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) >= 0) {
+		const char *r = getenv("VWRITER_ROOT");
+		char d[600];
+		snprintf(d, sizeof d, "%s%s", r ? r : "", LOOK_DIR);
+		if (inotify_add_watch(look_fd, d, IN_MOVED_TO | IN_CLOSE_WRITE) < 0 || vwin_watch_fd(win, look_fd, look_cb, NULL)) { close(look_fd); look_fd = -1; }
+	}
 	blink0 = vwin_now_ms();
 	if (file) open_path(file);
 	if (secs) quit_at = vwin_now_ms() + secs * 1000L;

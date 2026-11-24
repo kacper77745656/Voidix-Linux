@@ -51,6 +51,7 @@ int look_read(const char *dir, struct look *l)
 		else if (!strcmp(line, "icons")) { int s = atoi(v); if (s >= LOOK_ICONS_MIN && s <= LOOK_ICONS_MAX) l->icons = s; }
 		else if (!strcmp(line, "opacity")) { int o = atoi(v); if (o >= 0 && o <= 100) l->opacity = o; }
 		else if (!strcmp(line, "wallpaper")) { if (!strcmp(v, "picture") || look_wallpaper_kind(v) >= 0) snprintf(l->wallpaper, sizeof l->wallpaper, "%s", v); }
+		else if (!strcmp(line, "theme")) l->dark = !strcmp(v, "dark");
 		else if (!strcmp(line, "picture")) snprintf(l->picture, sizeof l->picture, "%s", v);
 	}
 	fclose(f);
@@ -86,8 +87,8 @@ int look_write(const char *dir, const struct look *l)
 	mkdir(dir, 0755);
 	char p[600], text[1024];
 	snprintf(p, sizeof p, "%s/look", dir);
-	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\n%s%s%s",
-	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper,
+	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n%s%s%s",
+	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper, l->dark ? "dark" : "light",
 	                 l->picture[0] ? "picture " : "", l->picture, l->picture[0] ? "\n" : "");
 	if (n < 0 || (size_t)n >= sizeof text) return -EINVAL;
 	return replace_file(p, text, (size_t)n, NULL, 0);

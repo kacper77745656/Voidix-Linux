@@ -10,9 +10,10 @@
  *   icons 60..160          (the app icons in the pill or bar, in % of their normal size for that height; 100 is normal)
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
  *   wallpaper ID           (slant, one of the built-in ones below, or picture)
+ *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
  *
- * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant. Shared by vcomp, vshell and Settings. */
+ * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant, light. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
 #include <stdint.h>
@@ -33,6 +34,7 @@ struct look {
 	int icons;                     /* LOOK_ICONS_MIN..LOOK_ICONS_MAX: the app icons' size in % of normal */
 	int opacity;                   /* 0..100 */
 	char wallpaper[32];            /* an id of look_wallpapers[], or "picture" */
+	int dark;                      /* theme dark (else light) */
 	char picture[512];
 };
 

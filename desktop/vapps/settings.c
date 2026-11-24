@@ -1161,9 +1161,20 @@ static void draw_look(int x, int y, int w)
 	if (!look_loaded) { look_read(path(LOOK_DIR), &look); look_loaded = 1; pics_scan(); }
 	if (pick >= 0 && pick < npics && prep_pid < 0) { prep_start(&pics[pick]); pick = -1; }
 	y = heading(x, y, w, "Personalisation", "The bottom of the screen and the wallpaper. Changes show at once.");
+	int rowh = S(&ui, 72), lw = w - S(&ui, 32);
+	/* Light or dark (maintainer, 2026-11-24); so far Writer's paper follows it */
+	y = section(x, y, w, "THEME");
+	card(x, y, w, rowh);
+	{
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), "Light or dark", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "Dark makes Writer's page dark grey with white text", S(&ui, 12), C_TEXT2, VK_REGULAR, w / 2 - S(&ui, 24));
+		static const char *const themes[] = { "Light", "Dark" };
+		int tc = choice(x + w / 2, y + (rowh - S(&ui, 32)) / 2, w / 2 - S(&ui, 16), themes, 2, look.dark, 1);
+		if (tc >= 0) { look.dark = tc; look_changed(); }
+	}
+	y += rowh + S(&ui, 24);
 	/* the pill or the bar */
 	y = section(x, y, w, "BOTTOM OF THE SCREEN");
-	int rowh = S(&ui, 72), lw = w - S(&ui, 32);
 	card(x, y, w, 5 * rowh);
 	int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
