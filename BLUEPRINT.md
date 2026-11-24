@@ -1,3 +1,3 @@
 # Development notes
 
-Database revised like Microsoft Access: ribbon, navigation pane, tabs, in-place datasheet, record navigator, Design view (Required, Default value, Description); delete table from the navigation pane
+Notes: kit m17 published (artifacts 0a7ce5a)
