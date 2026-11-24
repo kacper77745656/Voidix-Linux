@@ -124,6 +124,7 @@ struct gpu_tex_draw {
 	int rgba;                        /* 1: the picture was drawn by the GPU (R, G, B, A in order), 0: it came from memory */
 	struct rect mask;                /* cut to this rectangle with round corners (w = 0: no cut) */
 	int rad_tl, rad_tr, rad_br, rad_bl;
+	int smooth;                      /* 1: sampled smoothly (a picture drawn much smaller, the pill's previews), else nearest */
 };
 void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d);
 /* Draw the whole picture `tex` into `dst` (shorthand for gpu_draw_tex). */

@@ -274,6 +274,7 @@ struct panel {
 	int hiding;                             /* the animation is a hide: at its end the panel is gone */
 	struct anim an;
 	struct rect an_shown;                   /* where it was drawn last while animating (physical) */
+	struct { uint32_t id; int x, y, w, h; } win_slot[8];   /* show_window: live window pictures inside the panel (w 0: empty) */
 };
 
 struct shell {
@@ -422,6 +423,11 @@ struct flash {
 	struct rect shown;
 };
 
+/* Drawing a window scaled down into a panel (the pill's previews, panel.c): while `on`, srv_render_surface maps every
+   physical point p to t + (p - o) * f and cuts to `clip` with round corners `rad`; surface_visible counts minimised
+   windows as shown. */
+struct xform { int on; float f; int ox, oy, tx, ty, rad; struct rect clip; };
+
 struct srv {
 	struct srv_output out;
 	struct srv_hooks hooks;
@@ -452,6 +458,7 @@ struct srv {
 	int anim_ms;                            /* length of every animation; 0: all changes are instant */
 	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
 	struct shell shell;
+	struct xform xf;
 	struct ghost ghosts[ANIM_GHOSTS];
 	struct capture cap;
 	struct flash flash;
@@ -538,6 +545,7 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 /* panel.c: the desktop shell (voidix_shell, voidix_panel) */
 int panel_init(struct srv *s);
 void panel_finish(struct srv *s);
+void panel_window_changed(struct srv *s, struct surface *sf);   /* a surface committed: redraw the previews that show its window */
 void panel_render(struct srv *s);                                                     /* all visible panels, bottom first */
 int panel_hit(struct srv *s, double lx, double ly, struct hit *h);                    /* 1: a panel's visible pixel is under the point */
 void panel_postcommit(struct surface *sf);                                            /* a panel surface was committed: apply set_position */

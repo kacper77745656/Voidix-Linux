@@ -5,7 +5,7 @@
      of Wayland; the shell draws its surfaces at buffer scale equal to the output's scale. -->
 <protocol name="voidix_shell_v1">
 
-  <interface name="voidix_shell" version="1">
+  <interface name="voidix_shell" version="2">
     <description summary="the desktop shell's connection to the compositor">
       Only one program may use this global: the first client that binds it. A second bind is a
       protocol error (in_use). The compositor also checks who the client is: the kernel reports the
@@ -116,7 +116,7 @@
     </event>
   </interface>
 
-  <interface name="voidix_panel" version="1">
+  <interface name="voidix_panel" version="2">
     <description summary="a surface of the shell that sits on top of the windows">
       The panel is where the shell says (set_position) and is drawn when shown. Pointer and keyboard
       events go to the panel's wl_surface through the shell's wl_seat objects, like for any surface;
@@ -172,6 +172,27 @@
         The grab is over when this is sent (the keyboard is back with the active window): no `ungrab` is needed.
       </description>
     </event>
+
+    <request name="show_window" since="2">
+      <description summary="show a window's live picture inside the panel">
+        The compositor draws the window (by the id of the shell's `window` event, its whole picture
+        with its subsurfaces, also when it is minimised) scaled down to fit the rectangle x, y, w, h
+        (logical pixels inside the panel), centred, with round corners, on top of the panel's own
+        picture, and keeps it up to date while the window changes. Up to 8 slots; showing in a
+        slot replaces what it showed. w or h 0 empties the slot. Used for the pill's previews
+        (2026-11-24): the shell draws the titles and the close buttons itself.
+      </description>
+      <arg name="slot" type="uint"/>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <request name="clear_windows" since="2">
+      <description summary="empty every slot of show_window"/>
+    </request>
   </interface>
 
 </protocol>

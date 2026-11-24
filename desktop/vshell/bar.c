@@ -308,6 +308,7 @@ static void mid_motion(struct panel *p, int x, int y)
 	struct shell *sh = p->data;
 	int h = mid_hit(sh, x, y);
 	if (h != sh->bar.mid_hover) { sh->bar.mid_hover = h; panel_damage(p); }
+	preview_hover(sh, h);
 }
 
 static void mid_enter(struct panel *p, int x, int y) { mid_motion(p, x, y); }
@@ -316,6 +317,7 @@ static void mid_leave(struct panel *p)
 {
 	struct shell *sh = p->data;
 	if (sh->bar.mid_hover != -1 || sh->bar.mid_down != -1) { sh->bar.mid_hover = -1; sh->bar.mid_down = -1; panel_damage(p); }
+	preview_hover(sh, -1);
 }
 
 void bar_activate_app(struct shell *sh, const char *app_id, int app)
@@ -348,6 +350,7 @@ static void mid_button(struct panel *p, int x, int y, unsigned button, int down)
 		   100 to 200 ms later and the animations felt late). The release only ends the pressed look. */
 		b->mid_down = h;
 		panel_damage(p);
+		preview_close(sh);
 		if (h < 0) return;
 		struct bar_item *it = &b->items[h];
 		if (it->kind == ITEM_HOME) { home_toggle(sh); return; }

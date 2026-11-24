@@ -40,6 +40,7 @@ void shell_close_menus(struct shell *sh, struct panel *except)
 	if (sh->home.open && sh->home.p != except) home_close(sh);
 	if (sh->quick.open && sh->quick.p != except) quick_close(sh);
 	if (sh->ctx.open && sh->ctx.p != except) ctx_close(sh);
+	preview_close(sh);
 }
 
 void shell_fullscreen(struct shell *sh, int active)
@@ -285,7 +286,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 		sh->seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 7 ? ver : 7);
 		wl_seat_add_listener(sh->seat, &seat_listener, sh);
 	} else if (!strcmp(iface, "voidix_shell")) {
-		sh->vs = wl_registry_bind(r, name, &voidix_shell_interface, 1);
+		sh->vs = wl_registry_bind(r, name, &voidix_shell_interface, ver < 2 ? ver : 2);
 		voidix_shell_add_listener(sh->vs, &vs_listener, sh);
 	}
 }
@@ -555,6 +556,8 @@ int main(int argc, char **argv)
 		if (launches_deadline(sh) < dl) dl = launches_deadline(sh);
 		long long c = cards_next_deadline(sh);
 		if (c < dl) dl = c;
+		c = preview_next_deadline(sh);
+		if (c < dl) dl = c;
 		if (sh->rep_code && sh->rep_at < dl) dl = sh->rep_at;
 		for (int i = 0; i < MAX_CLI; i++) if (clis[i].fd > 0 && clis[i].born + 2000 < dl) dl = clis[i].born + 2000;
 		/* With nothing due the shell sleeps until something happens (it used to wake once a minute at least). */
@@ -582,6 +585,7 @@ int main(int argc, char **argv)
 		data_tick(sh, now);
 		launches_tick(sh, now);
 		cards_tick(sh, now);
+		preview_tick(sh, now);
 		repeat_tick(sh, now);
 	}
 	int err = wl_display_get_error(sh->dpy);

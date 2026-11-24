@@ -93,7 +93,7 @@ vshell/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
 	$(SCANNER) private-code $< $@
 vshell/voidix-shell-v1-protocol.o: vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-VSHELL_OBJS = vshell/main.o vshell/panel.o vshell/data.o vshell/bar.o vshell/home.o vshell/quick.o vshell/cards.o vshell/ctx.o
+VSHELL_OBJS = vshell/main.o vshell/panel.o vshell/data.o vshell/bar.o vshell/home.o vshell/quick.o vshell/cards.o vshell/ctx.o vshell/preview.o
 VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_jpeg.o vkit/vk_text.o vkit/vk_key.o
 $(VSHELL_OBJS) $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 

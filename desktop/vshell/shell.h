@@ -118,6 +118,17 @@ struct win {
 
 /* ---- the parts ----------------------------------------------------------------------------------------------------------- */
 
+/* The pill's window previews (preview.c): one card per window of the app under the pointer. */
+#define PREVIEW_MAX 8
+struct preview {
+	struct panel *p;
+	int open, item, n;                 /* item: the bar item it belongs to */
+	char app_id[128];
+	uint32_t ids[PREVIEW_MAX];         /* the windows, oldest first */
+	int hover, hover_close, down;      /* card under the pointer (-1 none), on its ×, pressed */
+	long long open_at, close_at;       /* pending open (hovered long enough) and close (pointer gone), 0 = none */
+};
+
 struct bar_item { int kind; int app; char app_id[128]; int nwin; int focused; int running; int pinned; int x, w; };
 enum { ITEM_HOME, ITEM_DIVIDER, ITEM_APP };
 
@@ -258,6 +269,7 @@ struct shell {
 	struct home home;
 	struct quick quick;
 	struct cards cards;
+	struct preview preview;
 	struct ctx ctx;
 };
 
@@ -328,6 +340,13 @@ void quick_close(struct shell *sh);
 void quick_toggle(struct shell *sh);
 void quick_state_changed(struct shell *sh);
 void quick_place(struct shell *sh);
+
+/* preview.c */
+void preview_hover(struct shell *sh, int item);
+void preview_close(struct shell *sh);
+void preview_windows_changed(struct shell *sh);
+long long preview_next_deadline(struct shell *sh);
+void preview_tick(struct shell *sh, long long now);
 
 /* cards.c */
 void cards_init(struct shell *sh);

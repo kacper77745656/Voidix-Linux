@@ -163,9 +163,31 @@ static void panel_ungrab_req(struct wl_client *c, struct wl_resource *r)
 	if (p) ungrab(p->srv, p);
 }
 
+/* The pill's previews (2026-11-24): live pictures of windows inside a panel (voidix-shell-v1 show_window). */
+static void panel_show_window(struct wl_client *c, struct wl_resource *r, uint32_t slot, uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (!p || slot >= 8) return;
+	if (w < 0 || h < 0 || w > 8192 || h > 8192) w = h = 0;
+	p->win_slot[slot].id = id;
+	p->win_slot[slot].x = x; p->win_slot[slot].y = y;
+	p->win_slot[slot].w = w > 0 && h > 0 ? w : 0; p->win_slot[slot].h = h;
+	if (p->visible) panel_damage_now(p);
+}
+
+static void panel_clear_windows(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	struct panel *p = wl_resource_get_user_data(r);
+	if (!p) return;
+	for (int i = 0; i < 8; i++) p->win_slot[i].w = 0;
+	if (p->visible) panel_damage_now(p);
+}
+
 static const struct voidix_panel_interface panel_impl = {
 	.destroy = panel_destroy_req, .set_position = panel_set_position, .show = panel_show_req, .hide = panel_hide_req,
-	.grab = panel_grab_req, .ungrab = panel_ungrab_req,
+	.grab = panel_grab_req, .ungrab = panel_ungrab_req, .show_window = panel_show_window, .clear_windows = panel_clear_windows,
 };
 
 static void panel_resource_destroy(struct wl_resource *res)
@@ -238,7 +260,7 @@ static void shell_get_panel(struct wl_client *client, struct wl_resource *res, u
 	}
 	struct panel *p = calloc(1, sizeof *p);
 	if (!p) { wl_client_post_no_memory(client); return; }
-	p->res = wl_resource_create(client, &voidix_panel_interface, 1, id);
+	p->res = wl_resource_create(client, &voidix_panel_interface, wl_resource_get_version(res), id);
 	if (!p->res) { free(p); wl_client_post_no_memory(client); return; }
 	p->srv = s;
 	p->surf = sf;
@@ -314,9 +336,8 @@ static void shell_resource_destroy(struct wl_resource *res)
 
 static void shell_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
-	(void)version;
 	struct srv *s = data;
-	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, 1, id);
+	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, (int)(version < 2 ? version : 2), id);
 	if (!r) { wl_client_post_no_memory(client); return; }
 	if (s->shell_uid >= 0) {
 		pid_t pid;
@@ -348,7 +369,7 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version, u
 int panel_init(struct srv *s)
 {
 	wl_list_init(&s->shell.panels);
-	s->shell.global = wl_global_create(s->display, &voidix_shell_interface, 1, s, shell_bind);
+	s->shell.global = wl_global_create(s->display, &voidix_shell_interface, 2, s, shell_bind);
 	return s->shell.global ? 0 : -1;
 }
 
@@ -461,6 +482,29 @@ void panel_dismiss(struct srv *s)
 
 /* ---- drawing and animation ------------------------------------------------------------------------------------ */
 
+/* Slot i of panel p: the window's picture (the app's own surfaces, without our title bar and border) scaled to fit the slot,
+   centred, with round corners. Drawn through srv->xf, which shrinks every surface of the window's tree. */
+static void render_window_slot(struct srv *s, struct panel *p, int i, float alpha)
+{
+	struct window *w = window_by_id(s, p->win_slot[i].id);
+	if (!w || !w->surf) return;
+	int os = s->out.scale;
+	struct rect cp = window_content_rect(w);
+	if (cp.w <= 0 || cp.h <= 0) return;
+	struct rect slot = { (p->x + p->win_slot[i].x) * os, (p->y + p->win_slot[i].y) * os, p->win_slot[i].w * os, p->win_slot[i].h * os };
+	float f = (float)slot.w / (float)cp.w;
+	if ((float)slot.h / (float)cp.h < f) f = (float)slot.h / (float)cp.h;
+	f /= (float)os;                                       /* from the window's physical pixels to the slot's */
+	if (f > 1.0f) f = 1.0f;
+	int dw = (int)((float)(cp.w * os) * f), dh = (int)((float)(cp.h * os) * f);
+	s->xf = (struct xform){ .on = 1, .f = f, .ox = cp.x * os, .oy = cp.y * os,
+	                        .tx = slot.x + (slot.w - dw) / 2, .ty = slot.y + (slot.h - dh) / 2, .rad = 6 * os,
+	                        .clip = { slot.x + (slot.w - dw) / 2, slot.y + (slot.h - dh) / 2, dw, dh } };
+	struct rect only = { cp.x * os, cp.y * os, cp.w * os, cp.h * os };
+	sub_render(s, w->surf, only, 0, alpha);
+	s->xf.on = 0;
+}
+
 /* Each panel is one picture (the shell's own), so a fade needs no off-screen picture: it is drawn with the opacity. */
 void panel_render(struct srv *s)
 {
@@ -472,8 +516,24 @@ void panel_render(struct srv *s)
 		if (a <= 0) continue;
 		int ox = p->x, oy = p->y;
 		p->x += dx; p->y += dy;
-		srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, a >= 256 ? 1.0f : (float)a / 256.0f);
+		float alpha = a >= 256 ? 1.0f : (float)a / 256.0f;
+		srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, alpha);
+		for (int i = 0; i < 8; i++) if (p->win_slot[i].w) render_window_slot(s, p, i, alpha);
 		p->x = ox; p->y = oy;
+	}
+}
+
+/* A surface committed: if it is part of a window that a shown panel has a live picture of, that panel is drawn again. */
+void panel_window_changed(struct srv *s, struct surface *sf)
+{
+	for (int i = 0; i < 64 && sf->sub && sf->sub->parent; i++) sf = sf->sub->parent;
+	if (!sf->win || wl_list_empty(&s->shell.panels)) return;
+	uint32_t id = sf->win->id;
+	struct panel *p;
+	wl_list_for_each(p, &s->shell.panels, link) {
+		if (!p->visible) continue;
+		for (int i = 0; i < 8; i++)
+			if (p->win_slot[i].w && p->win_slot[i].id == id) { panel_damage_now(p); break; }
 	}
 }
 

@@ -308,7 +308,7 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
-	else if (!strcmp(st->cmd, "rshot")) {               /* the windows as vcomp's drawing code puts them (gpu_stub.c), physical px */
+	else if (!strcmp(st->cmd, "rshot")) {               /* the windows and panels as vcomp's drawing code puts them (gpu_stub.c), physical px */
 		extern uint32_t *hh_rcanvas;
 		extern int hh_rw, hh_rh;
 		hh_rw = W; hh_rh = H;                               /* (W x H is the screen in physical pixels) */
@@ -317,6 +317,7 @@ static void run_step(struct step *st)
 			struct window *w;
 			wl_list_for_each_reverse(w, &srv->windows, link)
 				if (w->mapped && w->surf && !w->minimized && surface_has_picture(w->surf)) srv_render_window_plain(srv, w);
+			panel_render(srv);                              /* the shell's panels, with the pill's live window previews */
 			write_ppm_buf(st->arg, hh_rcanvas, hh_rw, hh_rh);
 			free(hh_rcanvas);
 			hh_rcanvas = NULL;

@@ -45,7 +45,8 @@ int surface_visible(const struct surface *sf)
 {
 	if (!surface_has_picture(sf)) return 0;
 	if (sf->sub) return sf->sub->parent && surface_visible(sf->sub->parent);
-	return (sf->win && sf->win->mapped && !sf->win->minimized) || (sf->pop && sf->pop->mapped) || (sf->panel && sf->panel->visible);
+	return (sf->win && sf->win->mapped && (!sf->win->minimized || sf->srv->xf.on)) || (sf->pop && sf->pop->mapped) ||
+	       (sf->panel && sf->panel->visible);
 }
 
 /* Logical position of the surface's top-left corner (windows and popups
@@ -137,6 +138,22 @@ static void surface_free_texture(struct surface *sf)
 	sf->ring_y = sf->ring_h = sf->ring_off = 0;
 }
 
+/* gpu_draw_tex, through the scaling of srv->xf when it is on (the pill's previews): the rectangle moves and shrinks, the part
+   of the picture stays. */
+static void draw_tex_xf(struct srv *s, struct gpu_tex_draw *d)
+{
+	const struct xform *x = &s->xf;
+	if (x->on) {
+		float x0 = (float)x->tx + (float)(d->dst.x - x->ox) * x->f, y0 = (float)x->ty + (float)(d->dst.y - x->oy) * x->f;
+		float x1 = (float)x->tx + (float)(d->dst.x + d->dst.w - x->ox) * x->f, y1 = (float)x->ty + (float)(d->dst.y + d->dst.h - x->oy) * x->f;
+		d->dst = (struct rect){ (int)(x0 + 0.5f), (int)(y0 + 0.5f), (int)(x1 + 0.5f) - (int)(x0 + 0.5f), (int)(y1 + 0.5f) - (int)(y0 + 0.5f) };
+		d->mask = x->clip;
+		d->rad_tl = d->rad_tr = d->rad_br = d->rad_bl = x->rad;
+		d->smooth = 1;
+	}
+	gpu_draw_tex(s->gpu, d);
+}
+
 void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int corner, float alpha)
 {
 	struct rect pr = surface_phys_rect(s, sf);
@@ -182,11 +199,11 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 			p.dst = (struct rect){ x0, sy0, x1 - x0, sy1 - sy0 };
 			p.v0 = ((float)run[i][2] + (b0 - (float)run[i][0])) / (float)sf->bh;
 			p.v1 = ((float)run[i][2] + (b1 - (float)run[i][0])) / (float)sf->bh;
-			gpu_draw_tex(s->gpu, &p);
+			draw_tex_xf(s, &p);
 		}
 		return;
 	}
-	gpu_draw_tex(s->gpu, &d);
+	draw_tex_xf(s, &d);
 }
 
 void srv_render_window_plain(struct srv *s, struct window *w)
@@ -1103,6 +1120,7 @@ void surface_apply_cache(struct surface *s)
 	apply_state(s, &s->cache, 0);
 	ps_free(&s->cache);
 	sub_after_commit(s);
+	panel_window_changed(s->srv, s);
 }
 
 static void surface_commit(struct wl_client *client, struct wl_resource *res)
@@ -1113,6 +1131,7 @@ static void surface_commit(struct wl_client *client, struct wl_resource *res)
 	if (s->sub && sub_effectively_sync(s)) { surface_cache_commit(s); return; }
 	apply_state(s, &s->p, 1);
 	sub_after_commit(s);
+	panel_window_changed(s->srv, s);
 }
 
 static const struct wl_surface_interface surface_impl = {

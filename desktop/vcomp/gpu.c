@@ -562,7 +562,15 @@ void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, d->tex);
 	glUniform1i(p->tex, 0);
+	if (d->smooth) {                 /* windows' pictures are sampled nearest (gpu_upload, dmabuf): smooth for this one draw */
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	}
 	draw_quad(v);
+	if (d->smooth) {
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	}
 }
 
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha)

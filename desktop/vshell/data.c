@@ -284,6 +284,7 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 	if ((flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE) && !(w->flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) w->stamp = ++sh->stamp;
 	w->flags = flags;
 	bar_rebuild(sh, 0);
+	preview_windows_changed(sh);
 }
 
 void window_closed(struct shell *sh, uint32_t id)
@@ -291,6 +292,7 @@ void window_closed(struct shell *sh, uint32_t id)
 	struct win *w = window_find(sh, id);
 	if (w) w->used = 0;
 	bar_rebuild(sh, 0);
+	preview_windows_changed(sh);
 }
 
 struct win *window_active(struct shell *sh)
