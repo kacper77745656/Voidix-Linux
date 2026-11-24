@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: kit m17 published (artifacts 0a7ce5a)
+voidix-desktop 0.61 (kit m18): Database slimmed, dark and Access-style columns; Spreadsheet dark

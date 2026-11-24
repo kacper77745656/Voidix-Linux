@@ -6,8 +6,11 @@
  * of Access's look and layout, and a Design view for tables; no queries, relations, forms or reports designer yet; the field
  * properties "whatever": Description, Required, Default value).
  *
- * The window, from the top: the File button and the Home tab with Save / Undo / Redo; the ribbon (Views: Datasheet, Form,
- * Design; Records: New, Delete; Sort & Filter: Filter, Sort, Save view; Tables: New table); on the left the Navigation Pane
+ * Slimmed 2026-11-24 (maintainer feedback: cluttered, inconsistent, white table; his choices: dark table like the rest, slim ribbon,
+ * menu row and toolbar in one, narrower Navigation Pane): every colour is now a theme colour (C_*), no fixed light ones.
+ *
+ * The window, from the top: one toolbar row (File, Save / Undo / Redo | Datasheet, Form, Design | New, Delete | Filter, Sort,
+ * Save view | New table); on the left the Navigation Pane
  * (the tables, and under them the saved views of the shown table); to its right a tab for each open table; the table itself;
  * under it the record navigator (|< < 2 of 10 > >| >*, Search); the status bar (the view's name, the file, the view buttons).
  *
@@ -35,9 +38,8 @@ static struct vui ui;
 static struct vbase *db;
 static long long quit_at;
 
-#define NAV_W 220
-#define MENU_H 34
-#define RIB_H 92
+#define NAV_W 176
+#define TOOL_H 46                           /* the one toolbar row */
 #define TAB_H 32
 #define NAVBAR_H 34
 #define ST_H 28
@@ -52,7 +54,7 @@ static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){
 
 /* where the table's own area is (physical px) */
 static int doc_x(void) { return s_(NAV_W) + win->scale; }
-static int doc_y(void) { return s_(MENU_H + RIB_H + TAB_H); }
+static int doc_y(void) { return s_(TOOL_H + TAB_H); }
 static int doc_w(void) { return win->w - doc_x(); }
 static int doc_h(void) { return win->h - doc_y() - s_(ST_H); }
 
@@ -94,7 +96,7 @@ static char fval_buf[128], view_name[VB_NAME];
 static int pf_field, pf_op;
 
 /* a list to pick from (the data type of a field, the choice of a cell) */
-enum { DD_TYPE, DD_CHOICE };
+enum { DD_TYPE, DD_CHOICE, DD_COLTYPE };       /* DD_COLTYPE: a column's type, chosen from its heading in the datasheet */
 static char dd_item[24][VB_NAME];
 static int dd_n, dd_cur, dd_kind, dd_a, dd_b;
 
@@ -327,6 +329,17 @@ static int commit_edit(void)
 {
 	if (!editing) return 1;
 	struct vb_table *t = T();
+	if (edit_rec == -1 && edit_col >= 0 && edit_col < t->nf) {       /* a column heading being renamed */
+		editing = 0;
+		vui_focus(&ui, -1);
+		if (edit_buf[0] && strcmp(edit_buf, t->f[edit_col].name)) {
+			checkpoint();
+			snprintf(t->f[edit_col].name, sizeof t->f[edit_col].name, "%.*s", (int)sizeof t->f[edit_col].name - 1, edit_buf);
+			changed();
+		}
+		vwin_redraw(win);
+		return 1;
+	}
 	if (edit_rec < 0 || edit_rec >= t->nrec || edit_col < 0 || edit_col >= t->nf) { editing = 0; return 1; }
 	char val[VB_VALUE], err[160];
 	if (vb_check(&t->f[edit_col], edit_buf, val, sizeof val, err, sizeof err)) { da_say("%s", err); return 0; }
@@ -389,6 +402,23 @@ static void start_edit(const char *init)
 	else vb_show(f, t->rec[sel][selc], edit_buf, sizeof edit_buf);
 	vui_focus_next(&ui);
 	vwin_redraw(win);
+}
+
+static int rename_fresh;                    /* a column just added: the heading starts empty, its name shown as a hint */
+
+static void start_rename(int k, int fresh)             /* the column heading is typed in, in place (Access: no Design view needed) */
+{
+	struct vb_table *t = T();
+	if (k < 0 || k >= t->nf) return;
+	selc = k;
+	show_cell();
+	editing = 1;
+	edit_rec = -1;
+	edit_col = k;
+	edit_grace = 1;
+	rename_fresh = fresh;
+	snprintf(edit_buf, sizeof edit_buf, "%s", fresh ? "" : t->f[k].name);
+	vwin_redraw(win);                       /* (the heading takes the focus when it is drawn: see datasheet()) */
 }
 
 /* ---- commands ----------------------------------------------------------------------------------------------------------- */
@@ -624,105 +654,73 @@ static void frame(struct vk_canvas *c, int x, int y, int w, int h, int t, uint32
 	vk_rrect(c, (float)(x + w - t), (float)y, (float)t, (float)h, 0, col);
 }
 
-/* a big ribbon button: the icon over its name; 1 when clicked */
-static int rbtn(struct vk_canvas *c, int x, int y, int w, int h, int icon, const char *lab, int active, int enabled)
+/* a thin divider between the toolbar's groups */
+static int tsep(struct vk_canvas *c, int x)
 {
-	int hit = enabled && vui_row(&ui, R(x, y, w, h), active, (float)s_(6));
-	uint32_t col = enabled ? C_TEXT : C_OFF;
-	vk_icon(c, icon, x + (w - s_(26)) / 2, y + s_(6), s_(26), col);
-	int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), lab);
-	if (tw > w) tw = w;
-	vk_text(c, ui.font, VK_REGULAR, s_(12), x + (w - tw) / 2, y + s_(38), s_(20), lab, col, w);
+	vk_rrect(c, (float)(x + s_(4)), (float)s_(10), (float)win->scale, (float)s_(TOOL_H - 20), 0, C_LINE);
+	return x + s_(12);
+}
+
+/* a toolbar button as wide as its name; moves x on; 1 when clicked */
+static int tbtn(int *x, const char *lab, int kind, int enabled)
+{
+	int w = vk_text_width(ui.font, VK_REGULAR, s_(13), lab) + s_(24);
+	int hit = vui_button(&ui, R(*x, s_(7), w, s_(TOOL_H - 14)), lab, kind, enabled);
+	*x += w + s_(4);
 	return hit;
 }
 
-static void group_end(struct vk_canvas *c, int x0, int x1, const char *name)
-{
-	int tw = vk_text_width(ui.font, VK_REGULAR, s_(11), name);
-	vk_text(c, ui.font, VK_REGULAR, s_(11), x0 + (x1 - x0 - tw) / 2, s_(MENU_H + RIB_H - 22), s_(18), name, C_TEXT2, x1 - x0);
-	vk_rrect(c, (float)(x1 + s_(6)), (float)s_(MENU_H + 8), (float)win->scale, (float)s_(RIB_H - 16), 0, C_LINE);
-}
-
-static void menubar_and_ribbon(struct vk_canvas *c)
+/* One thin toolbar: File, Save / Undo / Redo | the three views | records | filter, sort, saved view | New table. */
+static void toolbar(struct vk_canvas *c)
 {
 	int s = win->scale;
-	vk_rrect(c, 0, 0, (float)c->w, (float)s_(MENU_H + RIB_H), 0, C_PANEL);
-	vk_rrect(c, 0, (float)(s_(MENU_H + RIB_H) - s), (float)c->w, (float)s, 0, C_LINE);
-	/* the File button, the Home tab and the quick buttons */
-	int x = s_(8), y = s_(4), h = s_(MENU_H - 8);
-	struct vui_rect fr = R(x, y, s_(64), h);
+	vk_rrect(c, 0, 0, (float)c->w, (float)s_(TOOL_H), 0, C_PANEL);
+	vk_rrect(c, 0, (float)(s_(TOOL_H) - s), (float)c->w, (float)s, 0, C_LINE);
+	int x = s_(8), design = mode == M_DESIGN, data = !design;
+	struct vui_rect fr = R(x, s_(7), s_(56), s_(TOOL_H - 14));
 	if (vui_button(&ui, fr, "File", 1, 1)) open_popup(P_MENU, fr);
-	x += s_(76);
-	int hw = vk_text_width(ui.font, VK_SEMIBOLD, s_(13), "Home") + s_(20);
-	vui_text(&ui, x + s_(10), y, h, "Home", s_(13), C_TEXT, VK_SEMIBOLD, hw);
-	vk_rrect(c, (float)x, (float)(s_(MENU_H) - 3 * s), (float)hw, (float)(3 * s), 0, C_ACCENT);
-	x += hw + s_(24);
+	x += s_(64);
 	int dirty = da.modified || design_dirty();
-	if (vui_button(&ui, R(x, y, s_(60), h), "Save", dirty ? 1 : 0, dirty)) do_save(0);
-	x += s_(66);
-	if (vui_button(&ui, R(x, y, s_(60), h), "Undo", 0, nundo > 0)) undo_redo(0);
-	x += s_(66);
-	if (vui_button(&ui, R(x, y, s_(60), h), "Redo", 0, nredo > 0)) undo_redo(1);
-
-	/* the ribbon */
-	int by = s_(MENU_H + 6), bh = s_(RIB_H - 30), bw = s_(66), gx = s_(10), g0;
-	int design = mode == M_DESIGN, data = !design;
-	g0 = gx;
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_SHEET, "Datasheet", mode == M_DATA, 1)) go_mode(M_DATA);
-	gx += bw;
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_TEXT, "Form", mode == M_FORM, 1)) go_mode(M_FORM);
-	gx += bw;
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_SETTINGS, "Design", mode == M_DESIGN, 1)) go_mode(M_DESIGN);
-	gx += bw;
-	group_end(c, g0, gx, "Views");
-	gx += s_(14);
-	g0 = gx;
+	if (tbtn(&x, "Save", dirty ? 1 : 0, dirty)) do_save(0);
+	if (tbtn(&x, "Undo", 0, nundo > 0)) undo_redo(0);
+	if (tbtn(&x, "Redo", 0, nredo > 0)) undo_redo(1);
+	x = tsep(c, x);
+	if (tbtn(&x, "Datasheet", mode == M_DATA, 1)) go_mode(M_DATA);
+	if (tbtn(&x, "Form", mode == M_FORM, 1)) go_mode(M_FORM);
+	if (tbtn(&x, "Design", mode == M_DESIGN, 1)) go_mode(M_DESIGN);
+	x = tsep(c, x);
 	if (design) {
-		if (rbtn(c, gx, by, bw, bh, VK_ICON_PLUS, "Insert Row", 0, 1)) design_insert(ed_sel);
-		gx += bw;
-		if (rbtn(c, gx, by, bw, bh, VK_ICON_TRASH, "Delete Row", 0, ed_n > 1)) design_delete(ed_sel);
-		gx += bw;
-		group_end(c, g0, gx, "Tools");
+		if (tbtn(&x, "Insert row", 0, 1)) design_insert(ed_sel);
+		if (tbtn(&x, "Delete row", 0, ed_n > 1)) design_delete(ed_sel);
 	} else {
-		if (rbtn(c, gx, by, bw, bh, VK_ICON_PLUS, "New", 0, 1)) cmd_new_record();
-		gx += bw;
-		struct vui_rect dr = R(gx, by, bw, bh);
-		if (rbtn(c, gx, by, bw, bh, VK_ICON_TRASH, "Delete", 0, sel >= 0)) { popup = P_DELREC; pop_anchor = dr; }
-		gx += bw;
-		group_end(c, g0, gx, "Records");
+		if (tbtn(&x, "New", 0, 1)) cmd_new_record();
+		struct vui_rect dr = R(x, s_(7), s_(70), s_(TOOL_H - 14));
+		if (tbtn(&x, "Delete", 0, sel >= 0)) { popup = P_DELREC; pop_anchor = dr; }
 	}
-	gx += s_(14);
-	g0 = gx;
-	struct vui_rect r = R(gx, by, bw, bh);
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_SEARCH, "Filter", popup == P_FILTER || (cur.ffield >= 0 && cur.fval[0]), data)) {
+	x = tsep(c, x);
+	struct vui_rect r = R(x, s_(7), s_(70), s_(TOOL_H - 14));
+	if (tbtn(&x, "Filter", popup == P_FILTER || (cur.ffield >= 0 && cur.fval[0]), data)) {
 		pf_field = cur.ffield >= 0 ? cur.ffield : 0;
 		pf_op = cur.fop;
 		snprintf(fval_buf, sizeof fval_buf, "%s", cur.fval);
 		open_popup(P_FILTER, r);
 	}
-	gx += bw;
-	r = R(gx, by, bw, bh);
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_UP, "Sort", popup == P_SORT || cur.sfield >= 0, data)) open_popup(P_SORT, r);
-	gx += bw;
-	r = R(gx, by, bw, bh);
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_DOWNLOAD, "Save view", popup == P_SAVEVIEW, data)) {
+	r = R(x, s_(7), s_(70), s_(TOOL_H - 14));
+	if (tbtn(&x, "Sort", popup == P_SORT || cur.sfield >= 0, data)) open_popup(P_SORT, r);
+	r = R(x, s_(7), s_(90), s_(TOOL_H - 14));
+	if (tbtn(&x, "Save view", popup == P_SAVEVIEW, data)) {
 		if (cur_saved >= 0) snprintf(view_name, sizeof view_name, "%s", db->v[cur_saved].name);
 		else snprintf(view_name, sizeof view_name, "View %d", db->nv + 1);
 		open_popup(P_SAVEVIEW, r);
 		if (popup) vui_focus_next(&ui);
 	}
-	gx += bw;
-	group_end(c, g0, gx, "Sort & Filter");
-	gx += s_(14);
-	g0 = gx;
-	if (rbtn(c, gx, by, bw, bh, VK_ICON_DATABASE, "New Table", 0, db->nt < VB_MAX_TABLES)) go_new_table();
-	gx += bw;
-	group_end(c, g0, gx, "Tables");
+	x = tsep(c, x);
+	if (tbtn(&x, "New table", 0, db->nt < VB_MAX_TABLES)) go_new_table();
 }
 
 static void navpane(struct vk_canvas *c)
 {
-	int s = win->scale, w = s_(NAV_W), y0 = s_(MENU_H + RIB_H);
+	int s = win->scale, w = s_(NAV_W), y0 = s_(TOOL_H);
 	vk_rrect(c, 0, (float)y0, (float)w, (float)(c->h - y0), 0, C_PANEL);
 	vk_rrect(c, (float)w, (float)y0, (float)s, (float)(c->h - y0), 0, C_LINE);
 	int y = y0 + s_(8);
@@ -802,7 +800,7 @@ static void navpane(struct vk_canvas *c)
 
 static void tabstrip(struct vk_canvas *c)
 {
-	int s = win->scale, x0 = doc_x(), y = s_(MENU_H + RIB_H), h = s_(TAB_H);
+	int s = win->scale, x0 = doc_x(), y = s_(TOOL_H), h = s_(TAB_H);
 	vk_rrect(c, (float)x0, (float)y, (float)(c->w - x0), (float)h, 0, C_PANEL);
 	vk_rrect(c, (float)x0, (float)(y + h - s), (float)(c->w - x0), (float)s, 0, C_LINE);
 	int x = x0 + s_(6);
@@ -813,12 +811,12 @@ static void tabstrip(struct vk_canvas *c)
 		if (w > s_(220)) w = s_(220);
 		struct vui_rect r = R(x, y + s_(4), w, h - s_(4));
 		int active = i == atab;
-		if (active) { vk_rrect(c, (float)r.x, (float)r.y, (float)r.w, (float)r.h + s, 4.0f * s, VK_RGB(0xffffff)); vk_rrect(c, (float)r.x, (float)r.y, (float)r.w, (float)(3 * s), 0, C_ACCENT); }
+		if (active) { vk_rrect(c, (float)r.x, (float)r.y, (float)r.w, (float)r.h + s, 4.0f * s, C_BG); vk_rrect(c, (float)r.x, (float)r.y, (float)r.w, (float)(3 * s), 0, C_ACCENT); }
 		struct vui_rect xr = R(r.x + r.w - s_(26), r.y + s_(6), s_(20), s_(20));
 		int over_x = ntabs > 1 && vui_over(&ui, xr);
 		if (vui_row(&ui, r, 0, (float)s_(4)) && !over_x) go_tab(i);
 		vk_icon(c, VK_ICON_SHEET, r.x + s_(8), r.y + s_(8), s_(16), active ? C_LIGHT : C_TEXT2);
-		vui_text(&ui, r.x + s_(30), r.y, r.h, nm, s_(13), active ? VK_RGB(0x1b1d22) : C_TEXT, active ? VK_SEMIBOLD : VK_REGULAR, r.w - s_(62));
+		vui_text(&ui, r.x + s_(30), r.y, r.h, nm, s_(13), C_TEXT, active ? VK_SEMIBOLD : VK_REGULAR, r.w - s_(62));
 		if (ntabs > 1) {
 			if (vui_over(&ui, r) || active) {
 				if (vui_row(&ui, xr, 0, (float)s_(5))) { go_close(i); return; }
@@ -834,7 +832,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 	int s = win->scale;
 	struct vb_table *t = T();
 	query();
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, VK_RGB(0xffffff));
+	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, C_BG);
 	int rh = s_(ROW_H), cw = s_(COL_W), hh = s_(ROW_H + 2), rsw = s_(RSW);
 	int rows = nidx + 1;                                           /* and the new record row */
 	int total = rows * rh, maxs = total - (H - hh) > 0 ? total - (H - hh) : 0;
@@ -844,12 +842,12 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 	if (hscroll_px > maxh) hscroll_px = maxh;
 	if (hscroll_px < 0) hscroll_px = 0;
 	int first = scroll_px / rh;
-	uint32_t grid = VK_RGB(0xdcdfe5);
+	uint32_t grid = C_LINE;
 	for (int i = first; i < rows; i++) {
 		int y = y0 + hh + i * rh - scroll_px;
 		if (y > y0 + H) break;
 		int is_new = i == nidx, rec = is_new ? -1 : idx[i];
-		if (!is_new && rec == sel) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, VK_RGB(0xe9f0fb));
+		if (!is_new && rec == sel) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, C_HOVER);
 		for (int k = 0; k < t->nf + 1; k++) {
 			int cx = x0 + rsw - hscroll_px + k * cw;
 			if (cx > x0 + W) break;
@@ -860,18 +858,18 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 				int num = t->f[k].type == VT_NUMBER;
 				int tw = vk_text_width(ui.font, VK_REGULAR, s_(13), v);
 				if (tw > cw - s_(16)) tw = cw - s_(16);
-				vk_text(c, ui.font, VK_REGULAR, s_(13), num ? cx + cw - s_(8) - tw : cx + s_(8), y, rh, v, VK_RGB(0x1b1d22), cw - s_(16));
+				vk_text(c, ui.font, VK_REGULAR, s_(13), num ? cx + cw - s_(8) - tw : cx + s_(8), y, rh, v, C_TEXT, cw - s_(16));
 			}
 			vk_rrect(c, (float)(cx + cw - s), (float)y, (float)s, (float)rh, 0, grid);
 		}
 		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, (float)s, 0, grid);
 		/* the record selector */
-		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, !is_new && rec == sel ? VK_RGB(0xc7d6ee) : VK_RGB(0xeceef2));
-		vk_rrect(c, (float)(x0 + rsw - s), (float)y, (float)s, (float)rh, 0, VK_RGB(0xc9ccd4));
+		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, !is_new && rec == sel ? C_ACCENT : C_PANEL);
+		vk_rrect(c, (float)(x0 + rsw - s), (float)y, (float)s, (float)rh, 0, C_BORDER);
 		const char *mark = is_new ? "*" : rec == sel ? ">" : "";
 		int mw = vk_text_width(ui.font, VK_SEMIBOLD, s_(13), mark);
-		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + (rsw - mw) / 2, y, rh, mark, VK_RGB(0x4a4f5c), rsw);
-		if (is_new && t->nf) vk_text(c, ui.font, VK_REGULAR, s_(13), x0 + rsw + s_(8) - hscroll_px, y, rh, "", VK_RGB(0x8a8f9c), cw);
+		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + (rsw - mw) / 2, y, rh, mark, C_TEXT, rsw);
+		if (is_new && t->nf) vk_text(c, ui.font, VK_REGULAR, s_(13), x0 + rsw + s_(8) - hscroll_px, y, rh, "", C_OFF, cw);
 	}
 	/* the selected cell */
 	int sp = sel >= 0 ? pos_of(sel) : -1;
@@ -883,7 +881,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 		}
 	}
 	/* a cell being typed in */
-	if (editing) {
+	if (editing && edit_rec >= 0) {
 		int p = pos_of(edit_rec);
 		if (p < 0 || edit_col >= t->nf) editing = 0;
 		else {
@@ -897,36 +895,54 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 		}
 	}
 	/* the headings: click to sort by that field (again: the other way, a third time: as entered) */
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)hh, 0, VK_RGB(0xf1f2f5));
+	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)hh, 0, C_PANEL);
 	for (int k = 0; k < t->nf + 1; k++) {
 		int cx = x0 + rsw - hscroll_px + k * cw;
 		if (cx > x0 + W) break;
 		if (cx + cw <= x0 + rsw) continue;
 		struct vui_rect r = R(cx, y0, cw, hh);
 		if (k == t->nf) {
-			if (t->nf < VB_MAX_FIELDS && vui_row(&ui, r, 0, 0)) {
+			if (t->nf < VB_MAX_FIELDS && vui_row(&ui, r, 0, 0)) {      /* a new column at once, its name typed in the heading */
 				if (!commit_edit()) return;
-				go_mode(M_DESIGN);
-				if (mode == M_DESIGN) { design_insert(ed_n); ed_top = ed_n; }
+				char nm[VB_NAME];
+				snprintf(nm, sizeof nm, "Field %d", t->nf + 1);
+				checkpoint();
+				int nk = vb_add_field(t, nm, VT_TEXT);
+				if (nk >= 0) { changed(); start_rename(nk, 1); }
 				return;
 			}
-			vk_text(c, ui.font, VK_REGULAR, s_(13), cx + s_(8), y0, hh, "Click to Add", VK_RGB(0x8a8f9c), cw - s_(16));
+			vk_text(c, ui.font, VK_REGULAR, s_(13), cx + s_(8), y0, hh, "Click to Add", C_OFF, cw - s_(16));
 			continue;
 		}
-		if (vui_row(&ui, r, 0, 0)) {
-			if (cur.sfield != k) { cur.sfield = k; cur.sdesc = 0; }
-			else if (!cur.sdesc) cur.sdesc = 1;
-			else cur.sfield = -1;
-			requery();
+		if (editing && edit_rec == -1 && edit_col == k) {          /* this heading is being renamed */
+			edit_rect = r;
+			if (edit_grace) vui_focus_next(&ui);
+			int rr = vui_field(&ui, r, edit_buf, sizeof edit_buf, 0, rename_fresh ? t->f[k].name : "");
+			edit_grace = 0;
+			if (rr == 1) commit_edit(); else if (rr == -1) cancel_edit();
+			continue;
 		}
+		struct vui_rect ar = R(cx + cw - s_(28), y0, s_(28), hh);   /* the little arrow: the column's type */
+		int over_ar = vui_over(&ui, ar);
+		if (vui_row(&ui, r, 0, 0) && !over_ar) {                    /* click: the column; twice: rename it */
+			long long now = vwin_now_ms();
+			int dbl = now - last_click < 400 && last_click_rec == -2 && last_click_col == k;
+			last_click = now; last_click_rec = -2; last_click_col = k;
+			if (!commit_edit()) return;
+			selc = k;
+			if (dbl) { last_click = 0; start_rename(k, 0); return; }
+			show_cell();
+		}
+		if (vui_row(&ui, ar, 0, (float)s_(4))) { if (!commit_edit()) return; selc = k; open_dropdown(DD_COLTYPE, k, 0, r); return; }
+		vk_text(c, ui.font, VK_REGULAR, s_(11), ar.x + s_(8), y0, hh, "v", over_ar ? C_TEXT : C_OFF, s_(14));
 		char h[96];
 		snprintf(h, sizeof h, "%s%s", t->f[k].name, cur.sfield == k ? (cur.sdesc ? "  \xe2\x86\x93" : "  \xe2\x86\x91") : "");
-		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), cx + s_(8), y0, hh, h, VK_RGB(0x2a2e38), cw - s_(16));
-		vk_rrect(c, (float)(cx + cw - s), (float)y0, (float)s, (float)hh, 0, VK_RGB(0xe3e5ea));
+		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), cx + s_(8), y0, hh, h, C_TEXT, cw - s_(38));
+		vk_rrect(c, (float)(cx + cw - s), (float)y0, (float)s, (float)hh, 0, C_LINE);
 	}
-	vk_rrect(c, (float)x0, (float)y0, (float)rsw, (float)hh, 0, VK_RGB(0xe4e6eb));
-	vk_rrect(c, (float)(x0 + rsw - s), (float)y0, (float)s, (float)hh, 0, VK_RGB(0xc9ccd4));
-	vk_rrect(c, (float)x0, (float)(y0 + hh - s), (float)W, (float)s, 0, VK_RGB(0xc9ccd4));
+	vk_rrect(c, (float)x0, (float)y0, (float)rsw, (float)hh, 0, C_PANEL);
+	vk_rrect(c, (float)(x0 + rsw - s), (float)y0, (float)s, (float)hh, 0, C_BORDER);
+	vk_rrect(c, (float)x0, (float)(y0 + hh - s), (float)W, (float)s, 0, C_BORDER);
 }
 
 static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
@@ -980,7 +996,7 @@ static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
 static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 {
 	int s = win->scale;
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, VK_RGB(0xffffff));
+	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, C_BG);
 	/* the table's name */
 	vui_text(&ui, x0 + s_(14), y0 + s_(8), s_(34), "Table name", s_(13), C_TEXT2, VK_REGULAR, s_(100));
 	vui_field(&ui, R(x0 + s_(110), y0 + s_(8), s_(300), s_(34)), tname_buf, sizeof tname_buf, 0, "Name");
@@ -994,42 +1010,42 @@ static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 	if (ed_top < 0) ed_top = 0;
 	if (ed_sel < ed_top) ed_top = ed_sel;
 	if (ed_sel >= ed_top + vis) ed_top = ed_sel - vis + 1;
-	uint32_t grid = VK_RGB(0xdcdfe5);
-	vk_rrect(c, (float)x0, (float)top, (float)W, (float)rh, 0, VK_RGB(0xf1f2f5));
-	vui_text(&ui, c1 + s_(8), top, rh, "Field Name", s_(13), VK_RGB(0x2a2e38), VK_SEMIBOLD, s_(240));
-	vui_text(&ui, c2 + s_(8), top, rh, "Data Type", s_(13), VK_RGB(0x2a2e38), VK_SEMIBOLD, s_(130));
-	vui_text(&ui, c3 + s_(8), top, rh, "Description (Optional)", s_(13), VK_RGB(0x2a2e38), VK_SEMIBOLD, W - (c3 - x0) - s_(16));
-	vk_rrect(c, (float)x0, (float)(top + rh - s), (float)W, (float)s, 0, VK_RGB(0xc9ccd4));
+	uint32_t grid = C_LINE;
+	vk_rrect(c, (float)x0, (float)top, (float)W, (float)rh, 0, C_PANEL);
+	vui_text(&ui, c1 + s_(8), top, rh, "Field Name", s_(13), C_TEXT, VK_SEMIBOLD, s_(240));
+	vui_text(&ui, c2 + s_(8), top, rh, "Data Type", s_(13), C_TEXT, VK_SEMIBOLD, s_(130));
+	vui_text(&ui, c3 + s_(8), top, rh, "Description (Optional)", s_(13), C_TEXT, VK_SEMIBOLD, W - (c3 - x0) - s_(16));
+	vk_rrect(c, (float)x0, (float)(top + rh - s), (float)W, (float)s, 0, C_BORDER);
 	for (int i = 0; i < vis && ed_top + i < total; i++) {
 		int k = ed_top + i, y = top + rh + i * rh;
 		int selrow = k == ed_sel;
-		if (selrow && k < ed_n) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, VK_RGB(0xe9f0fb));
+		if (selrow && k < ed_n) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, C_HOVER);
 		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, (float)s, 0, grid);
-		vk_rrect(c, (float)x0, (float)y, (float)s_(RSW), (float)rh, 0, selrow && k < ed_n ? VK_RGB(0xc7d6ee) : VK_RGB(0xeceef2));
-		vk_rrect(c, (float)(c1 - s), (float)y, (float)s, (float)rh, 0, VK_RGB(0xc9ccd4));
+		vk_rrect(c, (float)x0, (float)y, (float)s_(RSW), (float)rh, 0, selrow && k < ed_n ? C_ACCENT : C_PANEL);
+		vk_rrect(c, (float)(c1 - s), (float)y, (float)s, (float)rh, 0, C_BORDER);
 		vk_rrect(c, (float)(c2 - s), (float)y, (float)s, (float)rh, 0, grid);
 		vk_rrect(c, (float)(c3 - s), (float)y, (float)s, (float)rh, 0, grid);
 		if (k >= ed_n) {                                         /* the empty row: click to add a field */
 			if (vui_row(&ui, R(c1, y, W - s_(RSW), rh), 0, 0)) { design_insert(ed_n); return; }
-			vk_text(c, ui.font, VK_REGULAR, s_(13), c1 + s_(8), y, rh, "Click to add a field", VK_RGB(0x8a8f9c), s_(240));
+			vk_text(c, ui.font, VK_REGULAR, s_(13), c1 + s_(8), y, rh, "Click to add a field", C_OFF, s_(240));
 			continue;
 		}
 		struct vb_field *f = &ed_f[k];
 		if (vui_row(&ui, R(x0, y, s_(RSW), rh), 0, 0)) { ed_sel = k; vui_focus(&ui, -1); }
-		if (selrow) vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + s_(9), y, rh, ">", VK_RGB(0x4a4f5c), s_(RSW));
+		if (selrow) vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + s_(9), y, rh, ">", C_TEXT, s_(RSW));
 		if (selrow) {
 			vui_field(&ui, R(c1 + s_(2), y + s_(1), s_(256), rh - s_(3)), f->name, sizeof f->name, 0, "Field name");
 			vui_field(&ui, R(c3 + s_(2), y + s_(1), W - (c3 - x0) - s_(6), rh - s_(3)), f->desc, sizeof f->desc, 0, "");
 		} else {
 			if (vui_row(&ui, R(c1, y, s_(260), rh), 0, 0)) { ed_sel = k; vui_focus(&ui, -1); }
 			if (vui_row(&ui, R(c3, y, W - (c3 - x0), rh), 0, 0)) { ed_sel = k; vui_focus(&ui, -1); }
-			vk_text(c, ui.font, VK_REGULAR, s_(13), c1 + s_(8), y, rh, f->name, VK_RGB(0x1b1d22), s_(240));
-			vk_text(c, ui.font, VK_REGULAR, s_(13), c3 + s_(8), y, rh, f->desc, VK_RGB(0x6b7280), W - (c3 - x0) - s_(16));
+			vk_text(c, ui.font, VK_REGULAR, s_(13), c1 + s_(8), y, rh, f->name, C_TEXT, s_(240));
+			vk_text(c, ui.font, VK_REGULAR, s_(13), c3 + s_(8), y, rh, f->desc, C_TEXT2, W - (c3 - x0) - s_(16));
 		}
 		struct vui_rect tr = R(c2, y, s_(150), rh);
 		if (vui_row(&ui, tr, 0, 0)) { ed_sel = k; vui_focus(&ui, -1); open_dropdown(DD_TYPE, k, 0, tr); }
-		vk_text(c, ui.font, VK_REGULAR, s_(13), c2 + s_(8), y, rh, vb_type_name[f->type], VK_RGB(0x1b1d22), s_(110));
-		vk_text(c, ui.font, VK_REGULAR, s_(11), c2 + s_(150) - s_(22), y, rh, "v", VK_RGB(0x6b7280), s_(14));
+		vk_text(c, ui.font, VK_REGULAR, s_(13), c2 + s_(8), y, rh, vb_type_name[f->type], C_TEXT, s_(110));
+		vk_text(c, ui.font, VK_REGULAR, s_(11), c2 + s_(150) - s_(22), y, rh, "v", C_TEXT2, s_(14));
 	}
 	/* Field Properties of the selected field */
 	vk_rrect(c, (float)x0, (float)pt, (float)W, (float)(H - (pt - y0)), 0, C_PANEL);
@@ -1125,9 +1141,9 @@ static void status_line(struct vk_canvas *c)
 static void open_dropdown(int kind, int a, int b, struct vui_rect anchor)
 {
 	dd_kind = kind; dd_a = a; dd_b = b; dd_n = 0; dd_cur = 0;
-	if (kind == DD_TYPE) {
+	if (kind == DD_TYPE || kind == DD_COLTYPE) {
 		for (int ty = 0; ty < VT_COUNT; ty++) snprintf(dd_item[dd_n++], sizeof dd_item[0], "%s", vb_type_name[ty]);
-		dd_cur = ed_f[a].type;
+		dd_cur = kind == DD_COLTYPE ? T()->f[a].type : ed_f[a].type;
 	} else {
 		const struct vb_field *f = &T()->f[b];
 		snprintf(dd_item[dd_n++], sizeof dd_item[0], "(empty)");
@@ -1200,6 +1216,15 @@ static void draw_popup(struct vk_canvas *c)
 			if (vui_row(&ui, r, i == dd_cur, (float)s_(6))) {
 				popup = P_NONE;
 				if (dd_kind == DD_TYPE) { if (dd_a < ed_n) ed_f[dd_a].type = i; }
+				else if (dd_kind == DD_COLTYPE) {
+					struct vb_table *tt = T();
+					if (dd_a < tt->nf && tt->f[dd_a].type != i) {
+						checkpoint();
+						int em = vb_set_type(tt, dd_a, i);
+						changed();
+						if (em > 0) da_say("%d value%s did not fit %s and became empty (Ctrl+Z undoes it).", em, em == 1 ? "" : "s", vb_type_name[i]);
+					}
+				}
 				else {
 					struct vb_table *tt = T();
 					char val[VB_VALUE], err[160];
@@ -1328,7 +1353,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 	navpane(c);
 	tabstrip(c);
-	menubar_and_ribbon(c);
+	toolbar(c);
 	status_line(c);
 	int opened_now = popup != popup_before;
 	if (blocked) { ui.mx = smx; ui.my = smy; }

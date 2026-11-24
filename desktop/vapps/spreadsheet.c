@@ -41,12 +41,12 @@ static long long quit_at;
 #define ST_H 26                  /* the status line */
 #define BTN 34
 
-#define C_GRID_BG VK_RGB(0xffffff)
-#define C_GRID_LINE VK_RGB(0xe3e5ea)
-#define C_HDR_BG VK_RGB(0xf1f2f5)
-#define C_HDR_TEXT VK_RGB(0x4b5060)
-#define C_SEL_LINE VK_RGB(0x1d6fd8)
-#define C_SEL_FILL VK_RGBA(0x1d6fd8, 0x22)
+#define C_GRID_BG C_BG
+#define C_GRID_LINE C_LINE
+#define C_HDR_BG C_PANEL
+#define C_HDR_TEXT C_TEXT2
+#define C_SEL_LINE C_LIGHT
+#define C_SEL_FILL VK_RGBA(0x4a7ac4, 0x40)
 
 static int s_(int n) { return n * win->scale; }
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
@@ -494,7 +494,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 {
 	int ox = G.grid_x + s_(RHDR_W) - col_x(0), oy = G.grid_y + s_(HDR_H) - row_y(0);
 	int x = ox + s_(ch->x), y = oy + s_(ch->y), w = s_(ch->w), h = s_(ch->h);
-	vk_rrect_border(cv, (float)x, (float)y, (float)w, (float)h, (float)s_(8), (float)(sel ? s_(2) : s_(1)), VK_RGB(0xffffff), sel ? C_SEL_LINE : VK_RGB(0xc9ccd4));
+	vk_rrect_border(cv, (float)x, (float)y, (float)w, (float)h, (float)s_(8), (float)(sel ? s_(2) : s_(1)), C_TILE, sel ? C_SEL_LINE : C_BORDER);
 	if (sel) vk_rrect(cv, (float)(x + w - s_(10)), (float)(y + h - s_(10)), (float)s_(8), (float)s_(8), (float)s_(2), C_SEL_LINE);
 	int head = row_is_header(ch->r0, ch->c0, ch->c1) ? 1 : 0;
 	int labels = ch->c1 > ch->c0 ? 1 : 0;                       /* the first column names the points */
@@ -503,7 +503,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 	int npt = ch->r1 - r0 + 1;
 	if (npt > 200) npt = 200;
 	int title_h = s_(30);
-	vk_text(cv, ui.font, VK_SEMIBOLD, s_(13), x + s_(12), y + s_(4), title_h, ch->title[0] ? ch->title : (ch->kind == CH_PIE ? "Pie chart" : ch->kind == CH_LINE ? "Line chart" : "Bar chart"), VK_RGB(0x1b1d22), w - s_(24));
+	vk_text(cv, ui.font, VK_SEMIBOLD, s_(13), x + s_(12), y + s_(4), title_h, ch->title[0] ? ch->title : (ch->kind == CH_PIE ? "Pie chart" : ch->kind == CH_LINE ? "Line chart" : "Bar chart"), C_TEXT, w - s_(24));
 	if (npt <= 0 || nser <= 0) return;
 	int keyed = ch->kind != CH_PIE && (nser > 1 || head);       /* bars and lines with a key along the bottom */
 	int px = x + s_(44), py = y + title_h + s_(6), pw = w - s_(56), ph = h - title_h - s_(keyed ? 52 : 40);
@@ -530,7 +530,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 				snprintf(t, sizeof t, "%s (%.0f%%)", name, v / total * 100);
 				int kx = (int)(cx + rad) + s_(20);
 				vk_rrect(cv, (float)kx, (float)(ly + s_(6)), (float)s_(10), (float)s_(10), (float)s_(2), VK_RGB(col));
-				vk_text(cv, ui.font, VK_REGULAR, s_(11), kx + s_(16), ly, s_(22), t, VK_RGB(0x3a3f4b), x + w - kx - s_(24));
+				vk_text(cv, ui.font, VK_REGULAR, s_(11), kx + s_(16), ly, s_(22), t, C_TEXT, x + w - kx - s_(24));
 				ly += s_(20);
 			}
 		}
@@ -554,11 +554,11 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 	hi = ceil(hi / step) * step;
 	for (double t = lo; t <= hi + step / 2; t += step) {
 		int ty = py + ph - (int)((t - lo) / (hi - lo) * ph);
-		vk_rrect(cv, (float)px, (float)ty, (float)pw, (float)s_(1), 0, VK_RGB(0xe8eaee));
+		vk_rrect(cv, (float)px, (float)ty, (float)pw, (float)s_(1), 0, C_LINE);
 		char lab[32];
 		snprintf(lab, sizeof lab, "%g", fabs(t) < step / 1e6 ? 0.0 : t);
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(10), lab);
-		vk_text(cv, ui.font, VK_REGULAR, s_(10), px - s_(6) - tw, ty - s_(8), s_(16), lab, VK_RGB(0x6b7280), s_(40));
+		vk_text(cv, ui.font, VK_REGULAR, s_(10), px - s_(6) - tw, ty - s_(8), s_(16), lab, C_TEXT2, s_(40));
 	}
 	int zero_y = py + ph - (int)((0 - lo) / (hi - lo) * ph);
 	float slot = (float)pw / (float)npt;
@@ -568,7 +568,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 		if (slot < s_(18) && i % (int)(s_(18) / slot + 1)) continue;
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(10), name);
 		if (tw > (int)slot - s_(2)) tw = (int)slot - s_(2);
-		vk_text(cv, ui.font, VK_REGULAR, s_(10), px + (int)(slot * (float)i + slot / 2) - tw / 2, py + ph + s_(4), s_(16), name, VK_RGB(0x6b7280), (int)slot);
+		vk_text(cv, ui.font, VK_REGULAR, s_(10), px + (int)(slot * (float)i + slot / 2) - tw / 2, py + ph + s_(4), s_(16), name, C_TEXT2, (int)slot);
 	}
 	for (int sidx = 0; sidx < nser; sidx++) {
 		uint32_t col = VK_RGB(series_col[sidx]);
@@ -597,7 +597,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 			int kx = px + sidx * s_(110);
 			if (kx + s_(100) > x + w) break;
 			vk_rrect(cv, (float)kx, (float)(y + h - s_(16)), (float)s_(10), (float)s_(10), (float)s_(2), col);
-			vk_text(cv, ui.font, VK_REGULAR, s_(10), kx + s_(14), y + h - s_(20), s_(18), name, VK_RGB(0x3a3f4b), s_(90));
+			vk_text(cv, ui.font, VK_REGULAR, s_(10), kx + s_(14), y + h - s_(20), s_(18), name, C_TEXT, s_(90));
 		}
 	}
 }
@@ -936,7 +936,7 @@ static void grid(struct vk_canvas *c)
 			int base = rys[i] + (rh + asc - desc) / 2;
 			int clip_w = al == VA_LEFT ? room + s_(5) : cw;
 			if (cxs[k] + clip_w > x0 + W) clip_w = x0 + W - cxs[k];
-			vk_text_at(c, ui.font, st, px, tx, base, t, VK_RGB(vs_palette[cl->f.col % VS_NCOLOURS]), cxs[k], rys[i], clip_w, rh);
+			vk_text_at(c, ui.font, st, px, tx, base, t, (cl->f.col ? VK_RGB(vs_palette[cl->f.col % VS_NCOLOURS]) : cl->f.fill ? VK_RGB(vs_palette[0]) : C_TEXT), cxs[k], rys[i], clip_w, rh);
 		}
 	/* the current cell: its frame, and what is being typed into it */
 	int fr = -1, fk = -1;
@@ -947,15 +947,15 @@ static void grid(struct vk_canvas *c)
 		if (editing) {
 			int tw = vk_text_width(ui.font, VK_REGULAR, s_(13), edit_buf) + s_(14);
 			if (tw > fw) fw = tw > x0 + W - fx ? x0 + W - fx : tw;
-			vk_rrect(c, (float)fx, (float)fy, (float)fw, (float)rh, 0, VK_RGB(0xffffff));
+			vk_rrect(c, (float)fx, (float)fy, (float)fw, (float)rh, 0, C_FIELD);
 			int asc, desc;
 			vk_text_metrics(ui.font, VK_REGULAR, s_(13), &asc, &desc);
 			int base = fy + (rh + asc - desc) / 2;
-			vk_text_at(c, ui.font, VK_REGULAR, s_(13), fx + s_(5), base, edit_buf, VK_RGB(0x1b1d22), fx, fy, fw, rh);
+			vk_text_at(c, ui.font, VK_REGULAR, s_(13), fx + s_(5), base, edit_buf, C_TEXT, fx, fy, fw, rh);
 			char pre[VS_MAX_SRC + 1];
 			snprintf(pre, sizeof pre, "%.*s", edit_cur, edit_buf);
 			int kx = fx + s_(5) + vk_text_width(ui.font, VK_REGULAR, s_(13), pre);
-			if (kx < fx + fw) vk_rrect(c, (float)kx, (float)(fy + s_(4)), (float)s * 1.5f, (float)(rh - s_(8)), 0, VK_RGB(0x1b1d22));
+			if (kx < fx + fw) vk_rrect(c, (float)kx, (float)(fy + s_(4)), (float)s * 1.5f, (float)(rh - s_(8)), 0, C_TEXT);
 		}
 		vk_rrect_border(c, (float)(fx - s), (float)(fy - s), (float)(fw + s), (float)(rh + s), 0, (float)(2 * s), VK_RGBA(0, 0), C_SEL_LINE);
 	}
@@ -968,25 +968,25 @@ static void grid(struct vk_canvas *c)
 		char cn[4];
 		vs_colname(cols[k], cn);
 		int insel = cols[k] >= c0 && cols[k] <= c1;
-		if (insel) vk_rrect(c, (float)cxs[k], (float)y0, (float)colw(cols[k]), (float)s_(HDR_H), 0, VK_RGB(0xdde6f5));
+		if (insel) vk_rrect(c, (float)cxs[k], (float)y0, (float)colw(cols[k]), (float)s_(HDR_H), 0, C_HOVER);
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), cn);
 		vk_text(c, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), cxs[k] + (colw(cols[k]) - tw) / 2, y0, s_(HDR_H), cn, sh->filter[cols[k]] ? C_SEL_LINE : C_HDR_TEXT, colw(cols[k]));
 		if (sh->filter[cols[k]]) vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s_(10)), (float)(y0 + s_(9)), (float)s_(6), (float)s_(6), (float)s_(3), C_SEL_LINE);
-		vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)y0, (float)s, (float)s_(HDR_H), 0, VK_RGB(0xd3d6dd));
+		vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)y0, (float)s, (float)s_(HDR_H), 0, C_BORDER);
 	}
 	for (int i = 0; i < nrows; i++) {
 		char rn[12];
 		snprintf(rn, sizeof rn, "%d", rows[i] + 1);
 		int insel = rows[i] >= r0 && rows[i] <= r1;
-		if (insel) vk_rrect(c, (float)x0, (float)rys[i], (float)s_(RHDR_W), (float)rh, 0, VK_RGB(0xdde6f5));
+		if (insel) vk_rrect(c, (float)x0, (float)rys[i], (float)s_(RHDR_W), (float)rh, 0, C_HOVER);
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), rn);
 		vk_text(c, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), x0 + (s_(RHDR_W) - tw) / 2, rys[i], rh, rn,
 		        i + 1 < nrows && rows[i + 1] != rows[i] + 1 ? C_SEL_LINE : C_HDR_TEXT, s_(RHDR_W));   /* blue: rows hidden below */
-		vk_rrect(c, (float)x0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), (float)s, 0, VK_RGB(0xd3d6dd));
+		vk_rrect(c, (float)x0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), (float)s, 0, C_BORDER);
 	}
 	vk_rrect(c, (float)x0, (float)y0, (float)s_(RHDR_W), (float)s_(HDR_H), 0, C_HDR_BG);
-	vk_rrect(c, (float)x0, (float)(cy0 - s), (float)W, (float)s, 0, VK_RGB(0xc9ccd4));
-	vk_rrect(c, (float)(cx0 - s), (float)y0, (float)s, (float)H, 0, VK_RGB(0xc9ccd4));
+	vk_rrect(c, (float)x0, (float)(cy0 - s), (float)W, (float)s, 0, C_BORDER);
+	vk_rrect(c, (float)(cx0 - s), (float)y0, (float)s, (float)H, 0, C_BORDER);
 }
 
 static void status_line(struct vk_canvas *c)
