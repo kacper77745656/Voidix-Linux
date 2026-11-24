@@ -171,7 +171,7 @@ vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
-vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/fops.o $(VAPPS_LIB)
+vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm

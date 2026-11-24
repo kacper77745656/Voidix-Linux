@@ -1,7 +1,8 @@
 /* Writer (milestone 9b): the word processor. One of Voidix's own apps, so it is trusted and runs as root (it can open and save
  * a file wherever the Files app opened it). It has Inter only, in four looks: regular, bold (Inter SemiBold), italic and bold
  * italic. A document is wdoc.c's: letters with a size, bold, italic, underline and colour; paragraphs with an alignment, a
- * line spacing, a bullet or numbered list or a heading. It opens and saves .vxd (Writer's own) and .txt.
+ * line spacing, a bullet or numbered list or a heading. It opens and saves .vxd (Writer's own) and .txt, and exports .docx
+ * for Word (wdocx.c, from the ☰ menu, which also has Save as).
  *
  * This file is the window: the layout of the paragraphs into lines (cached paragraph by paragraph, so typing in a long
  * document does not lay out the whole of it again), the caret and the selection, the keys and the mouse, the toolbar, and the
@@ -11,6 +12,7 @@
  */
 #define _GNU_SOURCE
 #include "fops.h"
+#include "wdocx.h"
 #include "look.h"
 #include "vui.h"
 #include "wdoc.h"
@@ -998,18 +1000,42 @@ static void do_write(const char *path, int kind)
 	if (after_quit) vwin_quit(win);
 }
 
+/* Export to Word (maintainer, 2026-11-24): a copy of the document as .docx; the document itself, its file and "saved" stay as
+   they were. exporting is set while the Export dialog (and its "Replace the file?") is open. */
+static int exporting;
+
+static void do_export(const char *path)
+{
+	exporting = 0;
+	size_t n;
+	unsigned char *data = wd_docx(doc, pal, head_pt, &n);
+	char err[300];
+	if (!data) { show_message("Cannot export", "Out of memory."); return; }
+	if (write_atomic(path, (const char *)data, n, err, sizeof err)) {
+		free(data);
+		show_message("Cannot export", "%s: %s", base_of(path), err);
+		return;
+	}
+	free(data);
+	char dl[PATH_MAX];
+	snprintf(dl, sizeof dl, "%.4000s/Downloads", home);
+	if (fops_inside(dl, path)) fops_share(path, APPS_GID);
+	say("Exported %s.", base_of(path));
+}
+
 static void finish_target(const char *path)
 {
 	int kind = kind_of(path);
 	struct stat st;
-	if (strcmp(path, file_path) && !overwrite_ok && !lstat(path, &st)) {
+	if ((exporting || strcmp(path, file_path)) && !overwrite_ok && !lstat(path, &st)) {
 		cp(pending_path, sizeof pending_path, path);
 		cp(modal_title, sizeof modal_title, "Replace the file?");
-		snprintf(modal_text, sizeof modal_text, "A file called %s is already there. Saving will replace it.", base_of(path));
+		snprintf(modal_text, sizeof modal_text, "A file called %s is already there. %s will replace it.", base_of(path), exporting ? "Exporting" : "Saving");
 		modal = M_OVERWRITE;
 		return;
 	}
 	overwrite_ok = 0;
+	if (exporting) { modal = M_NONE; do_export(path); return; }
 	if (kind == WF_TXT && !txt_ok && wd_has_format(doc)) {
 		cp(pending_path, sizeof pending_path, path);
 		cp(modal_title, sizeof modal_title, "Plain text keeps no formatting");
@@ -1050,6 +1076,7 @@ static void load_folders(void)
 
 static void open_saveas(void)
 {
+	exporting = 0;
 	load_folders();
 	cp(name_buf, sizeof name_buf, file_path[0] ? base_of(file_path) : "Untitled.vxd");
 	cp(modal_title, sizeof modal_title, "Save as");
@@ -1058,6 +1085,18 @@ static void open_saveas(void)
 	modal_fresh = 1;
 	vui_focus_next(&ui);
 	vwin_redraw(win);
+}
+
+static void open_export(void)
+{
+	open_saveas();
+	exporting = 1;
+	char nm[300];
+	cp(nm, sizeof nm, file_path[0] ? base_of(file_path) : "Untitled.vxd");
+	char *dot = strrchr(nm, '.');
+	if (dot && dot != nm) *dot = 0;
+	snprintf(name_buf, sizeof name_buf, "%.200s.docx", nm);
+	cp(modal_title, sizeof modal_title, "Export to Word (.docx)");
 }
 
 static int valid_name(const char *n)
@@ -1071,7 +1110,8 @@ static void saveas_ok(void)
 	if (!valid_name(name_buf)) { snprintf(modal_text, sizeof modal_text, "That name cannot be used: it is empty, has a slash in it or has odd characters."); return; }
 	char name[300];
 	cp(name, sizeof name, name_buf);
-	if (!ext_is(name, ".vxd") && !ext_is(name, ".txt")) snprintf(name + strlen(name), sizeof name - strlen(name), ".vxd");
+	if (exporting) { if (!ext_is(name, ".docx")) snprintf(name + strlen(name), sizeof name - strlen(name), ".docx"); }
+	else if (!ext_is(name, ".vxd") && !ext_is(name, ".txt")) snprintf(name + strlen(name), sizeof name - strlen(name), ".vxd");
 	char path[PATH_MAX + 300];
 	snprintf(path, sizeof path, "%s/%s", folders[folder_sel], name);
 	if (strlen(path) >= PATH_MAX - 1) { snprintf(modal_text, sizeof modal_text, "That name is too long."); return; }
@@ -1227,7 +1267,7 @@ static void cmd_open(void)
 /* ---- the toolbar ------------------------------------------------------------------------------------------------------- */
 
 enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_COUNT };
-static const int gw[G_COUNT] = { 172, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
+static const int gw[G_COUNT] = { 210, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
 #define BTN 34
 
 /* Where the groups go: as many in a row as fit. Returns the rows used. */
@@ -1243,7 +1283,7 @@ static int tb_rows(int W, int *gx, int *gy)
 	return row + 1;
 }
 
-enum { P_NONE, P_COLOUR, P_SPACE, P_STYLE };
+enum { P_NONE, P_COLOUR, P_SPACE, P_STYLE, P_MENU };   /* P_MENU: the ☰ menu (Save as, Export; maintainer, 2026-11-24) */
 static int popup;
 static struct vui_rect pop_anchor;
 
@@ -1295,6 +1335,11 @@ static void toolbar(struct vk_canvas *c, int blocked)
 			}
 			x += (w[i] + 4) * s;
 		}
+		/* the ☰ menu */
+		struct vui_rect r = R(x, y, bw, bw);
+		if (tool_btn(r, popup == P_MENU, 1)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
+		for (int i = 0; i < 3; i++)
+			vk_rrect(c, (float)(r.x + 10 * s), (float)(r.y + 11 * s + i * 5 * s), (float)(14 * s), (float)(2 * s), (float)s, C_TEXT);
 	}
 	/* B I U */
 	{
@@ -1516,6 +1561,15 @@ static void status_bar(struct vk_canvas *c)
 
 /* ---- popups and dialogs ------------------------------------------------------------------------------------------------ */
 
+/* The size of the open popup (not the colours'), in pixels. */
+static void pop_size(int *pw, int *ph, int *n)
+{
+	int s = win->scale;
+	*n = popup == P_MENU ? 2 : 4;
+	*pw = (popup == P_SPACE ? 90 : popup == P_MENU ? 220 : 170) * s;
+	*ph = *n * 36 * s + 8 * s;
+}
+
 static void draw_popup(struct vk_canvas *c)
 {
 	if (popup == P_NONE) return;
@@ -1535,16 +1589,20 @@ static void draw_popup(struct vk_canvas *c)
 		}
 		if (pick >= 0) { popup = P_NONE; set_colour(pick); }
 	} else {
-		int n = popup == P_SPACE ? 4 : 4, pw = (popup == P_SPACE ? 90 : 170) * s, ih = 36 * s, ph = n * ih + 8 * s;
+		int n, pw, ph, ih = 36 * s;
+		pop_size(&pw, &ph, &n);
 		int px = pa.x, py = pa.y + pa.h + 4 * s;
 		if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
 		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), (float)s, C_TILE, C_BORDER);
 		int pick = -1;
 		for (int i = 0; i < n; i++) {
 			struct vui_rect r = R(px + 4 * s, py + 4 * s + i * ih, pw - 8 * s, ih);
-			int cur = popup == P_SPACE ? (i == 0 ? 100 : i == 1 ? 115 : i == 2 ? 150 : 200) == in.spacing : in.head == i;
+			int cur = popup == P_SPACE ? (i == 0 ? 100 : i == 1 ? 115 : i == 2 ? 150 : 200) == in.spacing : popup == P_MENU ? 0 : in.head == i;
 			if (vui_row(&ui, r, cur, (float)(6 * s))) pick = i;
-			if (popup == P_SPACE) {
+			if (popup == P_MENU) {
+				static const char *const l[2] = { "Save as...", "Export to Word (.docx)..." };
+				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
+			} else if (popup == P_SPACE) {
 				static const char *const l[4] = { "1.0", "1.15", "1.5", "2.0" };
 				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
 			} else {
@@ -1555,7 +1613,8 @@ static void draw_popup(struct vk_canvas *c)
 		if (pick >= 0) {
 			int which = popup;
 			popup = P_NONE;
-			if (which == P_SPACE) para_set(WP_SPACING, pick == 0 ? 100 : pick == 1 ? 115 : pick == 2 ? 150 : 200);
+			if (which == P_MENU) { if (pick == 0) open_saveas(); else open_export(); }
+			else if (which == P_SPACE) para_set(WP_SPACING, pick == 0 ? 100 : pick == 1 ? 115 : pick == 2 ? 150 : 200);
 			else para_set(WP_HEAD, pick);
 		}
 	}
@@ -1607,6 +1666,7 @@ static int wrap_text(const char *t, int maxw, int px, struct wline *out, int max
 static void modal_cancel(void)
 {
 	modal = M_NONE;
+	exporting = 0;
 	after_quit = 0;
 	if (ui.focus >= 0) vui_focus(&ui, -1);
 	vwin_redraw(win);
@@ -1675,7 +1735,7 @@ static void draw_modal(struct vk_canvas *c)
 			ey += 22 * s;
 		}
 		int ok = r == 1;
-		if (vui_button(&ui, R(rx - bw, by, bw, bh), "Save", 1, 1)) ok = 1;
+		if (vui_button(&ui, R(rx - bw, by, bw, bh), exporting ? "Export" : "Save", 1, 1)) ok = 1;
 		if (vui_button(&ui, R(rx - 2 * bw - 8 * s, by, bw, bh), "Cancel", 0, 1) || r == -1) modal_cancel();
 		else if (ok) saveas_ok();
 		return;
@@ -1734,7 +1794,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (was != P_NONE && popup == was && ui.press && !opened_now) {                /* a press outside the popup closes it */
 			int s = win->scale, pw, ph, px = pop_anchor.x, py = pop_anchor.y + pop_anchor.h + 4 * s;
 			if (popup == P_COLOUR) { pw = 4 * 30 * s + 5 * 6 * s; ph = 2 * 30 * s + 3 * 6 * s; }
-			else { pw = (popup == P_SPACE ? 90 : 170) * s; ph = 4 * 36 * s + 8 * s; }
+			else { int n; pop_size(&pw, &ph, &n); }
 			if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
 			if (!(ui.mx >= px && ui.mx < px + pw && ui.my >= py && ui.my < py + ph)) popup = P_NONE;
 		}
