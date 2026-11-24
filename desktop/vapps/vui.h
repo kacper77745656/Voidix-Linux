@@ -9,8 +9,7 @@
 #define VAPPS_VUI_H
 #include "vwin.h"
 
-/* The colours live in a table (2026-11-15), so that an app can have a palette of its own: Mistral is dark grey (maintainer;
-   the rest of the desktop is to follow later). vui_theme_grey switches this program's table to it. */
+/* The colours live in a table, so that a palette can be changed in one place. */
 extern uint32_t vui_theme[13];
 #define C_BG        vui_theme[0]
 #define C_PANEL     vui_theme[1]
@@ -25,7 +24,6 @@ extern uint32_t vui_theme[13];
 #define C_TILE      vui_theme[10]
 #define C_FIELD     vui_theme[11]
 #define C_DANGER    vui_theme[12]
-void vui_theme_grey(void);
 
 #define VUI_MAX_HITS 256
 #define VUI_MAX_KEYS 16
@@ -84,6 +82,9 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 int vui_toggle(struct vui *ui, int x, int y, int on, int enabled);
 /* A row that can be clicked (selection lists): hover fill, `selected` fill. Returns 1 when clicked. */
 int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius);
+/* The app menu button: three dots in a column, always at the top right of the top bar (maintainer, 2026-11-24: the same in every
+   app). `open` draws it pressed while its popup is shown. Returns 1 when clicked. */
+int vui_kebab(struct vui *ui, struct vui_rect r, int open);
 /* A slider, value 0..max. Returns 1 while it is being changed (value updated). */
 int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
 /* A text field. Returns 1 when Enter was pressed in it, -1 when Escape was. `password` shows dots.

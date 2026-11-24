@@ -1,9 +1,0 @@
-name        = gstreamer
-version     = 1.28.9
-release     = 1
-description = GStreamer: the media framework WebKit plays video and sound with (the core); for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
-license     = LGPL-2.1-or-later
-url         = https://gstreamer.freedesktop.org/
-source      = https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.9.tar.xz
-sha256      = 6dbf744f583131a34845cc641e803843766a9ba80ce00378a9043fd6d8d5fb38
-build-needs = meson ninja python zlib bzip2-libs xz-libs glib pcre2 libffi flex bison pkgconf

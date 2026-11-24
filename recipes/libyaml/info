@@ -1,8 +1,0 @@
-name        = libyaml
-version     = 0.2.5
-release     = 1
-description = libyaml: the YAML reader Ruby's psych extension is built on; only in the build root with Ruby (WebKit's generators read YAML files), never installed on Voidix
-license     = MIT
-url         = https://pyyaml.org/wiki/LibYAML
-source      = https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz
-sha256      = c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4

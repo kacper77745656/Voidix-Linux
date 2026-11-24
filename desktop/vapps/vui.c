@@ -11,16 +11,6 @@ uint32_t vui_theme[13] = {
 	VK_RGB(0xe8eaf0), VK_RGB(0x8c93a3), VK_RGB(0x5f6677), VK_RGB(0x22252d), VK_RGB(0x0d0e12), VK_RGB(0xc4524a),
 };
 
-/* "Charcoal" (maintainer chose it from three greys, 2026-11-15): no blue anywhere; what was the accent is a lighter grey. */
-void vui_theme_grey(void)
-{
-	static const uint32_t grey[13] = {
-		VK_RGB(0x1c1c1e), VK_RGB(0x161617), VK_RGB(0x2c2c2e), VK_RGB(0x343437), VK_RGB(0x3a3a3e), VK_RGB(0x6a6a70), VK_RGB(0xb4b4b8),
-		VK_RGB(0xe6e6e8), VK_RGB(0x8e8e93), VK_RGB(0x636366), VK_RGB(0x2a2a2c), VK_RGB(0x161617), VK_RGB(0xc4524a),
-	};
-	memcpy(vui_theme, grey, sizeof grey);
-}
-
 void vui_init(struct vui *ui, struct vwin *w)
 {
 	memset(ui, 0, sizeof *ui);
@@ -233,6 +223,14 @@ int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius)
 	state(ui, id, r, &hover, &held, &clicked);
 	if (selected || hover || held)
 		vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, radius, held ? C_ACCENT : selected ? C_HOVER : VK_RGB(0x1d2028));
+	return clicked;
+}
+
+int vui_kebab(struct vui *ui, struct vui_rect r, int open)
+{
+	int clicked = vui_row(ui, r, open, (float)S(ui, 8));
+	float cx = (float)VX(ui, r.x + r.w / 2), cy = (float)VY(ui, r.y + r.h / 2), d = (float)S(ui, 6);
+	for (int i = -1; i <= 1; i++) vk_circle(ui->cv, cx, cy + (float)i * d, (float)S(ui, 2), C_TEXT);
 	return clicked;
 }
 

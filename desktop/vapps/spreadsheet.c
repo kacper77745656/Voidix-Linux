@@ -619,14 +619,14 @@ static int chart_at(int wx, int wy, int *corner)
 /* ---- the toolbar -------------------------------------------------------------------------------------------------------- */
 
 enum { G_FILE, G_CHAR, G_COLR, G_ALIGN, G_NUM, G_SORT, G_FILT, G_CHART, G_COUNT };
-static const int gw[G_COUNT] = { 210, 72, 72, 110, 196, 116, 76, 92 };
+static const int gw[G_COUNT] = { 180, 72, 72, 110, 196, 116, 76, 92 };
 
 static int tb_rows(int W, int *gx, int *gy)
 {
 	int s = win->scale, x = 12 * s, row = 0;
 	for (int g = 0; g < G_COUNT; g++) {
 		int w = gw[g] * s;
-		if (x + w > W - 8 * s && x > 12 * s) { row++; x = 12 * s; }
+		if (x + w > W - (BTN + 16) * s && x > 12 * s) { row++; x = 12 * s; }
 		if (gx) { gx[g] = x; gy[g] = row; }
 		x += w + 12 * s;
 	}
@@ -674,9 +674,11 @@ static void toolbar(struct vk_canvas *c)
 			}
 			x += (w[i] + 4) * s;
 		}
-		struct vui_rect r = R(x, y, bw, bw);
-		if (tool_btn(r, popup == P_MENU, 1)) open_popup(P_MENU, r);
-		for (int i = 0; i < 3; i++) vk_rrect(c, (float)(r.x + 10 * s), (float)(r.y + 11 * s + i * 5 * s), (float)(14 * s), (float)(2 * s), (float)s, C_TEXT);
+	}
+	/* the three-dot menu: top right, as in every app (maintainer, 2026-11-24) */
+	{
+		struct vui_rect r = R(c->w - (BTN + 10) * s, 6 * s, bw, bw);
+		if (vui_kebab(&ui, r, popup == P_MENU)) open_popup(P_MENU, r);
 	}
 	{
 		int x = gx[G_CHAR], y = GY(G_CHAR);

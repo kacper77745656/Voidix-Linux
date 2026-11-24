@@ -1,9 +1,0 @@
-name        = libgcrypt
-version     = 1.12.4
-release     = 1
-description = libgcrypt: the crypto WebKit uses for the web page crypto API (WebCrypto) and its own hashing; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
-license     = LGPL-2.1-or-later
-url         = https://gnupg.org/software/libgcrypt/
-source      = https://www.gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-1.12.4.tar.bz2
-sha256      = d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e
-build-needs = libgpg-error bzip2-libs

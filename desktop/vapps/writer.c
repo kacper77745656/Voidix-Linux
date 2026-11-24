@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -99,30 +98,46 @@ static void say(const char *fmt, ...)
 /* ---- colours ----------------------------------------------------------------------------------------------------------- */
 
 static const uint32_t pal[WD_NCOLOURS] = { 0x1b1d22, 0x6b7280, 0xc0392b, 0xd97706, 0x2e7d32, 0x1d4ed8, 0x7e22ce, 0xbe185d };
-/* The page follows Personalisation's Light/Dark (maintainer, 2026-11-24; the look file, vcomp/look.h): dark grey with the
-   default colour (pal[0]) drawn white; the other colours and the saved file stay as they are. */
+/* Writer's own Light/Dark (maintainer, 2026-11-24): a toggle in the three-dot menu, saved in ~/.config/voidix/writer-theme. Until it
+   is first used the page starts as Personalisation's theme (the look file, vcomp/look.h). Dark: dark grey page with the default
+   colour (pal[0]) drawn white; the other colours and the saved file stay as they are. */
 static int dark;
 #define C_PAPER VK_RGB(dark ? 0x2b2d33 : 0xffffff)
 static uint32_t ink(int k) { k = k >= 0 && k < WD_NCOLOURS ? k : 0; return VK_RGB(dark && k == 0 ? 0xeef0f4 : pal[k]); }
 
-static int look_fd = -1;
-static void look_load(void)
+static void theme_path(char *p, size_t n) { snprintf(p, n, "%.4000s/.config/voidix/writer-theme", home); }
+
+static void theme_load(void)
 {
-	struct look l;
-	const char *r = getenv("VWRITER_ROOT");
-	char d[600];
-	snprintf(d, sizeof d, "%s%s", r ? r : "", LOOK_DIR);
-	look_read(d, &l);
-	dark = l.dark;
+	char p[PATH_MAX + 40], b[8] = "";
+	theme_path(p, sizeof p);
+	FILE *f = fopen(p, "r");
+	if (f) { if (!fgets(b, sizeof b, f)) b[0] = 0; fclose(f); }
+	if (!strncmp(b, "dark", 4)) dark = 1;
+	else if (!strncmp(b, "light", 5)) dark = 0;
+	else {
+		struct look l;
+		const char *r = getenv("VWRITER_ROOT");
+		char d[600];
+		snprintf(d, sizeof d, "%s%s", r ? r : "", LOOK_DIR);
+		look_read(d, &l);
+		dark = l.dark;
+	}
 }
-static void look_cb(struct vwin *w, int fd, void *ud)
+
+static void theme_toggle(void)
 {
-	(void)ud;
-	char buf[4096];
-	while (read(fd, buf, sizeof buf) > 0) { }
-	int was = dark;
-	look_load();
-	if (was != dark) vwin_redraw(w);
+	char p[PATH_MAX + 40];
+	dark = !dark;
+	theme_path(p, sizeof p);
+	char *sl = strrchr(p, '/');
+	*sl = 0;
+	for (char *q = p + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(p, 0755); *q = '/'; }
+	mkdir(p, 0755);
+	*sl = '/';
+	FILE *f = fopen(p, "w");
+	if (f) { fputs(dark ? "dark\n" : "light\n", f); fclose(f); }
+	vwin_redraw(win);
 }
 static const int sizes[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 };
 #define NSIZES ((int)(sizeof sizes / sizeof sizes[0]))
@@ -1267,7 +1282,7 @@ static void cmd_open(void)
 /* ---- the toolbar ------------------------------------------------------------------------------------------------------- */
 
 enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_COUNT };
-static const int gw[G_COUNT] = { 250, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
+static const int gw[G_COUNT] = { 180, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
 #define BTN 34
 
 /* Where the groups go: as many in a row as fit. Returns the rows used. */
@@ -1276,7 +1291,7 @@ static int tb_rows(int W, int *gx, int *gy)
 	int s = win->scale ? win->scale : 1, x = 12 * s, row = 0;
 	for (int g = 0; g < G_COUNT; g++) {
 		int w = gw[g] * s;
-		if (x + w > W - 8 * s && x > 12 * s) { row++; x = 12 * s; }
+		if (x + w > W - (BTN + 16) * s && x > 12 * s) { row++; x = 12 * s; }
 		if (gx) { gx[g] = x; gy[g] = row; }
 		x += w + 12 * s;
 	}
@@ -1335,9 +1350,11 @@ static void toolbar(struct vk_canvas *c, int blocked)
 			}
 			x += (w[i] + 4) * s;
 		}
-		/* the Menu button (Save as, Export to Word); labelled, because a bare ☰ looked like a formatting button (maintainer, 2026-11-24) */
-		struct vui_rect r = R(x, y, 66 * s, bw);
-		if (vui_button(&ui, r, "Menu", popup == P_MENU ? 1 : 0, 1)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
+	}
+	/* the three-dot menu: top right, as in every app (maintainer, 2026-11-24) */
+	{
+		struct vui_rect r = R(c->w - (BTN + 10) * s, 7 * s, bw, bw);
+		if (vui_kebab(&ui, r, popup == P_MENU)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
 	}
 	/* B I U */
 	{
@@ -1563,7 +1580,7 @@ static void status_bar(struct vk_canvas *c)
 static void pop_size(int *pw, int *ph, int *n)
 {
 	int s = win->scale;
-	*n = popup == P_MENU ? 2 : 4;
+	*n = popup == P_MENU ? 3 : 4;
 	*pw = (popup == P_SPACE ? 90 : popup == P_MENU ? 220 : 170) * s;
 	*ph = *n * 36 * s + 8 * s;
 }
@@ -1598,7 +1615,7 @@ static void draw_popup(struct vk_canvas *c)
 			int cur = popup == P_SPACE ? (i == 0 ? 100 : i == 1 ? 115 : i == 2 ? 150 : 200) == in.spacing : popup == P_MENU ? 0 : in.head == i;
 			if (vui_row(&ui, r, cur, (float)(6 * s))) pick = i;
 			if (popup == P_MENU) {
-				static const char *const l[2] = { "Save as...", "Export to Word (.docx)..." };
+				const char *l[3] = { "Save as...", "Export to Word (.docx)...", dark ? "Light mode" : "Dark mode" };
 				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
 			} else if (popup == P_SPACE) {
 				static const char *const l[4] = { "1.0", "1.15", "1.5", "2.0" };
@@ -1611,7 +1628,7 @@ static void draw_popup(struct vk_canvas *c)
 		if (pick >= 0) {
 			int which = popup;
 			popup = P_NONE;
-			if (which == P_MENU) { if (pick == 0) open_saveas(); else open_export(); }
+			if (which == P_MENU) { if (pick == 0) open_saveas(); else if (pick == 1) open_export(); else theme_toggle(); }
 			else if (which == P_SPACE) para_set(WP_SPACING, pick == 0 ? 100 : pick == 1 ? 115 : pick == 2 ? 150 : 200);
 			else para_set(WP_HEAD, pick);
 		}
@@ -2017,13 +2034,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Writer", "writer", lw, lh, 600, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
-	look_load();
-	if ((look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) >= 0) {
-		const char *r = getenv("VWRITER_ROOT");
-		char d[600];
-		snprintf(d, sizeof d, "%s%s", r ? r : "", LOOK_DIR);
-		if (inotify_add_watch(look_fd, d, IN_MOVED_TO | IN_CLOSE_WRITE) < 0 || vwin_watch_fd(win, look_fd, look_cb, NULL)) { close(look_fd); look_fd = -1; }
-	}
+	theme_load();
 	blink0 = vwin_now_ms();
 	if (file) open_path(file);
 	if (secs) quit_at = vwin_now_ms() + secs * 1000L;

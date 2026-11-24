@@ -111,7 +111,6 @@ void da_say(const char *fmt, ...)
 	vwin_redraw(da.win);
 }
 
-long long da_next_wake(void) { return da.status_until; }
 
 int da_modal(void) { return modal != M_NONE; }
 

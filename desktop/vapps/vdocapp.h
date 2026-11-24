@@ -56,7 +56,6 @@ void da_draw_modal(struct vk_canvas *c);
 int da_key(unsigned code, uint32_t ch, int mods);   /* 1: a dialog took the key */
 int da_close(void);                     /* the window's close: 1 = quit now, 0 = asked "Save your changes?" */
 void da_update_title(void);
-long long da_next_wake(void);           /* when the status text goes (0: none) */
 void da_finish(void);                   /* before leaving: Open's socket goes */
 const char *da_base(const char *path);
 int da_write_file(const char *path, const char *data, size_t n, char *err, size_t el);   /* atomically */

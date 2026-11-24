@@ -188,40 +188,6 @@ vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
 vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 
-# Mistral, the web browser (maintainer, 2026-11-15): our window, tabs row and address bar (vapps, vkit); WebKit draws the page
-# (WPE WebKit through its WPEPlatform API, engine_wpe.c). Not part of `all`, because it needs WebKit and voidix-desktop does
-# not: recipes/mistral builds it from this same source with `make mistral/mistral` and installs it with
-# `make install-mistral`. mistral/mistral-fake has a stand-in engine without WebKit, for the tests in the workspace only.
-PKG_CONFIG ?= pkg-config
-MISTRAL_CFLAGS = $(shell $(PKG_CONFIG) --cflags glib-2.0) $(shell $(PKG_CONFIG) --cflags wpe-webkit-2.0 wpe-platform-2.0 xkbcommon libdrm 2>/dev/null)
-MISTRAL_GEN = mistral/linux-dmabuf-v1-client-protocol.h mistral/viewporter-client-protocol.h
-mistral/linux-dmabuf-v1-client-protocol.h: protocol/linux-dmabuf-v1.xml
-	$(SCANNER) client-header $< $@
-mistral/linux-dmabuf-v1-protocol.c: protocol/linux-dmabuf-v1.xml
-	$(SCANNER) private-code $< $@
-mistral/viewporter-client-protocol.h: protocol/viewporter.xml
-	$(SCANNER) client-header $< $@
-mistral/viewporter-protocol.c: protocol/viewporter.xml
-	$(SCANNER) private-code $< $@
-mistral/%.o: mistral/%.c $(MISTRAL_GEN) $(VAPPS_GEN) $(wildcard mistral/*.h vapps/*.h vkit/*.h)
-	$(CC) $(CPPFLAGS) -Ivapps -Imistral $(MISTRAL_CFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
-mistral/linux-dmabuf-v1-protocol.o: mistral/linux-dmabuf-v1-protocol.c $(MISTRAL_GEN)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-mistral/viewporter-protocol.o: mistral/viewporter-protocol.c $(MISTRAL_GEN)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-MISTRAL_OBJS = mistral/mistral.o mistral/pagesurf.o mistral/linux-dmabuf-v1-protocol.o mistral/viewporter-protocol.o $(VAPPS_LIB)
-mistral/mistral: mistral/engine_wpe.o $(MISTRAL_OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs wpe-webkit-2.0 wpe-platform-2.0 xkbcommon libdrm) -lwayland-client -lharfbuzz -lfreetype -lz -lm
-mistral/mistral-fake: mistral/engine_fake.o $(MISTRAL_OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(shell $(PKG_CONFIG) --libs glib-2.0) -lwayland-client -lharfbuzz -lfreetype -lz -lm
-# crash.so: a crash report from WebKit's processes, only when Mistral runs with MISTRAL_TEST containing x (engine_wpe.c).
-mistral/crash.so: mistral/crash.c
-	$(CC) $(CFLAGS) -shared -fPIC -Wall -Wextra -o $@ $<
-install-mistral: mistral/mistral mistral/crash.so
-	install -Dm755 mistral/mistral $(DESTDIR)/usr/bin/mistral
-	install -Dm755 mistral/crash.so $(DESTDIR)/usr/lib/mistral/crash.so
-	install -Dm644 mistral/mistral.app $(DESTDIR)/usr/share/apps/mistral.app
-
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp

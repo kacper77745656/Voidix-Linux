@@ -1,9 +1,0 @@
-name        = gst-plugins-base
-version     = 1.28.9
-release     = 1
-description = GStreamer base plugins and libraries: playback, sound output through ALSA (Voidix's mixer), format conversion, OpenGL ES on Wayland; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
-license     = LGPL-2.1-or-later
-url         = https://gstreamer.freedesktop.org/
-source      = https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.9.tar.xz
-sha256      = c1fda668b520e6aef763c0eb962c032c9fe52bce322e8b00c69b4e9e847bddc1
-build-needs = meson ninja python zlib bzip2-libs xz-libs glib pcre2 libffi gstreamer alsa-lib libwayland wayland-protocols mesa libdrm libpciaccess zstd zstd-libs expat xorgproto xtrans libXau libXdmcp xcb-proto libxcb libX11 libXext libXfixes libxshmfence libXxf86vm pkgconf

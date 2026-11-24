@@ -66,7 +66,6 @@ void vb_free(struct vbase *b);
 int vb_add_table(struct vbase *b, const char *name);    /* index, -1 if full */
 void vb_del_table(struct vbase *b, int t);              /* (and its views) */
 int vb_add_field(struct vb_table *t, const char *name, int type);   /* index, -1 if full */
-void vb_del_field(struct vb_table *t, int k);
 /* Change a field's type: values that do not fit the new type become empty. Returns how many were emptied. */
 int vb_set_type(struct vb_table *t, int k, int type);
 /* The table's fields become nf[0..n-1] (the Fields editor): orig[k] is the old field the new field k was, -1 for a new one.

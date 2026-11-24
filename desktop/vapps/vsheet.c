@@ -154,7 +154,6 @@ static int parse_ref2(const char *p, int *r, int *c, int *ac, int *ar)
 	return (int)(q - p);
 }
 
-int vs_parse_ref(const char *p, int *r, int *c) { return parse_ref2(p, r, c, NULL, NULL); }
 
 /* ---- what was typed ------------------------------------------------------------------------------------------------------------ */
 

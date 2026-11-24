@@ -702,9 +702,11 @@ static void toolbar(struct vk_canvas *c)
 	vk_rrect(c, 0, 0, (float)c->w, (float)s_(TOOL_H), 0, C_PANEL);
 	vk_rrect(c, 0, (float)(s_(TOOL_H) - s), (float)c->w, (float)s, 0, C_LINE);
 	int x = s_(8), design = mode == M_DESIGN, data = !design;
-	struct vui_rect fr = R(x, s_(7), s_(56), s_(TOOL_H - 14));
-	if (vui_button(&ui, fr, "File", 1, 1)) open_popup(P_MENU, fr);
-	x += s_(64);
+	{
+		/* the three-dot menu: top right, as in every app (maintainer, 2026-11-24) */
+		struct vui_rect fr = R(c->w - s_(TOOL_H - 4), s_(7), s_(TOOL_H - 14), s_(TOOL_H - 14));
+		if (vui_kebab(&ui, fr, popup == P_MENU)) open_popup(P_MENU, fr);
+	}
 	int dirty = da.modified || design_dirty();
 	if (tbtn_i(c, &x, "Save", VK_ICON_DOWNLOAD, dirty ? 1 : 0, dirty)) do_save(0);
 	if (tbtn_i(c, &x, "Undo", VK_ICON_BACK, 0, nundo > 0)) undo_redo(0);

@@ -7,7 +7,6 @@
 #include <string.h>
 
 const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0 };
-#define FFFD "\xef\xbf\xbd"
 
 struct wsnap {
 	char *buf;

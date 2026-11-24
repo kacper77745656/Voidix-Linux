@@ -73,18 +73,6 @@ void vb_del_table(struct vbase *b, int t)
 	}
 }
 
-void vb_del_field(struct vb_table *t, int k)
-{
-	if (k < 0 || k >= t->nf) return;
-	for (int i = 0; i < t->nrec; i++) {
-		free(t->rec[i][k]);
-		memmove(&t->rec[i][k], &t->rec[i][k + 1], sizeof t->rec[i][0] * (size_t)(VB_MAX_FIELDS - k - 1));
-		t->rec[i][VB_MAX_FIELDS - 1] = NULL;
-	}
-	memmove(&t->f[k], &t->f[k + 1], sizeof t->f[0] * (size_t)(t->nf - k - 1));
-	t->nf--;
-}
-
 int vb_add_record(struct vb_table *t)
 {
 	if (t->nrec >= VB_MAX_RECORDS) return -1;

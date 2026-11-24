@@ -49,7 +49,7 @@ struct priv {
 	struct wl_data_device *dd;
 	struct wl_data_source *src;
 	struct wl_data_offer *offer;
-	int offer_text, offer_png;
+	int offer_text;
 	char *clip;                    /* the text we offer */
 	uint32_t serial;               /* newest input serial */
 	int comp_version;
@@ -65,11 +65,9 @@ struct priv {
 	uint32_t rep_ch;
 	long long rep_next;
 	int rep_rate, rep_delay;
-	int keys_down[8];
 	const char *title, *app_id;
 	int have_output_scale;
 	int fullscreen, pre_lw, pre_lh;   /* fullscreen now; the window's size before */
-	const struct vwin_raw *raw;       /* Mistral: the keyboard and clipboard as they arrive (vwin_set_raw) */
 	int broken;                       /* the connection to the compositor is gone */
 	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
 	struct voidix_scroll_v1 *scroll;  /* scrolling on the GPU (vwin_moved); NULL: the compositor has none */
@@ -77,7 +75,6 @@ struct priv {
 	int mv_set, mv_y, mv_h, mv_dy;    /* vwin_moved in this draw call */
 };
 
-static const struct vwin_raw *raw_ops;          /* vwin_set_raw (Mistral) */
 static int (*prepare_cb)(struct wl_display *, void *);
 static void *prepare_ud;
 void vwin_set_prepare(int (*cb)(struct wl_display *dpy, void *ud), void *ud) { prepare_cb = cb; prepare_ud = ud; }
@@ -140,7 +137,6 @@ static uint64_t row_number(const uint32_t *px, int w)
 	return h;
 }
 
-static int p_only_top;                 /* the window's only_top for this picture (do_draw) */
 /* The rows to look at: the app's list (vwin_touched; ntouch < 0: all rows). sure: the app knows they changed, so they are
    sent without looking, and their numbers become "not known" (0; row_number never gives 0 for a row it looked at). */
 static int changed_rows(struct buf *b, int run[][2], int max, const int (*touch)[2], int ntouch, int sure)
@@ -148,7 +144,7 @@ static int changed_rows(struct buf *b, int run[][2], int max, const int (*touch)
 	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
 	if (!b->rows) return -1;
 	int n = 0, known = b->rows_known;
-	int last = known && p_only_top > 0 && p_only_top < b->h ? p_only_top : b->h;
+	int last = b->h;
 	int all[1][2] = { { 0, last } };
 	if (!known || ntouch < 0) { touch = (const int (*)[2])all; ntouch = 1; sure = 0; }
 	for (int k = 0; k < ntouch; k++) {
@@ -227,7 +223,6 @@ static void do_draw(struct priv *p)
 		int y = p->mv_y, h = p->mv_h, d = p->mv_dy;
 		if (d > 0) vwin_touched(w, y + h - d, y + h); else vwin_touched(w, y, y - d);
 	}
-	p_only_top = w->only_top;
 	int run[16][2], n = changed_rows(b, run, 16, (const int (*)[2])p->touch, p->ntouch, w->touched_sure);
 	if (n == 0 && !mv) return;                       /* the same picture as last time: nothing to tell the compositor */
 	wl_surface_set_buffer_scale(p->surf, w->scale);
@@ -361,10 +356,6 @@ static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis
 	struct vwin *w = p->pub;
 	(void)ptr;
 	w->ev_time = t;
-	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL && p->raw && p->raw->scroll_x) {
-		p->raw->scroll_x(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
-		return;
-	}
 	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !w->ops->scroll) return;
 	w->ops->scroll(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
 }
@@ -379,10 +370,8 @@ static const struct wl_pointer_listener ptr_listener = { p_enter, p_leave, p_mot
 
 static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size)
 {
-	struct priv *p = d;
-	(void)k;
-	if (p->raw && p->raw->keymap && fmt == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) p->raw->keymap(p->pub, fd, size);   /* it closes fd */
-	else close(fd);
+	(void)d; (void)k; (void)fmt; (void)size;
+	close(fd);
 }
 static void k_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
 {
@@ -431,7 +420,6 @@ static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t
 	(void)k;
 	p->pub->ev_time = t;
 	p->serial = serial;
-	if (p->raw && p->raw->key) p->raw->key(p->pub, key, st == WL_KEYBOARD_KEY_STATE_PRESSED);
 	if (st == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (is_modifier(key)) return;
 		deliver_key(p, key);
@@ -442,9 +430,8 @@ static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t
 static void k_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp)
 {
 	struct priv *p = data;
-	(void)k; (void)serial;
+	(void)k; (void)serial; (void)lat; (void)grp;
 	p->pub->mods = (int)((dep & (VW_SHIFT | VW_CTRL | VW_ALT | VW_ALTGR)) | (lock & VW_CAPS));
-	if (p->raw && p->raw->mods) p->raw->mods(p->pub, dep, lat, lock, grp);
 }
 static void k_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
 {
@@ -512,7 +499,6 @@ static void offer_offer(void *data, struct wl_data_offer *o, const char *mime)
 	struct priv *p = data;
 	(void)o;
 	if (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING")) p->offer_text = 1;
-	if (!strcmp(mime, "image/png")) p->offer_png = 1;
 }
 static void offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -523,7 +509,6 @@ static void dd_data_offer(void *data, struct wl_data_device *d, struct wl_data_o
 	struct priv *p = data;
 	(void)d;
 	p->offer_text = 0;
-	p->offer_png = 0;
 	wl_data_offer_add_listener(o, &offer_listener, p);
 }
 static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
@@ -537,8 +522,7 @@ static void dd_selection(void *data, struct wl_data_device *d, struct wl_data_of
 	(void)d;
 	if (p->offer) wl_data_offer_destroy(p->offer);
 	p->offer = o;
-	if (!o) p->offer_text = p->offer_png = 0;
-	if (p->raw && p->raw->selection) p->raw->selection(p->pub, o && p->offer_text, p->src != NULL);
+	if (!o) p->offer_text = 0;
 }
 static const struct wl_data_device_listener dd_listener = { dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
@@ -619,7 +603,6 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	p->pub = w; p->lw = lw; p->lh = lh; p->min_w = min_w; p->min_h = min_h;
 	p->rep_delay = 400; p->rep_rate = 30;
 	p->title = title; p->app_id = app_id;
-	p->raw = raw_ops;
 	w->font = vk_font_open(getenv("VWIN_FONTS") ? getenv("VWIN_FONTS") : "/usr/share/fonts/inter");
 	if (!w->font) { fprintf(stderr, "%s: cannot open the Inter fonts\n", app_id); return NULL; }
 	p->dpy = wl_display_connect(NULL);
@@ -676,43 +659,6 @@ void vwin_set_fullscreen(struct vwin *w, int on)
 
 struct wl_display *vwin_display(struct vwin *w) { return ((struct priv *)w->priv)->dpy; }
 
-unsigned char *vwin_clip_get_png(struct vwin *w, size_t *n_out)
-{
-	struct priv *p = w->priv;
-	*n_out = 0;
-	if (!p->offer || !p->offer_png) return NULL;
-	int fds[2];
-	if (pipe2(fds, O_CLOEXEC)) return NULL;
-	wl_data_offer_receive(p->offer, "image/png", fds[1]);
-	close(fds[1]);
-	wl_display_flush(p->dpy);
-	size_t cap = 1 << 16, n = 0;
-	unsigned char *buf = malloc(cap);
-	if (!buf) { close(fds[0]); return NULL; }
-	long long end = vwin_now_ms() + 5000;
-	int eof = 0;
-	for (;;) {
-		long long left = end - vwin_now_ms();
-		if (left <= 0) break;
-		struct pollfd pf = { fds[0], POLLIN, 0 };
-		if (poll(&pf, 1, (int)left) <= 0) break;
-		if (n + (1 << 16) > cap) {
-			if (cap > (64u << 20)) break;
-			unsigned char *nb = realloc(buf, cap *= 2);
-			if (!nb) break;
-			buf = nb;
-		}
-		ssize_t r = read(fds[0], buf + n, cap - n);
-		if (r < 0 && errno == EINTR) continue;
-		if (r <= 0) { eof = r == 0; break; }
-		n += (size_t)r;
-	}
-	close(fds[0]);
-	if (!eof || !n) { free(buf); return NULL; }
-	*n_out = n;
-	return buf;
-}
-
 /* For apps that draw their own top row ("titlebar = app" in their .app file): the window buttons and dragging. */
 void vwin_move(struct vwin *w) { struct priv *p = w->priv; xdg_toplevel_move(p->top, p->seat, p->serial); wl_display_flush(p->dpy); }
 void vwin_resize(struct vwin *w, unsigned edges) { struct priv *p = w->priv; xdg_toplevel_resize(p->top, p->seat, p->serial, edges); wl_display_flush(p->dpy); }
@@ -747,15 +693,12 @@ void vwin_unwatch_fd(struct vwin *w, int fd)
 		if (p->watches[i].fd == fd) { p->watches[i] = p->watches[--p->nwatch]; return; }
 }
 
-/* The loop in pieces, so that an app with a main loop of its own (Mistral: WebKit needs GLib's) can run the window from it:
-     vwin_loop_prepare: 1 = wait until vwin_fd is readable, at most *timeout ms (-1: no limit), then call vwin_loop_read;
+/* The loop in pieces (vwin_run below):
+     vwin_loop_prepare: 1 = wait until the display is readable, at most *timeout ms (-1: no limit), then call vwin_loop_read;
                         0 = there is something to do already: call vwin_loop_dispatch now;
      vwin_loop_read:    after the wait (only after a prepare that said 1);
-     vwin_loop_dispatch: handles the events, the timer and the key repeat, makes the picture; 0 when the window is to end.
-   The app's callbacks run only in vwin_loop_dispatch. */
-int vwin_fd(struct vwin *w) { return wl_display_get_fd(((struct priv *)w->priv)->dpy); }
-
-int vwin_loop_prepare(struct vwin *w, int *timeout)
+     vwin_loop_dispatch: handles the events, the timer and the key repeat, makes the picture; 0 when the window is to end. */
+static int vwin_loop_prepare(struct vwin *w, int *timeout)
 {
 	struct priv *p = w->priv;
 	*timeout = 0;
@@ -770,18 +713,7 @@ int vwin_loop_prepare(struct vwin *w, int *timeout)
 	return 1;
 }
 
-/* After a wait that found nothing to read: is there anything for vwin_loop_dispatch to do (the timer or key repeat is due, a
-   picture is owed, the window is to end)? An app's loop must not dispatch the window when not (Mistral, 2026-11-20: a
-   GLib source that is always "ready" at a high priority keeps every lower one, WebKit's, from ever running). */
-int vwin_loop_due(struct vwin *w)
-{
-	struct priv *p = w->priv;
-	if (p->quit || p->broken || (p->dirty && !p->draw_tried)) return 1;
-	long long now = vwin_now_ms();
-	return (p->wake_at && now >= p->wake_at) || (p->rep_code && p->rep_rate && now >= p->rep_next);
-}
-
-void vwin_loop_read(struct vwin *w, int readable)
+static void vwin_loop_read(struct vwin *w, int readable)
 {
 	struct priv *p = w->priv;
 	if (readable) {
@@ -789,7 +721,7 @@ void vwin_loop_read(struct vwin *w, int readable)
 	} else wl_display_cancel_read(p->dpy);
 }
 
-int vwin_loop_dispatch(struct vwin *w)
+static int vwin_loop_dispatch(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	if (!p->broken && wl_display_dispatch_pending(p->dpy) < 0) p->broken = 1;
@@ -834,9 +766,6 @@ void vwin_run(struct vwin *w)
 	}
 }
 
-void vwin_set_raw(const struct vwin_raw *raw) { raw_ops = raw; }
-struct wl_surface *vwin_surface(struct vwin *w) { return ((struct priv *)w->priv)->surf; }
-int vwin_clip_owned(struct vwin *w) { return ((struct priv *)w->priv)->src != NULL; }
 
 void vwin_destroy(struct vwin *w)
 {

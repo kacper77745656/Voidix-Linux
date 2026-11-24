@@ -79,10 +79,9 @@ void vs_used(const struct vsheet *s, int *rows, int *cols);                /* ro
 
 /* What a cell shows: its value written out with its number format (empty string for an empty cell). */
 void vs_display(const struct vs_cell *cl, char *out, size_t n);
-/* "A", "B", ... "ZZ"; "A1". vs_parse_ref: "B12" -> r 11, c 1; returns the characters read, 0 if none. */
+/* "A", "B", ... "ZZ"; "A1". */
 void vs_colname(int c, char *out);
 void vs_refname(int r, int c, char *out);
-int vs_parse_ref(const char *p, int *r, int *c);
 
 /* A formula moved by dr rows and dc columns (copying, sorting): its references that are not fixed with $ move too, as in
    Excel. A reference that would leave the sheet becomes #REF!. Not a formula: a copy. malloc'd. */

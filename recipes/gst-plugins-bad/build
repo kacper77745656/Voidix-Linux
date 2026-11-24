@@ -1,6 +1,0 @@
-[ -n "$VX_HOST" ] && { echo "gst-plugins-bad is built in normal mode only"; exit 1; }
-meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload -Dauto_features=disabled \
-	-Dintrospection=disabled -Dnls=disabled -Ddoc=disabled -Dtests=disabled -Dexamples=disabled -Dtools=disabled -Dorc=disabled -Dgpl=disabled \
-	-Dva=enabled -Dvideoparsers=enabled -Dcodectimestamper=enabled -Dcodecalpha=enabled
-meson compile -C build -j "$JOBS"
-DESTDIR="$DEST" meson install -C build --no-rebuild

@@ -1,5 +1,0 @@
-[ -n "$VX_HOST" ] && { echo "libyaml is built in normal mode only"; exit 1; }
-CONFIG_SITE= ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static
-make -j"$JOBS"
-make DESTDIR="$DEST" install
-find "$DEST" -name '*.la' -delete
