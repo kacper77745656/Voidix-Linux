@@ -145,12 +145,17 @@ void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)
 
 /* ---- the right pill ---------------------------------------------------------------------------------------------------- */
 
+/* The lightning bolt shown left of the battery while it charges (maintainer, 2026-11-24): drawn at the battery's size, its
+   shape is 11 of the 24 units wide; this is its width plus a small gap, in logical pixels. */
+static int bolt_w(const struct barm *m) { return rnd((float)m->bat * 11.0f / 24.0f) + rnd(3 * m->k); }
+
 static void measure_right(struct shell *sh)
 {
 	struct bar *b = B(sh);
 	const struct barm *m = &b->m;
 	int p12 = rnd(12 * m->k), p8 = rnd(8 * m->k), p6 = rnd(6 * m->k), p10 = rnd(10 * m->k);
 	int battery = sh->have_battery ? m->bat + p6 + text_w(sh, VK_REGULAR, m->t_bat, "100%") : 0;
+	if (battery && sh->battery_charging) battery += bolt_w(m);       /* the lightning bolt left of the battery */
 	/* the group: padding 12, icons 18, gaps 14 (at the mock-up's size); the battery block only where there is a battery */
 	b->group_w = p12 + m->sicon + m->sgap + m->sicon + (battery ? m->sgap + battery : 0) + p12;
 	int tw = text_w(sh, VK_SEMIBOLD, m->t_time, "12:00 AM"), dw = text_w(sh, VK_REGULAR, m->t_date, "30/30/3030");
@@ -255,6 +260,10 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, m->sicon * sc, C_TEXT);
 	x += (m->sicon + m->sgap) * sc;
 	if (sh->have_battery) {
+		if (sh->battery_charging) {                         /* the bolt's shape starts 6.5 of 24 units into its box */
+			vk_icon(c, VK_ICON_BOLT, x - rnd((float)m->bat * 6.5f / 24.0f) * sc, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, C_TEXT);
+			x += bolt_w(m) * sc;
+		}
 		vk_battery(c, x, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_TEXT);
 		char t[16];
 		snprintf(t, sizeof t, "%d%%", sh->battery_pct);

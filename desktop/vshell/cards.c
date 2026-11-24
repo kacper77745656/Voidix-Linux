@@ -1,6 +1,7 @@
 /* The top right corner: the level bar (volume and brightness) and the notification cards. The level bar takes the top place
    and the cards move down under it (and back up); newest card on top, at most 4 shown and the rest folded into one
-   "+ N more" bar that expands when clicked; each card has its own ×; cards stay until closed. Sizes from the mock-up.
+   "+ N more" bar that expands when clicked; each card has its own ×; a plain card closes by itself after CARD_MS (maintainer,
+   2026-11-24: one minute), an "Allow internet?" card stays until answered. Sizes from the mock-up.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>
@@ -17,6 +18,7 @@
 #define MORE_H 40
 #define TEXT_W 202            /* the space for the title and the detail lines */
 #define LEVEL_MS 1500
+#define CARD_MS 60000         /* a plain card's life */
 #define ASK_H 30              /* the buttons of a question card */
 #define ASK_GAP 10
 
@@ -165,6 +167,18 @@ static void card_leave(struct panel *p)
 
 static void cards_layout(struct shell *sh);
 
+static void card_drop(struct shell *sh, int i)          /* takes card i away (its panel fades out) and lays out the rest */
+{
+	struct cards *k = K(sh);
+	struct panel *gone = k->c[i].p;
+	k->c[i].p = NULL;
+	memmove(&k->c[i], &k->c[i + 1], sizeof k->c[0] * (size_t)(k->n - i - 1));
+	k->c[--k->n].used = 0;
+	if (gone) retire(sh, gone);
+	if (k->n <= SHOWN_MAX) k->expanded = 0;
+	cards_layout(sh);
+}
+
 static void card_button(struct panel *p, int x, int y, unsigned button, int down)
 {
 	struct cref *r = p->data;
@@ -182,13 +196,7 @@ static void card_button(struct panel *p, int x, int y, unsigned button, int down
 	if (b && b == wasb) {                                 /* an answer to "Allow internet for APP?" */
 		char app_id[64];
 		snprintf(app_id, sizeof app_id, "%s", c->ask_app);
-		struct panel *gone = c->p;
-		c->p = NULL;
-		memmove(&k->c[i], &k->c[i + 1], sizeof k->c[0] * (size_t)(k->n - i - 1));
-		k->c[--k->n].used = 0;
-		retire(sh, gone);
-		if (k->n <= SHOWN_MAX) k->expanded = 0;
-		cards_layout(sh);
+		card_drop(sh, i);
 		net_decide(app_id, b == 1);
 		for (int a = 0; a < sh->napps; a++)
 			if (!strcmp(sh->apps[a].id, app_id)) {
@@ -201,15 +209,7 @@ static void card_button(struct panel *p, int x, int y, unsigned button, int down
 			}
 		return;
 	}
-	if (in && was) {                                      /* the ×; clicking elsewhere on the card does nothing */
-		struct panel *gone = c->p;
-		c->p = NULL;
-		memmove(&k->c[i], &k->c[i + 1], sizeof k->c[0] * (size_t)(k->n - i - 1));
-		k->c[--k->n].used = 0;
-		retire(sh, gone);
-		if (k->n <= SHOWN_MAX) k->expanded = 0;
-		cards_layout(sh);
-	}
+	if (in && was) card_drop(sh, i);                    /* the ×; clicking elsewhere on the card does nothing */
 }
 
 static const struct panel_ops card_ops = { .draw = card_draw, .motion = card_motion, .enter = card_motion, .leave = card_leave, .button = card_button };
@@ -357,6 +357,7 @@ void cards_notify(struct shell *sh, const char *icon, const char *title, const c
 	snprintf(c->icon, sizeof c->icon, "%s", icon && icon[0] ? icon : "app");
 	snprintf(c->title, sizeof c->title, "%s", title ? title : "");
 	snprintf(c->detail, sizeof c->detail, "%s", detail ? detail : "");
+	c->expire_at = now_ms() + CARD_MS;
 	wrap(sh, c);
 	k->n++;
 	cards_layout(sh);
@@ -404,6 +405,7 @@ long long cards_next_deadline(struct shell *sh)
 	long long d = 1LL << 60;
 	if (k->level && k->level->shown && k->level_hide_at < d) d = k->level_hide_at;
 	for (int i = 0; i < 24; i++) if (dying[i].p && dying[i].at < d) d = dying[i].at;
+	for (int i = 0; i < k->n; i++) if (k->c[i].expire_at && k->c[i].expire_at < d) d = k->c[i].expire_at;
 	return d;
 }
 
@@ -414,6 +416,8 @@ void cards_tick(struct shell *sh, long long now)
 		panel_hide(k->level, VOIDIX_PANEL_EFFECT_DROP);
 		cards_layout(sh);                                    /* the cards move back up */
 	}
+	for (int i = k->n - 1; i >= 0; i--)                     /* oldest first; card_drop moves only the ones after i */
+		if (k->c[i].expire_at && now >= k->c[i].expire_at) card_drop(sh, i);
 	for (int i = 0; i < 24; i++)
 		if (dying[i].p && now >= dying[i].at) {
 			free_panel(dying[i].p);

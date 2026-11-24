@@ -161,8 +161,9 @@ struct quick {
 	int dragging;                      /* 3 or 4 while a slider is dragged */
 };
 
-struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; int closing; long long destroy_at; int hover_close, down_close;
-              int ask; char ask_app[64]; int hover_btn, down_btn; };   /* ask: an "Allow internet for APP?" card (buttons 1 Allow, 2 Don't allow) */
+struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; long long expire_at; int hover_close, down_close;
+              int ask; char ask_app[64]; int hover_btn, down_btn; };   /* ask: an "Allow internet for APP?" card (buttons 1 Allow, 2 Don't allow);
+                                                                 expire_at: when a plain card closes by itself (0 = never) */
 
 struct cards {
 	struct card c[MAX_CARDS];          /* newest first (index 0) */

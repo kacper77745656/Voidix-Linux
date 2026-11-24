@@ -1261,7 +1261,8 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		static const char *const lab[3] = { "New", "Open", "Save" };
 		static const int w[3] = { 52, 58, 58 };
 		for (int i = 0; i < 3; i++) {
-			if (vui_button(&ui, R(x, y, w[i] * s, bw), lab[i], i == 2 && doc->modified ? 1 : 0, 1)) {
+			/* Save is grey and does nothing while there is nothing to save (maintainer, 2026-11-24) */
+			if (vui_button(&ui, R(x, y, w[i] * s, bw), lab[i], i == 2 && doc->modified ? 1 : 0, i != 2 || doc->modified)) {
 				if (i == 0) launch_app("writer");
 				else if (i == 1) cmd_open();
 				else cmd_save(0);
@@ -1845,7 +1846,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	relayout();
 	if (ctrl) {
 		switch (code) {
-		case KEY_S: cmd_save(shift); return;
+		case KEY_S: if (shift || doc->modified) cmd_save(shift); return;
 		case KEY_N: launch_app("writer"); return;
 		case KEY_O: cmd_open(); return;
 		case KEY_W: case KEY_Q: if (on_close(win)) vwin_quit(win); return;
