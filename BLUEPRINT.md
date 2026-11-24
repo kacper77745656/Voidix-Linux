@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: menu, Writer theme, Mistral removal
+Notes: open flicker bug and the two tests
