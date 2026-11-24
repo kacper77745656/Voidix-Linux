@@ -19,7 +19,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal
+PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
 all: $(PROGS)
@@ -173,6 +173,8 @@ vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
@@ -227,6 +229,8 @@ install: all
 	install -Dm644 apps/files.app $(DESTDIR)/usr/share/apps/files.app
 	install -Dm755 vapps/vwriter $(DESTDIR)/usr/bin/vwriter
 	install -Dm644 apps/writer.app $(DESTDIR)/usr/share/apps/writer.app
+	install -Dm755 vapps/vspreadsheet $(DESTDIR)/usr/bin/vspreadsheet
+	install -Dm644 apps/spreadsheet.app $(DESTDIR)/usr/share/apps/spreadsheet.app
 	install -Dm755 vapps/vsnip $(DESTDIR)/usr/bin/vsnip
 	install -Dm644 apps/snipping.app $(DESTDIR)/usr/share/apps/snipping.app
 	install -Dm755 vapps/vactivity $(DESTDIR)/usr/bin/vactivity
@@ -251,7 +255,7 @@ clean:
 VERSION = 0.58
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude=mistral/crash.so --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vapps/voidix-scroll-v1-*' \
+		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=mistral/mistral --exclude=mistral/mistral-fake --exclude=mistral/crash.so --exclude='mistral/*-protocol.c' --exclude='mistral/*-client-protocol.h' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vapps/voidix-scroll-v1-*' \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile vcomp vkit vshell vapps mistral protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
