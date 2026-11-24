@@ -1,3 +1,3 @@
 # Development notes
 
-Notes: how a kernel or command-line change is built and shipped
+Notes: menu, Writer theme, Mistral removal
