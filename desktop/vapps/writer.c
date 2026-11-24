@@ -1267,7 +1267,7 @@ static void cmd_open(void)
 /* ---- the toolbar ------------------------------------------------------------------------------------------------------- */
 
 enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_COUNT };
-static const int gw[G_COUNT] = { 210, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
+static const int gw[G_COUNT] = { 250, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
 #define BTN 34
 
 /* Where the groups go: as many in a row as fit. Returns the rows used. */
@@ -1335,11 +1335,9 @@ static void toolbar(struct vk_canvas *c, int blocked)
 			}
 			x += (w[i] + 4) * s;
 		}
-		/* the ☰ menu */
-		struct vui_rect r = R(x, y, bw, bw);
-		if (tool_btn(r, popup == P_MENU, 1)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
-		for (int i = 0; i < 3; i++)
-			vk_rrect(c, (float)(r.x + 10 * s), (float)(r.y + 11 * s + i * 5 * s), (float)(14 * s), (float)(2 * s), (float)s, C_TEXT);
+		/* the Menu button (Save as, Export to Word); labelled, because a bare ☰ looked like a formatting button (maintainer, 2026-11-24) */
+		struct vui_rect r = R(x, y, 66 * s, bw);
+		if (vui_button(&ui, r, "Menu", popup == P_MENU ? 1 : 0, 1)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
 	}
 	/* B I U */
 	{
