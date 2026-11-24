@@ -24,7 +24,14 @@
 enum { VT_TEXT, VT_NUMBER, VT_DATE, VT_YESNO, VT_CHOICE, VT_COUNT };
 extern const char *const vb_type_name[VT_COUNT];        /* "Text", "Number", "Date", "Yes/No", "Choice" */
 
-struct vb_field { char name[VB_NAME]; int type; char choices[512]; };   /* choices: "Red,Green,Blue" (CHOICE only) */
+struct vb_field {
+	char name[VB_NAME];
+	int type;
+	char choices[512];           /* "Red,Green,Blue" (CHOICE only) */
+	char desc[128];              /* Design view's Description (a note) */
+	char defval[128];            /* Default Value: what a new record starts with (in normal form), "" none */
+	int required;                /* Required: typing may not leave it empty */
+};
 struct vb_table {
 	char name[VB_NAME];
 	struct vb_field f[VB_MAX_FIELDS];
@@ -66,7 +73,7 @@ int vb_set_type(struct vb_table *t, int k, int type);
    Values move with their fields and are converted to a new type (those that do not fit become empty). Returns how many
    values were emptied, -1 if out of memory (nothing changed then). */
 int vb_reshape(struct vb_table *t, const struct vb_field *nf, const int *orig, int n);
-int vb_add_record(struct vb_table *t);                  /* an empty record; index or -1 */
+int vb_add_record(struct vb_table *t);                  /* a new record (fields start with their default value); index or -1 */
 void vb_del_record(struct vb_table *t, int i);
 int vb_set(struct vb_table *t, int i, int k, const char *value);    /* a value already in normal form; 0 or -1 */
 

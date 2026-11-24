@@ -97,7 +97,7 @@ int vb_add_record(struct vb_table *t)
 	}
 	char **r = calloc(VB_MAX_FIELDS, sizeof *r);
 	if (!r) return -1;
-	for (int k = 0; k < t->nf; k++) if (!(r[k] = strdup(""))) { for (int j = 0; j < k; j++) free(r[j]); free(r); return -1; }
+	for (int k = 0; k < t->nf; k++) if (!(r[k] = strdup(t->f[k].defval))) { for (int j = 0; j < k; j++) free(r[j]); free(r); return -1; }
 	t->rec[t->nrec] = r;
 	return t->nrec++;
 }
@@ -137,7 +137,11 @@ int vb_check(const struct vb_field *f, const char *typed, char *out, size_t n, c
 	cp(t, sizeof t, typed);
 	size_t l = strlen(t);
 	while (l && isspace((unsigned char)t[l - 1])) t[--l] = 0;
-	if (!t[0]) { cp(out, n, ""); return 0; }
+	if (!t[0]) {
+		if (f->required) { snprintf(err, el, "%s is required: it cannot be empty.", f->name); return -1; }
+		cp(out, n, "");
+		return 0;
+	}
 	switch (f->type) {
 	case VT_NUMBER: {
 		char b[128];
@@ -315,7 +319,8 @@ int vb_query(const struct vbase *b, const struct vb_view *v, int **idx)
 /* Text, one thing per line, the texts with \\, \t and \n escaped:
      VXB1
      table NAME
-     field TYPE NAME<TAB>CHOICES            (TYPE: text, number, date, yesno, choice)
+     field TYPE NAME<TAB>CHOICES[<TAB>DESCRIPTION<TAB>REQUIRED<TAB>DEFAULT]   (TYPE: text, number, date, yesno, choice;
+                                              the last three came later: older files have none, newer ones still open in older apps) 
      record<TAB>VALUE<TAB>VALUE...           (one value per field, in normal form)
      view TABLE FFIELD FOP SFIELD SDESC<TAB>NAME<TAB>SEARCH<TAB>FVALUE */
 
@@ -355,6 +360,10 @@ char *vb_save(const struct vbase *b, size_t *n)
 			put_esc(&o, t->f[k].name);
 			vbuf_puts(&o, "\t");
 			put_esc(&o, t->f[k].choices);
+			vbuf_puts(&o, "\t");
+			put_esc(&o, t->f[k].desc);
+			vbuf_printf(&o, "\t%d\t", t->f[k].required ? 1 : 0);
+			put_esc(&o, t->f[k].defval);
 			vbuf_puts(&o, "\n");
 		}
 		for (int i = 0; i < t->nrec; i++) {
@@ -400,10 +409,15 @@ int vb_load(struct vbase *b, const char *data, size_t n, char *err, size_t el)
 			*sp = 0; *tab = 0;
 			int type = -1;
 			for (int k = 0; k < VT_COUNT; k++) if (!strcmp(l + 6, type_key[k])) type = k;
+			char *more[3] = { NULL, NULL, NULL }, *q = tab + 1;     /* description, required, default (newer files) */
+			for (int m = 0; m < 3; m++) { q = strchr(q, '\t'); if (!q) break; *q++ = 0; more[m] = q; }
 			unesc(sp + 1); unesc(tab + 1);
 			int k = type < 0 ? -1 : vb_add_field(t, sp + 1, type);
 			if (k < 0) { bad = line; break; }
 			cp(t->f[k].choices, sizeof t->f[k].choices, tab + 1);
+			if (more[0]) { unesc(more[0]); cp(t->f[k].desc, sizeof t->f[k].desc, more[0]); }
+			if (more[1]) t->f[k].required = more[1][0] == '1';
+			if (more[2]) { unesc(more[2]); cp(t->f[k].defval, sizeof t->f[k].defval, more[2]); }
 		} else if (!strncmp(l, "record", 6) && t && (l[6] == '\t' || !l[6])) {
 			int i = vb_add_record(t);
 			if (i < 0) { bad = line; break; }
