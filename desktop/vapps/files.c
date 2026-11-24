@@ -69,6 +69,11 @@ static long long quit_at;
    (in its own window if that is still blank), and Files closes. */
 static char pick_sock[PATH_MAX];
 static int pick_quit_after_launch;
+/* Which app asked (2026-11-24: the Spreadsheet and the Database have the same Open): known by the folder of its socket. */
+static const struct { const char *dir, *app, *ext1, *ext2; } pickers[] = {
+	{ "/run/vwriter/", "writer", ".vxd", ".txt" }, { "/run/vsheet/", "spreadsheet", ".vxs", NULL }, { "/run/vbase/", "database", ".vxb", NULL },
+};
+static int pick_kind;                     /* index in pickers[] */
 static int pick_shows(const char *name, int type);
 
 /* ---- small helpers ------------------------------------------------------------------------------------------------------ */
@@ -227,7 +232,7 @@ static int find_app(const char *id)
 
 /* What opens a file by its ending. Pictures, PDFs and web files go to Chromium until Voidix has its own viewers. */
 static const struct { const char *ext, *app; } openers[] = {
-	{ "txt", "writer" }, { "vxd", "writer" },
+	{ "txt", "writer" }, { "vxd", "writer" }, { "vxs", "spreadsheet" }, { "vxb", "database" },
 	{ "png", "chromium" }, { "jpg", "chromium" }, { "jpeg", "chromium" }, { "gif", "chromium" }, { "webp", "chromium" },
 	{ "bmp", "chromium" }, { "svg", "chromium" }, { "avif", "chromium" }, { "ico", "chromium" },
 	{ "pdf", "chromium" }, { "html", "chromium" }, { "htm", "chromium" }, { "xhtml", "chromium" },
@@ -891,7 +896,8 @@ static int pick_shows(const char *name, int type)
 {
 	if (!pick_sock[0] || type == FT_DIR) return 1;
 	size_t n = strlen(name);
-	return type == FT_FILE && n > 4 && (!strcasecmp(name + n - 4, ".vxd") || !strcasecmp(name + n - 4, ".txt"));
+	const char *e1 = pickers[pick_kind].ext1, *e2 = pickers[pick_kind].ext2;
+	return type == FT_FILE && n > 4 && (!strcasecmp(name + n - 4, e1) || (e2 && !strcasecmp(name + n - 4, e2)));
 }
 
 /* Hand the document to the Writer that asked, then close. If it does not answer (it was closed meanwhile), a new Writer
@@ -915,7 +921,7 @@ static void pick_send(const char *file)
 	if (dbg) fprintf(stderr, "pick %s: %s\n", file, ok ? "sent to Writer" : "Writer did not answer");
 	if (ok) { vwin_quit(win); return; }
 	pick_quit_after_launch = 1;
-	launch_request("writer", file);                    /* (Writer is one of our own apps: it opens the file where it is) */
+	launch_request(pickers[pick_kind].app, file);      /* (one of our own apps: it opens the file where it is) */
 }
 
 static int ask_which_app;
@@ -1745,7 +1751,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--trash")) start_trash = 1;
 		else if (argv[i][0] == '/') {                     /* the file to open: Writer's socket (opened by Writer's Open) */
 			struct stat st;
-			if (!stat(argv[i], &st) && S_ISSOCK(st.st_mode) && strlen(argv[i]) < sizeof pick_sock) snprintf(pick_sock, sizeof pick_sock, "%s", argv[i]);
+			if (!stat(argv[i], &st) && S_ISSOCK(st.st_mode) && strlen(argv[i]) < sizeof pick_sock) {
+				snprintf(pick_sock, sizeof pick_sock, "%s", argv[i]);
+				for (int k = 0; k < (int)(sizeof pickers / sizeof pickers[0]); k++)
+					if (strstr(argv[i], pickers[k].dir)) pick_kind = k;
+			}
 		}
 	}
 	if (fops_prepare_home(home, APPS_GID)) fprintf(stderr, "vfiles: cannot prepare %s: %s\n", home, strerror(errno));
