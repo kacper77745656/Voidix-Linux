@@ -39,6 +39,8 @@ static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_BATTERY]     = { "battery", 1.7f, "R2.5 7.5 16.5 9 2.2|PM21 10.5v3" },
 	/* Claude's own (2026-11-24): a lightning bolt, drawn left of the battery while it charges; it fills x 6.5..17.5. */
 	[VK_ICON_BOLT]        = { "bolt", 1.7f, "PM13.5 3L6.5 13.5h5L10.5 21l7-10.5h-5z" },
+	/* Claude's own (2026-11-24): "i" in a circle, for Settings' About page. */
+	[VK_ICON_INFO]        = { "info", 1.7f, "C12 12 8.5|PM12 11v5.5|D12 7.8 1.1" },
 	[VK_ICON_BRIGHTNESS]  = { "brightness", 1.7f, "C12 12 3.8|PM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" },
 	[VK_ICON_FLIGHT]      = { "flight", 1.7f, "PM12 3.5c.8 0 1.4.7 1.4 1.5v5l7.1 4.3v2l-7.1-2v4.4l1.8 1.4v1.4L12 20l-3.2.9v-1.4l1.8-1.4v-4.4l-7.1 2v-2L10.6 10V5c0-.8.6-1.5 1.4-1.5z" },
 	[VK_ICON_BLUETOOTH]   = { "bluetooth", 1.7f, "PM7 7.5l10 9-5 4.5V3l5 4.5-10 9" },

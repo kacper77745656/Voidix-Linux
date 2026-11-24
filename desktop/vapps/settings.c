@@ -9,6 +9,8 @@
  *                        background is, and the wallpaper: built-in ones or one of the user's pictures (LOOK_DIR, vcomp/look.h)
  *   Power and security   battery, Power Saver, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
  *                        password (vdiskpw)
+ *   About                (2026-11-24) which kit the running system came from, the kernel, voidix-core and voidix-desktop, and
+ *                        each service with the version of its package and whether it runs (see draw_about)
  *
  * For tests, VSETTINGS_ROOT puts the files, the app list and the sockets under another folder (see path()).
  */
@@ -33,6 +35,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -54,10 +57,10 @@ static char *path(const char *fmt, ...)
 static struct vwin *win;
 static struct vui ui;
 
-enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_COUNT };
-static const char *const page_name[PG_COUNT] = { "Apps", "Wi-Fi", "Display and sound", "Power and security", "Personalisation" };
-static const int page_icon[PG_COUNT] = { VK_ICON_APP, VK_ICON_WIFI, VK_ICON_BRIGHTNESS, VK_ICON_BATTERY, VK_ICON_IMAGE };
-static const int page_order[PG_COUNT] = { PG_APPS, PG_WIFI, PG_DISPLAY, PG_LOOK, PG_POWER };   /* in the sidebar */
+enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_ABOUT, PG_COUNT };
+static const char *const page_name[PG_COUNT] = { "Apps", "Wi-Fi", "Display and sound", "Power and security", "Personalisation", "About" };
+static const int page_icon[PG_COUNT] = { VK_ICON_APP, VK_ICON_WIFI, VK_ICON_BRIGHTNESS, VK_ICON_BATTERY, VK_ICON_IMAGE, VK_ICON_INFO };
+static const int page_order[PG_COUNT] = { PG_APPS, PG_WIFI, PG_DISPLAY, PG_LOOK, PG_POWER, PG_ABOUT };   /* in the sidebar */
 static int page;
 static int scroll_off[PG_COUNT], page_h[PG_COUNT];
 
@@ -1349,6 +1352,177 @@ static void draw_power(int x, int y, int w)
 	page_h[PG_POWER] = y;
 }
 
+/* ---- About (maintainer, 2026-11-24) ------------------------------------------------------------------------------------------ */
+/* "Voidix m16 (2026.11.24)": every kit's next.sh adds a line "GENERATION KIT DATE" to KITS_FILE once it has installed, so the
+   kit of the running system is the line of the generation mounted at /usr (/proc/self/mountinfo). Generations made before
+   kit m16 have no line. A service's version is its package's: the package whose file list (vx's db) holds its service file.
+   The packages are read once, when the page is first shown; whether each service runs is vinit's status file, read at most
+   once a second. */
+#define KITS_FILE "/var/lib/voidix/kits"
+#define SVC_DIR "/usr/lib/voidix/services"
+#define VX_DB "/usr/lib/vx/db"
+#define MAX_SVC 32
+
+static struct { char name[32], pkg[48], ver[48], state[24]; } svc[MAX_SVC];
+static int nsvc, about_loaded, run_gen = -1;
+static char kit_name[48], kit_date[24], kernel_ver[96], core_ver[48], desk_ver[48];
+
+static void pkg_version(const char *pkg, char *out, size_t n)          /* "0.30-1", or "" when not installed */
+{
+	out[0] = 0;
+	char *t = read_all(path(VX_DB "/%s/meta", pkg));
+	if (!t) return;
+	char ver[40] = "", rel[16] = "";
+	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+		if (sscanf(l, "version = %39s", ver) == 1) continue;
+		sscanf(l, "release = %15s", rel);
+	}
+	if (ver[0]) snprintf(out, n, "%s%s%s", ver, rel[0] ? "-" : "", rel);
+	free(t);
+}
+
+static int svc_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+static void about_load(void)
+{
+	about_loaded = 1;
+	struct utsname u;
+	snprintf(kernel_ver, sizeof kernel_ver, "%s", uname(&u) == 0 ? u.release : "unknown");
+	pkg_version("voidix-core", core_ver, sizeof core_ver);
+	pkg_version("voidix-desktop", desk_ver, sizeof desk_ver);
+	/* the running generation */
+	char *mi = read_all(path("/proc/self/mountinfo"));
+	if (mi) {
+		for (char *l = strtok(mi, "\n"); l; l = strtok(NULL, "\n")) {
+			char src[300], dst[300];
+			int g;
+			if (sscanf(l, "%*d %*d %*s %299s %299s", src, dst) == 2 && !strcmp(dst, "/usr") &&
+			    sscanf(src, "/var/lib/vx/generations/%d", &g) == 1) run_gen = g;
+		}
+		free(mi);
+	}
+	char *k = read_all(path(KITS_FILE));
+	if (k) {
+		for (char *l = strtok(k, "\n"); l; l = strtok(NULL, "\n")) {
+			int g;
+			char kn[48], kd[24];
+			if (sscanf(l, "%d %47s %23s", &g, kn, kd) == 3 && g == run_gen) {   /* the last line for it wins */
+				snprintf(kit_name, sizeof kit_name, "%s", kn);
+				snprintf(kit_date, sizeof kit_date, "%s", kd);
+				for (char *d = kit_date; *d; d++) if (*d == '-') *d = '.';
+			}
+		}
+		free(k);
+	}
+	/* the services and the package each comes from */
+	nsvc = 0;
+	DIR *d = opendir(path(SVC_DIR));
+	struct dirent *e;
+	while (d && (e = readdir(d)) && nsvc < MAX_SVC) {
+		if (e->d_name[0] == '.') continue;
+		snprintf(svc[nsvc].name, sizeof svc[0].name, "%.31s", e->d_name);
+		svc[nsvc].pkg[0] = svc[nsvc].ver[0] = svc[nsvc].state[0] = 0;
+		nsvc++;
+	}
+	if (d) closedir(d);
+	qsort(svc, (size_t)nsvc, sizeof svc[0], svc_cmp);
+	DIR *db = opendir(path(VX_DB));
+	while (db && (e = readdir(db))) {
+		if (e->d_name[0] == '.') continue;
+		char *f = read_all(path(VX_DB "/%s/files", e->d_name));
+		if (!f) continue;
+		for (int i = 0; i < nsvc; i++) {
+			if (svc[i].pkg[0]) continue;
+			char want[80];
+			int wl = snprintf(want, sizeof want, "\tusr/lib/voidix/services/%s", svc[i].name);
+			for (char *q = strstr(f, want); q; q = strstr(q + 1, want))
+				if (q[wl] == '\n' || q[wl] == 0) {
+					snprintf(svc[i].pkg, sizeof svc[0].pkg, "%.47s", e->d_name);
+					pkg_version(e->d_name, svc[i].ver, sizeof svc[0].ver);
+					break;
+				}
+		}
+		free(f);
+	}
+	if (db) closedir(db);
+}
+
+static void about_states(void)                  /* vinit's status file: "NAME STATE... PID RESTARTS ABOUT" */
+{
+	static long long read_at;
+	long long now = vwin_now_ms();
+	if (read_at && now - read_at < 1000) return;
+	read_at = now;
+	for (int i = 0; i < nsvc; i++) snprintf(svc[i].state, sizeof svc[0].state, "not started");
+	char *t = read_all(path("/run/vinit/status"));
+	if (!t) { for (int i = 0; i < nsvc; i++) svc[i].state[0] = 0; return; }
+	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+		char name[32], st[24], st2[24];
+		int n = sscanf(l, "%31s %23s %23s", name, st, st2);
+		if (n < 2) continue;
+		for (int i = 0; i < nsvc; i++)
+			if (!strcmp(svc[i].name, name)) {
+				if (n == 3 && !strcmp(st, "on") && !strcmp(st2, "demand")) snprintf(svc[i].state, sizeof svc[0].state, "on demand");
+				else snprintf(svc[i].state, sizeof svc[0].state, "%s", st);
+			}
+	}
+	free(t);
+}
+
+static void draw_about(int x, int y, int w)
+{
+	if (!about_loaded) about_load();
+	about_states();
+	y = heading(x, y, w, "About", NULL);
+	char t[160];
+	/* the system */
+	y = section(x, y, w, "THIS SYSTEM");
+	int rowh = S(&ui, 40), rows = 4;
+	card(x, y, w, S(&ui, 64) + (rows - 1) * rowh);
+	if (kit_name[0]) snprintf(t, sizeof t, "Voidix %s (%s)", kit_name, kit_date);
+	else snprintf(t, sizeof t, "Voidix");
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 28), t, S(&ui, 20), C_TEXT, VK_SEMIBOLD, w - S(&ui, 32));
+	if (run_gen >= 0) {
+		if (kit_name[0]) snprintf(t, sizeof t, "System generation %d", run_gen);
+		else snprintf(t, sizeof t, "System generation %d (installed by a kit older than m16, which did not record its name)", run_gen);
+	} else snprintf(t, sizeof t, "System generation unknown");
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), t, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+	int ry = y + S(&ui, 64);
+	const char *lab[3] = { "Kernel", "voidix-core", "voidix-desktop" };
+	const char *val[3] = { kernel_ver, core_ver[0] ? core_ver : "not installed", desk_ver[0] ? desk_ver : "not installed" };
+	for (int i = 0; i < 3; i++, ry += rowh) {
+		vui_divider(&ui, x + S(&ui, 16), ry, w - S(&ui, 32));
+		vui_text(&ui, x + S(&ui, 16), ry, rowh, lab[i], S(&ui, 14), C_TEXT, VK_REGULAR, w / 2);
+		int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 14), val[i]);
+		vui_text(&ui, x + w - S(&ui, 16) - tw, ry, rowh, val[i], S(&ui, 14), C_TEXT, VK_SEMIBOLD, w / 2);
+	}
+	y = ry + S(&ui, 24);
+	/* the services */
+	y = section(x, y, w, "SERVICES");
+	if (!nsvc) {
+		vui_text(&ui, x, y, S(&ui, 22), "No services found.", S(&ui, 13), C_TEXT2, VK_REGULAR, w);
+		page_h[PG_ABOUT] = y + S(&ui, 40);
+		return;
+	}
+	int sh = S(&ui, 40), c1 = x + S(&ui, 16), c2 = x + w * 30 / 100, c3 = x + w * 62 / 100;
+	card(x, y, w, (nsvc + 1) * sh);
+	vui_text(&ui, c1, y, sh, "Service", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, c2 - c1);
+	vui_text(&ui, c2, y, sh, "Version (package)", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, c3 - c2);
+	vui_text(&ui, c3, y, sh, "State", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, x + w - c3);
+	for (int i = 0; i < nsvc; i++) {
+		int sy = y + (i + 1) * sh;
+		vui_divider(&ui, x + S(&ui, 16), sy, w - S(&ui, 32));
+		vui_text(&ui, c1, sy, sh, svc[i].name, S(&ui, 14), C_TEXT, VK_SEMIBOLD, c2 - c1 - S(&ui, 8));
+		if (svc[i].pkg[0]) snprintf(t, sizeof t, "%s (%s)", svc[i].ver, svc[i].pkg);
+		else snprintf(t, sizeof t, "unknown");
+		vui_text(&ui, c2, sy, sh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, c3 - c2 - S(&ui, 8));
+		int run = !strcmp(svc[i].state, "running");
+		vui_text(&ui, c3, sy, sh, svc[i].state[0] ? svc[i].state : "unknown", S(&ui, 13), run ? C_LIGHT : C_TEXT2, VK_REGULAR, x + w - c3 - S(&ui, 16));
+	}
+	y += (nsvc + 1) * sh + S(&ui, 24);
+	page_h[PG_ABOUT] = y;
+}
+
 static void draw(struct vwin *w, struct vk_canvas *c)
 {
 	(void)w;
@@ -1381,6 +1555,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	case PG_DISPLAY: draw_display(cx, cy, cw); break;
 	case PG_POWER: draw_power(cx, cy, cw); break;
 	case PG_LOOK: draw_look(cx, cy, cw); break;
+	case PG_ABOUT: draw_about(cx, cy, cw); break;
 	}
 	vui_scroll_end(&ui);
 	/* a thin scroll bar */

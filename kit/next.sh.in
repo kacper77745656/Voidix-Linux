@@ -42,4 +42,7 @@ if [ -n "$rm_list" ]; then
 	echo "-- removing:$rm_list"
 	vx remove $rm_list || fail "The new packages are installed, but removing was refused (see the lines above); reboot anyway, it is safe"
 fi
+# Which kit made the new generation, for Settings > About (since m16): "GENERATION KIT DATE" in /var/lib/voidix/kits.
+gen=$(sed -n 's/^current *= *//p' /var/lib/vx/boot 2>/dev/null | head -1)
+if [ -n "$gen" ]; then mkdir -p /var/lib/voidix && echo "$gen @NAME@ $(date +%Y-%m-%d)" >> /var/lib/voidix/kits; fi
 echo "ROUND OK: took $(( ($(date +%s) - start) / 60 )) minutes. Next: type  reboot"
