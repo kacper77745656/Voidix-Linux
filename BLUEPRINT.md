@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: kit m22 published
+Blueprint: Files drag and drop confirmed on the laptop (kit m22)
