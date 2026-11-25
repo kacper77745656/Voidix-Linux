@@ -1095,6 +1095,129 @@ static void do_action(int act)
 	vwin_redraw(win);
 }
 
+/* ---- dragging things onto folders, the sidebar and the path (2026-11-25; maintainer chose "everywhere") ----------------------
+   The left button goes down on a row and the pointer moves 8 px: that row is dragged (or the whole selection, when the
+   row is part of it). Dropped on a folder row, a sidebar place or a piece of the path, it is moved there (Ctrl held at
+   the drop: copied); dropped on the Trash it goes to the Trash. Every picture lists where things can be dropped (window
+   coordinates), and the release is looked up in that list. */
+#define MAX_DROPS 96
+static int drag_row = -1;                       /* the row the left button went down on */
+static int drag_on, drag_swallow, drag_scroll;  /* dragging; eat the next release; the list scrolls by itself (-1/+1) */
+static char **drag_list;
+static int drag_n;
+static struct { struct vui_rect r; int trash; char path[PATH_MAX]; } drops[MAX_DROPS];
+static int ndrops, drop_hot = -1;
+
+static int drag_allowed(void) { return can_edit() && !pick_sock[0] && modal == M_NONE && !menu_open; }
+
+static void drag_end(void)
+{
+	if (drag_list) free_list(drag_list, drag_n);
+	drag_list = NULL;
+	drag_n = drag_on = drag_scroll = 0;
+	drag_row = drop_hot = -1;
+}
+
+static void drag_begin(void)
+{
+	if (drag_row < 0 || drag_row >= nrows) { drag_row = -1; return; }
+	if (!rows[drag_row].sel) { select_only(drag_row); cursor = anchor_row = drag_row; }
+	drag_list = collect_selected(&drag_n);
+	if (!drag_list || !drag_n) { drag_end(); return; }
+	drag_on = 1;
+	if (dbg) fprintf(stderr, "drag %d\n", drag_n);
+}
+
+/* Can the dragged things go into dir? Not into themselves or their own folders, and a move to where they all are
+   already would do nothing. */
+static int drop_ok(const char *dir, int trash, int copy)
+{
+	if (trash) return 1;
+	int all_there = 1;
+	for (int i = 0; i < drag_n; i++) {
+		if (fops_inside(drag_list[i], dir)) return 0;
+		char par[PATH_MAX];
+		snprintf(par, sizeof par, "%s", drag_list[i]);
+		char *sl = strrchr(par, '/');
+		if (sl) *sl = 0;
+		if (strcmp(par, dir)) all_there = 0;
+	}
+	return copy || !all_there;
+}
+
+/* A place to drop on (r as given to the widget calls). Draws the mark when the pointer is over it. */
+static void drop_zone(struct vui_rect r, const char *dir, int trash, float radius)
+{
+	if (!drag_on || ndrops >= MAX_DROPS || !drop_ok(dir ? dir : "", trash, (win->mods & VW_CTRL) != 0)) return;
+	struct vui_rect w = { r.x + ui.shx, r.y + ui.shy, r.w, r.h };            /* in the window */
+	if (ui.clip_on) {
+		int x0 = w.x > ui.clip.x ? w.x : ui.clip.x, y0 = w.y > ui.clip.y ? w.y : ui.clip.y;
+		int x1 = w.x + w.w < ui.clip.x + ui.clip.w ? w.x + w.w : ui.clip.x + ui.clip.w;
+		int y1 = w.y + w.h < ui.clip.y + ui.clip.h ? w.y + w.h : ui.clip.y + ui.clip.h;
+		if (x1 <= x0 || y1 <= y0) return;
+		w = (struct vui_rect){ x0, y0, x1 - x0, y1 - y0 };
+	}
+	drops[ndrops].r = w;
+	drops[ndrops].trash = trash;
+	snprintf(drops[ndrops].path, sizeof drops[0].path, "%s", dir ? dir : "");
+	if (ui.mx >= w.x && ui.mx < w.x + w.w && ui.my >= w.y && ui.my < w.y + w.h) {
+		drop_hot = ndrops;
+		vk_rrect_border(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, radius, (float)S(&ui, 2), C_HOVER, C_ACCENT);
+	}
+	ndrops++;
+}
+
+static int drop_at(int x, int y)
+{
+	for (int i = ndrops - 1; i >= 0; i--) {
+		struct vui_rect r = drops[i].r;
+		if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
+	}
+	return -1;
+}
+
+static void drop_on(int z, int copy)
+{
+	int trash = drops[z].trash;
+	const char *dir = drops[z].path;
+	if (!drop_ok(dir, trash, copy)) return;
+	if (trash || !copy)
+		for (int i = 0; i < drag_n; i++)
+			if (fops_protected(home, drag_list[i])) { say("\"%s\" is a standard folder and cannot be %s.", base_of(drag_list[i]), trash ? "deleted" : "moved"); return; }
+	char **l = drag_list;
+	int n = drag_n;
+	drag_list = NULL;
+	drag_n = 0;
+	if (dbg) fprintf(stderr, "drop %d on %s (%s)\n", n, trash ? "Trash" : dir, copy ? "copy" : "move");
+	if (trash) start_simple_job(J_TRASH, l, n, NULL, 0);
+	else start_simple_job(copy ? J_COPY : J_MOVE, l, n, dir, inside_downloads(dir));
+}
+
+/* The label that follows the pointer: what is dragged and, over a place, what a drop would do. */
+static void draw_drag_label(struct vk_canvas *c, int x, int y)
+{
+	char what[300], t[700];
+	if (drag_n == 1) snprintf(what, sizeof what, "\"%s\"", base_of(drag_list[0]));
+	else snprintf(what, sizeof what, "%d items", drag_n);
+	if (drop_hot >= 0) {
+		int trash = drops[drop_hot].trash, copy = (win->mods & VW_CTRL) && !trash;
+		const char *p = drops[drop_hot].path;
+		snprintf(t, sizeof t, "%s %s to %s", copy ? "Copy" : "Move", what, trash ? "the Trash" : !strcmp(p, home) ? "Home" : base_of(p));
+	} else snprintf(t, sizeof t, "%s", what);
+	int px = S(&ui, 13), pad = S(&ui, 10), h = S(&ui, 28);
+	int tw = vk_text_width(ui.font, VK_REGULAR, px, t), maxw = S(&ui, 420);
+	if (tw > maxw) tw = maxw;
+	int w = tw + 2 * pad;
+	x += S(&ui, 16);
+	y += S(&ui, 12);
+	if (x + w > c->w - S(&ui, 4)) x = c->w - S(&ui, 4) - w;
+	if (y + h > c->h - S(&ui, 4)) y = c->h - S(&ui, 4) - h;
+	if (x < 0) x = 0;
+	if (y < 0) y = 0;
+	vk_rrect_border(c, (float)x, (float)y, (float)w, (float)h, (float)S(&ui, 8), (float)S(&ui, 1), C_TILE, drop_hot >= 0 ? C_ACCENT : C_BORDER);
+	vui_text(&ui, x + pad, y, h, t, px, C_TEXT, VK_REGULAR, tw + S(&ui, 2));
+}
+
 /* The OK of a confirm or name dialog. */
 static void modal_ok(void)
 {
@@ -1222,7 +1345,13 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 		if (!places[i].dir) cur = view == V_TRASH;
 		else { if (places[i].dir[0]) pj(p, sizeof p, home, places[i].dir); else snprintf(p, sizeof p, "%s", home); cur = view != V_TRASH && !strcmp(cwd, p); }
 		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
-		if (vui_row(&ui, r, cur, (float)S(&ui, 10))) {
+		int sclick = vui_row(&ui, r, cur, (float)S(&ui, 10));
+		if (drag_on) {
+			char dp[PATH_MAX] = "";
+			if (places[i].dir) { if (places[i].dir[0]) pj(dp, sizeof dp, home, places[i].dir); else snprintf(dp, sizeof dp, "%s", home); }
+			drop_zone(r, dp, !places[i].dir, (float)S(&ui, 10));
+		}
+		if (sclick) {
 			if (!places[i].dir) { if (view != V_TRASH) enter_trash(1); }
 			else {
 				if (places[i].dir[0]) pj(p, sizeof p, home, places[i].dir); else snprintf(p, sizeof p, "%s", home);
@@ -1271,6 +1400,7 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 		int last = i == n - 1 && view != V_SEARCH;
 		struct vui_rect r = R(x, y + S(&ui, 3), wd[i], h - S(&ui, 6));
 		if (!last && vui_row(&ui, r, 0, (float)S(&ui, 6))) { enter_folder(full[i], 1); return; }
+		if (!last) drop_zone(r, full[i], 0, (float)S(&ui, 6));
 		vui_text(&ui, x + pad, y, h, seg[i], px, last ? C_TEXT : C_TEXT2, last ? VK_SEMIBOLD : VK_REGULAR, wd[i] - pad);
 		x += wd[i];
 	}
@@ -1351,6 +1481,14 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
 	int smx = ui.mx, smy = ui.my;
 	int blocked = modal != M_NONE || menu_open || job_visible();
+	/* dragging: starts once the held button has moved 8 px from where it went down; ends when it is let go */
+	if (drag_on && (!ui.down || !drag_allowed())) { drag_end(); if (ui.down) drag_swallow = 1; }
+	if (drag_row >= 0 && !drag_on) {
+		if (!ui.down || !drag_allowed()) drag_row = -1;
+		else if (abs(smx - ui.click_x) > S(&ui, 8) || abs(smy - ui.click_y) > S(&ui, 8)) drag_begin();
+	}
+	ndrops = 0;
+	drop_hot = -1;
 	if (blocked) ui.mx = ui.my = -1;
 
 	int sw = S(&ui, SIDEBAR), x0 = sw + S(&ui, 1);
@@ -1414,6 +1552,13 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	list_h = area.h;
 	int rh = S(&ui, ROWH);
 	content_h = nrows * rh + S(&ui, 8);
+	drag_scroll = 0;                                /* held near the list's top or bottom edge: it scrolls */
+	if (drag_on && smx >= area.x && smx < area.x + area.w) {
+		int edge = S(&ui, 28);
+		if (smy < area.y + edge && smy >= area.y - S(&ui, 40)) drag_scroll = -1;
+		else if (smy >= area.y + area.h - edge && smy < area.y + area.h + stat_h) drag_scroll = 1;
+		scroll_off += drag_scroll * S(&ui, 10);
+	}
 	vui_scroll_begin(&ui, area, content_h, &scroll_off);
 	int dbl = -1, rclick_row = -2;
 	int first = scroll_off / rh - 1, last = (scroll_off + area.h) / rh + 1;
@@ -1424,6 +1569,8 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		struct vui_rect rr = R(area.x + S(&ui, 6), area.y + i * rh, area.w - S(&ui, 12), rh);
 		int clicked = vui_row(&ui, rr, r->sel, (float)S(&ui, 6));
 		if (ui.rclick && vui_over(&ui, rr)) rclick_row = i;
+		if (ui.press && !drag_on && vui_over(&ui, rr) && drag_allowed()) drag_row = i;
+		if (r->type == FT_DIR) drop_zone(rr, r->path, 0, (float)S(&ui, 6));
 		if (clicked) {
 			int mods = win->mods;
 			if (mods & VW_CTRL) { r->sel ^= 1; cursor = anchor_row = i; }
@@ -1506,6 +1653,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 
 	if (blocked) { ui.mx = smx; ui.my = smy; }
+	if (drag_on && smx >= 0) draw_drag_label(c, smx, smy);
 
 	/* ---- things on top ---- */
 	if (modal != M_NONE || job_visible()) vk_rrect(c, 0, 0, (float)c->w, (float)c->h, 0, VK_RGBA(0x000000, 150));
@@ -1633,6 +1781,7 @@ static void rearm(void)
 	if (job_visible() && job.total == 0) NEXT(now + 60);
 	NEXT(vui_caret_due(&ui));
 	NEXT(quit_at);
+	if (drag_scroll) NEXT(now + 16);
 #undef NEXT
 	if (next) vwin_wake_at(win, next);
 }
@@ -1656,7 +1805,20 @@ static long long up_ms;
 static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 {
 	(void)w;
+	if (what == VW_PTR_UP && button == BTN_LEFT && (drag_on || drag_swallow)) {
+		/* the end of a drag: drop where the last picture had a place under the pointer; no click */
+		int z = drag_on ? drop_at(x, y) : -1;
+		if (z >= 0) drop_on(z, (win->mods & VW_CTRL) != 0);
+		drag_end();
+		drag_swallow = 0;
+		vui_pointer(&ui, what, x, y, button);
+		ui.click = 0;
+		ui.active = -1;
+		nclicks = 0;
+		return;
+	}
 	if (what == VW_PTR_UP && button == BTN_LEFT) {
+		drag_row = -1;
 		long long t = vwin_now_ms();
 		if (t - up_ms < 450 && abs(x - up_x) < S(&ui, 6) && abs(y - up_y) < S(&ui, 6)) nclicks++;
 		else nclicks = 1;
@@ -1686,6 +1848,11 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	int ctrl = mods & VW_CTRL, shift = mods & VW_SHIFT, alt = mods & VW_ALT;
 	if (dbg) fprintf(stderr, "key %u ch %u mods %d modal %d focus %d\n", code, ch, mods, modal, ui.focus);
 	if (ctrl && code == KEY_W) { vwin_quit(win); return; }
+	if (drag_on) {
+		if (code == KEY_ESC) { drag_end(); drag_swallow = 1; }
+		vwin_redraw(win);                       /* Ctrl changes the label between Move and Copy */
+		return;
+	}
 	if (job_visible() && modal == M_NONE) { if (code == KEY_ESC) job_cancel(); return; }
 	if (modal != M_NONE) {
 		if (modal == M_NAME) { vui_key(&ui, code, ch, mods); return; }
