@@ -1,3 +1,3 @@
 # Development notes
 
-Chromium 5: tabs, sessions and history files only in memory (links into /tmp); kit m26
+Chromium 6: profile in memory, history/sessions/top sites never written; kit m27
