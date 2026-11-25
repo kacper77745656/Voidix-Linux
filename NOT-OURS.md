@@ -69,6 +69,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | Argon2 reference code | 20190702 | The disk password hash (LUKS2) in vunlock, vterm, vdiskpw | CC0 / Apache-2.0 | keep (crypto) |
 | alsa-lib, alsa-ucm-conf | 1.2.16.1 | vaudio talks to the sound card through alsa-lib; UCM files say how the laptop's speakers and microphones are routed; apps load our plug-in through alsa-lib | LGPL-2.1+ / BSD-3-Clause | medium for vaudio (raw ALSA calls + our own routing for this one laptop); apps still need alsa-lib |
 | alsa-utils | 1.2.16 | amixer, aplay, alsamixer... (checking sound) | GPL-2.0+ | small (tools only; could be dropped) |
+| passt (pasta) | 2026.10.02 | Gives an app that is allowed the internet a network of its own: vapp makes a network namespace, pasta puts a tap card in it and makes the real connections for the app from the host side (so the app sees a made-up address and hardware address and cannot reach the host's 127.0.0.1). Added 2026-11-25 (maintainer chose passt over our own relay and over kernel NAT) | GPL-2.0+ / BSD-3-Clause | medium (our own relay would also give per-app traffic counts and per-site rules; needs the TCP/UDP/DNS/ping relay written) |
 | firmware-galaxybook5pro | 2026.10.16 | The firmware of section 2, packed for the installed system | see section 2 | see section 2 |
 
 ## 4. Libraries our own desktop programs use

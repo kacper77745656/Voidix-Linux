@@ -1,0 +1,49 @@
+#!/bin/sh
+# (2026-11-25, NOT RUN YET: needs the boot file with CONFIG_TUN and the package passt) The real pasta behind an allowed app's
+# own network (core/vapp/vapp.c; the fake-pasta test is net-private.sh). Runs vapp as root with a made-up allowed app and looks
+# at what the app sees from inside its sandbox:
+#   1 /dev/net/tun and /usr/bin/pasta exist (else this test is meaningless)
+#   2 the app has a tap card with the made-up hardware address 02:00:00:56:58:01 and the made-up address 10.0.2.15 and no
+#     wlan card (so not the Wi-Fi card's real address)
+#   3 a name is looked up (resolv.conf 10.0.2.3 -> pasta -> vdns on the host)
+#   4 a web page is fetched over HTTPS (curl), so connections really go out
+#   5 the host's loopback is out of reach: 127.0.0.1:53 (vdns) refuses inside the sandbox, and so does the gateway 10.0.2.2:53
+# Usage: sh tests/sandbox/net-private-real.sh   (as root, on Voidix, with Wi-Fi connected; about 30 s)
+set -u
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+T=$(mktemp -d /var/tmp/netreal.XXXXXX)
+[ -c /dev/net/tun ] && [ -x /usr/bin/pasta ] || { echo "SKIP: needs /dev/net/tun (new boot file) and /usr/bin/pasta (package passt)"; exit 2; }
+cc -O2 -Wall -std=gnu11 -o $T/vapp $REPO/core/vapp/vapp.c || { echo "FAIL: vapp does not build"; exit 1; }
+mkdir -p $T/state $T/apps $T/etc $T/home
+cat > $T/probe.sh <<'X'
+#!/bin/bash
+o=/home/app
+{ for c in /sys/class/net/*; do echo "$(basename $c) $(cat $c/address 2>/dev/null)"; done; } > $o/cards.txt
+grep -E "10\.0\.2\." /proc/net/fib_trie > $o/addr.txt 2>&1
+getent hosts example.com > $o/dns.txt 2>&1
+curl -s -m 15 -o /dev/null -w '%{http_code}' https://example.com > $o/https.txt 2>&1
+(exec 3<>/dev/tcp/127.0.0.1/53) 2>/dev/null && echo open > $o/loop.txt || echo refused > $o/loop.txt
+(exec 3<>/dev/tcp/10.0.2.2/53) 2>/dev/null && echo open > $o/gw.txt || echo refused > $o/gw.txt
+echo done > $o/done.txt
+sleep 1
+X
+cp $T/probe.sh $T/probe && chmod 755 $T/probe
+printf 'name = Net probe\ncommand = %s/probe\n' $T > $T/apps/netreal.app
+echo "netreal allow" > $T/etc/network
+CG=/sys/fs/cgroup/apps-netreal
+VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps VAPP_HOME=$T/home VAPP_CGROUP=$CG $T/vapp netreal
+rc=$?
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -f $T/home/.apps/netreal/done.txt ] && break; sleep 1; done
+P=$T/home/.apps/netreal
+pass=0 fail=0
+ok() { pass=$((pass+1)); echo "ok   $1"; }
+bad() { fail=$((fail+1)); echo "FAIL $1"; }
+[ $rc = 0 ] && ok "1 vapp started the app" || bad "1 vapp rc=$rc: $(tail -3 /run/vapp/netreal.log)"
+grep -q "02:00:00:56:58:01" $P/cards.txt && ! grep -q "^wl" $P/cards.txt && ok "2 the card has the made-up MAC and there is no wlan card" || bad "2 cards: $(cat $P/cards.txt 2>&1 | tr '\n' ';')"
+[ -s $P/addr.txt ] && ok "2 the app has 10.0.2.x" || bad "2 addresses: $(cat $P/addr.txt 2>&1)"
+grep -q "example.com" $P/dns.txt && ok "3 a name is looked up through 10.0.2.3 (vdns)" || bad "3 dns: $(cat $P/dns.txt 2>&1)"
+[ "$(cat $P/https.txt 2>&1)" = 200 ] && ok "4 HTTPS works" || bad "4 https: $(cat $P/https.txt 2>&1)"
+[ "$(cat $P/loop.txt 2>&1)" = refused ] && [ "$(cat $P/gw.txt 2>&1)" = refused ] && ok "5 the host's 127.0.0.1:53 and the gateway are out of reach" || bad "5 loopback: $(cat $P/loop.txt 2>&1) gateway: $(cat $P/gw.txt 2>&1)"
+[ -d $CG ] && echo 1 > $CG/netreal/cgroup.kill 2>/dev/null; sleep 0.5; rmdir $CG/netreal $CG 2>/dev/null
+echo "$pass passed, $fail failed (files in $T)"
+[ $fail = 0 ]

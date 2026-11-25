@@ -1,0 +1,8 @@
+# passt's own Makefile (no configure). It makes `passt` and a copy built for AVX2 (`passt.avx2`, which `passt` starts by itself on a
+# processor that has AVX2: the Lunar Lake does); pasta is the same program under another name (a link: it looks at argv[0],
+# and starts pasta.avx2 the same way). Only what vapp needs is installed: no qrap, no repair helper, no man pages, no docs.
+make -j"${JOBS:-2}" VERSION=2026_10_02 prefix=/usr passt passt.avx2 pasta pasta.avx2
+mkdir -p "$DEST/usr/bin"
+install -m755 passt passt.avx2 "$DEST/usr/bin/"
+ln -s passt "$DEST/usr/bin/pasta"
+ln -s passt.avx2 "$DEST/usr/bin/pasta.avx2"

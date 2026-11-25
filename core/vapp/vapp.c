@@ -195,9 +195,13 @@ static int trusted(const char *id)
 }
 
 /* The internet decision for an app: /etc/voidix/network has lines "ID allow" or "ID deny" (the last one counts). */
+static const char *net_etc = "/etc/voidix";            /* VAPP_NET_ETC: for tests, where "network" and "ID-host-network" are */
+
 static int net_allowed(const char *id)
 {
-	FILE *f = fopen("/etc/voidix/network", "re");
+	char np[300];
+	snprintf(np, sizeof np, "%s/network", net_etc);
+	FILE *f = fopen(np, "re");
 	if (!f) return 0;
 	char line[256], a[64], b[16];
 	int allow = 0;
@@ -205,6 +209,50 @@ static int net_allowed(const char *id)
 		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) allow = !strcmp(b, "allow");
 	fclose(f);
 	return allow;
+}
+
+/* ---- an allowed app's own network (2026-11-25) -------------------------------------------------------------------------------
+   Until then an app that was allowed the internet shared the system's network: it saw the Wi-Fi card's real hardware address
+   and could reach everything on 127.0.0.1 (vdns and whatever else listens there). Now it gets a network namespace of its own,
+   like a denied app, and pasta (passt's namespace mode: a small program that makes the real connections for it) gives it a
+   tap card there: a made-up address (10.0.2.15), a made-up hardware address, the nameserver 10.0.2.3 (forwarded to vdns on the
+   host's 127.0.0.1), and nothing else of the host: its own 127.0.0.1 is its own, the host's is not mapped, and no port is
+   forwarded either way. Needs /dev/net/tun (kernel CONFIG_TUN) and /usr/bin/pasta: where either is missing (a system that
+   was updated without the new boot file) the app shares the host's network as before. /etc/voidix/ID-host-network (a file,
+   any content) keeps one app on the host's network on purpose. If pasta fails the app does not start (never silently with
+   the host's network). For tests: VAPP_PASTA, VAPP_TUN, VAPP_NET_ETC. */
+static const char *pasta_path = "/usr/bin/pasta", *tun_path = "/dev/net/tun";
+static int private_net;                                /* this start: the app gets its own network through pasta */
+
+static int private_net_possible(const char *id)
+{
+	char f[200];
+	snprintf(f, sizeof f, "%s/%s-host-network", net_etc, id);
+	return access(f, F_OK) && !access(pasta_path, X_OK) && !access(tun_path, R_OK | W_OK);
+}
+
+/* Starts pasta for the sandbox whose first process is `init` (seen from here); 0 when the tap card is there. pasta forks into
+   the background once the card is made, and ends by itself when /proc/INIT/ns/net is gone (the sandbox's end). */
+static int start_pasta(pid_t init)
+{
+	char ns[64];
+	snprintf(ns, sizeof ns, "/proc/%d/ns/net", (int)init);
+	const char *argv[] = { "pasta", "--netns", ns, "--config-net", "-4", "-a", "10.0.2.15/24", "-g", "10.0.2.2", "-m", "1500",
+	                       "--ns-mac-addr", "02:00:00:56:58:01", "--dns-forward", "10.0.2.3", "--dns-host", "127.0.0.1",
+	                       "--map-host-loopback", "none", "--map-guest-addr", "none",
+	                       "-t", "none", "-u", "none", "-T", "none", "-U", "none",
+	                       "--no-dhcp", "--no-dhcpv6", "--no-ndp", "--no-ra", "--runas", "65534:65534", NULL };
+	pid_t p = fork();
+	if (p < 0) return -1;
+	if (p == 0) {
+		int nul = open("/dev/null", O_RDONLY);
+		if (nul >= 0) { dup2(nul, 0); close(nul); }
+		execv(pasta_path, (char *const *)argv);
+		_exit(127);
+	}
+	int st;
+	while (waitpid(p, &st, 0) < 0) if (errno != EINTR) return -1;
+	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
 }
 
 static void mkdir_p(const char *path, mode_t m)
@@ -568,6 +616,10 @@ static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 		snprintf(d, sizeof d, "%s/etc/%s", R, copy[i]);
 		copy_file(s, d);                               /* follows links (resolv.conf may point into /run) */
 	}
+	if (private_net) {
+		snprintf(d, sizeof d, "%s/etc/resolv.conf", R);
+		put_file(d, "nameserver 10.0.2.3\n", 0644);   /* pasta hands these queries to vdns on the host */
+	}
 	snprintf(d, sizeof d, "%s/etc/hosts", R);
 	if (access(d, F_OK)) put_file(d, "127.0.0.1 localhost voidix\n::1 localhost voidix\n", 0644);
 	snprintf(d, sizeof d, "%s/etc/voidix", R);         /* switches apps may look at (e.g. librewolf-no-sandbox) */
@@ -924,6 +976,9 @@ int main(int argc, char **argv)
 	if (getenv("VAPP_SAVER")) saver_flag = getenv("VAPP_SAVER");
 	if (getenv("VAPP_STATE")) state_dir = getenv("VAPP_STATE");
 	if (getenv("VAPP_APPS")) apps_dir = getenv("VAPP_APPS");
+	if (getenv("VAPP_NET_ETC")) net_etc = getenv("VAPP_NET_ETC");
+	if (getenv("VAPP_PASTA")) pasta_path = getenv("VAPP_PASTA");
+	if (getenv("VAPP_TUN")) tun_path = getenv("VAPP_TUN");
 	const char *id = argv[1];
 	struct desc d;
 	read_desc(id, &d);
@@ -974,17 +1029,36 @@ int main(int argc, char **argv)
 	if (!group_empty(cg)) end_old_copy(id, cg);
 
 	cg_join(cg);
-	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net ? 0 : CLONE_NEWNET);
+	private_net = net && private_net_possible(id);
+	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net && !private_net ? 0 : CLONE_NEWNET);
 	if (unshare(flags)) fail("cannot make the sandbox: %s", strerror(errno));
-	if (!net) loopback_up();
+	if (!net || private_net) loopback_up();
 	(void)!sethostname("voidix", 6);
+	int go[2] = { -1, -1 };                            /* the first process waits here until the network card is there */
+	if (private_net && pipe2(go, O_CLOEXEC)) fail("cannot make the sandbox: %s", strerror(errno));
 	pid_t init = fork();
 	if (init < 0) fail("cannot make the sandbox: %s", strerror(errno));
 	if (init == 0) {
 		char R[300];
 		snprintf(R, sizeof R, "/run/vapp/%s.root", id);
+		if (go[1] >= 0) close(go[1]);
+		if (go[0] >= 0) {                              /* before the new root: pivot_root moves the root of every process in this */
+			char b = 0;                                /* mount namespace, the parent's too, and it still has to start pasta */
+			if (read(go[0], &b, 1) != 1 || b != 'Y') _exit(125);
+			close(go[0]);
+		}
 		make_root(R, id, uid, &w, d.x11);
 		sandbox_init(uid, id, &d);
+	}
+	if (private_net) {
+		close(go[0]);
+		if (start_pasta(init)) {
+			kill(init, SIGKILL);
+			waitpid(init, NULL, 0);
+			fail("cannot make %s's own network (pasta did not start: see /run/vapp/%s.log)", id, id);
+		}
+		(void)!write(go[1], "Y", 1);
+		close(go[1]);
 	}
 	/* Outside: remember who holds the sandbox (for joining later). */
 	mkdir("/run/vapp", 0700);
@@ -992,6 +1066,6 @@ int main(int argc, char **argv)
 	snprintf(pf, sizeof pf, "/run/vapp/%s.pid", id);
 	snprintf(num, sizeof num, "%d\n", (int)init);
 	put_file(pf, num, 0600);
-	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? "allowed" : "not allowed");
+	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? (private_net ? "allowed, on its own network" : "allowed, on the host's network") : "not allowed");
 	_exit(0);
 }
