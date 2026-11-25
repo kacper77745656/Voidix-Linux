@@ -209,6 +209,23 @@ for p in "$C"/Default "$C"/Profile*; do
 		"$p/Favicons" "$p/Favicons-journal" "$p/Shortcuts" "$p/Shortcuts-journal" \
 		"$p/Network Action Predictor" "$p/Network Action Predictor-journal" "$p/Bookmarks" "$p/Bookmarks.bak"
 done
+# Nothing of tabs, sessions or history may reach the disk even while Chromium runs, or after a crash or power loss (maintainer,
+# 2026-11-25: "get rid of any way you can physically remember any tabs and sessions after closing"): these files and folders are
+# links into the sandbox's /tmp, which is memory, so Chromium writes them there and they vanish with the sandbox. Made only
+# when no copy runs (a running copy has its links already).
+if [ -z "$running" ]; then
+	M=/tmp/chromium-mem; mkdir -p "$M" "$C/Default"
+	for p in "$C"/Default "$C"/Profile*; do
+		[ -d "$p" ] || continue
+		d=$M/${p##*/}; mkdir -p "$d"
+		for f in Sessions "Session Storage" History History-journal "Visited Links" "Top Sites" "Top Sites-journal" \
+			Favicons Favicons-journal Shortcuts Shortcuts-journal "Network Action Predictor" "Network Action Predictor-journal" \
+			"Current Session" "Current Tabs" "Last Session" "Last Tabs"; do
+			case $f in Sessions|"Session Storage") mkdir -p "$d/$f" ;; esac
+			rm -rf "$p/$f"; ln -s "$d/$f" "$p/$f"
+		done
+	done
+fi
 # uBlock Origin Lite runs from a copy in the app's own folder: Chromium writes its prepared filter lists next to an
 # unpacked extension (_metadata), and /usr is read-only ("Internal error while parsing rules" otherwise). The copy is
 # made again only when the package brings another version.
