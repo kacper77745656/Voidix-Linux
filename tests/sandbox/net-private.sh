@@ -18,12 +18,12 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d /var/tmp/netpriv.XXXXXX)
 cc -O2 -Wall -std=gnu11 -o $T/vapp $REPO/core/vapp/vapp.c || { echo "FAIL: vapp does not build"; exit 1; }
 mkdir -p $T/state $T/apps $T/etc $T/home
-printf 'name = Net test\ncommand = /usr/bin/sh -c "cat /proc/net/dev > /home/app/dev.txt; cat /etc/resolv.conf > /home/app/resolv.txt 2>&1; echo started > /home/app/started.txt; sleep 1"\n' > $T/apps/nettest.app
+printf 'name = Net test\ncommand = /usr/bin/sh -c "cat /proc/net/dev > /home/app/dev.txt; ls /sys/class/net > /home/app/sys.txt 2>&1; cat /etc/resolv.conf > /home/app/resolv.txt 2>&1; echo started > /home/app/started.txt; sleep 1"\n' > $T/apps/nettest.app
 cat > $T/pasta <<'X'
 #!/bin/sh
-# a fake pasta: log the arguments, check the namespace is not the host's (HOST_NS), exit as told
+# a fake pasta: log the arguments, check the namespace file is not the host's network (HOST_NS = its inode), exit as told
 echo "$@" >> "$FAKE_LOG"
-ns=$(readlink "$2")
+ns=$(stat -L -c %i "$2")
 [ -n "$ns" ] && [ "$ns" != "$HOST_NS" ] && echo "own-namespace" >> "$FAKE_LOG"
 [ "$FAKE_MODE" = fail ] && exit 1
 exit 0
@@ -38,7 +38,7 @@ run() {   # NAME allow|deny pasta-mode tun-path [host-network]
 	[ "$2" = allow ] && echo "nettest allow" > $T/etc/network || echo "nettest deny" > $T/etc/network
 	[ -n "${5:-}" ] && : > $T/etc/nettest-host-network
 	rm -f /run/vapp/nettest.pid
-	HOST_NS=$(readlink /proc/self/ns/net) FAKE_LOG=$T/$1.log FAKE_MODE=$3 VAPP_PASTA=$T/pasta VAPP_TUN=$4 VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps \
+	HOST_NS=$(stat -L -c %i /proc/self/ns/net) FAKE_LOG=$T/$1.log FAKE_MODE=$3 VAPP_PASTA=$T/pasta VAPP_TUN=$4 VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps \
 		VAPP_HOME=$T/home VAPP_CGROUP=$CG $T/vapp nettest > $T/$1.out 2>&1
 	echo $? > $T/$1.rc
 	sleep 2.5
@@ -51,9 +51,10 @@ run A allow ok /dev/null
 awk 'NR>2 {sub(":.*",""); gsub(" ",""); print}' $P/dev.txt | grep -qx lo && [ "$(awk 'NR>2' $P/dev.txt | wc -l)" = 1 ] && ok "A only lo inside the app (no wlan card, no real MAC)" || bad "A cards: $(awk 'NR>2 {print $1}' $P/dev.txt | tr '\n' ' ')"
 [ "$(cat $P/resolv.txt)" = "nameserver 10.0.2.3" ] && ok "A the nameserver is pasta's 10.0.2.3" || bad "A resolv.conf: $(cat $P/resolv.txt)"
 grep -q "^own-namespace" $T/A.log && ok "A pasta got the app's own network namespace" || bad "A pasta log: $(cat $T/A.log)"
-for o in "--config-net" "--ns-mac-addr" "--map-host-loopback none" "--map-guest-addr none" "-t none -u none -T none -U none" "--dns-host 127.0.0.1" "--runas 65534:65534"; do
+for o in "--config-net" "--ns-mac-addr" "--map-host-loopback none" "--map-guest-addr none" "-t none -u none -T none -U none" "--dns-host 127.0.0.1" "--runas 0:0"; do
 	grep -q -- "$o" $T/A.log && ok "A pasta option: $o" || bad "A pasta option missing: $o"
 done
+[ "$(cat $P/sys.txt | tr -d '\n ')" = lo ] && ok "A /sys/class/net lists only lo (not the host's wlan0 and its hardware address)" || bad "A /sys/class/net: $(cat $P/sys.txt | tr '\n' ' ')"
 run B allow fail /dev/null
 [ "$(cat $T/B.rc)" != 0 ] && [ ! -f $P/started.txt ] && tail -3 /run/vapp/nettest.log | grep -qi "own network" && ok "B pasta fails: vapp stops with a message, the app never runs" || bad "B rc=$(cat $T/B.rc) started=$(ls $P 2>&1 | tr '\n' ' ') log=$(tail -2 /run/vapp/nettest.log)"
 run C allow ok /nonexistent
@@ -61,6 +62,7 @@ run C allow ok /nonexistent
 run D allow ok /dev/null host
 [ -f $P/started.txt ] && [ ! -s $T/D.log ] && [ "$(awk 'NR>2' $P/dev.txt | wc -l)" -gt 1 ] && ok "D ID-host-network keeps the app on the host's network" || bad "D started=$(ls $P 2>&1 | tr '\n' ' ') pasta log: $(cat $T/D.log)"
 run E deny ok /dev/null
+[ "$(cat $P/sys.txt | tr -d '\n ')" = lo ] && ok "E /sys/class/net lists only lo" || bad "E /sys/class/net: $(cat $P/sys.txt | tr '\n' ' ')"
 [ -f $P/started.txt ] && [ ! -s $T/E.log ] && [ "$(awk 'NR>2' $P/dev.txt | wc -l)" = 1 ] && ok "E not allowed: empty network, pasta not asked" || bad "E started=$(ls $P 2>&1 | tr '\n' ' ') pasta log: $(cat $T/E.log)"
 # F, G: an app the user marked trusted (no sandbox): "ID deny" cuts it off (an empty network), no line leaves the host's network
 chmod 777 $T
@@ -69,7 +71,7 @@ runt() {   # NAME LINE-IN-network
 	rm -rf $T/home/.apps $T/etc/* $T/trusted.dev; : > $T/$1.log
 	echo nettest > $T/etc/trusted; [ -n "$2" ] && echo "$2" > $T/etc/network
 	rm -f /run/vapp/nettest.pid
-	HOST_NS=$(readlink /proc/self/ns/net) FAKE_LOG=$T/$1.log FAKE_MODE=ok VAPP_PASTA=$T/pasta VAPP_TUN=/dev/null VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps \
+	HOST_NS=$(stat -L -c %i /proc/self/ns/net) FAKE_LOG=$T/$1.log FAKE_MODE=ok VAPP_PASTA=$T/pasta VAPP_TUN=/dev/null VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps \
 		VAPP_HOME=$T/home VAPP_CGROUP=$CG $T/vapp nettest > $T/$1.out 2>&1
 	sleep 2
 	[ -d $CG ] && echo 1 > $CG/nettest/cgroup.kill 2>/dev/null

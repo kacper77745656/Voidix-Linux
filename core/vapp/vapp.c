@@ -246,15 +246,27 @@ static int private_net_possible(const char *id)
 
 /* Starts pasta for the sandbox whose first process is `init` (seen from here); 0 when the tap card is there. pasta forks into
    the background once the card is made, and ends by itself when /proc/INIT/ns/net is gone (the sandbox's end). */
-static int start_pasta(pid_t init)
+/* pasta is given the network as a file (a bind mount of /proc/INIT/ns/net), not as the /proc path: it drops its capabilities before it
+   opens the path, and the kernel then refuses it ("Couldn't open network namespace: Permission denied": the first process of the
+   sandbox has more capabilities than pasta). It stays uid 0 (--runas 0:0) because it has to enter the namespace after that, which
+   "nobody" cannot; it still closes itself in (own mount namespace with an empty root, no capabilities, a seccomp filter). pasta
+   is made after the unshare, so it lives in the sandbox's process namespace: when the sandbox's first process ends, the kernel
+   ends pasta too. The mount is made in vapp's own mount namespace (made private first) and goes away with it. */
+static int start_pasta(pid_t init, const char *id)
 {
-	char ns[64];
-	snprintf(ns, sizeof ns, "/proc/%d/ns/net", (int)init);
+	char ns[320], src[64];
+	snprintf(ns, sizeof ns, "/run/vapp/%s.net", id);
+	snprintf(src, sizeof src, "/proc/%d/ns/net", (int)init);
+	int nf = open(ns, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (nf < 0) return -1;
+	close(nf);
+	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) return -1;
+	if (mount(src, ns, NULL, MS_BIND, NULL)) return -1;
 	const char *argv[] = { "pasta", "--netns", ns, "--config-net", "-4", "-a", "10.0.2.15/24", "-g", "10.0.2.2", "-m", "1500",
 	                       "--ns-mac-addr", "02:00:00:56:58:01", "--dns-forward", "10.0.2.3", "--dns-host", "127.0.0.1",
 	                       "--map-host-loopback", "none", "--map-guest-addr", "none",
 	                       "-t", "none", "-u", "none", "-T", "none", "-U", "none",
-	                       "--no-dhcp", "--no-dhcpv6", "--no-ndp", "--no-ra", "--runas", "65534:65534", NULL };
+	                       "--no-dhcp", "--no-dhcpv6", "--no-ndp", "--no-ra", "--runas", "0:0", NULL };
 	pid_t p = fork();
 	if (p < 0) return -1;
 	if (p == 0) {
@@ -671,7 +683,7 @@ static void host_link(const char *R, const char *name)
 }
 
 /* Build the new root at R (a fresh tmpfs) and switch into it. Runs as process 1 of the new process namespace. */
-static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, int x11)
+static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, int x11, int own_net)
 {
 	char d[600];
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) fail("cannot make mounts private: %s", strerror(errno));
@@ -690,8 +702,14 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	make_etc(R, id, uid, x11);
 	make_dev(R);
 	snprintf(d, sizeof d, "%s/sys", R);
-	must_mount("/sys", d, NULL, MS_BIND, NULL);        /* not recursive: no cgroups, no debug or security file systems */
-	must_mount(NULL, d, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	if (own_net) {
+		/* The app has a network of its own (empty, or the one pasta fills): a fresh sysfs shows only ITS cards. The bind mount of the
+		   host's /sys below would list the host's wlan0 with its real hardware address in /sys/class/net (2026-11-25). */
+		must_mount("sysfs", d, "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, NULL);
+	} else {
+		must_mount("/sys", d, NULL, MS_BIND, NULL);    /* not recursive: no cgroups, no debug or security file systems */
+		must_mount(NULL, d, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	}
 	snprintf(d, sizeof d, "%s/tmp", R);
 	/* The app's memory file systems have sizes (of the machine's memory), so that one app cannot fill the memory with files:
 	   without a size each of them could take half of it. */
@@ -1050,29 +1068,42 @@ int main(int argc, char **argv)
 
 	cg_join(cg);
 	private_net = net && private_net_possible(id);
-	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net && !private_net ? 0 : CLONE_NEWNET);
+	/* An app on its own network (private_net) gets that network from its first process, below, not from vapp: pasta is started by vapp
+	   and has to stay in the host's network (where the real connections are made) while it fills the app's. */
+	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net ? 0 : CLONE_NEWNET);
 	if (unshare(flags)) fail("cannot make the sandbox: %s", strerror(errno));
-	if (!net || private_net) loopback_up();
+	if (!net) loopback_up();
 	(void)!sethostname("voidix", 6);
-	int go[2] = { -1, -1 };                            /* the first process waits here until the network card is there */
-	if (private_net && pipe2(go, O_CLOEXEC)) fail("cannot make the sandbox: %s", strerror(errno));
+	int go[2] = { -1, -1 }, up[2] = { -1, -1 };        /* up: the first process says its network exists; go: vapp says the card is there */
+	if (private_net && (pipe2(go, O_CLOEXEC) || pipe2(up, O_CLOEXEC))) fail("cannot make the sandbox: %s", strerror(errno));
 	pid_t init = fork();
 	if (init < 0) fail("cannot make the sandbox: %s", strerror(errno));
 	if (init == 0) {
 		char R[300];
 		snprintf(R, sizeof R, "/run/vapp/%s.root", id);
 		if (go[1] >= 0) close(go[1]);
+		if (up[0] >= 0) close(up[0]);
+		if (up[1] >= 0) {                              /* its own network: empty but for lo; vapp (still on the host's network) fills it */
+			if (unshare(CLONE_NEWNET)) _exit(125);
+			loopback_up();
+			if (write(up[1], "U", 1) != 1) _exit(125);
+			close(up[1]);
+		}
 		if (go[0] >= 0) {                              /* before the new root: pivot_root moves the root of every process in this */
 			char b = 0;                                /* mount namespace, the parent's too, and it still has to start pasta */
 			if (read(go[0], &b, 1) != 1 || b != 'Y') _exit(125);
 			close(go[0]);
 		}
-		make_root(R, id, uid, &w, d.x11);
+		make_root(R, id, uid, &w, d.x11, !net || private_net);
 		sandbox_init(uid, id, &d);
 	}
 	if (private_net) {
 		close(go[0]);
-		if (start_pasta(init)) {
+		close(up[1]);
+		char b = 0;
+		int bad = read(up[0], &b, 1) != 1 || b != 'U';
+		close(up[0]);
+		if (bad || start_pasta(init, id)) {
 			kill(init, SIGKILL);
 			waitpid(init, NULL, 0);
 			fail("cannot make %s's own network (pasta did not start: see /run/vapp/%s.log)", id, id);

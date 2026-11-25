@@ -15,31 +15,32 @@ T=$(mktemp -d /var/tmp/netreal.XXXXXX)
 [ -c /dev/net/tun ] && [ -x /usr/bin/pasta ] || { echo "SKIP: needs /dev/net/tun (new boot file) and /usr/bin/pasta (package passt)"; exit 2; }
 cc -O2 -Wall -std=gnu11 -o $T/vapp $REPO/core/vapp/vapp.c || { echo "FAIL: vapp does not build"; exit 1; }
 mkdir -p $T/state $T/apps $T/etc $T/home
-cat > $T/probe.sh <<'X'
-#!/bin/bash
+mkdir -p $T/home/.apps/netreal
+cat > $T/home/.apps/netreal/probe.sh <<'X'
 o=/home/app
-{ for c in /sys/class/net/*; do echo "$(basename $c) $(cat $c/address 2>/dev/null)"; done; } > $o/cards.txt
-grep -E "10\.0\.2\." /proc/net/fib_trie > $o/addr.txt 2>&1
+for c in /sys/class/net/*; do echo $(basename $c) $(cat $c/address 2>/dev/null); done > $o/cards.txt
+grep -E '10[.]0[.]2[.]' /proc/net/fib_trie > $o/addr.txt 2>&1
 getent hosts example.com > $o/dns.txt 2>&1
 curl -s -m 15 -o /dev/null -w '%{http_code}' https://example.com > $o/https.txt 2>&1
-(exec 3<>/dev/tcp/127.0.0.1/53) 2>/dev/null && echo open > $o/loop.txt || echo refused > $o/loop.txt
-(exec 3<>/dev/tcp/10.0.2.2/53) 2>/dev/null && echo open > $o/gw.txt || echo refused > $o/gw.txt
+curl -s -m 3 telnet://127.0.0.1:53 </dev/null >/dev/null 2>&1 && echo open > $o/loop.txt || echo refused > $o/loop.txt
+curl -s -m 3 telnet://10.0.2.2:53 </dev/null >/dev/null 2>&1 && echo open > $o/gw.txt || echo refused > $o/gw.txt
 echo done > $o/done.txt
 sleep 1
 X
-cp $T/probe.sh $T/probe && chmod 755 $T/probe
-printf 'name = Net probe\ncommand = %s/probe\n' $T > $T/apps/netreal.app
+printf 'name = Net probe\ncommand = /usr/bin/bash /home/app/probe.sh\n' > $T/apps/netreal.app
 echo "netreal allow" > $T/etc/network
 CG=/sys/fs/cgroup/apps-netreal
 VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps VAPP_HOME=$T/home VAPP_CGROUP=$CG $T/vapp netreal
 rc=$?
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -f $T/home/.apps/netreal/done.txt ] && break; sleep 1; done
+for i in $(seq 1 60); do [ -f $T/home/.apps/netreal/done.txt ] && break; sleep 1; done
 P=$T/home/.apps/netreal
 pass=0 fail=0
 ok() { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
 [ $rc = 0 ] && ok "1 vapp started the app" || bad "1 vapp rc=$rc: $(tail -3 /run/vapp/netreal.log)"
-grep -q "02:00:00:56:58:01" $P/cards.txt && ! grep -q "^wl" $P/cards.txt && ok "2 the card has the made-up MAC and there is no wlan card" || bad "2 cards: $(cat $P/cards.txt 2>&1 | tr '\n' ';')"
+HOSTMAC=$(cat /sys/class/net/wlan0/address 2>/dev/null)
+[ "$(wc -l < $P/cards.txt)" = 2 ] && ! grep -qi "$HOSTMAC" $P/cards.txt && ok "2 the app sees lo and one card, not the host's hardware address ($(grep -v '^lo' $P/cards.txt | tr '\n' ' '))" || bad "2 cards (host's is $HOSTMAC): $(cat $P/cards.txt 2>&1 | tr '\n' ';')"
+grep -q "02:00:00:56:58:01" $P/cards.txt && ok "2 the card has the made-up MAC" || bad "2 the card does not have the made-up MAC 02:00:00:56:58:01"
 [ -s $P/addr.txt ] && ok "2 the app has 10.0.2.x" || bad "2 addresses: $(cat $P/addr.txt 2>&1)"
 grep -q "example.com" $P/dns.txt && ok "3 a name is looked up through 10.0.2.3 (vdns)" || bad "3 dns: $(cat $P/dns.txt 2>&1)"
 [ "$(cat $P/https.txt 2>&1)" = 200 ] && ok "4 HTTPS works" || bad "4 https: $(cat $P/https.txt 2>&1)"
