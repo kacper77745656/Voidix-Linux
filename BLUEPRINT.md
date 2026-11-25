@@ -1,3 +1,3 @@
 # Development notes
 
-An allowed app gets its own network through pasta (voidix-core 0.31, passt, kernel TUN); desktop 0.65
+Trusted apps get an Internet switch (voidix-core 0.32, voidix-desktop 0.66)

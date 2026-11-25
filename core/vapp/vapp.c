@@ -189,26 +189,39 @@ static int package_trusted(const char *id)
 	return 0;
 }
 
+static const char *net_etc = "/etc/voidix";            /* VAPP_NET_ETC: for tests, where "trusted", "network" and "ID-host-network" are */
+static const char *net_trusted_path(void)             /* /etc/voidix/trusted (net_etc/trusted in tests) */
+{
+	static char p[300];
+	snprintf(p, sizeof p, "%s/trusted", net_etc);
+	return p;
+}
+
 static int trusted(const char *id)
 {
-	return package_trusted(id) || listed_in("/etc/voidix/trusted", id);
+	return package_trusted(id) || listed_in(net_trusted_path(), id);
 }
 
 /* The internet decision for an app: /etc/voidix/network has lines "ID allow" or "ID deny" (the last one counts). */
-static const char *net_etc = "/etc/voidix";            /* VAPP_NET_ETC: for tests, where "network" and "ID-host-network" are */
 
-static int net_allowed(const char *id)
+/* What /etc/voidix/network says about the app: 1 allow, 0 deny, -1 nothing (the last line for the app counts). */
+static int net_state(const char *id)
 {
 	char np[300];
 	snprintf(np, sizeof np, "%s/network", net_etc);
 	FILE *f = fopen(np, "re");
-	if (!f) return 0;
+	if (!f) return -1;
 	char line[256], a[64], b[16];
-	int allow = 0;
+	int st = -1;
 	while (fgets(line, sizeof line, f))
-		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) allow = !strcmp(b, "allow");
+		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) st = !strcmp(b, "allow") ? 1 : !strcmp(b, "deny") ? 0 : st;
 	fclose(f);
-	return allow;
+	return st;
+}
+
+static int net_allowed(const char *id)
+{
+	return net_state(id) == 1;
 }
 
 /* ---- an allowed app's own network (2026-11-25) -------------------------------------------------------------------------------
@@ -983,7 +996,9 @@ int main(int argc, char **argv)
 	struct desc d;
 	read_desc(id, &d);
 	int trust = trusted(id);
-	int net = trust || net_allowed(id);
+	/* maintainer, 2026-11-25: an app the USER marked trusted has the internet unless he switched it off (a "deny" line; no line = on, as
+	   before); the packages' own apps always have it. A trusted app without the internet still has no sandbox, only an empty network. */
+	int net = trust ? (package_trusted(id) || net_state(id) != 0) : net_allowed(id);
 	int rootapp = d.root && package_trusted(id);
 	if (d.root && !rootapp) fprintf(stderr, "vapp: %s: asks for root but is not one of the packages' own apps: runs as its own user\n", id);
 	unlimited = rootapp && d.cpu_all;
@@ -1008,6 +1023,11 @@ int main(int argc, char **argv)
 	if (trust) {                                       /* our own apps: own user and group, no sandbox */
 		fprintf(stderr, "vapp: %s: started (trusted: no sandbox)\n", id);
 		cg_join(cg);
+		if (!net) {
+			if (unshare(CLONE_NEWNET)) fail("cannot cut %s off from the internet: %s", id, strerror(errno));
+			loopback_up();
+			fprintf(stderr, "vapp: %s: internet switched off (empty network)\n", id);
+		}
 		if (!rootapp) {                                    /* its own user, but the user's files are its too */
 			char why[160];
 			if (home_view(w.home, w.priv, uid, why, sizeof why))

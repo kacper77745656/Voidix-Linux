@@ -18,6 +18,8 @@ run() {   # NAME SCRIPT-LINES
 	printf 'name = LibreWolf\ncommand = /usr/bin/true\nicon = vk:browser\n' > $R/usr/share/apps/librewolf.app
 	printf 'name = Notes\ncommand = /usr/bin/true\n' > $R/usr/share/apps/notes.app
 	printf 'librewolf allow\nnotes allow\n' > $R/etc/voidix/network
+	[ -n "${TRUST:-}" ] && echo $TRUST > $R/etc/voidix/trusted
+	[ -n "${NONET:-}" ] && : > $R/etc/voidix/network
 	echo 4242 > $R/sys/fs/cgroup/apps/librewolf/cgroup.procs; : > $R/sys/fs/cgroup/apps/librewolf/cgroup.kill
 	echo 73 > $R/sys/class/power_supply/BAT0/capacity; echo Discharging > $R/sys/class/power_supply/BAT0/status; echo Battery > $R/sys/class/power_supply/BAT0/type
 	printf '%s\n' "$2" > $T/script
@@ -43,6 +45,14 @@ grep -q "^librewolf deny" $endnow/sroot/etc/voidix/network && ok "the new settin
 [ "$(cat $endnow/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" = 1 ] && ok "End now ends the open app (cgroup.kill)" || bad "End now: cgroup.kill is empty"
 [ -z "$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && grep -q "^librewolf deny" $later/sroot/etc/voidix/network && ok "Next start keeps it running and saves the setting" || bad "Next start: kill='$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)'"
 grep -q "^notes deny" $closed/sroot/etc/voidix/network && [ -z "$(cat $closed/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && [ ! -e $closed/sroot/sys/fs/cgroup/apps/notes ] && ok "an app that is not open: saved, no question, nothing ended" || bad "closed app case"
+# a trusted app (marked by the user) has a switch too: on without a line in the file; switching it off writes "deny"
+TRUST=notes NONET=1 run tr1 "1500 click 868 446
+3000 quit"
+grep -q "^notes deny" $tr1/sroot/etc/voidix/network && [ ! -e $tr1/sroot/sys/fs/cgroup/apps/notes ] && ok "a trusted app without a line shows the switch on; clicking it saves deny" || bad "trusted switch: $(cat $tr1/sroot/etc/voidix/network)"
+TRUST=notes run tr2 "1500 click 868 446
+2300 click 868 446
+3000 quit"
+tail -1 $tr2/sroot/etc/voidix/network | grep -q "^notes allow" && ok "a trusted app switched back on saves allow" || bad "trusted back on: $(cat $tr2/sroot/etc/voidix/network)"
 grep -q "Sanitizer\|runtime error" $endnow/vs.log $later/vs.log $closed/vs.log && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]

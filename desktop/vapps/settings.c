@@ -659,7 +659,7 @@ static void card(int x, int y, int w, int h) { vk_rrect(ui.cv, (float)VX(&ui, x)
 
 static void draw_apps(int x, int y, int w)
 {
-	y = heading(x, y, w, "Apps", "Internet, background and trust for each app. Changes apply the next time the app starts; for the internet you can also end an open app to apply it at once.");
+	y = heading(x, y, w, "Apps", "Internet, background and trust for each app (a trusted app can have the internet switched off too). Changes apply the next time the app starts; for the internet you can also end an open app to apply it at once.");
 	if (!napps) { vui_text(&ui, x, y, S(&ui, 24), "No apps found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w); return; }
 	int rowh = S(&ui, 64), colw = S(&ui, 120);
 	int ic = x + w - 3 * colw;          /* internet column */
@@ -691,20 +691,22 @@ static void draw_apps(int x, int y, int w)
 		         S(&ui, 12), C_TEXT2, VK_REGULAR, tmax);
 		int ty = ry + (rowh - S(&ui, 24)) / 2;
 		/* internet */
-		if (trusted) {
+		if (a->pkg_trusted) {
 			const char *t = "Always";
 			int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 13), t);
 			vui_text(&ui, ic + (colw - tw) / 2, ry, rowh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, colw);
 		} else {
 			int ns = a->net;
-			if (vui_toggle(&ui, ic + (colw - S(&ui, 44)) / 2, ty, ns == 1, 1)) {
-				if (net_set(a->id, ns != 1)) snprintf(apps_note, sizeof apps_note, "Could not save the internet setting.");
+			int on = trusted ? ns != 0 : ns == 1;       /* a trusted app has the internet unless it was switched off */
+			if (vui_toggle(&ui, ic + (colw - S(&ui, 44)) / 2, ty, on, 1)) {
+				int allow = !on;
+				if (net_set(a->id, allow)) snprintf(apps_note, sizeof apps_note, "Could not save the internet setting.");
 				else if (app_running(a->id)) {
 					apps_note[0] = 0;
 					snprintf(netask_id, sizeof netask_id, "%.63s", a->id);
-					netask_allow = ns != 1;
+					netask_allow = allow;
 					scroll_off[PG_APPS] = 1 << 20;
-				} else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, ns != 1 ? "allowed" : "not allowed");
+				} else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, allow ? "allowed" : "not allowed");
 				load_states();
 			}
 			if (ns < 0) {

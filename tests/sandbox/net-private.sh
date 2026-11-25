@@ -11,6 +11,7 @@
 #      host's, /proc/net/dev lists the host's cards).
 #   D  /etc/voidix/ID-host-network exists: the host's network on purpose, pasta not asked.
 #   E  not allowed: an empty network, pasta not asked.
+#   F-H a trusted app (no sandbox): "deny" gives it an empty network; no line or "allow" leaves the host's network.
 # Usage: sh tests/sandbox/net-private.sh   (as root, on Voidix; takes about 15 s)
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -61,6 +62,25 @@ run D allow ok /dev/null host
 [ -f $P/started.txt ] && [ ! -s $T/D.log ] && [ "$(awk 'NR>2' $P/dev.txt | wc -l)" -gt 1 ] && ok "D ID-host-network keeps the app on the host's network" || bad "D started=$(ls $P 2>&1 | tr '\n' ' ') pasta log: $(cat $T/D.log)"
 run E deny ok /dev/null
 [ -f $P/started.txt ] && [ ! -s $T/E.log ] && [ "$(awk 'NR>2' $P/dev.txt | wc -l)" = 1 ] && ok "E not allowed: empty network, pasta not asked" || bad "E started=$(ls $P 2>&1 | tr '\n' ' ') pasta log: $(cat $T/E.log)"
+# F, G: an app the user marked trusted (no sandbox): "ID deny" cuts it off (an empty network), no line leaves the host's network
+chmod 777 $T
+printf 'name = Net test\ncommand = /usr/bin/sh -c "cat /proc/net/dev > %s/trusted.dev; sleep 1"\n' $T > $T/apps/nettest.app
+runt() {   # NAME LINE-IN-network
+	rm -rf $T/home/.apps $T/etc/* $T/trusted.dev; : > $T/$1.log
+	echo nettest > $T/etc/trusted; [ -n "$2" ] && echo "$2" > $T/etc/network
+	rm -f /run/vapp/nettest.pid
+	HOST_NS=$(readlink /proc/self/ns/net) FAKE_LOG=$T/$1.log FAKE_MODE=ok VAPP_PASTA=$T/pasta VAPP_TUN=/dev/null VAPP_NET_ETC=$T/etc VAPP_STATE=$T/state VAPP_APPS=$T/apps \
+		VAPP_HOME=$T/home VAPP_CGROUP=$CG $T/vapp nettest > $T/$1.out 2>&1
+	sleep 2
+	[ -d $CG ] && echo 1 > $CG/nettest/cgroup.kill 2>/dev/null
+	sleep 0.3
+}
+runt F "nettest deny"
+[ "$(awk 'NR>2' $T/trusted.dev | wc -l)" = 1 ] && ok "F trusted app switched off: empty network" || bad "F cards: $(awk 'NR>2 {print $1}' $T/trusted.dev 2>&1 | tr '\n' ' ') $(tail -2 /run/vapp/nettest.log)"
+runt G ""
+[ "$(awk 'NR>2' $T/trusted.dev | wc -l)" -gt 1 ] && [ ! -s $T/G.log ] && ok "G trusted app with no line: the host's network (as before)" || bad "G cards: $(awk 'NR>2 {print $1}' $T/trusted.dev 2>&1 | tr '\n' ' ')"
+runt H "nettest allow"
+[ "$(awk 'NR>2' $T/trusted.dev | wc -l)" -gt 1 ] && ok "H trusted app allowed: the host's network" || bad "H cards: $(awk 'NR>2 {print $1}' $T/trusted.dev 2>&1 | tr '\n' ' ')"
 rmdir $CG/nettest $CG 2>/dev/null
 echo "$pass passed, $fail failed (files in $T)"
 [ $fail = 0 ]
