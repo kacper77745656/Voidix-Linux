@@ -1,0 +1,48 @@
+#!/bin/sh
+# (2026-11-25) Settings, Apps page: changing the Internet switch of an app that is open (per-app network permission, "live
+# changes"; maintainer chose: ask first). The network is fixed when an app starts, so the card "X is open" offers "End now" (the
+# app's control group gets cgroup.kill) or "Next start" (nothing is ended). Fake root with a running LibreWolf (a cgroup.procs
+# with a process in it) and a Notes that is not running. Click coordinates are screen pixels read off a screenshot.
+# Usage: sh tests/settings/net-live.sh   (after bd.sh plain and bhh.sh plain)
+B=${B:-$HOME/vwork/plain}
+HH=$B/hh; VS=$B/desktop/vapps/vsettings
+HERE=$(cd "$(dirname "$0")" && pwd)
+pass=0 fail=0
+ok() { pass=$((pass+1)); echo "ok   $1"; }
+bad() { fail=$((fail+1)); echo "FAIL $1"; }
+run() {   # NAME SCRIPT-LINES
+	T=$(mktemp -d /tmp/claude-0/netlive.XXXXXX); R=$T/sroot
+	mkdir -p $T/sock $R/etc/voidix $R/usr/share/apps $R/usr/share/voidix/trusted.d $R/sys/fs/cgroup/apps/librewolf $R/sys/class/power_supply/BAT0 $R/state
+	for a in files settings snipping writer; do cp $HERE/../../desktop/apps/$a.app $R/usr/share/apps/; done
+	cp $HERE/../../desktop/apps/trusted $R/usr/share/voidix/trusted.d/voidix-desktop
+	printf 'name = LibreWolf\ncommand = /usr/bin/true\nicon = vk:browser\n' > $R/usr/share/apps/librewolf.app
+	printf 'name = Notes\ncommand = /usr/bin/true\n' > $R/usr/share/apps/notes.app
+	printf 'librewolf allow\nnotes allow\n' > $R/etc/voidix/network
+	echo 4242 > $R/sys/fs/cgroup/apps/librewolf/cgroup.procs; : > $R/sys/fs/cgroup/apps/librewolf/cgroup.kill
+	echo 73 > $R/sys/class/power_supply/BAT0/capacity; echo Discharging > $R/sys/class/power_supply/BAT0/status; echo Battery > $R/sys/class/power_supply/BAT0/type
+	printf '%s\n' "$2" > $T/script
+	HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
+	HP=$!
+	sleep 0.6
+	env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 VSETTINGS_ROOT=$R VSETTINGS_POWER=$T/none VSETTINGS_WIFI=$T/none $VS > $T/vs.log 2>&1 &
+	SP=$!
+	wait $HP; kill $SP 2>/dev/null
+	eval "$1=$T"
+}
+# LibreWolf (open) switched off, then End now / Next start; Notes (not open) switched off.
+run endnow "1500 click 868 382
+2300 click 677 716
+3000 quit"
+run later "1500 click 868 382
+2300 click 564 716
+3000 quit"
+run closed "1500 click 868 446
+2300 click 677 716
+3000 quit"
+grep -q "^librewolf deny" $endnow/sroot/etc/voidix/network && ok "the new setting is saved" || bad "network file: $(cat $endnow/sroot/etc/voidix/network)"
+[ "$(cat $endnow/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" = 1 ] && ok "End now ends the open app (cgroup.kill)" || bad "End now: cgroup.kill is empty"
+[ -z "$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && grep -q "^librewolf deny" $later/sroot/etc/voidix/network && ok "Next start keeps it running and saves the setting" || bad "Next start: kill='$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)'"
+grep -q "^notes deny" $closed/sroot/etc/voidix/network && [ -z "$(cat $closed/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && [ ! -e $closed/sroot/sys/fs/cgroup/apps/notes ] && ok "an app that is not open: saved, no question, nothing ended" || bad "closed app case"
+grep -q "Sanitizer\|runtime error" $endnow/vs.log $later/vs.log $closed/vs.log && bad "sanitizer reports" || ok "no sanitizer reports"
+echo "$pass passed, $fail failed"
+[ $fail = 0 ]

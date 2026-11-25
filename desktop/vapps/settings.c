@@ -203,6 +203,28 @@ struct app {
 static struct app apps[MAX_APPS];
 static int napps;
 static char confirm_id[64];                /* the app whose "Trust" is being confirmed */
+static char netask_id[64];                 /* the open app whose internet was just changed: "End now" or "Next start" */
+static int netask_allow;
+
+/* Is the app running? (its control group, made by vapp, has processes). The network is fixed when an app starts, so a
+   changed internet setting reaches a running app only when it is ended and started again. */
+static int app_running(const char *id)
+{
+	char *t = path("/sys/fs/cgroup/apps/%.63s/cgroup.procs", id);
+	FILE *f = fopen(t, "re");
+	if (!f) return 0;
+	int c = fgetc(f);
+	fclose(f);
+	return c != EOF;
+}
+
+static int app_end(const char *id)
+{
+	int fd = open(path("/sys/fs/cgroup/apps/%.63s/cgroup.kill", id), O_WRONLY | O_CLOEXEC);
+	int ok = fd >= 0 && write(fd, "1", 1) == 1;
+	if (fd >= 0) close(fd);
+	return ok;
+}
 static char apps_note[160];
 
 static void trim(char *s)
@@ -637,7 +659,7 @@ static void card(int x, int y, int w, int h) { vk_rrect(ui.cv, (float)VX(&ui, x)
 
 static void draw_apps(int x, int y, int w)
 {
-	y = heading(x, y, w, "Apps", "Internet, background and trust for each app. Changes to internet and trust apply the next time the app starts.");
+	y = heading(x, y, w, "Apps", "Internet, background and trust for each app. Changes apply the next time the app starts; for the internet you can also end an open app to apply it at once.");
 	if (!napps) { vui_text(&ui, x, y, S(&ui, 24), "No apps found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w); return; }
 	int rowh = S(&ui, 64), colw = S(&ui, 120);
 	int ic = x + w - 3 * colw;          /* internet column */
@@ -677,7 +699,12 @@ static void draw_apps(int x, int y, int w)
 			int ns = a->net;
 			if (vui_toggle(&ui, ic + (colw - S(&ui, 44)) / 2, ty, ns == 1, 1)) {
 				if (net_set(a->id, ns != 1)) snprintf(apps_note, sizeof apps_note, "Could not save the internet setting.");
-				else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, ns != 1 ? "allowed" : "not allowed");
+				else if (app_running(a->id)) {
+					apps_note[0] = 0;
+					snprintf(netask_id, sizeof netask_id, "%.63s", a->id);
+					netask_allow = ns != 1;
+					scroll_off[PG_APPS] = 1 << 20;
+				} else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, ns != 1 ? "allowed" : "not allowed");
 				load_states();
 			}
 			if (ns < 0) {
@@ -722,7 +749,26 @@ static void draw_apps(int x, int y, int w)
 		}
 		y += S(&ui, 120);
 	}
-	if (apps_note[0]) {
+	if (netask_id[0]) {
+		const char *nm = netask_id;
+		for (int i = 0; i < napps; i++) if (!strcmp(apps[i].id, netask_id)) nm = apps[i].name;
+		char q[200];
+		snprintf(q, sizeof q, "%s is open", nm);
+		card(x, y, w, S(&ui, 126));
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), q, S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
+		char m[260];
+		snprintf(m, sizeof m, "Its internet is now %s, from its next start.", netask_allow ? "allowed" : "not allowed");
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 36), S(&ui, 20), m, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 56), S(&ui, 20), "To change it now the app has to be ended; unsaved work in it is lost.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+		if (vui_button(&ui, R(x + S(&ui, 16), y + S(&ui, 84), S(&ui, 110), S(&ui, 32)), "Next start", 0, 1)) { snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", nm, netask_allow ? "allowed" : "not allowed"); netask_id[0] = 0; }
+		if (vui_button(&ui, R(x + S(&ui, 134), y + S(&ui, 84), S(&ui, 100), S(&ui, 32)), "End now", 2, 1)) {
+			if (app_end(netask_id)) snprintf(apps_note, sizeof apps_note, "%s was ended. Its internet is %s the next time you open it.", nm, netask_allow ? "allowed" : "not allowed");
+			else snprintf(apps_note, sizeof apps_note, "%s could not be ended.", nm);
+			netask_id[0] = 0;
+		}
+		y += S(&ui, 142);
+	}
+	if (apps_note[0] && !netask_id[0]) {
 		vui_text(&ui, x, y, S(&ui, 24), apps_note, S(&ui, 13), C_LIGHT, VK_REGULAR, w);
 		y += S(&ui, 32);
 	}
