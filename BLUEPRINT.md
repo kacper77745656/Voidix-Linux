@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: IPv6 phone test saved for later
+BLUEPRINT: per-app CPU budget done for 1.0
