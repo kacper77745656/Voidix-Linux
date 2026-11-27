@@ -48,6 +48,11 @@ remove) shift; echo "vx remove: \$*" >> "$D/installed.txt" ;;
 esac
 S
 chmod +x "$D/bin/vx"
+# next.sh writes to the real system in three places (the kit record, the vx boot file it reads, the /etc/os-release link):
+# its copy here points them into $D/fs, so a dry run leaves this system alone (the first version of this script did not).
+mkdir -p "$D/fs/var/lib/vx" "$D/fs/etc"
+sed -i -e "s|/var/lib/voidix|$D/fs/var/lib/voidix|g" -e "s|/var/lib/vx/boot|$D/fs/var/lib/vx/boot|g" -e "s|/etc/os-release|$D/fs/etc/os-release|g" "$D/k/next.sh"
+printf 'current = 1\n' > "$D/fs/var/lib/vx/boot"
 PATH="$D/bin:$PATH" KIT="$D/k" TOOLS="$D/tools" sh "$D/k/next.sh" > "$D/out.txt" 2>&1 || true
 tail -12 "$D/out.txt"
 echo "-- the pretend vx was asked to:"; sed "s|$D/k/||g" "$D/installed.txt" 2>/dev/null || echo "(nothing)"
