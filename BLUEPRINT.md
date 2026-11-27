@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: name stays Voidix, no license for 1.0
+BLUEPRINT: hosting stays on private GitHub; item G done
