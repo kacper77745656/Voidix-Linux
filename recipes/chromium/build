@@ -150,6 +150,8 @@ cat > "$E/voidix.json" <<'JSON'
   "ShowCastIconInToolbar": false,
   "PasswordSharingEnabled": false,
 
+  "SitePerProcess": false,
+
   "BrowserThemeColor": "#1C1C1E"
 }
 JSON
@@ -247,7 +249,9 @@ export CHROME_DESKTOP=chromium.desktop            # the window's app id: "chromi
 # --gaia-url pointed at a closed local port: Chromium's own Google-account code asked accounts.google.com which Google
 # accounts are signed in (ListAccounts, with the Google cookies) at every start and again and again (seen in Claude's
 # workspace); signing in to Google on web pages is not affected;
-# the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 64 MB;
+# the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 16 MB, and the GPU cache at most 8 MB (maintainer, 2026-11-27: smaller caches);
+# --renderer-process-limit=4 (maintainer, 2026-11-27): after 4 renderer processes, tabs share one, which saves memory; with it the
+# policy SitePerProcess is false (his choice, same day: fewer processes, less protection between sites);
 # the audio service inside the browser process (one process less; ALSA's plug-in reaches vaudio from there);
 # off: Google's form-type lookups for password filling, the page-hint and model downloads, network time queries, casting.
 # --test-type: Chromium shows a bar "You are using an unsupported command-line flag: --gaia-url ... Stability and security will
@@ -261,7 +265,8 @@ exec /usr/lib/chromium/chromium \
 	--no-default-browser-check \
 	--disable-background-networking --disable-component-update \
 	--gaia-url=https://127.0.0.1:9 \
-	--disk-cache-dir=/tmp/chromium-cache --disk-cache-size=67108864 \
+	--disk-cache-dir=/tmp/chromium-cache --disk-cache-size=16777216 --gpu-disk-cache-size-kb=8192 \
+	--renderer-process-limit=4 \
 	--force-dark-mode \
 	--load-extension="$U" \
 	--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder \

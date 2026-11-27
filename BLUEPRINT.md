@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: graphics memory while scrolling, measured
+Chromium: fewer renderers, no site isolation, smaller caches (kit m29)
