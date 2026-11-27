@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m28 installed on the laptop
+BLUEPRINT: m28 confirmed after reboot
