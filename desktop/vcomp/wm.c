@@ -252,12 +252,48 @@ void wm_render_window(struct srv *s, const struct window *w)
 
 /* ---- the overlays: snap preview and the Alt+Tab list --------------------------------- */
 
+/* ---- two snapped windows: the seam between them can be dragged (maintainer, 2026-11-27) ----------- */
+
+#define DIV_HALF 4                      /* the grab strip is this wide on each side of the seam (logical px) */
+
+/* Width of the left snapped window: the dragged seam's place when there is one (and both halves keep room), else half. */
+static int snap_left_w(const struct srv *s, int use_split)
+{
+	int w = s->work.w, sp = s->wm.split;
+	if (use_split && sp >= FR_MIN_W && w - sp >= FR_MIN_W) return sp;
+	return w / 2;
+}
+
+/* Is a window other than `excl` snapped to `side`? (Minimised ones count: they come back to that place.) */
+static int has_snapped(const struct srv *s, int side, const struct window *excl)
+{
+	const struct window *w;
+	wl_list_for_each(w, &s->windows, link)
+		if (w != excl && w->mapped && w->snap == side && !w->maximized && !w->fullscreen) return 1;
+	return 0;
+}
+
+/* The topmost visible window on each side of the seam. Returns 1 only when there is one on each side. */
+static int snap_pair(struct srv *s, struct window **l, struct window **r)
+{
+	*l = *r = NULL;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->mapped || w->minimized || !w->surf || !w->xs || !w->snap || w->maximized || w->fullscreen) continue;
+		if (w->snap == SNAP_LEFT && !*l) *l = w;
+		else if (w->snap == SNAP_RIGHT && !*r) *r = w;
+	}
+	return *l && *r;
+}
+
 static struct rect snap_rect(const struct srv *s, int cand)
 {
 	struct rect k = s->work;
-	int hw = k.w / 2;
-	if (cand == 1) return (struct rect){ k.x, k.y, hw, k.h };
-	if (cand == 2) return (struct rect){ k.x + k.w - hw, k.y, hw, k.h };
+	if (cand == 1 || cand == 2) {
+		int lw = snap_left_w(s, has_snapped(s, cand == 1 ? SNAP_RIGHT : SNAP_LEFT, s->wm.grab));
+		if (cand == 1) return (struct rect){ k.x, k.y, lw, k.h };
+		return (struct rect){ k.x + lw, k.y, k.w - lw, k.h };
+	}
 	return k;
 }
 
@@ -354,10 +390,11 @@ static int layout_target(const struct window *w, int *x, int *y, int *cw, int *c
 	int T = win_t(w), B = win_b(w);
 	if (w->maximized) { *x = k.x; *y = k.y + T; *cw = k.w; *ch = k.h - T; return 1; }
 	if (w->snap) {
-		int hw = k.w / 2, fx = w->snap == SNAP_LEFT ? k.x : k.x + k.w - hw;
+		int lw = snap_left_w(s, 1);
+		int fx = w->snap == SNAP_LEFT ? k.x : k.x + lw, fw = w->snap == SNAP_LEFT ? lw : k.w - lw;
 		*x = fx + B;
 		*y = k.y + B + T;
-		*cw = hw - 2 * B;
+		*cw = fw - 2 * B;
 		*ch = k.h - T - 2 * B;
 		return 1;
 	}
@@ -497,6 +534,8 @@ void window_snap(struct window *w, int side)
 {
 	if (w->fullscreen) return;
 	if (w->snap == side && !w->maximized) return;
+	/* A seam dragged earlier only counts while there is a window on the other side to share the screen with. */
+	if (!has_snapped(w->srv, side == SNAP_LEFT ? SNAP_RIGHT : SNAP_LEFT, w)) w->srv->wm.split = 0;
 	anim_window_change(w);
 	save_restore(w);
 	w->maximized = 0;
@@ -624,6 +663,13 @@ struct hit wm_hit(struct srv *s, double lx, double ly)
 		int m = resizable ? FR_RESIZE_MARGIN : 0;
 		if (lx < f.x - m || ly < f.y - m || lx >= f.x + f.w + m || ly >= f.y + f.h + m) continue;
 		h.win = w;
+		if (w->snap && !w->maximized && !w->fullscreen) {            /* the seam of two snapped windows: a strip on each side of it */
+			struct window *sl, *sr;
+			if (snap_pair(s, &sl, &sr) && ((w == sl && lx >= f.x + f.w - DIV_HALF) || (w == sr && lx < f.x + DIV_HALF))) {
+				h.zone = Z_DIVIDER;
+				return h;
+			}
+		}
 		if (lx >= c.x && ly >= c.y && lx < c.x + c.w && ly < c.y + c.h) {
 			int ox, oy;
 			surface_origin(s, w->surf, &ox, &oy);
@@ -683,7 +729,7 @@ void wm_hover(struct srv *s, const struct hit *h)
 		damage_button(s, w, zone);
 		srv_changed(s);
 	}
-	int kind = h->zone == Z_RESIZE ? cursor_for_edges(h->edges) : CUR_ARROW;
+	int kind = h->zone == Z_RESIZE ? cursor_for_edges(h->edges) : h->zone == Z_DIVIDER ? CUR_EW : CUR_ARROW;
 	if (kind != m->cursor) { m->cursor = kind; srv_changed(s); }
 }
 
@@ -713,6 +759,73 @@ static void end_grab(struct srv *s)
 	s->seat.wm_grab = 0;
 }
 
+/* While the seam is dragged each app is asked for its new width, one configure at a time (like resize_pump). */
+static void divider_pump(struct srv *s)
+{
+	if (s->wm.mode != WM_DIVIDER) return;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->mapped || w->minimized || !w->snap || !w->xs) continue;
+		if (w->xs->nserials || !w->xs->sent_first_configure) continue;     /* the last configure has not been answered yet */
+		int x, y, cw, ch;
+		if (layout_target(w, &x, &y, &cw, &ch) && (cw != w->cfg_w || ch != w->cfg_h)) window_configure(w, cw, ch);
+	}
+}
+
+/* Move the seam so the left window is `want` wide, as far as both windows' size limits allow. */
+static void divider_move(struct srv *s, int want)
+{
+	struct window *l, *r;
+	if (!snap_pair(s, &l, &r)) return;
+	int kw = s->work.w, bl = win_b(l), br = win_b(r);
+	int lo = MAX(MAX(l->min_w, FR_MIN_W) + 2 * bl, kw - (r->max_w > 0 ? r->max_w + 2 * br : kw));
+	int hi = MIN(l->max_w > 0 ? l->max_w + 2 * bl : kw, kw - (MAX(r->min_w, FR_MIN_W) + 2 * br));
+	if (lo > hi) return;                                  /* the two cannot share this screen: leave it */
+	want = MIN(MAX(want, lo), hi);
+	if (want == snap_left_w(s, 1)) return;
+	s->wm.split = want;
+	divider_pump(s);
+}
+
+/* The seam drag is over (or the window that held it is gone): the apps get their final size, without "resizing". */
+static void divider_done(struct srv *s, const struct window *gone)
+{
+	struct window *o;
+	wl_list_for_each(o, &s->windows, link)
+		if (o != gone && o->snap && o->resizing) {
+			o->resizing = 0;
+			if (o->mapped) window_layout(o, 1);
+		}
+}
+
+static void divider_press(struct srv *s, struct window *w, unsigned code)
+{
+	struct wm *m = &s->wm;
+	struct window *l, *r;
+	if (code != BTN_LEFT || !snap_pair(s, &l, &r)) { begin_grab(s, w, WM_IDLE, code); return; }
+	uint32_t now = seat_now();
+	int dbl = m->last_click_win == w && now - m->last_click_ms < 400 &&
+	          fabs(s->seat.px - m->last_click_x) <= 4 && fabs(s->seat.py - m->last_click_y) <= 4;
+	if (dbl) {                                            /* a double click puts the seam back in the middle */
+		m->last_click_win = NULL;
+		begin_grab(s, w, WM_IDLE, code);
+		if (m->split) {
+			m->split = 0;
+			anim_window_change(l);
+			anim_window_change(r);
+			window_layout(l, 1);
+			window_layout(r, 1);
+		}
+		return;
+	}
+	m->last_click_win = w; m->last_click_ms = now;
+	m->last_click_x = s->seat.px; m->last_click_y = s->seat.py;
+	begin_grab(s, w, WM_DIVIDER, code);
+	m->split0 = snap_left_w(s, 1);
+	m->cursor = CUR_EW;
+	l->resizing = r->resizing = 1;
+}
+
 static void toggle_maximize(struct window *w)
 {
 	if (w->maximized || w->snap) window_restore(w);
@@ -724,6 +837,7 @@ int wm_pointer_press(struct srv *s, const struct hit *h, unsigned code)
 	struct wm *m = &s->wm;
 	struct window *w = h->win;
 	if (!w || h->zone == Z_NONE || h->zone == Z_CONTENT) return 0;
+	if (h->zone == Z_DIVIDER) { divider_press(s, w, code); srv_changed(s); return 1; }
 	if (s->active != w || w->minimized) window_activate(w);
 	if (code != BTN_LEFT) { begin_grab(s, w, WM_IDLE, code); return 1; }          /* other buttons: taken, nothing happens */
 	switch (h->zone) {
@@ -840,7 +954,7 @@ static void resize_pump(struct window *w)
 	window_configure(w, m->want_w, m->want_h);
 }
 
-void wm_after_ack(struct window *w) { resize_pump(w); }
+void wm_after_ack(struct window *w) { resize_pump(w); divider_pump(w->srv); }
 
 /* The app committed a picture of a mapped window. While it is being resized from its left or top edge the
    opposite edge stays put, whatever size the app has actually reached; the frame is repainted if it changed. */
@@ -855,6 +969,8 @@ void wm_commit(struct window *w)
 		int ny = m->edges & 1 ? m->oy + m->oh - c.h : w->y;
 		w->x = nx; w->y = ny;
 	}
+	if (m->mode == WM_DIVIDER && w->snap == SNAP_RIGHT)            /* the right window's right edge stays put, whatever width the app has reached */
+		w->x = s->work.x + s->work.w - win_b(w) - window_content_rect(w).w;
 	struct rect now = window_frame_phys(s, w);
 	if (now.x != w->shown.x || now.y != w->shown.y || now.w != w->shown.w || now.h != w->shown.h) {
 		srv_damage_window(s, w);
@@ -897,6 +1013,9 @@ int wm_pointer_motion(struct srv *s, double lx, double ly)
 		resize_pump(w);
 		return 1;
 	}
+	case WM_DIVIDER:
+		divider_move(s, m->split0 + (int)lround(lx - m->gx));
+		return 1;
 	case WM_PRESS_BTN: {
 		struct hit h = wm_hit(s, lx, ly);
 		int over = h.win == w ? h.zone : Z_NONE;
@@ -942,6 +1061,9 @@ void wm_pointer_release(struct srv *s)
 			w->resizing = 0;
 			window_configure(w, m->want_w, m->want_h);          /* the last size, without the "resizing" state */
 			break;
+		case WM_DIVIDER:
+			divider_done(s, NULL);
+			break;
 		default:
 			break;
 		}
@@ -960,6 +1082,7 @@ void wm_window_gone(struct srv *s, struct window *w)
 	struct wm *m = &s->wm;
 	if (m->grab == w) {
 		w->resizing = 0;
+		if (m->mode == WM_DIVIDER) divider_done(s, w);
 		damage_overlays(s);
 		m->snap_cand = 0;
 		if (s->seat.wm_grab) s->seat.suppress_release = 1;   /* the button that began it is still down: its release is nobody's

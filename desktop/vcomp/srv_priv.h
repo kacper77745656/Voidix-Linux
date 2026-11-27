@@ -331,7 +331,7 @@ struct data_offer {
 };
 
 /* Where the pointer is, in terms of window frames. */
-enum zone { Z_NONE, Z_CONTENT, Z_TITLE, Z_BTN_MIN, Z_BTN_MAX, Z_BTN_CLOSE, Z_RESIZE };
+enum zone { Z_NONE, Z_CONTENT, Z_TITLE, Z_BTN_MIN, Z_BTN_MAX, Z_BTN_CLOSE, Z_RESIZE, Z_DIVIDER /* the seam of two snapped windows */ };
 struct hit {
 	enum zone zone;
 	struct window *win;
@@ -341,7 +341,7 @@ struct hit {
 };
 
 /* Window management: what the pointer and keys are doing to windows right now. */
-enum wm_mode { WM_IDLE, WM_PRESS_TITLE, WM_MOVE, WM_RESIZE, WM_PRESS_BTN };
+enum wm_mode { WM_IDLE, WM_PRESS_TITLE, WM_MOVE, WM_RESIZE, WM_PRESS_BTN, WM_DIVIDER };
 struct wm {
 	enum wm_mode mode;
 	struct window *grab;
@@ -354,6 +354,8 @@ struct wm {
 	int btn_hover;
 	struct window *hover_win;
 	int snap_cand;                          /* where a dragged window would snap: 0 none, 1 left, 2 right, 3 whole screen */
+	int split;                              /* width of the left snapped window (logical px) after its seam was dragged; 0: half */
+	int split0;                             /* the left width when a seam drag began */
 	uint32_t last_click_ms;
 	struct window *last_click_win;
 	double last_click_x, last_click_y;
