@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m28 confirmed after reboot
+BLUEPRINT: IPv6 phone test saved for later
