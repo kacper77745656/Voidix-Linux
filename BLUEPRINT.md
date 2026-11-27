@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: minimal kernel goal done for the laptop
+BLUEPRINT: name stays Voidix, no license for 1.0
