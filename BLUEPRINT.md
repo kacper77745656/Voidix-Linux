@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: installer is a graphical app in the live desktop
+Installer part B: driver list to kernel config with localyesconfig
