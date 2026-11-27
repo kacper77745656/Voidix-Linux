@@ -1,3 +1,3 @@
 # Development notes
 
-vapp: IPv6 for apps on their own network (made-up ULA address, NDP on); Local filter allows fc00::/7 and fe80::/10
+Kit m28: boot file with BPF, voidix-core 0.34, voidix-desktop 0.67, voidix-release; dry-run rewrites next-packages.sh too
