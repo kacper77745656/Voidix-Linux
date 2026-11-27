@@ -1,3 +1,3 @@
 # Development notes
 
-Blueprint: old kits m16-m19, m23, m25, m27 confirmed on the laptop
+vapp: BPF filter on pasta's own group keeps apps away from the laptop's own addresses; kernel gets BPF_SYSCALL and CGROUP_BPF

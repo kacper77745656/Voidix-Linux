@@ -83,6 +83,6 @@ runt G ""
 [ "$(awk 'NR>2' $T/trusted.dev | wc -l)" -gt 1 ] && [ ! -s $T/G.log ] && ok "G trusted app with no line: the host's network (as before)" || bad "G cards: $(awk 'NR>2 {print $1}' $T/trusted.dev 2>&1 | tr '\n' ' ')"
 runt H "nettest allow"
 [ "$(awk 'NR>2' $T/trusted.dev | wc -l)" -gt 1 ] && ok "H trusted app allowed: the host's network" || bad "H cards: $(awk 'NR>2 {print $1}' $T/trusted.dev 2>&1 | tr '\n' ' ')"
-rmdir $CG/nettest $CG 2>/dev/null
+rmdir $CG/nettest/net $CG/nettest $CG 2>/dev/null
 echo "$pass passed, $fail failed (files in $T)"
 [ $fail = 0 ]

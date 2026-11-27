@@ -43,12 +43,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <linux/bpf.h>
 #include <net/if.h>
 #include <poll.h>
 #include <pwd.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -244,6 +246,82 @@ static int private_net_possible(const char *id)
 	return access(f, F_OK) && !access(pasta_path, X_OK) && !access(tun_path, R_OK | W_OK);
 }
 
+/* ---- the laptop's own addresses are out of reach for pasta (2026-11-27) -------------------------------------------------
+   pasta makes an app's connections from the host's network, so a connection to one of the laptop's own addresses (its Wi-Fi
+   address, say 10.127.120.237) reached any program listening on all addresses there (a dev server, for example), though the
+   host's 127.0.0.1 itself is not mapped into the app. maintainer chose a kernel filter (BPF) over a patch to pasta: pasta runs in a
+   group of its own below the app's (apps/ID/net), and that group gets a small cgroup program on its outgoing packets that
+   drops every packet that would go through the host's loopback card (ifindex 1: that is where packets to the laptop's own
+   addresses go, whichever address it is) except IPv4 to 127.0.0.1 port 53 (TCP or UDP), which is vdns, the nameserver pasta
+   forwards the app's DNS to. Packets to the internet leave on wlan0 and pass. The app's own processes are not in that group,
+   so their own loopback (inside their network) is untouched. A kernel without BPF (a system updated without the new boot
+   file) gives ENOSYS: the app starts without the filter and its log says so; any other failure stops the start. */
+#define INS(c, d, s_, o, i) { .code = (c), .dst_reg = (d), .src_reg = (s_), .off = (o), .imm = (i) }
+#define TO(t, at) ((t) - (at) - 1)                 /* a jump's offset: from the instruction after it */
+static int loopback_filter(const char *grp)
+{
+	enum { ALLOW = 21, DROP = 23 };             /* instruction numbers below */
+	const struct bpf_insn prog[] = {
+		/*  0 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 6, 1, 0, 0),                    /* r6 = the packet */
+		/*  1 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, ifindex), 0),
+		/*  2 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(ALLOW, 2), 1),          /* not the loopback card: pass */
+		/*  3 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, protocol), 0),
+		/*  4 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 4), 0x0008),      /* not IPv4 (0x0800 big-endian): drop */
+		/*  5 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 6, 0, 0),
+		/*  6 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 2, 0, 0, 0),                    /* from the IP header's first byte */
+		/*  7 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 3, 10, 0, 0),
+		/*  8 */ INS(BPF_ALU64 | BPF_ADD | BPF_K, 3, 0, 0, -24),                  /* into 24 bytes of the stack */
+		/*  9 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 4, 0, 0, 24),                   /* IP header without options + both ports */
+		/* 10 */ INS(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_skb_load_bytes),
+		/* 11 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 11), 0),          /* shorter packet: drop */
+		/* 12 */ INS(BPF_LDX | BPF_MEM | BPF_B, 0, 10, -24, 0),                   /* version 4, header length 5 (20 bytes) */
+		/* 13 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 13), 0x45),
+		/* 14 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 10, -24 + 16, 0),              /* destination address */
+		/* 15 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 15), 0x0100007f), /* 127.0.0.1 as its bytes read on x86 */
+		/* 16 */ INS(BPF_LDX | BPF_MEM | BPF_H, 0, 10, -24 + 22, 0),              /* destination port (same place in TCP and UDP) */
+		/* 17 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 17), 0x3500),     /* 53 big-endian */
+		/* 18 */ INS(BPF_LDX | BPF_MEM | BPF_B, 0, 10, -24 + 9, 0),               /* protocol */
+		/* 19 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(ALLOW, 19), 17),        /* UDP */
+		/* 20 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(DROP, 20), 6),          /* not TCP: drop */
+		/* 21 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 1),                    /* ALLOW */
+		/* 22 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+		/* 23 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* DROP */
+		/* 24 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+	};
+	char vlog[4096] = "";
+	union bpf_attr la = { 0 };
+	la.prog_type = BPF_PROG_TYPE_CGROUP_SKB;
+	la.expected_attach_type = BPF_CGROUP_INET_EGRESS;
+	la.insns = (unsigned long)prog;
+	la.insn_cnt = sizeof prog / sizeof prog[0];
+	la.license = (unsigned long)"GPL";
+	la.log_buf = (unsigned long)vlog;
+	la.log_size = sizeof vlog;
+	la.log_level = 1;
+	int pf = (int)syscall(SYS_bpf, BPF_PROG_LOAD, &la, sizeof la);
+	if (pf < 0 && errno == ENOSYS) return 1;   /* a kernel without BPF */
+	if (pf < 0) {
+		int e = errno;
+		fprintf(stderr, "vapp: the loopback filter was refused by the kernel (%s): %.300s\n", strerror(e), vlog);
+		errno = e;
+		return -1;
+	}
+	int gf = open(grp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (gf < 0) { int e = errno; close(pf); errno = e; return -1; }
+	union bpf_attr aa = { 0 };
+	aa.target_fd = gf;
+	aa.attach_bpf_fd = pf;
+	aa.attach_type = BPF_CGROUP_INET_EGRESS;          /* no flags: a filter left from an earlier start is replaced */
+	int r = (int)syscall(SYS_bpf, BPF_PROG_ATTACH, &aa, sizeof aa);
+	int e = errno;
+	close(gf);
+	close(pf);                                       /* the group holds it from now on */
+	errno = e;
+	return r < 0 ? -1 : 0;
+}
+#undef TO
+#undef INS
+
 /* Starts pasta for the sandbox whose first process is `init` (seen from here); 0 when the tap card is there. pasta forks into
    the background once the card is made, and ends by itself when /proc/INIT/ns/net is gone (the sandbox's end). */
 /* pasta is given the network as a file (a bind mount of /proc/INIT/ns/net), not as the /proc path: it drops its capabilities before it
@@ -252,9 +330,15 @@ static int private_net_possible(const char *id)
    "nobody" cannot; it still closes itself in (own mount namespace with an empty root, no capabilities, a seccomp filter). pasta
    is made after the unshare, so it lives in the sandbox's process namespace: when the sandbox's first process ends, the kernel
    ends pasta too. The mount is made in vapp's own mount namespace (made private first) and goes away with it. */
-static int start_pasta(pid_t init, const char *id)
+static int start_pasta(pid_t init, const char *id, const char *cg)
 {
-	char ns[320], src[64];
+	char ns[320], src[64], grp[640], procs[700];
+	snprintf(grp, sizeof grp, "%s/net", cg);
+	snprintf(procs, sizeof procs, "%s/cgroup.procs", grp);
+	if (mkdir(grp, 0755) && errno != EEXIST) return -1;
+	int lf = loopback_filter(grp);
+	if (lf < 0) { fprintf(stderr, "vapp: %s: cannot filter pasta's packets to the laptop's own addresses: %s\n", id, strerror(errno)); return -1; }
+	if (lf > 0) fprintf(stderr, "vapp: %s: this kernel has no BPF: pasta can reach the laptop's own addresses (needs the new boot file)\n", id);
 	snprintf(ns, sizeof ns, "/run/vapp/%s.net", id);
 	snprintf(src, sizeof src, "/proc/%d/ns/net", (int)init);
 	int nf = open(ns, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -272,6 +356,7 @@ static int start_pasta(pid_t init, const char *id)
 	if (p == 0) {
 		int nul = open("/dev/null", O_RDONLY);
 		if (nul >= 0) { dup2(nul, 0); close(nul); }
+		if (write_file(procs, "0")) _exit(126);        /* into the filtered group (still counted in the app's budget) */
 		execv(pasta_path, (char *const *)argv);
 		_exit(127);
 	}
@@ -1103,7 +1188,7 @@ int main(int argc, char **argv)
 		char b = 0;
 		int bad = read(up[0], &b, 1) != 1 || b != 'U';
 		close(up[0]);
-		if (bad || start_pasta(init, id)) {
+		if (bad || start_pasta(init, id, cg)) {
 			kill(init, SIGKILL);
 			waitpid(init, NULL, 0);
 			fail("cannot make %s's own network (pasta did not start: see /run/vapp/%s.log)", id, id);

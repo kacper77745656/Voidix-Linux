@@ -401,6 +401,8 @@ static void check_ended(void)
 			fclose(e);
 		}
 		if (!populated) {
+			snprintf(p, sizeof p, "%s/%.63s/net", cg_root, apps[a].id);
+			if (e) (void)rmdir(p);                      /* pasta's own group (vapp, 2026-11-27): it goes first */
 			snprintf(p, sizeof p, "%s/%.63s", cg_root, apps[a].id);
 			if (e && rmdir(p) != 0) {                   /* e.g. started again this very moment: keep it */
 				dbg("app %s: its group could not be removed (%s)", apps[a].id, strerror(errno));
