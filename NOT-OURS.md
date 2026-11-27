@@ -119,7 +119,6 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | make, m4, pkgconf, bison, flex, gperf, nasm | see recipes | Build tools other projects' builds need | GPL / ISC / BSD |
 | cmake, meson, ninja | 4.4.4, 1.12.1, 1.13.2 | Build systems of Mesa, LLVM, GTK and others (our own code builds with plain make) | BSD-3-Clause / Apache-2.0 |
 | python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13) | PSF / MIT / BSD |
-| python-kconfiglib | 14.1.0 (Voidix patch for Linux 7.x Kconfig syntax) | the installer: install/parents.py reads the kernel's Kconfig files to find the options a driver depends on (added 2026-11-27) | ISC |
 | perl | 5.44.0 | Builds of other packages | GPL / Artistic |
 | LLVM + Clang | 22.1.8 | Mesa compiles its GPU shader library with them | Apache-2.0 with LLVM exception |
 | SPIRV-Headers, SPIRV-Tools (release candidate 2026.4~rc2), SPIRV-LLVM-Translator, glslang | see recipes | Mesa's shader tools | Apache-2.0 / MIT |

@@ -3,7 +3,7 @@
 # Intel set), builds the kernel and the boot file with install/build-kernel.sh in a folder of its own, and prints the time.
 # It checks that the build finishes, the file exists and has a sensible size; it cannot check that the file boots (that is the
 # test on maintainer PC).
-#   usage: [KCONFIGLIB=folder] sh tests/install/build-kernel.sh KERNEL-SOURCE KERNEL-TARBALL VUNLOCK [TOOLS-FOLDER]
+#   usage: sh tests/install/build-kernel.sh KERNEL-SOURCE KERNEL-TARBALL VUNLOCK [TOOLS-FOLDER]
 R=$(cd "$(dirname "$0")/../.." && pwd)
 KSRC=${1:?usage: sh tests/install/build-kernel.sh KERNEL-SOURCE KERNEL-TARBALL VUNLOCK [TOOLS-FOLDER]}
 TAR=$2 VUN=$3 TOOLS_DIR=${4:-}

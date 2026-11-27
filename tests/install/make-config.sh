@@ -3,7 +3,7 @@
 # builds it (allnoconfig + kernel/base.config + the Intel set + the fragment, by the kernel's own tools), must give every
 # requested option; the drivers listed must come out built in, with what they depend on; the drivers not listed must not;
 # a name that is no driver must change nothing; COMPILE_TEST must stay off.
-#   usage: PATH=...flex... [KCONFIGLIB=folder] sh tests/install/make-config.sh KERNEL-SOURCE
+#   usage: PATH=...flex... sh tests/install/make-config.sh KERNEL-SOURCE
 R=$(cd "$(dirname "$0")/../.." && pwd)
 KSRC=${1:?usage: sh tests/install/make-config.sh KERNEL-SOURCE}
 T=$(mktemp -d "${TMPDIR:-/var/tmp}/mc-test.XXXXXX"); trap 'rm -rf "$T"' EXIT
