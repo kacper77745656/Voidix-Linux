@@ -99,6 +99,8 @@ int main(void)
 {
 	const int TCP = 6, UDP = 17, LO = 1, WLAN = 3;
 	struct pkt v6 = { .ifindex = LO, .proto = 0xdd86, .len = 60 }, v6w = { .ifindex = WLAN, .proto = 0xdd86, .len = 60 };
+	v6.data[24] = v6w.data[24] = 0x20; v6.data[25] = v6w.data[25] = 0x01;   /* 2001:db8::1 */
+	v6.data[26] = v6w.data[26] = 0x0d; v6.data[27] = v6w.data[27] = 0xb8;
 	if (loopback_filter("/tmp", 0) != 0) { printf("FAIL normal filter not loaded\n"); return 1; }
 	printf("-- normal (allowed apps): %d instructions\n", ngot);
 	struct pkt p;
@@ -129,7 +131,13 @@ int main(void)
 	p = v4(WLAN, 169, 254, 1, 1, TCP, 80); want("169.254.1.1", &p, 1);
 	p = v4(LO, 127, 0, 0, 1, UDP, 53); want("vdns on lo (no lookups)", &p, 0);
 	p = v4(LO, 10, 127, 120, 237, TCP, 80); want("own Wi-Fi address on lo", &p, 0);
-	want("IPv6 on wlan", &v6w, 0);
+	want("IPv6 to the internet (2001:db8::1)", &v6w, 0);
+	p = v6w; p.data[24] = 0xfd; p.data[25] = 0x12; want("IPv6 fd12:: (unique local)", &p, 1);
+	p = v6w; p.data[24] = 0xfc; want("IPv6 fc00::", &p, 1);
+	p = v6w; p.data[24] = 0xfe; p.data[25] = 0x80; want("IPv6 fe80:: (link-local)", &p, 1);
+	p = v6w; p.data[24] = 0xfe; p.data[25] = 0xc0; want("IPv6 fec0:: (not link-local)", &p, 0);
+	p = v6w; p.data[24] = 0xfb; want("IPv6 fb00:: (not private)", &p, 0);
+	p = v6; p.data[24] = 0xfd; want("IPv6 fd.. on lo", &p, 0);
 	printf("%d passed, %d failed\n", npass, nfail);
 	return nfail != 0;
 }

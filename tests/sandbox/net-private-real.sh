@@ -10,6 +10,8 @@
 #   5 the host's loopback is out of reach: 127.0.0.1:53 (vdns) refuses inside the sandbox, and so does the gateway 10.0.2.2:53
 #   6 (2026-11-27) the laptop's own Wi-Fi address is out of reach: a listener on all addresses, port 47011, on the host is not
 #     reached through that address (vapp's BPF filter on pasta's group; on a kernel without BPF this check is skipped)
+#   7 (2026-11-27) IPv6: the app has the made-up fd00:5658:2::15; where the laptop has a global IPv6 address, HTTPS to
+#     Cloudflare's IPv6 address works; where it has none, that try fails within 3 s (no hang that slows apps down)
 # Usage: sh tests/sandbox/net-private-real.sh   (as root, on Voidix, with Wi-Fi connected; about 30 s)
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -27,6 +29,8 @@ curl -s -m 15 -o /dev/null -w '%{http_code}' https://example.com > $o/https.txt 
 curl -s -m 3 telnet://127.0.0.1:53 </dev/null >/dev/null 2>&1 && echo open > $o/loop.txt || echo refused > $o/loop.txt
 curl -s -m 3 telnet://10.0.2.2:53 </dev/null >/dev/null 2>&1 && echo open > $o/gw.txt || echo refused > $o/gw.txt
 curl -s -m 4 telnet://$(cat $o/lanip):47011 </dev/null >/dev/null 2>&1; echo $? > $o/lan.txt
+cat /proc/net/if_inet6 > $o/v6addr.txt 2>&1
+s=$(date +%s); curl -6 -s -m 10 -o /dev/null -w '%{http_code}' https://[2606:4700:4700::1111]/ > $o/v6.txt 2>&1; echo " $? $(( $(date +%s) - s ))" >> $o/v6.txt
 echo done > $o/done.txt
 sleep 1
 X
@@ -58,6 +62,12 @@ if grep -q "has no BPF" /run/vapp/netreal.log; then echo "skip 6 this kernel has
 elif [ ! -f $T/reached ] && [ "$(cat $P/lan.txt 2>&1)" != 0 ]; then ok "6 the laptop's own address $(cat $P/lanip) is out of reach (curl exit $(cat $P/lan.txt))"
 else bad "6 the app reached the listener on $(cat $P/lanip):47011"; fi
 kill $LP 2>/dev/null
+grep -q "^fd005658000200000000000000000015 " $P/v6addr.txt && ok "7 the app has the made-up IPv6 address fd00:5658:2::15" || bad "7 app IPv6 addresses: $(cut -d' ' -f1 $P/v6addr.txt | tr '\n' ' ')"
+if awk '$4 == "00" && $6 != "lo" { f = 1 } END { exit !f }' /proc/net/if_inet6; then
+	case "$(cat $P/v6.txt)" in 200*|301*|302*) ok "7 IPv6 to the internet works ($(cat $P/v6.txt))";; *) bad "7 IPv6 to the internet: $(cat $P/v6.txt)";; esac
+else
+	set -- $(cat $P/v6.txt); [ "${3:-99}" -le 3 ] && ok "7 the laptop has no IPv6 route: an IPv6 try fails in ${3}s (curl exit $2)" || bad "7 IPv6 try without a route took ${3:-?}s: $(cat $P/v6.txt)"
+fi
 [ -d $CG ] && echo 1 > $CG/netreal/cgroup.kill 2>/dev/null; sleep 0.5; rmdir $CG/netreal/net $CG/netreal $CG 2>/dev/null
 echo "$pass passed, $fail failed (files in $T)"
 [ $fail = 0 ]

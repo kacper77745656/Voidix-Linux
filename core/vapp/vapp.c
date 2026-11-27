@@ -260,7 +260,7 @@ static int private_net_possible(const char *id)
    so their own loopback (inside their network) is untouched.
    "Local only" (maintainer, 2026-11-27; his choices: the private ranges count as the home network, and no name lookups) is a
    second program: nothing at all through the loopback card (so no vdns either), and on the other cards only IPv4 to
-   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 169.254.0.0/16. Such an app never runs without the filter: on a kernel
+   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 169.254.0.0/16, and IPv6 to fc00::/7 and fe80::/10. Such an app never runs without the filter: on a kernel
    without BPF, or where it cannot have its own network, it gets no network at all. A kernel without BPF (a system updated without the new boot
    file) gives ENOSYS: the app starts without the filter and its log says so; any other failure stops the start. */
 #define INS(c, d, s_, o, i) { .code = (c), .dst_reg = (d), .src_reg = (s_), .off = (o), .imm = (i) }
@@ -295,37 +295,55 @@ static int loopback_filter(const char *grp, int local)
 		/* 23 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* DROP */
 		/* 24 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
 	};
-	enum { LALLOW = 24, LDROP = 26 };
-	/* The destination address is read as a little-endian number: a.b.c.d is d << 24 | c << 16 | b << 8 | a. */
+	enum { V6 = 25, LALLOW = 41, LDROP = 43 };
+	/* The IPv4 destination is read as a little-endian number: a.b.c.d is d << 24 | c << 16 | b << 8 | a. IPv6 (2026-11-27): the
+	   private ranges are fc00::/7 (unique local) and fe80::/10 (link-local). */
 	const struct bpf_insn localp[] = {
 		/*  0 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 6, 1, 0, 0),
-		/*  1 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, protocol), 0),
-		/*  2 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 2), 0x0008),     /* not IPv4: drop */
-		/*  3 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, ifindex), 0),
-		/*  4 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(LDROP, 4), 1),          /* the loopback card: drop (no vdns) */
-		/*  5 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 6, 0, 0),
-		/*  6 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 2, 0, 0, 0),
-		/*  7 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 3, 10, 0, 0),
-		/*  8 */ INS(BPF_ALU64 | BPF_ADD | BPF_K, 3, 0, 0, -20),
-		/*  9 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 4, 0, 0, 20),                   /* the IP header without options */
-		/* 10 */ INS(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_skb_load_bytes),
-		/* 11 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 11), 0),
-		/* 12 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 10, -20 + 16, 0),              /* destination address */
-		/* 13 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
-		/* 14 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xff),
-		/* 15 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 15), 10),       /* 10.0.0.0/8 */
-		/* 16 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
-		/* 17 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xffff),
-		/* 18 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 18), 0xa8c0),   /* 192.168.0.0/16 */
-		/* 19 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 19), 0xfea9),   /* 169.254.0.0/16 */
-		/* 20 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
-		/* 21 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xf0ff),
-		/* 22 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 22), 0x10ac),   /* 172.16.0.0/12 */
-		/* 23 */ INS(BPF_JMP | BPF_JA, 0, 0, TO(LDROP, 23), 0),
-		/* 24 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 1),                    /* LALLOW */
-		/* 25 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
-		/* 26 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* LDROP */
-		/* 27 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+		/*  1 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, ifindex), 0),
+		/*  2 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(LDROP, 2), 1),          /* the loopback card: drop (no vdns) */
+		/*  3 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, protocol), 0),
+		/*  4 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(V6, 4), 0xdd86),        /* IPv6 (0x86dd big-endian) */
+		/*  5 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 5), 0x0008),     /* neither: drop */
+		/*  6 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 6, 0, 0),
+		/*  7 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 2, 0, 0, 0),
+		/*  8 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 3, 10, 0, 0),
+		/*  9 */ INS(BPF_ALU64 | BPF_ADD | BPF_K, 3, 0, 0, -20),
+		/* 10 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 4, 0, 0, 20),                   /* the IPv4 header without options */
+		/* 11 */ INS(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_skb_load_bytes),
+		/* 12 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 12), 0),
+		/* 13 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 10, -20 + 16, 0),              /* destination address */
+		/* 14 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 15 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xff),
+		/* 16 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 16), 10),       /* 10.0.0.0/8 */
+		/* 17 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 18 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xffff),
+		/* 19 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 19), 0xa8c0),   /* 192.168.0.0/16 */
+		/* 20 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 20), 0xfea9),   /* 169.254.0.0/16 */
+		/* 21 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 22 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xf0ff),
+		/* 23 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 23), 0x10ac),   /* 172.16.0.0/12 */
+		/* 24 */ INS(BPF_JMP | BPF_JA, 0, 0, TO(LDROP, 24), 0),
+		/* 25 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 6, 0, 0),                    /* V6: the destination's first two bytes */
+		/* 26 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 2, 0, 0, 24),
+		/* 27 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 3, 10, 0, 0),
+		/* 28 */ INS(BPF_ALU64 | BPF_ADD | BPF_K, 3, 0, 0, -20),
+		/* 29 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 4, 0, 0, 2),
+		/* 30 */ INS(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_skb_load_bytes),
+		/* 31 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 31), 0),
+		/* 32 */ INS(BPF_LDX | BPF_MEM | BPF_B, 0, 10, -20, 0),
+		/* 33 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 34 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xfe),
+		/* 35 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 35), 0xfc),     /* fc00::/7 */
+		/* 36 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 36), 0xfe),
+		/* 37 */ INS(BPF_LDX | BPF_MEM | BPF_B, 0, 10, -19, 0),
+		/* 38 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 0, 0, 0, 0xc0),
+		/* 39 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(LALLOW, 39), 0x80),     /* fe80::/10 */
+		/* 40 */ INS(BPF_JMP | BPF_JA, 0, 0, TO(LDROP, 40), 0),
+		/* 41 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 1),                    /* LALLOW */
+		/* 42 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+		/* 43 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* LDROP */
+		/* 44 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
 	};
 	const struct bpf_insn *prog = local ? localp : normal;
 	unsigned cnt = local ? sizeof localp / sizeof localp[0] : sizeof normal / sizeof normal[0];
@@ -391,11 +409,17 @@ static int start_pasta(pid_t init, const char *id, const char *cg)
 	close(nf);
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) return -1;
 	if (mount(src, ns, NULL, MS_BIND, NULL)) return -1;
-	const char *argv[] = { "pasta", "--netns", ns, "--config-net", "-4", "-a", "10.0.2.15/24", "-g", "10.0.2.2", "-m", "1500",
+	/* IPv6 (maintainer, 2026-11-27): no "-4" any more. The app gets the made-up fd00:5658:2::15/64 (a private ULA address, nothing of
+	   the laptop's) with the made-up gateway fd00:5658:2::2; pasta answers neighbour discovery for it (no --no-ndp: without it
+	   the app cannot find the gateway's card), but sends no router advertisements and has no DHCPv6 (--config-net sets it all).
+	   The real connection leaves from the laptop's own (temporary) IPv6 address, as IPv4 leaves from its Wi-Fi address. Where the
+	   laptop has no IPv6 route, pasta leaves IPv6 off by itself and the app has IPv4 only, as before. */
+	const char *argv[] = { "pasta", "--netns", ns, "--config-net", "-a", "10.0.2.15/24", "-g", "10.0.2.2",
+	                       "-a", "fd00:5658:2::15/64", "-g", "fd00:5658:2::2", "-m", "1500",
 	                       "--ns-mac-addr", "02:00:00:56:58:01", "--dns-forward", "10.0.2.3", "--dns-host", "127.0.0.1",
 	                       "--map-host-loopback", "none", "--map-guest-addr", "none",
 	                       "-t", "none", "-u", "none", "-T", "none", "-U", "none",
-	                       "--no-dhcp", "--no-dhcpv6", "--no-ndp", "--no-ra", "--runas", "0:0", NULL };
+	                       "--no-dhcp", "--no-dhcpv6", "--no-ra", "--runas", "0:0", NULL };
 	pid_t p = fork();
 	if (p < 0) return -1;
 	if (p == 0) {
