@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: installer design decisions, round 1
+BLUEPRINT: installer is a graphical app in the live desktop
