@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: per-app CPU budget done for 1.0
+BLUEPRINT: graphics memory while scrolling, measured
