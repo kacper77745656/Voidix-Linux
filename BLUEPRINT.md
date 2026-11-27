@@ -1,3 +1,3 @@
 # Development notes
 
-Installer part B: driver list to kernel config with localyesconfig
+Installer: common option sets per CPU vendor
