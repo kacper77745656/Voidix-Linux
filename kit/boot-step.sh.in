@@ -1,0 +1,37 @@
+#!/bin/sh
+# Round @NAME@, second half: the new boot file (@WHAT@).
+# Keeps the boot file it replaces as EFI/BOOT/voidix-boot-before-@NAME@.efi. Made by kit/make-kit.sh from kit/boot-step.sh.in (BOOT=, BOOT_OLD=).
+set -u
+K=${KIT:-/root/kit}
+ESP=${ESP:-/boot/EFI/BOOT}
+CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
+NAME=@NAME@
+NEW=$K/boot-$NAME/BOOTX64.EFI
+NEWSUM=@NEWSUM@
+OLDSUM=@OLDSUM@
+KEEP=$ESP/voidix-boot-before-$NAME.efi
+fail() { echo "STOPPED: $*"; echo "The packages are installed; only the boot file was not changed."; exit 1; }
+sum() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
+case " $CMDLINE " in *" voidix.disk="*) ;; *) fail "this is not the SSD install (no voidix.disk= on the command line)";; esac
+[ -f "$ESP/BOOTX64.EFI" ] || fail "no $ESP/BOOTX64.EFI (is /boot mounted?)"
+[ "$(sum "$NEW")" = "$NEWSUM" ] || fail "the new boot file in the kit is damaged (checksum)"
+cur=$(sum "$ESP/BOOTX64.EFI")
+if [ "$cur" = "$NEWSUM" ]; then echo "The @NAME@ boot file is already installed. Reboot to use it."; exit 0; fi
+[ "$cur" = "$OLDSUM" ] || fail "the boot file now on the boot partition is not the one this kit replaces (sha256 $cur)"
+need=$(( $(stat -c %s "$NEW") * 2 / 1024 + 1024 ))
+free=$(df -Pk "$ESP" | awk 'NR==2 {print $4}')
+[ "$free" -gt "$need" ] || fail "not enough space on the boot partition (need ${need} KiB, free ${free} KiB): delete old kit tars in /boot/tools"
+if [ ! -e "$KEEP" ]; then
+	cp "$ESP/BOOTX64.EFI" "$KEEP.tmp" && sync && [ "$(sum "$KEEP.tmp")" = "$OLDSUM" ] && mv "$KEEP.tmp" "$KEEP" && sync ||
+		{ rm -f "$KEEP.tmp"; fail "could not keep a copy of the old boot file"; }
+	echo "kept the old boot file as $KEEP"
+else
+	[ "$(sum "$KEEP")" = "$OLDSUM" ] || fail "$KEEP exists but is not the boot file this kit replaces"
+fi
+cp "$NEW" "$ESP/BOOTX64.new" && sync && [ "$(sum "$ESP/BOOTX64.new")" = "$NEWSUM" ] ||
+	{ rm -f "$ESP/BOOTX64.new"; fail "could not write the new boot file"; }
+mv "$ESP/BOOTX64.new" "$ESP/BOOTX64.EFI" && sync || fail "could not put the new boot file in place (the old one is in $KEEP)"
+[ "$(sum "$ESP/BOOTX64.EFI")" = "$NEWSUM" ] || fail "the boot file is wrong after writing: copy $KEEP back over BOOTX64.EFI"
+mkdir -p "$K/boot" && cp "$NEW" "$K/boot/BOOTX64.EFI"
+echo "BOOT FILE OK: @NAME@ installed (@WHAT@)."
+echo "If the laptop does not start: start Arch, mount UUID=1234-ABCD, copy EFI/BOOT/voidix-boot-before-@NAME@.efi over EFI/BOOT/BOOTX64.EFI."

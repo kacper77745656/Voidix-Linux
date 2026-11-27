@@ -1,3 +1,3 @@
 # Release notes
 
-Versioning: voidix-release package (os-release stamped per kit), CHANGELOG.md, make-kit adds it; 1.0 kit naming noted
+Kit scripts: make-kit carries a boot file (BOOT=, boot-step.sh.in); tools/voidix/boot-file.sh builds it on Voidix; core 0.34, desktop 0.67, changelog m28

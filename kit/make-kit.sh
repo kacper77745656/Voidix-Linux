@@ -5,6 +5,8 @@
 # NAME is the kit's name (m16a, later 1.1), RECIPE... the recipes to build and install (in this order; voidix-release is added), NOTE one or two lines for
 # the README and the top of next.sh. Needs: the recipes' versions already raised (a changed recipe needs a new version).
 # voidix-desktop, voidix-core and vx get their source archive made first (make dist, from this repo's code).
+# A new boot file too (2026-11-27): BOOT=path/BOOTX64.EFI BOOT_OLD=SHA256-OF-THE-ONE-ON-THE-LAPTOP BOOT_WHAT="why" sh kit/make-kit.sh ...
+#   The kit then installs the packages first and the boot file after them (kit/boot-step.sh.in: keeps the old one next to it).
 # Result: kit-out/build-kit-NAME.tar and kit-out/SHA256SUMS (kit-out/ is not in git). Run from the repo root.
 set -e
 NAME=$1; ROUND=$2; NOTE=$3; REMOVE=$4
@@ -71,6 +73,23 @@ $NOTE
 3. reboot
 If something misbehaves:  vx gen previous  then reboot  (goes back to before this kit).
 README
+if [ -n "${BOOT:-}" ]; then
+	[ -f "$BOOT" ] && [ ${#BOOT_OLD} = 64 ] || { echo "BOOT needs the boot file and BOOT_OLD its predecessor's sha256"; exit 1; }
+	mkdir -p "$K/boot-$NAME"
+	cp "$BOOT" "$K/boot-$NAME/BOOTX64.EFI"
+	sed -e "s|@NAME@|$NAME|g" -e "s|@NEWSUM@|$(sha256sum "$BOOT" | cut -c1-64)|" -e "s|@OLDSUM@|$BOOT_OLD|" \
+		-e "s|@WHAT@|${BOOT_WHAT:-a new kernel}|g" "$R/kit/boot-step.sh.in" > "$K/boot-step.sh"
+	sed 's/^echo "ROUND OK: /echo "PACKAGES OK: /' "$K/next.sh" > "$K/next-packages.sh"
+	cat > "$K/next.sh" <<NEXT
+#!/bin/sh
+# Round $NAME: the packages (next-packages.sh), then the boot file (boot-step.sh).
+K=\${KIT:-/root/kit}
+sh "\$K/next-packages.sh" || exit 1
+sh "\$K/boot-step.sh" || { echo "ROUND FAILED: the packages are installed, the boot file is not (see above)"; exit 1; }
+echo "ROUND OK: packages and boot file installed. Next: type  reboot"
+NEXT
+	sh -n "$K/boot-step.sh" && sh -n "$K/next-packages.sh"
+fi
 sh -n "$K/next.sh"
 tar -C "$K" -cf "$OUTD/build-kit-$NAME.tar" .
 (cd "$OUTD" && sha256sum "build-kit-$NAME.tar" > SHA256SUMS && cat SHA256SUMS)
