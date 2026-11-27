@@ -14,6 +14,11 @@
  *   memory           the sum of the processes' Pss (smaps_rollup): shared libraries are split between their users, so the lines
  *                    add up (the kernel's memory controller is off, 2026-11-12, so there is no per-group count)
  *   disk             /proc/PID/io read_bytes and write_bytes (CONFIG_TASK_IO_ACCOUNTING, turned on for this, 2026-11-14)
+ *   network per app  (maintainer, 2026-11-27: a "Network (down / up)" column) the byte counters of the cards in the app's own
+ *                    network namespaces (/proc/PID/net/dev, every card but lo, each namespace counted once): an app on its
+ *                    own network (pasta's tap card) is counted exactly; an app with a process in the laptop's network
+ *                    (/proc/1/ns/net: a trusted app, or pasta itself) and no card of its own shows "not counted"; an app
+ *                    whose namespaces have nothing but lo (internet not allowed) shows "off"
  *   totals           /proc/stat, /proc/meminfo (MemTotal - MemAvailable), /proc/diskstats (whole disks), /proc/net/dev (not lo)
  *   GPU              the graphics driver's numbers per open device file (/proc/PID/fdinfo: xe "drm-cycles-*" over
  *                    "drm-total-cycles-*", i915 "drm-engine-*" in ns); the busiest kind of engine is shown
@@ -40,6 +45,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -120,7 +126,12 @@ struct row {
 	long long anon_kb, file_kb, shm_kb;   /* mem_kb split: own memory, program files, shared memory */
 	long long gpu_kb;                     /* the GPU buffers its processes opened (not in mem_kb: they are graphics memory) */
 	int open;                             /* clicked open: its processes are listed under it (maintainer, 2026-11-14) */
+	int net;                              /* NET_*: how its network is counted */
+	double down, up;                      /* bytes per second through its own cards (net == NET_OWN) */
+	unsigned long long net_rx, net_tx;    /* those cards' byte counters at the last sample */
+	int net_known;                        /* net_rx / net_tx hold a sample */
 };
+enum { NET_NONE, NET_OWN, NET_HOST, NET_OFF };   /* a service; own cards; the laptop's network (not counted); only lo */
 
 static struct proc procs[2][MAX_PROCS];
 static int nprocs[2], cur_set;
@@ -538,6 +549,64 @@ static void sample_totals(double dt, int first)
 	if (tzone[0] && read_file(tzone, text, 64) > 0) tot.temp = atoi(text) / 1000.0;
 }
 
+/* The cards of the network namespace process `pid` is in: the bytes in and out of all of them but lo; 0 when there is none. */
+static int ns_bytes(int pid, unsigned long long *rx, unsigned long long *tx)
+{
+	char p[64], text[4096];
+	snprintf(p, sizeof p, "/proc/%d/net/dev", pid);
+	if (read_file(p, text, sizeof text) <= 0) return 0;
+	int cards = 0;
+	char *sv = NULL;
+	for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+		char *c = strchr(l, ':');
+		if (!c) continue;                                          /* the two heading lines */
+		*c = 0;
+		while (*l == ' ') l++;
+		if (!strcmp(l, "lo")) continue;
+		unsigned long long v[9];
+		if (sscanf(c + 1, "%llu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]) != 9) continue;
+		*rx += v[0]; *tx += v[8];
+		cards++;
+	}
+	return cards;
+}
+
+/* Each app's network: see "network per app" at the top. */
+static void sample_net(const struct proc *cur, int n, double dt, int first)
+{
+	struct stat st;
+	ino_t host = stat("/proc/1/ns/net", &st) == 0 ? st.st_ino : 0;
+	enum { MAXNS = 16 };
+	for (int r = 0; r < nrows; r++) {
+		struct row *w = &rows[r];
+		if (w->service || !w->alive) continue;
+		ino_t seen[MAXNS];
+		int nseen = 0, on_host = 0, cards = 0;
+		unsigned long long rx = 0, tx = 0;
+		for (int i = 0; i < n; i++) {
+			if (cur[i].row != r) continue;
+			char p[64];
+			snprintf(p, sizeof p, "/proc/%d/ns/net", cur[i].pid);
+			if (stat(p, &st)) continue;
+			if (st.st_ino == host) { on_host = 1; continue; }
+			int dup = 0;
+			for (int k = 0; k < nseen; k++) if (seen[k] == st.st_ino) dup = 1;
+			if (dup || nseen == MAXNS) continue;
+			seen[nseen++] = st.st_ino;
+			cards += ns_bytes(cur[i].pid, &rx, &tx);
+		}
+		int state = cards ? NET_OWN : on_host ? NET_HOST : NET_OFF;
+		w->down = w->up = 0;
+		if (state == NET_OWN && w->net == NET_OWN && w->net_known && !first && dt > 0) {
+			/* a counter that went back belongs to a namespace that is new since the last sample: all of it is new */
+			w->down = (double)(rx >= w->net_rx ? rx - w->net_rx : rx) / dt;
+			w->up = (double)(tx >= w->net_tx ? tx - w->net_tx : tx) / dt;
+		}
+		w->net = state;
+		w->net_rx = rx; w->net_tx = tx; w->net_known = state == NET_OWN;
+	}
+}
+
 static void sample(void)
 {
 	double t = now_s(), dt = samples ? t - last_t : 0;
@@ -631,6 +700,7 @@ static void sample(void)
 		if (!first && w->usage_usec && u >= w->usage_usec && dt > 0) w->cpu = (double)(u - w->usage_usec) / 1e6 / dt / (double)ncpu * 100;
 		w->usage_usec = u;
 	}
+	sample_net(cur, n, dt, first);
 	sample_totals(dt, first);
 	sample_gpu(cur, n);
 	for (int i = 0; i < n; i++) if (cur[i].row >= 0) rows[cur[i].row].gpu_kb += cur[i].gpu;
@@ -659,7 +729,7 @@ static void fmt_rate(char *o, size_t n, double b)               /* per second */
 
 /* ---- sorting --------------------------------------------------------------------------------------------------------------- */
 
-enum { COL_NAME, COL_CPU, COL_MEM, COL_DISK };
+enum { COL_NAME, COL_CPU, COL_MEM, COL_DISK, COL_NET };
 static int sort_col = COL_CPU;
 
 static int cmp_rows(const void *pa, const void *pb)
@@ -671,6 +741,7 @@ static int cmp_rows(const void *pa, const void *pb)
 	case COL_CPU: x = a->cpu; y = b->cpu; break;
 	case COL_MEM: x = (double)a->mem_kb; y = (double)b->mem_kb; break;
 	case COL_DISK: x = a->rd + a->wr; y = b->rd + b->wr; break;
+	case COL_NET: x = a->down + a->up; y = b->down + b->up; break;
 	}
 	if (x != y) return x < y ? 1 : -1;                              /* biggest first */
 	return strcasecmp(a->name, b->name);
@@ -750,13 +821,26 @@ static void draw_tiles(int x, int y, int w, int *bottom)
 	*bottom = y + (6 / per) * (th + gap);
 }
 
-struct cols { int name, cpu, mem, disk, end, right; };
+struct cols { int name, cpu, mem, disk, net, end, right; };
+
+/* The Network column's text for a line: "1.2 MB/s / 40 KB/s", "not counted", "off", or "-" for a service. */
+static void fmt_net(char *o, size_t n, const struct row *w)
+{
+	char a[48], b[48];
+	switch (w->service ? NET_NONE : w->net) {
+	case NET_OWN: fmt_rate(a, sizeof a, w->down); fmt_rate(b, sizeof b, w->up); snprintf(o, n, "%s / %s", a, b); break;
+	case NET_HOST: snprintf(o, n, "not counted"); break;
+	case NET_OFF: snprintf(o, n, "off"); break;
+	default: snprintf(o, n, "-");
+	}
+}
 
 static void header(struct cols c, int y)
 {
-	const char *t[4] = { "Name", "CPU", "Memory", "Disk (read / write)" };
-	int xs[4] = { c.name, c.cpu, c.mem, c.disk }, ws[4] = { c.cpu - c.name, c.mem - c.cpu, c.disk - c.mem, c.end - c.disk };
-	for (int k = 0; k < 4; k++) {
+	const char *t[5] = { "Name", "CPU", "Memory", "Disk (read / write)", "Network (down / up)" };
+	int xs[5] = { c.name, c.cpu, c.mem, c.disk, c.net };
+	int ws[5] = { c.cpu - c.name, c.mem - c.cpu, c.disk - c.mem, c.net - c.disk, c.end - c.net };
+	for (int k = 0; k < 5; k++) {
 		struct vui_rect r = R(xs[k] - S(&ui, 6), y, ws[k], S(&ui, 30));
 		if (vui_row(&ui, r, 0, (float)S(&ui, 6))) { sort_col = k; list_off = 0; }
 		char lab[64];
@@ -841,7 +925,9 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 		fmt_rate(b2, sizeof b2, w->wr);
 		char d2[120];
 		snprintf(d2, sizeof d2, "%s / %s", b, b2);
-		vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.disk);
+		vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.net - c.disk);
+		fmt_net(d2, sizeof d2, w);
+		vui_text(&ui, c.net, ry, rh, d2, S(&ui, 13), (w->down + w->up) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.net);
 		if (w->open) y = draw_details(c, y, idx[i]);
 		if (service || !strcmp(w->key, "activity")) continue;
 		int bh = S(&ui, 28), by = ry + (rh - bh) / 2;
@@ -887,7 +973,8 @@ static int draw_list(struct cols c, struct vui_rect area, int w)
 		char b[48];
 		fmt_bytes(b, sizeof b, (double)sv[i] * 1024);
 		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), dim ? C_TEXT2 : C_TEXT, VK_REGULAR, c.disk - c.mem);
-		vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.disk);
+		vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.net - c.disk);
+		vui_text(&ui, c.net, ry, rh, "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.net);
 	}
 	ly += nsys * rh;
 	return ly - area.y + S(&ui, 12);
@@ -1085,7 +1172,8 @@ static void draw_whole(struct vk_canvas *cv)
 	c.name = x + S(&ui, 14);
 	c.right = x + w - S(&ui, 14);
 	c.end = c.right - S(&ui, 144);                                 /* room for "Cancel  End" (the columns do not move) */
-	c.disk = c.end - S(&ui, 190);
+	c.net = c.end - S(&ui, 170);
+	c.disk = c.net - S(&ui, 170);
 	c.mem = c.disk - S(&ui, 100);
 	c.cpu = c.mem - S(&ui, 80);
 	header(c, y);
@@ -1161,7 +1249,9 @@ static void print_table(int details)
 			fmt_bytes(a, sizeof a, (double)w->mem_kb * 1024);
 			fmt_rate(b, sizeof b, w->rd);
 			fmt_rate(c2, sizeof c2, w->wr);
-			printf("  %-20s %6.1f%%  %9s  read %-10s write %-10s (%d processes)\n", w->name, w->cpu, a, b, c2, w->pids);
+			char nt[120];
+			fmt_net(nt, sizeof nt, w);
+			printf("  %-20s %6.1f%%  %9s  read %-10s write %-10s network %-24s (%d processes)\n", w->name, w->cpu, a, b, c2, nt, w->pids);
 			if (!details) continue;
 			char sp[200];
 			fmt_split(sp, sizeof sp, w->anon_kb, w->file_kb, w->shm_kb, w->gpu_kb, 1);
