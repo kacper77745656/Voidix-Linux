@@ -1,3 +1,3 @@
 # Development notes
 
-Versioning: voidix-release package (os-release stamped per kit), CHANGELOG.md, make-kit adds it; 1.0 kit naming noted
+Blueprint: old kits m16-m19, m23, m25, m27 confirmed on the laptop
