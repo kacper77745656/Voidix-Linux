@@ -203,6 +203,30 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	return clicked;
 }
 
+/* (2026-11-27, Settings > Apps: On / Local / Off) A pill split into n equal parts; the chosen part is lit. */
+int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled)
+{
+	int picked = -1;
+	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)r.h / 2, enabled ? VK_RGB(0x2c303a) : VK_RGB(0x1d2028));
+	for (int i = 0; i < n; i++) {
+		struct vui_rect p = { r.x + r.w * i / n, r.y, r.w * (i + 1) / n - r.w * i / n, r.h };
+		int id = reg(ui, p), hover, held, clicked;
+		state(ui, id, p, &hover, &held, &clicked);
+		if (!enabled) hover = held = clicked = 0;
+		if (i == sel || hover) {
+			uint32_t fill = i == sel ? (enabled ? (hover ? VK_RGB(0x5b8bd4) : C_ACCENT) : VK_RGB(0x2a3f5f)) : VK_RGB(0x3a3f4d);
+			int in = S(ui, 2);
+			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)(p.h - 2 * in) / 2, fill);
+		}
+		int px = S(ui, 12);
+		int tw = vk_text_width(ui->font, VK_SEMIBOLD, px, labels[i]);
+		if (tw > p.w - S(ui, 6)) tw = p.w - S(ui, 6);
+		vui_text(ui, p.x + (p.w - tw) / 2, p.y, p.h, labels[i], px, !enabled ? C_OFF : i == sel ? C_TEXT : C_TEXT2, VK_SEMIBOLD, p.w - S(ui, 6));
+		if (clicked) picked = i;
+	}
+	return picked;
+}
+
 int vui_toggle(struct vui *ui, int x, int y, int on, int enabled)
 {
 	struct vui_rect r = { x, y, S(ui, 44), S(ui, 24) };

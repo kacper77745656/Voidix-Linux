@@ -1,3 +1,3 @@
 # Development notes
 
-Activity: Network (down / up) column per app, from the cards in the app's own network namespaces
+Per-app network: On / Local / Off (Local: private ranges only, no lookups, BPF filter on pasta's group); BPF filter simulator test

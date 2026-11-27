@@ -204,9 +204,10 @@ static int trusted(const char *id)
 	return package_trusted(id) || listed_in(net_trusted_path(), id);
 }
 
-/* The internet decision for an app: /etc/voidix/network has lines "ID allow" or "ID deny" (the last one counts). */
+/* The internet decision for an app: /etc/voidix/network has lines "ID allow", "ID local" or "ID deny" (the last one counts).
+   "local" (maintainer, 2026-11-27: Settings' On / Local / Off) is the home network only: see loopback_filter. */
 
-/* What /etc/voidix/network says about the app: 1 allow, 0 deny, -1 nothing (the last line for the app counts). */
+/* What /etc/voidix/network says about the app: 1 allow, 2 local, 0 deny, -1 nothing (the last line for the app counts). */
 static int net_state(const char *id)
 {
 	char np[300];
@@ -216,14 +217,15 @@ static int net_state(const char *id)
 	char line[256], a[64], b[16];
 	int st = -1;
 	while (fgets(line, sizeof line, f))
-		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) st = !strcmp(b, "allow") ? 1 : !strcmp(b, "deny") ? 0 : st;
+		if (sscanf(line, "%63s %15s", a, b) == 2 && !strcmp(a, id)) st = !strcmp(b, "allow") ? 1 : !strcmp(b, "local") ? 2 : !strcmp(b, "deny") ? 0 : st;
 	fclose(f);
 	return st;
 }
 
 static int net_allowed(const char *id)
 {
-	return net_state(id) == 1;
+	int st = net_state(id);
+	return st == 1 || st == 2;
 }
 
 /* ---- an allowed app's own network (2026-11-25) -------------------------------------------------------------------------------
@@ -238,6 +240,7 @@ static int net_allowed(const char *id)
    the host's network). For tests: VAPP_PASTA, VAPP_TUN, VAPP_NET_ETC. */
 static const char *pasta_path = "/usr/bin/pasta", *tun_path = "/dev/net/tun";
 static int private_net;                                /* this start: the app gets its own network through pasta */
+static int local_only;                                 /* this start: "local": private addresses only, no name lookups */
 
 static int private_net_possible(const char *id)
 {
@@ -254,14 +257,18 @@ static int private_net_possible(const char *id)
    drops every packet that would go through the host's loopback card (ifindex 1: that is where packets to the laptop's own
    addresses go, whichever address it is) except IPv4 to 127.0.0.1 port 53 (TCP or UDP), which is vdns, the nameserver pasta
    forwards the app's DNS to. Packets to the internet leave on wlan0 and pass. The app's own processes are not in that group,
-   so their own loopback (inside their network) is untouched. A kernel without BPF (a system updated without the new boot
+   so their own loopback (inside their network) is untouched.
+   "Local only" (maintainer, 2026-11-27; his choices: the private ranges count as the home network, and no name lookups) is a
+   second program: nothing at all through the loopback card (so no vdns either), and on the other cards only IPv4 to
+   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 169.254.0.0/16. Such an app never runs without the filter: on a kernel
+   without BPF, or where it cannot have its own network, it gets no network at all. A kernel without BPF (a system updated without the new boot
    file) gives ENOSYS: the app starts without the filter and its log says so; any other failure stops the start. */
 #define INS(c, d, s_, o, i) { .code = (c), .dst_reg = (d), .src_reg = (s_), .off = (o), .imm = (i) }
 #define TO(t, at) ((t) - (at) - 1)                 /* a jump's offset: from the instruction after it */
-static int loopback_filter(const char *grp)
+static int loopback_filter(const char *grp, int local)
 {
 	enum { ALLOW = 21, DROP = 23 };             /* instruction numbers below */
-	const struct bpf_insn prog[] = {
+	const struct bpf_insn normal[] = {
 		/*  0 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 6, 1, 0, 0),                    /* r6 = the packet */
 		/*  1 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, ifindex), 0),
 		/*  2 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(ALLOW, 2), 1),          /* not the loopback card: pass */
@@ -288,12 +295,46 @@ static int loopback_filter(const char *grp)
 		/* 23 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* DROP */
 		/* 24 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
 	};
+	enum { LALLOW = 24, LDROP = 26 };
+	/* The destination address is read as a little-endian number: a.b.c.d is d << 24 | c << 16 | b << 8 | a. */
+	const struct bpf_insn localp[] = {
+		/*  0 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 6, 1, 0, 0),
+		/*  1 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, protocol), 0),
+		/*  2 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 2), 0x0008),     /* not IPv4: drop */
+		/*  3 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 6, offsetof(struct __sk_buff, ifindex), 0),
+		/*  4 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, TO(LDROP, 4), 1),          /* the loopback card: drop (no vdns) */
+		/*  5 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 6, 0, 0),
+		/*  6 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 2, 0, 0, 0),
+		/*  7 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 3, 10, 0, 0),
+		/*  8 */ INS(BPF_ALU64 | BPF_ADD | BPF_K, 3, 0, 0, -20),
+		/*  9 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 4, 0, 0, 20),                   /* the IP header without options */
+		/* 10 */ INS(BPF_JMP | BPF_CALL, 0, 0, 0, BPF_FUNC_skb_load_bytes),
+		/* 11 */ INS(BPF_JMP | BPF_JNE | BPF_K, 0, 0, TO(LDROP, 11), 0),
+		/* 12 */ INS(BPF_LDX | BPF_MEM | BPF_W, 0, 10, -20 + 16, 0),              /* destination address */
+		/* 13 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 14 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xff),
+		/* 15 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 15), 10),       /* 10.0.0.0/8 */
+		/* 16 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 17 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xffff),
+		/* 18 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 18), 0xa8c0),   /* 192.168.0.0/16 */
+		/* 19 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 19), 0xfea9),   /* 169.254.0.0/16 */
+		/* 20 */ INS(BPF_ALU64 | BPF_MOV | BPF_X, 1, 0, 0, 0),
+		/* 21 */ INS(BPF_ALU64 | BPF_AND | BPF_K, 1, 0, 0, 0xf0ff),
+		/* 22 */ INS(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, TO(LALLOW, 22), 0x10ac),   /* 172.16.0.0/12 */
+		/* 23 */ INS(BPF_JMP | BPF_JA, 0, 0, TO(LDROP, 23), 0),
+		/* 24 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 1),                    /* LALLOW */
+		/* 25 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+		/* 26 */ INS(BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 0),                    /* LDROP */
+		/* 27 */ INS(BPF_JMP | BPF_EXIT, 0, 0, 0, 0),
+	};
+	const struct bpf_insn *prog = local ? localp : normal;
+	unsigned cnt = local ? sizeof localp / sizeof localp[0] : sizeof normal / sizeof normal[0];
 	char vlog[4096] = "";
 	union bpf_attr la = { 0 };
 	la.prog_type = BPF_PROG_TYPE_CGROUP_SKB;
 	la.expected_attach_type = BPF_CGROUP_INET_EGRESS;
 	la.insns = (unsigned long)prog;
-	la.insn_cnt = sizeof prog / sizeof prog[0];
+	la.insn_cnt = cnt;
 	la.license = (unsigned long)"GPL";
 	la.log_buf = (unsigned long)vlog;
 	la.log_size = sizeof vlog;
@@ -336,8 +377,12 @@ static int start_pasta(pid_t init, const char *id, const char *cg)
 	snprintf(grp, sizeof grp, "%s/net", cg);
 	snprintf(procs, sizeof procs, "%s/cgroup.procs", grp);
 	if (mkdir(grp, 0755) && errno != EEXIST) return -1;
-	int lf = loopback_filter(grp);
+	int lf = loopback_filter(grp, local_only);
 	if (lf < 0) { fprintf(stderr, "vapp: %s: cannot filter pasta's packets to the laptop's own addresses: %s\n", id, strerror(errno)); return -1; }
+	if (lf > 0 && local_only) {                    /* never "local" without the filter: no network at all */
+		fprintf(stderr, "vapp: %s: local only, but this kernel has no BPF (needs the new boot file): no network for it\n", id);
+		return 1;
+	}
 	if (lf > 0) fprintf(stderr, "vapp: %s: this kernel has no BPF: pasta can reach the laptop's own addresses (needs the new boot file)\n", id);
 	snprintf(ns, sizeof ns, "/run/vapp/%s.net", id);
 	snprintf(src, sizeof src, "/proc/%d/ns/net", (int)init);
@@ -728,7 +773,8 @@ static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 	}
 	if (private_net) {
 		snprintf(d, sizeof d, "%s/etc/resolv.conf", R);
-		put_file(d, "nameserver 10.0.2.3\n", 0644);   /* pasta hands these queries to vdns on the host */
+		put_file(d, local_only ? "# Local only: no name lookups (Settings > Apps)\n"
+		                       : "nameserver 10.0.2.3\n", 0644);   /* pasta hands these queries to vdns on the host */
 	}
 	snprintf(d, sizeof d, "%s/etc/hosts", R);
 	if (access(d, F_OK)) put_file(d, "127.0.0.1 localhost voidix\n::1 localhost voidix\n", 0644);
@@ -1153,6 +1199,11 @@ int main(int argc, char **argv)
 
 	cg_join(cg);
 	private_net = net && private_net_possible(id);
+	local_only = !trust && net && net_state(id) == 2;
+	if (local_only && !private_net) {                  /* "local" needs its own network and the filter: otherwise none */
+		fprintf(stderr, "vapp: %s: local only, but it cannot have a network of its own here (no /dev/net/tun or pasta, or %s-host-network): no network for it\n", id, id);
+		net = 0;
+	}
 	/* An app on its own network (private_net) gets that network from its first process, below, not from vapp: pasta is started by vapp
 	   and has to stay in the host's network (where the real connections are made) while it fills the app's. */
 	int flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (net ? 0 : CLONE_NEWNET);
@@ -1188,7 +1239,9 @@ int main(int argc, char **argv)
 		char b = 0;
 		int bad = read(up[0], &b, 1) != 1 || b != 'U';
 		close(up[0]);
-		if (bad || start_pasta(init, id, cg)) {
+		int sp = bad ? -1 : start_pasta(init, id, cg);
+		if (sp > 0) net = 0;                           /* "local" without the filter: it was given no network after all */
+		if (sp < 0) {
 			kill(init, SIGKILL);
 			waitpid(init, NULL, 0);
 			fail("cannot make %s's own network (pasta did not start: see /run/vapp/%s.log)", id, id);
@@ -1202,6 +1255,6 @@ int main(int argc, char **argv)
 	snprintf(pf, sizeof pf, "/run/vapp/%s.pid", id);
 	snprintf(num, sizeof num, "%d\n", (int)init);
 	put_file(pf, num, 0600);
-	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? (private_net ? "allowed, on its own network" : "allowed, on the host's network") : "not allowed");
+	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? (local_only ? "local only, on its own network" : private_net ? "allowed, on its own network" : "allowed, on the host's network") : "not allowed");
 	_exit(0);
 }

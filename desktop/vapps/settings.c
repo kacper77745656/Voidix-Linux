@@ -99,20 +99,22 @@ static char *read_all(const char *p)
 }
 
 /* In a file of lines "ID WORD" (network): the last word for ID, or NULL. */
-static int net_state(const char *id)         /* 1 allowed, 0 denied, -1 never asked */
+static int net_state(const char *id)         /* 1 allowed, 2 local only (2026-11-27), 0 denied, -1 never asked */
 {
 	char *t = read_all(path("/etc/voidix/network"));
 	int d = -1;
 	if (!t) return -1;
 	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
 		char a[64], b[16];
-		if (sscanf(l, "%63s %15s", a, b) == 2 && !strcmp(a, id)) d = !strcmp(b, "allow");
+		if (sscanf(l, "%63s %15s", a, b) == 2 && !strcmp(a, id)) d = !strcmp(b, "allow") ? 1 : !strcmp(b, "local") ? 2 : 0;
 	}
 	free(t);
 	return d;
 }
 
-static int net_set(const char *id, int allow)
+static const char *net_word(int v) { return v == 1 ? "allowed" : v == 2 ? "local only" : "not allowed"; }
+
+static int net_set(const char *id, int allow)                 /* allow: 1 allow, 2 local, 0 deny */
 {
 	char *t = read_all(path("/etc/voidix/network"));
 	size_t cap = (t ? strlen(t) : 0) + 128;
@@ -127,7 +129,7 @@ static int net_set(const char *id, int allow)
 		}
 	}
 	char add[160];
-	snprintf(add, sizeof add, "%.63s %s\n", id, allow ? "allow" : "deny");
+	snprintf(add, sizeof add, "%.63s %s\n", id, allow == 1 ? "allow" : allow == 2 ? "local" : "deny");
 	strcat(o, add);
 	mkdir(path("/etc/voidix"), 0755);
 	int r = write_atomic(path("/etc/voidix/network"), o);
@@ -659,17 +661,18 @@ static void card(int x, int y, int w, int h) { vk_rrect(ui.cv, (float)VX(&ui, x)
 
 static void draw_apps(int x, int y, int w)
 {
-	y = heading(x, y, w, "Apps", "Internet, background and trust for each app (a trusted app can have the internet switched off too). Changes apply the next time the app starts; for the internet you can also end an open app to apply it at once.");
+	y = heading(x, y, w, "Apps", "Internet \"Local\": your home network only, no internet, no name lookups. Changes apply at the next start.");
 	if (!napps) { vui_text(&ui, x, y, S(&ui, 24), "No apps found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w); return; }
-	int rowh = S(&ui, 64), colw = S(&ui, 120);
-	int ic = x + w - 3 * colw;          /* internet column */
+	int rowh = S(&ui, 64), colw = S(&ui, 120), netw = S(&ui, 190);
+	int ic = x + w - 2 * colw - netw;   /* internet column (wider since 2026-11-27: On / Local / Off) */
 	card(x, y, w, napps * rowh + S(&ui, 40));
 	int hy = y + S(&ui, 8);
 	vui_text(&ui, x + S(&ui, 16), hy, S(&ui, 24), "App", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, S(&ui, 200));
 	const char *cols[3] = { "Internet", "Background", "Trusted" };
 	for (int c = 0; c < 3; c++) {
 		int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), cols[c]);
-		vui_text(&ui, ic + c * colw + (colw - tw) / 2, hy, S(&ui, 24), cols[c], S(&ui, 12), C_TEXT2, VK_SEMIBOLD, colw);
+		int cx = c ? ic + netw + (c - 1) * colw : ic, cw = c ? colw : netw;
+		vui_text(&ui, cx + (cw - tw) / 2, hy, S(&ui, 24), cols[c], S(&ui, 12), C_TEXT2, VK_SEMIBOLD, cw);
 	}
 	y += S(&ui, 40);
 	for (int i = 0; i < napps; i++) {
@@ -694,38 +697,48 @@ static void draw_apps(int x, int y, int w)
 		if (a->pkg_trusted) {
 			const char *t = "Always";
 			int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 13), t);
-			vui_text(&ui, ic + (colw - tw) / 2, ry, rowh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, colw);
+			vui_text(&ui, ic + (netw - tw) / 2, ry, rowh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, netw);
 		} else {
-			int ns = a->net;
-			int on = trusted ? ns != 0 : ns == 1;       /* a trusted app has the internet unless it was switched off */
-			if (vui_toggle(&ui, ic + (colw - S(&ui, 44)) / 2, ty, on, 1)) {
-				int allow = !on;
+			int ns = a->net, allow = -1;
+			if (trusted) {                              /* a trusted app has the internet unless it was switched off; no "local" */
+				int on = ns != 0;
+				if (vui_toggle(&ui, ic + (netw - S(&ui, 44)) / 2, ty, on, 1)) allow = !on;
+			} else {                                    /* the sandbox: On / Local only / Off (maintainer, 2026-11-27) */
+				static const char *const lab[3] = { "On", "Local", "Off" };
+				static const int val[3] = { 1, 2, 0 };
+				int sel = ns == 1 ? 0 : ns == 2 ? 1 : ns == 0 ? 2 : -1;
+				int pw = S(&ui, 168), ph = S(&ui, 28);
+				int k = vui_choice(&ui, R(ic + (netw - pw) / 2, ry + (rowh - ph) / 2, pw, ph), lab, 3, sel, 1);
+				if (k >= 0 && k != sel) allow = val[k];
+			}
+			if (allow >= 0) {
 				if (net_set(a->id, allow)) snprintf(apps_note, sizeof apps_note, "Could not save the internet setting.");
 				else if (app_running(a->id)) {
 					apps_note[0] = 0;
 					snprintf(netask_id, sizeof netask_id, "%.63s", a->id);
 					netask_allow = allow;
 					scroll_off[PG_APPS] = 1 << 20;
-				} else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, allow ? "allowed" : "not allowed");
+				} else snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", a->name, net_word(allow));
 				load_states();
 			}
 			if (ns < 0) {
 				const char *t = "not asked yet";
 				int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 11), t);
-				vui_text(&ui, ic + (colw - tw) / 2, ty + S(&ui, 26), S(&ui, 14), t, S(&ui, 11), C_OFF, VK_REGULAR, colw);
+				int ny = trusted ? ty + S(&ui, 26) : ry + rowh - S(&ui, 16);
+				vui_text(&ui, ic + (netw - tw) / 2, ny, S(&ui, 14), t, S(&ui, 11), C_OFF, VK_REGULAR, netw);
 			}
 		}
 		/* background */
 		int bg = a->bg;
-		if (vui_toggle(&ui, ic + colw + (colw - S(&ui, 44)) / 2, ty, bg, 1)) {
+		if (vui_toggle(&ui, ic + netw + (colw - S(&ui, 44)) / 2, ty, bg, 1)) {
 			if (list_set(path("/etc/voidix/background"), a->id, !bg)) snprintf(apps_note, sizeof apps_note, "Could not save the background setting.");
 			else snprintf(apps_note, sizeof apps_note, "%s %s run in the background.", a->name, !bg ? "may" : "may not");
 			load_states();
 		}
 		/* trusted */
 		if (a->pkg_trusted) {
-			vui_toggle(&ui, ic + 2 * colw + (colw - S(&ui, 44)) / 2, ty, 1, 0);
-		} else if (vui_toggle(&ui, ic + 2 * colw + (colw - S(&ui, 44)) / 2, ty, trusted, 1)) {
+			vui_toggle(&ui, ic + netw + colw + (colw - S(&ui, 44)) / 2, ty, 1, 0);
+		} else if (vui_toggle(&ui, ic + netw + colw + (colw - S(&ui, 44)) / 2, ty, trusted, 1)) {
 			if (trusted) {
 				if (list_set(path("/etc/voidix/trusted"), a->id, 0)) snprintf(apps_note, sizeof apps_note, "Could not save the trust setting.");
 				else snprintf(apps_note, sizeof apps_note, "%s is sandboxed again from its next start.", a->name);
@@ -759,12 +772,12 @@ static void draw_apps(int x, int y, int w)
 		card(x, y, w, S(&ui, 126));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), q, S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
 		char m[260];
-		snprintf(m, sizeof m, "Its internet is now %s, from its next start.", netask_allow ? "allowed" : "not allowed");
+		snprintf(m, sizeof m, "Its internet is now %s, from its next start.", net_word(netask_allow));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 36), S(&ui, 20), m, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 56), S(&ui, 20), "To change it now the app has to be ended; unsaved work in it is lost.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
-		if (vui_button(&ui, R(x + S(&ui, 16), y + S(&ui, 84), S(&ui, 110), S(&ui, 32)), "Next start", 0, 1)) { snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", nm, netask_allow ? "allowed" : "not allowed"); netask_id[0] = 0; }
+		if (vui_button(&ui, R(x + S(&ui, 16), y + S(&ui, 84), S(&ui, 110), S(&ui, 32)), "Next start", 0, 1)) { snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", nm, net_word(netask_allow)); netask_id[0] = 0; }
 		if (vui_button(&ui, R(x + S(&ui, 134), y + S(&ui, 84), S(&ui, 100), S(&ui, 32)), "End now", 2, 1)) {
-			if (app_end(netask_id)) snprintf(apps_note, sizeof apps_note, "%s was ended. Its internet is %s the next time you open it.", nm, netask_allow ? "allowed" : "not allowed");
+			if (app_end(netask_id)) snprintf(apps_note, sizeof apps_note, "%s was ended. Its internet is %s the next time you open it.", nm, net_word(netask_allow));
 			else snprintf(apps_note, sizeof apps_note, "%s could not be ended.", nm);
 			netask_id[0] = 0;
 		}

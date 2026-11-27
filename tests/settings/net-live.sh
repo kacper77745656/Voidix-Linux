@@ -1,5 +1,5 @@
 #!/bin/sh
-# (2026-11-25) Settings, Apps page: changing the Internet switch of an app that is open (per-app network permission, "live
+# (2026-11-25; On / Local / Off since 2026-11-27) Settings, Apps page: changing the Internet setting of an app that is open (per-app network permission, "live
 # changes"; maintainer chose: ask first). The network is fixed when an app starts, so the card "X is open" offers "End now" (the
 # app's control group gets cgroup.kill) or "Next start" (nothing is ended). Fake root with a running LibreWolf (a cgroup.procs
 # with a process in it) and a Notes that is not running. Click coordinates are screen pixels read off a screenshot.
@@ -32,13 +32,13 @@ run() {   # NAME SCRIPT-LINES
 	eval "$1=$T"
 }
 # LibreWolf (open) switched off, then End now / Next start; Notes (not open) switched off.
-run endnow "1500 click 868 382
+run endnow "1500 click 890 382
 2300 click 677 716
 3000 quit"
-run later "1500 click 868 382
+run later "1500 click 890 382
 2300 click 564 716
 3000 quit"
-run closed "1500 click 868 446
+run closed "1500 click 890 446
 2300 click 677 716
 3000 quit"
 grep -q "^librewolf deny" $endnow/sroot/etc/voidix/network && ok "the new setting is saved" || bad "network file: $(cat $endnow/sroot/etc/voidix/network)"
@@ -46,13 +46,22 @@ grep -q "^librewolf deny" $endnow/sroot/etc/voidix/network && ok "the new settin
 [ -z "$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && grep -q "^librewolf deny" $later/sroot/etc/voidix/network && ok "Next start keeps it running and saves the setting" || bad "Next start: kill='$(cat $later/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)'"
 grep -q "^notes deny" $closed/sroot/etc/voidix/network && [ -z "$(cat $closed/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && [ ! -e $closed/sroot/sys/fs/cgroup/apps/notes ] && ok "an app that is not open: saved, no question, nothing ended" || bad "closed app case"
 # a trusted app (marked by the user) has a switch too: on without a line in the file; switching it off writes "deny"
-TRUST=notes NONET=1 run tr1 "1500 click 868 446
+TRUST=notes NONET=1 run tr1 "1500 click 832 446
 3000 quit"
 grep -q "^notes deny" $tr1/sroot/etc/voidix/network && [ ! -e $tr1/sroot/sys/fs/cgroup/apps/notes ] && ok "a trusted app without a line shows the switch on; clicking it saves deny" || bad "trusted switch: $(cat $tr1/sroot/etc/voidix/network)"
-TRUST=notes run tr2 "1500 click 868 446
-2300 click 868 446
+TRUST=notes run tr2 "1500 click 832 446
+2300 click 832 446
 3000 quit"
 tail -1 $tr2/sroot/etc/voidix/network | grep -q "^notes allow" && ok "a trusted app switched back on saves allow" || bad "trusted back on: $(cat $tr2/sroot/etc/voidix/network)"
+# (2026-11-27) On / Local / Off: "Local" on the open LibreWolf saves "local" and asks the same question
+run local "1500 click 832 382
+2300 click 564 716
+3000 quit"
+grep -q "^librewolf local" $local/sroot/etc/voidix/network && [ -z "$(cat $local/sroot/sys/fs/cgroup/apps/librewolf/cgroup.kill)" ] && ok "Local saves local (Next start: nothing ended)" || bad "local: $(cat $local/sroot/etc/voidix/network)"
+run localon "1500 click 832 446
+2300 click 776 446
+3000 quit"
+tail -1 $localon/sroot/etc/voidix/network | grep -q "^notes allow" && ok "Local then On saves allow" || bad "local then on: $(cat $localon/sroot/etc/voidix/network)"
 grep -q "Sanitizer\|runtime error" $endnow/vs.log $later/vs.log $closed/vs.log && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]
