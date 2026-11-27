@@ -2,7 +2,7 @@
 # Make a laptop kit (build-kit-NAME.tar) from this repo.
 #   usage: sh kit/make-kit.sh NAME "RECIPE..." "NOTE" ["PACKAGES-TO-REMOVE"]
 #   example: sh kit/make-kit.sh m16a "voidix-desktop" "Writer: fix the title bar" ""
-# NAME is the kit's name (m16a), RECIPE... the recipes to build and install (in this order), NOTE one or two lines for
+# NAME is the kit's name (m16a, later 1.1), RECIPE... the recipes to build and install (in this order; voidix-release is added), NOTE one or two lines for
 # the README and the top of next.sh. Needs: the recipes' versions already raised (a changed recipe needs a new version).
 # voidix-desktop, voidix-core and vx get their source archive made first (make dist, from this repo's code).
 # Result: kit-out/build-kit-NAME.tar and kit-out/SHA256SUMS (kit-out/ is not in git). Run from the repo root.
@@ -15,6 +15,18 @@ R=$(pwd)
 OUTD=${KITOUT:-$R/kit-out}
 mkdir -p "$OUTD"
 field() { sed -n "s/^$2 *= *//p" "$R/recipes/$1/info" | head -1; }
+# voidix-release (/usr/lib/os-release with this kit's name) is part of every kit: it goes in last, written for this kit.
+case " $ROUND " in *" voidix-release "*) ;; *) ROUND="$ROUND voidix-release";; esac
+stamp_release() {
+	f=$R/recipes/voidix-release
+	new=$(printf 'NAME="Voidix"\nPRETTY_NAME="Voidix %s"\nID=voidix\nVERSION="%s"\nVERSION_ID="%s"\nBUILD_ID="%s"\n' "$NAME" "$NAME" "$NAME" "$(date +%Y-%m-%d)")
+	[ "$new" = "$(cat "$f/os-release")" ] && return 0
+	printf '%s\n' "$new" > "$f/os-release"
+	today=$(date +%Y.%m.%d)
+	if [ "$(field voidix-release version)" = "$today" ]; then rel=$(( $(field voidix-release release) + 1 )); else rel=1; fi
+	sum=$(sha256sum "$f/os-release" | cut -d' ' -f1)
+	sed -i "s/^version *=.*/version     = $today/; s/^release *=.*/release     = $rel/; s/^sha256 *=.*/sha256      = $sum/" "$f/info"
+}
 # 1. Source archives of our own programs, and every recipe's local source files.
 for r in $ROUND; do
 	[ -f "$R/recipes/$r/info" ] && [ -f "$R/recipes/$r/build" ] || { echo "no recipe $r"; exit 1; }
@@ -25,6 +37,7 @@ for r in $ROUND; do
 		make -C "$R/desktop" dist >/dev/null
 		sum=$(sha256sum "$R/recipes/voidix-desktop/voidix-desktop-$ver.tar.gz" | cut -d' ' -f1)
 		sed -i "s/^sha256 *=.*/sha256      = $sum/" "$R/recipes/voidix-desktop/info" ;;
+	voidix-release) stamp_release ;;
 	voidix-core) make -C "$R/core" dist >/dev/null ;;
 	vx)          make -C "$R/vx" dist >/dev/null ;;
 	esac

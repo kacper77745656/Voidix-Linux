@@ -1,0 +1,3 @@
+# One small file: /usr/lib/os-release (the standard place; programs that read /etc/os-release find it through the link
+# that a kit's next.sh makes). kit/make-kit.sh writes the file and the version and sha256 in info for every kit.
+install -Dm644 os-release "$DEST/usr/lib/os-release"

@@ -1,3 +1,3 @@
 # Development notes
 
-vcomp: drag the seam between two snapped windows; blueprint: 1.0 decisions
+Versioning: voidix-release package (os-release stamped per kit), CHANGELOG.md, make-kit adds it; 1.0 kit naming noted
