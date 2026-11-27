@@ -10,6 +10,12 @@
 #   KERNEL_EXTRA_FRAGMENT  more config fragments (paths inside the repo, space-separated)
 #   KERNEL_VARIANT         name for a separate build folder (e.g. wifitest),
 #                          so test kernels don't disturb the normal build
+# Building on the machine itself (the installer, install/build-kernel.sh; the same variables are how tools/voidix/boot-file.sh
+# builds on the laptop), all optional:
+#   DEVICES        folder holding the device folders (default: devices/ in the repo)
+#   TOOLS          a folder with bin/, include/ and lib/ put in front of the search paths (default: the cross toolchain's tools/bin)
+#   CROSS          the compiler prefix (default: x86_64-voidix-linux-gnu-; empty = the system's own gcc)
+#   KERNEL_MARCH   the kernel's own code flags (default: -march=lunarlake -mtune=lunarlake; the installer says -march=native)
 # Needs kernel/fetch-firmware.sh DEVICE to have run (for the microcode).
 #
 # Uses the Voidix cross toolchain from milestone 1.
@@ -19,11 +25,14 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/home/claude/build}
 LINUX=linux-7.3.5
 DEVICE=$1 LIST=$2 EXTRA=$3 OUT=$4
+DEVICES=${DEVICES:-$REPO/devices}
 FW=$WORK/firmware/$DEVICE
 KSRC=$WORK/kernel-src/$LINUX
 KOBJ=$WORK/kernel-obj/$DEVICE${KERNEL_VARIANT:+-$KERNEL_VARIANT}
 TARGET=x86_64-voidix-linux-gnu
-export PATH=$WORK/sysroot/tools/bin:$PATH
+if [ -n "${TOOLS:-}" ]; then
+	export PATH=$TOOLS/bin:$PATH CPATH=$TOOLS/include LIBRARY_PATH=$TOOLS/lib LD_LIBRARY_PATH=$TOOLS/lib
+else export PATH=$WORK/sysroot/tools/bin:$PATH; fi
 
 # Reproducibility: fixed time, user and host in the kernel's version string.
 export SOURCE_DATE_EPOCH=1760400000 LC_ALL=C TZ=UTC
@@ -48,10 +57,10 @@ fi
 mkdir -p "$KOBJ"
 
 # Command line: base + device + caller's extra options.
-CMDLINE=$(cat "$REPO/kernel/cmdline" "$REPO/devices/$DEVICE/cmdline" | grep -v '^#' | tr '\n' ' ')
+CMDLINE=$(cat "$REPO/kernel/cmdline" "$DEVICES/$DEVICE/cmdline" | grep -v '^#' | tr '\n' ' ')
 CMDLINE=$(echo "$CMDLINE $EXTRA" | tr -s ' ' | sed 's/^ //;s/ $//')
 # CPU microcode is built into the kernel itself (early loading).
-UCODE=$(grep '^ucode ' "$REPO/devices/$DEVICE/firmware.list" | cut -d' ' -f2 | tr '\n' ' ' | sed 's/ $//')
+UCODE=$(grep '^ucode ' "$DEVICES/$DEVICE/firmware.list" | cut -d' ' -f2 | tr '\n' ' ' | sed 's/ $//')
 
 # Per-build settings: command line and built-in initramfs.
 cat > "$KOBJ/build.frag" <<EOF
@@ -60,19 +69,21 @@ CONFIG_CMDLINE_OVERRIDE=y
 CONFIG_INITRAMFS_SOURCE="$LIST"
 CONFIG_INITRAMFS_COMPRESSION_ZSTD=y
 CONFIG_EXTRA_FIRMWARE="$UCODE"
-CONFIG_EXTRA_FIRMWARE_DIR="$FW"
 EOF
+# The kernel has EXTRA_FIRMWARE_DIR only when EXTRA_FIRMWARE names a file: with no microcode (a profile whose
+# firmware.list has no ucode line, such as the installer's test) it would be dropped and check-config.py would stop.
+[ -z "$UCODE" ] || echo "CONFIG_EXTRA_FIRMWARE_DIR=\"$FW\"" >> "$KOBJ/build.frag"
 echo "== command line: $CMDLINE"
 EXTRA_FRAG=
 for f in ${KERNEL_EXTRA_FRAGMENT:-}; do EXTRA_FRAG="$EXTRA_FRAG $REPO/$f"; done
-cat "$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag" > "$KOBJ/all.frag"
+cat "$REPO/kernel/base.config" "$DEVICES/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag" > "$KOBJ/all.frag"
 
-M="make -C $KSRC O=$KOBJ ARCH=x86_64 CROSS_COMPILE=$TARGET-"
+M="make -C $KSRC O=$KOBJ ARCH=x86_64 CROSS_COMPILE=${CROSS-$TARGET-}"
 $M -s KCONFIG_ALLCONFIG="$KOBJ/all.frag" allnoconfig
 python3 "$REPO/kernel/check-config.py" "$KOBJ/.config" \
-	"$REPO/kernel/base.config" "$REPO/devices/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag"
+	"$REPO/kernel/base.config" "$DEVICES/$DEVICE/kernel.config" $EXTRA_FRAG "$KOBJ/build.frag"
 
 # Lunar Lake tuning for the kernel's own (non-vector) code.
-$M -j"$(nproc)" KCFLAGS="-march=lunarlake -mtune=lunarlake" bzImage
+$M -j"$(nproc)" KCFLAGS="${KERNEL_MARCH:--march=lunarlake -mtune=lunarlake}" bzImage
 cp "$KOBJ/arch/x86/boot/bzImage" "$OUT"
 echo "== built $OUT ($(stat -c %s "$OUT") bytes)"

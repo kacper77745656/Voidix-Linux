@@ -1,0 +1,58 @@
+[ -n "$VX_HOST" ] && { echo "python-kconfiglib is built in normal mode only"; exit 1; }
+# Voidix patch (2026-11-27): kconfiglib 14.1.0 (2021, the last release) stops on three things newer kernels write
+# (Linux 7.3.5 has all three): the "transitional" keyword, "modules" alone (it was "option modules"), and
+# "depends on X if Y". The first two are skipped; the third becomes X || (Y == n), as the kernel's own
+# scripts/kconfig/menu.c reads it. Each change must apply exactly once, or the build stops.
+python3 - <<'EOF'
+import sys
+p = "kconfiglib.py"
+s = open(p).read()
+def rep(a, b):
+    global s
+    if s.count(a) != 1:
+        sys.exit("python-kconfiglib: patch anchor not found once: %r" % a[:60])
+    s = s.replace(a, b)
+rep('\n    _T_OPTIONAL,\n', '\n    _T_OPTIONAL,\n    _T_TRANSITIONAL,\n')
+rep(') = range(1, 51)', ') = range(1, 52)')
+rep('    "optional":       _T_OPTIONAL,\n', '    "optional":       _T_OPTIONAL,\n    "transitional":   _T_TRANSITIONAL,\n')
+rep('''            elif t0 is _T_OPTIONAL:
+                if node.item.__class__ is not Choice:''', '''            elif t0 is _T_MODULES:
+                # Voidix: newer kernels write "modules" alone, where older ones wrote "option modules".
+                # Kconfiglib takes the symbol named MODULES for it anyway.
+                pass
+
+            elif t0 is _T_TRANSITIONAL:
+                # Voidix: the kernel's "transitional" symbols (Linux 6.17 and newer) have no prompt and are
+                # not written to .config; for finding what a driver depends on this keyword can be skipped.
+                pass
+
+            elif t0 is _T_OPTIONAL:
+                if node.item.__class__ is not Choice:''')
+rep('''                node.dep = self._make_and(node.dep,
+                                          self._expect_expr_and_eol())
+
+            elif t0 is _T_HELP:''', '''                dep = self._parse_expr(True)
+                if self._check_token(_T_IF):
+                    # Voidix: "depends on X if Y" (Linux 6.19 and newer) means X || (Y == n), as in the
+                    # kernel's scripts/kconfig/menu.c. Y must be a symbol or !symbol (the only forms the kernel
+                    # uses); anything else stops with an error, so a new form cannot be read wrongly.
+                    cond = self._parse_expr(True)
+                    if cond.__class__ is Symbol:
+                        dep = (OR, dep, (EQUAL, cond, self.n))
+                    elif cond.__class__ is tuple and cond[0] is NOT and \\
+                            cond[1].__class__ is Symbol:
+                        dep = (OR, dep, (EQUAL, cond[1], self.y))
+                    else:
+                        self._parse_error("only 'if SYMBOL' and 'if !SYMBOL' "
+                                          "are supported after 'depends on'")
+                if self._tokens[self._tokens_i] is not None:
+                    self._trailing_tokens_error()
+                node.dep = self._make_and(node.dep, dep)
+
+            elif t0 is _T_HELP:''')
+open(p, "w").write(s)
+EOF
+# Pure Python and Voidix's Python has no pip: copy the one module into site-packages (as python-packaging does).
+site=/usr/lib/python3.15/site-packages
+mkdir -p "$DEST$site"
+cp kconfiglib.py "$DEST$site/kconfiglib.py"

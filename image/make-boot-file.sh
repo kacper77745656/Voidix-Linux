@@ -40,9 +40,9 @@ LIST=$STAGE/initramfs.list
 		else echo "file /usr/lib/firmware/$f $FW/$f 0644 0 0"; fi
 	done
 } > "$LIST"
-# driver_async_probe=xe: other drivers start while the GPU driver loads its
+# driver_async_probe=xe (ASYNC= changes it, empty for none; the installer sets none): other drivers start while the GPU driver loads its
 # firmware. (The kernel still waits for all of them before running /init.)
 LOG=$(dirname "$OUT")/kernel-build.log
-"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID${ESP:+ voidix.esp=$ESP} driver_async_probe=xe${EXTRA:+ $EXTRA}" "$OUT" > "$LOG" 2>&1 ||
+"$REPO/kernel/build.sh" "$DEVICE" "$LIST" "voidix.disk=$UUID${ESP:+ voidix.esp=$ESP} ${ASYNC-driver_async_probe=xe}${EXTRA:+ $EXTRA}" "$OUT" > "$LOG" 2>&1 ||
 	{ tail -20 "$LOG"; exit 1; }
 grep -E "^[0-9]+ requested|^== built" "$LOG"
