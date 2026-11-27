@@ -1,3 +1,3 @@
 # Development notes
 
-Installer: own Kconfig reader instead of kconfiglib
+BLUEPRINT: installer status at the pause
