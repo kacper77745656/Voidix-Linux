@@ -1,3 +1,3 @@
 # Release notes
 
-Chromium: fewer renderers, no site isolation, smaller caches (kit m29)
+Kernel: NTFS read and write with ntfs3 (kit m30, new boot file)

@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: installer status at the pause
+Kernel: NTFS read and write with ntfs3 (kit m30, new boot file)
