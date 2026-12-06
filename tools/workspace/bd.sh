@@ -11,5 +11,5 @@ rsync -a $R/core/lib/ $W/core/lib/
 mkdir -p $W/core/vterm; cp $R/core/vterm/term.c $R/core/vterm/term.h $W/core/vterm/
 rsync -a $R/tests/ $W/tests/
 if [ "$MODE" = asan ]; then CF="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"; LF="-fsanitize=address,undefined"; else CF="-O2 -g"; LF=""; fi
-cd $W/desktop && CPPFLAGS="-I/usr/include/freetype2 -I/usr/include/harfbuzz -I/usr/include/libdrm" make -j2 DEPS=$H SCANNER=$H/bin/wayland-scanner CFLAGS="$CF" \
+cd $W/desktop && CPPFLAGS="-I/usr/include/libdrm" make -j2 DEPS=$H SCANNER=$H/bin/wayland-scanner CFLAGS="$CF" \
   LDFLAGS="$LF -L$H/lib/x86_64-linux-gnu -Wl,-rpath,$H/lib/x86_64-linux-gnu" "$@"

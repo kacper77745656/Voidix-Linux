@@ -1,5 +1,6 @@
 /* A small PNG reader for app icons (decision of 2026-10-18): plain 8-bit PNGs only, no interlacing, no palette; grey, grey
-   with alpha, RGB and RGBA. Everything else is refused with a reason. The compressed data is inflated with zlib into a buffer
+   with alpha, RGB and RGBA. Everything else is refused with a reason. The compressed data is inflated (our own vk_z.c,
+   zlib before 2026-12-07) into a buffer
    whose size is worked out from the header first, so a file can never make this code use more memory than that size
    (at most 2048 x 2048 pixels). Chunk checksums are checked. See vk.h. */
 #include "vk.h"
@@ -7,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include "vk_z.h"
 
 #define MAX_SIDE 2048
 #define MAX_FILE (16u << 20)
@@ -43,7 +44,7 @@ static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max
 		uint32_t n = be32(data + pos);
 		const uint8_t *type = data + pos + 4, *body = data + pos + 8;
 		if (n > len - pos - 12) { fail(err, errlen, "a chunk runs past the end of the file"); goto bad; }
-		if (be32(body + n) != (uint32_t)crc32(crc32(0, type, 4), body, n)) { fail(err, errlen, "a chunk has a wrong checksum"); goto bad; }
+		if (be32(body + n) != vk_crc32(vk_crc32(0, type, 4), body, n)) { fail(err, errlen, "a chunk has a wrong checksum"); goto bad; }
 		if (!memcmp(type, "IHDR", 4)) {
 			if (have_hdr || n != 13) { fail(err, errlen, "bad header"); goto bad; }
 			w = be32(body); h = be32(body + 4);
@@ -81,15 +82,7 @@ static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max
 	size_t stride = (size_t)w * (size_t)bpp, want = (stride + 1) * h;
 	raw = malloc(want);
 	if (!raw) { fail(err, errlen, "out of memory"); goto bad; }
-	z_stream z;
-	memset(&z, 0, sizeof z);
-	if (inflateInit(&z) != Z_OK) { fail(err, errlen, "zlib did not start"); goto bad; }
-	z.next_in = idat; z.avail_in = (uInt)idat_len;
-	z.next_out = raw; z.avail_out = (uInt)want;
-	int zr = inflate(&z, Z_FINISH);
-	size_t got = z.total_out;
-	inflateEnd(&z);
-	if (zr != Z_STREAM_END || got != want) { fail(err, errlen, "the picture data is damaged or the wrong size"); goto bad; }
+	if (vk_inflate(idat, idat_len, raw, want, 1) != (long)want) { fail(err, errlen, "the picture data is damaged or the wrong size"); goto bad; }
 
 	/* Undo the row filters in place. */
 	for (uint32_t y = 0; y < h; y++) {

@@ -1,5 +1,5 @@
 /* vzip: writes a .zip file in memory, the container of .docx and .xlsx (Office Open XML). Every entry is compressed with
- * deflate (zlib) when that makes it smaller, else stored. No folders, no zip64 (entries and the whole file stay below 4 GB).
+ * deflate (our own, vkit/vk_z.c) when that makes it smaller, else stored. No folders, no zip64 (entries and the whole file stay below 4 GB).
  * Used by Writer's export to Word (wdocx.c) and the Spreadsheet's export to Excel. */
 #ifndef VAPPS_VZIP_H
 #define VAPPS_VZIP_H

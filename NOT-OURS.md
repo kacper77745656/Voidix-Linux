@@ -54,7 +54,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | gmp, mpfr | 6.3.0, 4.2.2 | Big-number maths for gawk (and coreutils' factor); GCC uses them when compiling | LGPL-3.0+ | goes away with gawk/coreutils |
 | tar, gzip, xz, bzip2 | see recipes | Unpacking sources and kits | GPL / Public domain / bzip2 licence | medium (unpacking only would be smaller) |
 | zstd | 1.5.7 | vx's package format (library), the zstd command | BSD-3-Clause / GPL-2.0 | large (the format is complex); keep the library for now |
-| zlib | 1.3.2 | PNG pictures in vkit (vshell, our apps), many libraries | Zlib | small for our own use (an inflate decoder is about 500 lines) |
+| zlib | 1.3.2 | Mesa, many libraries; not in our programs since 2026-12-07 (our own `desktop/vkit/vk_z.c` for PNG and zip) | Zlib | done for our programs; the library stays for Mesa and others |
 | ncurses, readline | 6.6, 8.3 | Terminal handling for nano, bash, top | MIT-like / GPL-3.0+ | go with nano/bash/procps |
 | util-linux | 2.42 | mount, lsblk, fdisk, blkid and friends (tools for the user) | GPL-2.0+ and others | medium (vinit already mounts by itself) |
 | e2fsprogs | 1.47.4 | mkfs.ext4, e2fsck (checking the disk) | GPL-2.0 | not realistic for fsck (keep) |
@@ -77,8 +77,8 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | Package | Version | Used by | Licence | Replace? |
 |---|---|---|---|---|
 | libwayland (+ libffi, expat for the scanner) | 1.26.0 | vcomp (server), vshell and our apps (client); also every other app | MIT | medium for our own programs (the wire format is simple); other apps still bring their own use of it |
-| FreeType | 2.15.0 | Drawing letters (vcomp title bars, vshell, our apps) | FTL / GPL-2.0 | medium-large: a TrueType renderer for Inter only |
-| HarfBuzz | 14.3.0 | Placing letters in a line (kerning, ligatures) | MIT | medium for Latin text only |
+| FreeType | 2.15.0 | Not in our programs since 2026-12-07 (our own `desktop/vcomp/ttf.c` draws Inter); stays for GTK text (LibreWolf, section 5) | FTL / GPL-2.0 | done for our programs |
+| HarfBuzz | 14.3.0 | Not in our programs since 2026-12-07 (`ttf.c` does Inter's kerning and contextual alternates); stays for GTK (section 5) | MIT | done for our programs |
 | Inter font | 4.1 | The one typeface of the desktop | SIL OFL 1.1 | large (designing a typeface); keep |
 | libinput, libevdev, mtdev, libudev-zero | 1.32.0, 1.14.0, 1.1.7, 1.0.3 | vcomp's keyboard, touchpad and touchscreen handling (gestures, clicks, tap) | MIT | medium: read evdev directly and do our own touchpad handling |
 | Mesa (EGL, OpenGL ES, GBM, Intel iris and anv drivers) | 26.2.5 | vcomp draws the screen on the GPU; LibreWolf and GL apps draw through it | MIT | not realistic (GPU drivers) |
@@ -149,9 +149,9 @@ so they stay as they are:
 ## Where to start, if the goal is fewer outside parts
 
 The cheapest wins (small, and they remove whole packages or files): our own bitmap font instead of Spleen, a hand-written UK
-keymap, our own inflate for PNG (zlib out of our programs), dropping `file`, `alsa-utils` and `libva-utils` from the
+keymap, ~~our own inflate for PNG (zlib out of our programs)~~ (done 2026-12-07), dropping `file`, `alsa-utils` and `libva-utils` from the
 installed system, shipping only Europe/London from tzdata, and simple procps/dosfstools replacements. The next tier
 (medium): our own evdev/touchpad handling instead of libinput and friends, our own Wayland wire code for vcomp and vshell,
-a TrueType renderer and simple shaping for Inter instead of FreeType and HarfBuzz in our programs. The GTK/X11/FFmpeg group
+~~a TrueType renderer and simple shaping for Inter instead of FreeType and HarfBuzz in our programs~~ (done 2026-12-07). The GTK/X11/FFmpeg group
 (section 5) only goes away if LibreWolf goes away or stops needing it. Kernel, firmware, Mesa, glibc, GCC and the crypto
 libraries stay.

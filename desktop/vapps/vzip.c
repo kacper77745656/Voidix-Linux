@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include "vk_z.h"
 
 #define DOS_TIME 0
 #define DOS_DATE (((2026 - 1980) << 9) | (1 << 5) | 1)
@@ -35,25 +35,11 @@ void vzip_add(struct vzip *z, const char *name, const void *data, size_t n)
 {
 	if (z->failed) return;
 	size_t nl = strlen(name);
-	uint32_t crc = (uint32_t)crc32(0L, data, (uInt)n);
-	/* deflate, raw (no zlib header), as zip wants */
-	unsigned char *out = NULL;
+	uint32_t crc = vk_crc32(0, data, n);
+	/* deflate, raw (no zlib header), as zip wants; stored when that is not smaller */
 	size_t outn = 0;
-	int method = 0;
-	z_stream s;
-	memset(&s, 0, sizeof s);
-	if (n > 64 && deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) == Z_OK) {
-		uLong bound = deflateBound(&s, (uLong)n);
-		out = malloc(bound);
-		if (out) {
-			s.next_in = (Bytef *)data;
-			s.avail_in = (uInt)n;
-			s.next_out = out;
-			s.avail_out = (uInt)bound;
-			if (deflate(&s, Z_FINISH) == Z_STREAM_END && s.total_out < n) { outn = s.total_out; method = 8; }
-		}
-		deflateEnd(&s);
-	}
+	unsigned char *out = n > 64 ? vk_deflate(data, n, &outn, 0) : NULL;
+	int method = out && outn < n ? 8 : 0;
 	const void *body = method ? (const void *)out : data;
 	size_t bodyn = method ? outn : n;
 	uint32_t off = (uint32_t)z->len;

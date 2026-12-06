@@ -29,7 +29,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
-#include <zlib.h>
+#include "vk_z.h"
 
 enum { K_FULL, K_AREA };                      /* what a picture is for */
 enum { M_MENU, M_WAIT, M_ASK, M_AREA };       /* the window: the buttons; counting down; waiting for the picture; choosing an area */
@@ -140,8 +140,7 @@ static size_t chunk(unsigned char *out, const char type[4], const unsigned char 
 	put32(out, (uint32_t)n);
 	memcpy(out + 4, type, 4);
 	if (n) memcpy(out + 8, data, n);
-	uLong c = crc32(0L, out + 4, (uInt)(n + 4));
-	put32(out + 8 + n, (uint32_t)c);
+	put32(out + 8 + n, vk_crc32(0, out + 4, n + 4));
 	return n + 12;
 }
 
@@ -173,11 +172,10 @@ static unsigned char *make_png(int x0, int y0, int w, int h, size_t *size)
 		memcpy(prev, cur, row);
 	}
 	free(cur); free(prev); free(fs); free(fu);
-	uLongf zn = compressBound((uLong)rawn);
-	unsigned char *z = malloc(zn);
-	if (!z) { free(raw); return NULL; }
-	if (compress2(z, &zn, raw, (uLong)rawn, 3) != Z_OK) { free(raw); free(z); return NULL; }
+	size_t zn;
+	unsigned char *z = vk_deflate(raw, rawn, &zn, 1);
 	free(raw);
+	if (!z) return NULL;
 	unsigned char *png = malloc(8 + 25 + 12 + zn + 12);
 	if (!png) { free(z); return NULL; }
 	memcpy(png, "\x89PNG\r\n\x1a\n", 8);

@@ -6,4 +6,4 @@ license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
 source      = voidix-desktop-0.68.tar.gz
 sha256      = 31d69b1ee58380361b36e736a6fe1df382c9b128736ce0052d92b844da3e6f4d
 needs       = inter-font mesa xwayland libxcb
-build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat freetype harfbuzz zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm
+build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm

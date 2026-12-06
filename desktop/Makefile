@@ -2,8 +2,8 @@
 # our own apps (vapps). The test windows vtestwin and vglwin are not part of the package any more (maintainer, 2026-11-12): they
 # are built from tests/ with `make test-progs`, for the tests in the workspace only.
 # Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
-# libffi; wayland-scanner and expat at build time), FreeType, HarfBuzz and Mesa (EGL, OpenGL ES, GBM; milestone 8)
-# from the Voidix packages. The Inter font files are the package inter-font.
+# libffi; wayland-scanner and expat at build time) and Mesa (EGL, OpenGL ES, GBM; milestone 8) from the Voidix packages.
+# Text, PNG and zip use our own code (vcomp/ttf.c, vkit/vk_z.c; FreeType, HarfBuzz and zlib until 2026-12-07). The Inter font files are the package inter-font.
 #   make                      build with the system compiler
 #   make DESTDIR=... install
 #   make dist                 reproducible source archive for recipes/voidix-desktop
@@ -16,7 +16,7 @@ CORELIB := $(firstword $(wildcard ../core/lib lib))
 # The Terminal app uses the rescue terminal's screen model (core/vterm/term.c; in the source archive: ./lib/term.c).
 TERMDIR := $(firstword $(patsubst %/term.c,%,$(wildcard ../core/vterm/term.c lib/term.c)))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
-CPPFLAGS += -I$(DEPS)/include -I$(DEPS)/include/freetype2 -I$(DEPS)/include/harfbuzz -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
+CPPFLAGS += -I$(DEPS)/include -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
 PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet vapps/vdatabase
@@ -94,18 +94,18 @@ vshell/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
 vshell/voidix-shell-v1-protocol.o: vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 VSHELL_OBJS = vshell/main.o vshell/panel.o vshell/data.o vshell/bar.o vshell/home.o vshell/quick.o vshell/cards.o vshell/ctx.o vshell/preview.o
-VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_jpeg.o vkit/vk_text.o vkit/vk_key.o
+VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_jpeg.o vkit/vk_text.o vkit/vk_key.o vkit/vk_z.o
 $(VSHELL_OBJS) $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
-vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
+vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/ttf.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
 		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lharfbuzz -lfreetype -lEGL -lGLESv2 -lgbm -lxcb -lxcb-composite -lxcb-xfixes -lxcb-res -lpthread -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lEGL -lGLESv2 -lgbm -lxcb -lxcb-composite -lxcb-xfixes -lxcb-res -lpthread -lm
 
-vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
 # vtestwin: the test client of the benches (tests/wl/wltest.c), built like any app from the published protocol files.
 VTW_SRC := ../tests/wl/wltest.c
@@ -165,28 +165,28 @@ vapps/voidix-capture-v1-protocol.o: vapps/voidix-capture-v1-protocol.c $(VAPPS_G
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 vapps/voidix-scroll-v1-protocol.o: vapps/voidix-scroll-v1-protocol.c $(VAPPS_GEN)
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-VAPPS_LIB = vapps/vwin.o vapps/vui.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o $(VKIT_OBJS) vcomp/text.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
+VAPPS_LIB = vapps/vwin.o vapps/vui.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
 $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/terminal.o: vapps/terminal.c $(VAPPS_GEN) $(wildcard vapps/*.h vkit/*.h) $(TERMDIR)/term.h
 	$(CC) $(CPPFLAGS) -Ivapps -I$(TERMDIR) $(CFLAGS) $(WARN) -c -o $@ $<
 vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
 	$(CC) $(CPPFLAGS) -I$(TERMDIR) $(CFLAGS) $(WARN) -c -o $@ $<
 vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lharfbuzz -lfreetype -lz -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
 install: all
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
