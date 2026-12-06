@@ -13,6 +13,7 @@
 #define VKIT_VK_H
 #include <stdint.h>
 #include <stddef.h>
+#include "vk_grow.h"
 
 struct vk_canvas {
 	int w, h;

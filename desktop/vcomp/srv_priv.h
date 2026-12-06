@@ -439,6 +439,8 @@ struct srv {
 	struct srv_hooks hooks;
 	struct wl_display *display;
 	struct wl_event_loop *loop;
+	int in_wl;                              /* inside libwayland (dispatching, ending a client, flushing): srv_flush only notes it */
+	int flush_later;                        /* and the outer call flushes when it returns */
 	char socket[64];
 	struct wl_list outputs;                 /* wl_output resources */
 	struct wl_list surfaces;                /* struct surface */
@@ -669,5 +671,8 @@ void seat_set_kb_focus(struct srv *s, struct surface *sf);
 void seat_focus_window(struct srv *s, struct window *w);
 struct surface *seat_pick(struct srv *s, double lx, double ly, double *sx, double *sy);
 uint32_t seat_now(void);
+
+/* End a client from vcomp's side (an app that did not close, Xwayland without its window manager), as srv_flush needs it. */
+void srv_client_destroy(struct srv *s, struct wl_client *c);
 
 #endif

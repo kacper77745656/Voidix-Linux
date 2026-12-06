@@ -412,7 +412,7 @@ void shell_sync(struct srv *s)
 		sh->fs_sent = fs;
 		voidix_shell_send_fullscreen(sh->res, (uint32_t)fs);
 	}
-	wl_display_flush_clients(s->display);
+	srv_flush(s);
 }
 
 void shell_window_gone(struct srv *s, struct window *w)
@@ -467,7 +467,7 @@ int panel_click_outside(struct srv *s, const struct surface *target)
 	if (target && s->shell.client && target->client == s->shell.client) return 0;
 	ungrab(s, g);
 	if (g->res) voidix_panel_send_dismissed(g->res);
-	wl_display_flush_clients(s->display);
+	srv_flush(s);
 	return 1;
 }
 

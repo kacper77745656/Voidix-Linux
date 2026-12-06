@@ -698,7 +698,7 @@ void window_end_app(struct window *w)
 	dbg("ending app pid %d: it did not answer within 5 s of being asked to close \"%.60s\"", (int)pid, w->title);
 	if (pid > 1 && pid != getpid() && kill(pid, SIGKILL))
 		fprintf(stderr, "vcomp: cannot end process %d: %s; cutting its connection instead\n", (int)pid, strerror(errno));
-	wl_client_destroy(c);                             /* its windows go now, not when the process has been cleaned up (w is gone) */
+	srv_client_destroy(s, c);                         /* its windows go now, not when the process has been cleaned up (w is gone) */
 	srv_changed(s);
 }
 

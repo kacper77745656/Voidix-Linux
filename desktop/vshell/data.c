@@ -124,27 +124,33 @@ int data_load_apps(struct shell *sh)
 	long long stamp = apps_stamp(sh);
 	if (stamp == sh->apps_stamp) return 0;
 	sh->apps_stamp = stamp;
-	struct { char id[64]; long long until; } was[MAX_APPS];
 	int nwas = 0;
+	for (int i = 0; i < sh->napps; i++) nwas += sh->apps[i].starting_until != 0;
+	struct was { char id[64]; long long until; } *was = nwas ? malloc(sizeof *was * (size_t)nwas) : NULL;
+	nwas = 0;
 	for (int i = 0; i < sh->napps; i++) {
-		if (sh->apps[i].starting_until) { memcpy(was[nwas].id, sh->apps[i].id, 64); was[nwas++].until = sh->apps[i].starting_until; }
+		if (sh->apps[i].starting_until && was) { memcpy(was[nwas].id, sh->apps[i].id, 64); was[nwas++].until = sh->apps[i].starting_until; }
 		vk_image_free(sh->apps[i].img);
 		sh->apps[i].img = NULL;
 	}
 	sh->napps = 0;
 	DIR *d = opendir(sh->apps_dir);
 	struct dirent *e;
-	while (d && (e = readdir(d)) && sh->napps < MAX_APPS) {
+	while (d && (e = readdir(d))) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
+		struct app *g = vk_grow(sh->apps, &sh->apps_cap, sh->napps + 1, sizeof *sh->apps);
+		if (!g) break;
+		sh->apps = g;
 		if (parse_app(sh, sh->apps_dir, e->d_name, &sh->apps[sh->napps]) == 0) sh->napps++;
 	}
 	if (d) closedir(d);
-	qsort(sh->apps, (size_t)sh->napps, sizeof sh->apps[0], by_name);
+	if (sh->napps > 1) qsort(sh->apps, (size_t)sh->napps, sizeof sh->apps[0], by_name);
 	for (int k = 0; k < nwas; k++) {
 		struct app *a = app_by_id(sh, was[k].id);
 		if (a) a->starting_until = was[k].until;
 	}
+	free(was);
 	bar_rebuild(sh, 1);                                          /* the pills hold places in the list */
 	return 1;
 }
@@ -175,7 +181,11 @@ static void pins_load(struct shell *sh)
 	char line[128];
 	while (fgets(line, sizeof line, f) && sh->npinned < MAX_PINNED) {
 		trim(line);
-		if (valid_id(line)) snprintf(sh->pinned[sh->npinned++], sizeof sh->pinned[0], "%.63s", line);
+		if (!valid_id(line)) continue;
+		char (*g)[64] = vk_grow(sh->pinned, &sh->pinned_cap, sh->npinned + 1, sizeof sh->pinned[0]);
+		if (!g) break;
+		sh->pinned = g;
+		snprintf(sh->pinned[sh->npinned++], sizeof sh->pinned[0], "%.63s", line);
 	}
 	fclose(f);
 }
@@ -201,6 +211,9 @@ int is_pinned(struct shell *sh, const char *id)
 void pin_app(struct shell *sh, const char *id)
 {
 	if (is_pinned(sh, id) || sh->npinned >= MAX_PINNED || !valid_id(id)) return;
+	char (*g)[64] = vk_grow(sh->pinned, &sh->pinned_cap, sh->npinned + 1, sizeof sh->pinned[0]);
+	if (!g) return;
+	sh->pinned = g;
 	snprintf(sh->pinned[sh->npinned++], sizeof sh->pinned[0], "%s", id);
 	pins_save(sh);
 	bar_rebuild(sh, 0);
@@ -262,7 +275,7 @@ void draw_app_icon(struct shell *sh, struct vk_canvas *c, struct app *a, const c
 
 struct win *window_find(struct shell *sh, uint32_t id)
 {
-	for (int i = 0; i < MAX_WINDOWS; i++) if (sh->wins[i].used && sh->wins[i].id == id) return &sh->wins[i];
+	for (int i = 0; i < sh->nwins; i++) if (sh->wins[i].used && sh->wins[i].id == id) return &sh->wins[i];
 	return NULL;
 }
 
@@ -270,8 +283,13 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 {
 	struct win *w = window_find(sh, id);
 	if (!w) {
-		for (int i = 0; i < MAX_WINDOWS && !w; i++) if (!sh->wins[i].used) w = &sh->wins[i];
-		if (!w) return;
+		for (int i = 0; i < sh->nwins && !w; i++) if (!sh->wins[i].used) w = &sh->wins[i];
+		if (!w) {
+			struct win *g = vk_grow(sh->wins, &sh->wins_cap, sh->nwins + 1, sizeof *sh->wins);
+			if (!g) return;
+			sh->wins = g;
+			w = &sh->wins[sh->nwins++];
+		}
 		memset(w, 0, sizeof *w);
 		w->used = 1;
 		w->id = id;
@@ -297,7 +315,7 @@ void window_closed(struct shell *sh, uint32_t id)
 
 struct win *window_active(struct shell *sh)
 {
-	for (int i = 0; i < MAX_WINDOWS; i++)
+	for (int i = 0; i < sh->nwins; i++)
 		if (sh->wins[i].used && (sh->wins[i].flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) return &sh->wins[i];
 	return NULL;
 }
@@ -305,7 +323,7 @@ struct win *window_active(struct shell *sh)
 struct win *window_latest_of(struct shell *sh, const char *app_id)
 {
 	struct win *best = NULL;
-	for (int i = 0; i < MAX_WINDOWS; i++) {
+	for (int i = 0; i < sh->nwins; i++) {
 		struct win *w = &sh->wins[i];
 		if (w->used && !strcmp(w->app_id, app_id) && (!best || w->stamp > best->stamp)) best = w;
 	}
@@ -322,7 +340,7 @@ int app_starting(struct shell *sh, const char *app_id)
 int windows_of(struct shell *sh, const char *app_id)
 {
 	int n = 0;
-	for (int i = 0; i < MAX_WINDOWS; i++) if (sh->wins[i].used && !strcmp(sh->wins[i].app_id, app_id)) n++;
+	for (int i = 0; i < sh->nwins; i++) if (sh->wins[i].used && !strcmp(sh->wins[i].app_id, app_id)) n++;
 	return n;
 }
 

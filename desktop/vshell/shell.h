@@ -38,9 +38,7 @@
 #define PILL_MARGIN 12
 #define MENU_GAP 12                                                 /* menus sit 12 above the pills (or the bar) */
 
-#define MAX_APPS 128
-#define MAX_WINDOWS 128
-#define MAX_PINNED 32
+#define MAX_PINNED 32                  /* (the tables themselves grow as they fill: vk_grow, desktop review 2026-12-06) */
 #define MAX_CARDS 32
 
 struct shell;
@@ -145,8 +143,8 @@ struct bar {
 	struct panel *mid, *right;
 	struct panel *back;                /* the bar across the bottom (style "bar"): behind mid and right; NULL with the pills */
 	struct barm m;
-	struct bar_item items[MAX_APPS + MAX_WINDOWS + 4];
-	int nitems;
+	struct bar_item *items, *prev;     /* the pills; the ones before the last rebuild (to see whether anything changed) */
+	int nitems, items_cap, prev_cap;
 	int mid_hover, mid_down;           /* item index or -1 */
 	int right_hover, right_down;       /* the status group */
 	int mid_w, right_w;
@@ -159,7 +157,7 @@ struct home {
 	int open;
 	char query[128];
 	int sel, scroll;
-	int list[MAX_APPS], n;             /* indices of the apps shown */
+	int *list, n, list_cap;            /* indices of the apps shown */
 	int hover_btn, down_btn;           /* power buttons 0..3 or -1 */
 	int down_row;
 	int rows;                          /* rows shown at the moment (at least 1) */
@@ -177,8 +175,8 @@ struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[
                                                                  expire_at: when a plain card closes by itself (0 = never) */
 
 struct cards {
-	struct card c[MAX_CARDS];          /* newest first (index 0) */
-	int n;
+	struct card *c;                    /* newest first (index 0); at most MAX_CARDS */
+	int n, cap;
 	int expanded;
 	struct panel *more;                /* the "+ N more" bar */
 	int more_hover, more_down;
@@ -190,13 +188,14 @@ struct cards {
 };
 
 struct ctx_item { char label[96]; int action; char arg[128]; uint32_t num; int separator, active; };
+#define CTX_ITEMS 24
 enum { CTX_NONE, CTX_PIN, CTX_UNPIN, CTX_CLOSE_WINDOW, CTX_NEW_WINDOW, CTX_ACTIVATE };
 
 struct ctx {
 	struct panel *p;
 	int open;
-	struct ctx_item item[24];
-	int n, hover, down;
+	struct ctx_item *item;             /* at most CTX_ITEMS */
+	int n, cap, hover, down;
 	int return_to_home;                /* give the keyboard back to the home menu when it closes */
 };
 
@@ -231,12 +230,13 @@ struct shell {
 	int ptr_x, ptr_y;
 
 	/* apps and windows */
-	struct app apps[MAX_APPS];
-	int napps;
-	struct win wins[MAX_WINDOWS];
+	struct app *apps;
+	int napps, apps_cap;
+	struct win *wins;                  /* slots (used or free) below nwins */
+	int nwins, wins_cap;
 	unsigned stamp;
-	char pinned[MAX_PINNED][64];
-	int npinned;
+	char (*pinned)[64];
+	int npinned, pinned_cap;
 	int fullscreen;
 
 	/* the system */

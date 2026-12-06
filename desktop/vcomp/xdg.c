@@ -907,7 +907,7 @@ void xdg_ping_client(struct srv *s, struct wl_client *c, int force)
 		xdg_wm_base_send_ping(b->res, b->serial);
 		sent = 1;
 	}
-	if (sent) wl_display_flush_clients(s->display);
+	if (sent) srv_flush(s);
 }
 
 

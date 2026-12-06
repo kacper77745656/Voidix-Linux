@@ -151,7 +151,10 @@ void ctx_init(struct shell *sh)
 
 static struct ctx_item *add(struct ctx *c, const char *label, int action, const char *arg, uint32_t num)
 {
-	if (c->n >= (int)(sizeof c->item / sizeof c->item[0])) return NULL;
+	if (c->n >= CTX_ITEMS) return NULL;
+	struct ctx_item *g = vk_grow(c->item, &c->cap, c->n + 1, sizeof *c->item);
+	if (!g) return NULL;
+	c->item = g;
 	struct ctx_item *it = &c->item[c->n++];
 	memset(it, 0, sizeof *it);
 	snprintf(it->label, sizeof it->label, "%s", label);
@@ -199,7 +202,7 @@ void ctx_open_pill(struct shell *sh, int item, int x, int y)
 	int nwin = windows_of(sh, it.app_id);
 	if (nwin > 1) {                                    /* the windows of the app, in the order they appeared */
 		int shown = 0;
-		for (int i = 0; i < MAX_WINDOWS && shown < SHOW_WINDOWS; i++) {
+		for (int i = 0; i < sh->nwins && shown < SHOW_WINDOWS; i++) {
 			struct win *w = &sh->wins[i];
 			if (!w->used || strcmp(w->app_id, it.app_id)) continue;
 			struct ctx_item *ci = add(c, w->title[0] ? w->title : (a ? a->name : it.app_id), CTX_ACTIVATE, "", w->id);

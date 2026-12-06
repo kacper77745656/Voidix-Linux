@@ -198,7 +198,7 @@ static void clipsave(const char *file)
 			if (src->res) wl_data_source_send_send(src->res, mime, p[1]);
 			else src->send(src, mime, p[1]);
 			close(p[1]);
-			wl_display_flush_clients(srv->display);
+			srv_flush(srv);
 			c->fp = fp;
 			snprintf(c->mime, sizeof c->mime, "%s", mime);
 			c->src = wl_event_loop_add_fd(srv->loop, p[0], WL_EVENT_READABLE, cread_readable, c);
@@ -526,10 +526,7 @@ int main(int argc, char **argv)
 	tick_src = wl_event_loop_add_timer(srv->loop, on_tick, NULL);
 	wl_event_source_timer_update(tick_src, 16);
 	fprintf(stderr, "hh: listening on %s/%s\n", argv[1], srv_socket_name(srv));
-	while (!quit) {
-		wl_display_flush_clients(srv->display);
-		wl_event_loop_dispatch(srv->loop, 100);
-	}
+	while (!quit) srv_dispatch(srv, 100);     /* as vcomp: flushed after, never from inside libwayland */
 	srv_destroy(srv);
 	return 0;
 }

@@ -523,7 +523,7 @@ void srv_frame_done(struct srv *s, uint32_t time_ms)
 			wl_resource_destroy(cb->res);
 		}
 	}
-	wl_display_flush_clients(s->display);
+	srv_flush(s);
 }
 
 /* The frame watch (2026-11-14). maintainer: "every now and then everything but the mouse freezes"; closing the window from the
@@ -602,7 +602,7 @@ int srv_frame_watch(struct srv *s, uint32_t now, void (*state_fn)(void *ud, char
 		}
 		n++;
 	}
-	if (n) wl_display_flush_clients(s->display);
+	if (n) srv_flush(s);
 	return n;
 }
 
@@ -1381,6 +1381,7 @@ void srv_destroy(struct srv *s)
 {
 	if (!s) return;
 	xwl_finish(s);
+	s->in_wl = 1;                                     /* nothing is sent from here on (see srv_flush) */
 	wl_display_destroy_clients(s->display);
 	capture_finish(s);
 	panel_finish(s);
@@ -1394,13 +1395,39 @@ void srv_destroy(struct srv *s)
 const char *srv_socket_name(const struct srv *s) { return s->socket; }
 int srv_fd(struct srv *s) { return wl_event_loop_get_fd(s->loop); }
 
-void srv_dispatch(struct srv *s)
+/* Sending what is queued to the clients is never done from inside libwayland (2026-12-06, tests/shell/tables.sh: 28 apps
+   killed at once; the compositor spun in wl_display_flush_clients or crashed in libwayland, about 1 run in 2). libwayland
+   ends a client by running its destroy handlers first; ours (a window unmapped, the focus moving, the shell told) flushed,
+   and a flush ends every client whose connection is gone: the client being ended a second time, or the one the outer
+   flush was about to go to, was freed under it. In there srv_flush only notes it, and the outer call (srv_dispatch,
+   srv_client_destroy, srv_flush itself) sends it when libwayland has returned. */
+void srv_flush(struct srv *s)
 {
-	wl_event_loop_dispatch(s->loop, 0);
-	wl_display_flush_clients(s->display);
+	if (s->in_wl) { s->flush_later = 1; return; }
+	s->in_wl = 1;
+	for (int round = 0; round < 8; round++) {         /* ending a client queues events for others (the focus moves) */
+		s->flush_later = 0;
+		wl_display_flush_clients(s->display);
+		if (!s->flush_later) break;
+	}
+	s->in_wl = 0;
 }
 
-void srv_flush(struct srv *s) { wl_display_flush_clients(s->display); }
+void srv_dispatch(struct srv *s, int wait_ms)
+{
+	s->in_wl++;
+	wl_event_loop_dispatch(s->loop, wait_ms);
+	s->in_wl--;
+	srv_flush(s);
+}
+
+void srv_client_destroy(struct srv *s, struct wl_client *c)
+{
+	s->in_wl++;
+	wl_client_destroy(c);
+	s->in_wl--;
+	if (s->flush_later) srv_flush(s);
+}
 
 int srv_window_count(const struct srv *s)
 {

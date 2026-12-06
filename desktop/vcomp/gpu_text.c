@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include "gpu.h"
 #include "gpu_text.h"
+#include "../vkit/vk_grow.h"
 #include <GLES2/gl2.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,11 +112,22 @@ static struct aent *glyph_entry(struct gpu *g, struct text *t, int weight, int p
 int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const char *utf8, uint32_t rgb, float alpha,
              struct rect clip, int maxw)
 {
-	static struct text_pos pos[TEXT_MAX_GLYPHS];
-	static float v[TEXT_MAX_GLYPHS * 6 * 4];
+	/* Sized to the longest line drawn so far (before 2026-12-06: 55 KB for 513 glyphs; titles have far fewer): a letter
+	   makes at most one glyph, and a cut line one more for its "…". */
+	static struct text_pos *pos;
+	static float *v;
+	static int pos_cap, v_cap;
 	int width = 0;
 	if (!g->atlas || !t) return 0;
-	unsigned n = text_layout(t, weight, px, x, baseline, utf8, maxw, pos, TEXT_MAX_GLYPHS, &width);
+	size_t len = strlen(utf8);
+	int room = len + 1 < TEXT_MAX_GLYPHS ? (int)len + 1 : TEXT_MAX_GLYPHS;
+	struct text_pos *gp = vk_grow(pos, &pos_cap, room, sizeof *pos);
+	if (!gp) return 0;
+	pos = gp;
+	unsigned n = text_layout(t, weight, px, x, baseline, utf8, maxw, pos, (unsigned)room, &width);
+	float *gv = n ? vk_grow(v, &v_cap, (int)n * 6 * 4, sizeof *v) : v;
+	if (!gv) return width;
+	v = gv;
 	unsigned nv = 0;
 	const float inv = 1.0f / ATLAS;
 	for (int pass = 0; pass < 2; pass++) {

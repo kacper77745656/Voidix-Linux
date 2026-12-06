@@ -299,7 +299,14 @@ static const struct wl_registry_listener reg_listener = { reg_global, reg_remove
 
 #define MAX_CLI 8
 struct cli { int fd; char buf[640]; size_t len; long long born; };
-static struct cli clis[MAX_CLI];
+static struct cli *clis[MAX_CLI];          /* made when one connects, freed when it is done (NULL: free) */
+
+static void cli_close(int i)
+{
+	close(clis[i]->fd);
+	free(clis[i]);
+	clis[i] = NULL;
+}
 
 static int ctl_listen(struct shell *sh)
 {
@@ -351,7 +358,7 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 			      it->pinned, x, y, w, h);
 		}
 		for (int i = 0; i < sh->npinned; i++) reply(fd, "pinned %s\n", sh->pinned[i]);
-		for (int i = 0; i < MAX_WINDOWS; i++) {
+		for (int i = 0; i < sh->nwins; i++) {
 			struct win *w = &sh->wins[i];
 			if (w->used) reply(fd, "win %u app %s flags %u title %s\n", w->id, w->app_id, w->flags, w->title);
 		}
@@ -398,24 +405,28 @@ static void clis_accept(struct shell *sh, int lfd)
 	int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 	if (fd < 0) return;
 	for (int i = 0; i < MAX_CLI; i++)
-		if (clis[i].fd <= 0) { clis[i] = (struct cli){ .fd = fd, .born = now_ms() }; return; }
+		if (!clis[i]) {
+			if (!(clis[i] = malloc(sizeof *clis[i]))) break;
+			clis[i]->fd = fd; clis[i]->len = 0; clis[i]->born = now_ms();
+			return;
+		}
 	close(fd);
 }
 
-static void cli_read(struct shell *sh, struct cli *c)
+static void cli_read(struct shell *sh, int i)
 {
+	struct cli *c = clis[i];
 	ssize_t n = recv(c->fd, c->buf + c->len, sizeof c->buf - 1 - c->len, MSG_DONTWAIT);
-	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(c->fd); c->fd = 0; return; }
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { cli_close(i); return; }
 	if (n < 0) return;
 	c->len += (size_t)n;
 	c->buf[c->len] = 0;
 	char *nl = memchr(c->buf, '\n', c->len);
-	if (!nl && c->len >= sizeof c->buf - 1) { reply(c->fd, "error line too long\n"); close(c->fd); c->fd = 0; return; }
+	if (!nl && c->len >= sizeof c->buf - 1) { reply(c->fd, "error line too long\n"); cli_close(i); return; }
 	if (!nl) return;
 	*nl = 0;
 	handle_line(sh, c->fd, c->buf);
-	close(c->fd);                                          /* one command per connection */
-	c->fd = 0;
+	cli_close(i);                                          /* one command per connection */
 }
 
 /* ---- client mode: vshell --notify ----------------------------------------------------------------------------------------- */
@@ -549,7 +560,7 @@ int main(int argc, char **argv)
 		if (sh->look_fd >= 0) pf[lk_i = np++] = (struct pollfd){ .fd = sh->look_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
-			if (clis[i].fd > 0) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i].fd, .events = POLLIN };
+			if (clis[i]) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i]->fd, .events = POLLIN };
 		}
 		np = launches_pollfds(sh, pf, ln_i, np);
 		long long now = now_ms(), dl = data_next_deadline(sh);
@@ -559,7 +570,7 @@ int main(int argc, char **argv)
 		c = preview_next_deadline(sh);
 		if (c < dl) dl = c;
 		if (sh->rep_code && sh->rep_at < dl) dl = sh->rep_at;
-		for (int i = 0; i < MAX_CLI; i++) if (clis[i].fd > 0 && clis[i].born + 2000 < dl) dl = clis[i].born + 2000;
+		for (int i = 0; i < MAX_CLI; i++) if (clis[i] && clis[i]->born + 2000 < dl) dl = clis[i]->born + 2000;
 		/* With nothing due the shell sleeps until something happens (it used to wake once a minute at least). */
 		long long wait = dl >= (1LL << 59) ? -1 : dl - now < 0 ? 0 : dl - now > 3600000 ? 3600000 : dl - now;
 		int r = poll(pf, (nfds_t)np, (int)wait);
@@ -577,11 +588,11 @@ int main(int argc, char **argv)
 			if (lk_i >= 0 && (pf[lk_i].revents & POLLIN)) look_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
-				if (cl_i[i] >= 0 && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, &clis[i]);
+				if (cl_i[i] >= 0 && clis[i] && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, i);
 		}
 		now = now_ms();
 		for (int i = 0; i < MAX_CLI; i++)
-			if (clis[i].fd > 0 && now >= clis[i].born + 2000) { close(clis[i].fd); clis[i].fd = 0; }       /* a client that says nothing */
+			if (clis[i] && now >= clis[i]->born + 2000) cli_close(i);       /* a client that says nothing */
 		data_tick(sh, now);
 		launches_tick(sh, now);
 		cards_tick(sh, now);

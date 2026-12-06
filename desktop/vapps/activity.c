@@ -51,8 +51,6 @@
 #include <unistd.h>
 
 #define INTERVAL_MS 2000
-#define MAX_PROCS 8192
-#define MAX_ROWS 160
 
 static const char *apps_cg = "/sys/fs/cgroup/apps", *status_file = "/run/vinit/status", *app_dir = "/usr/share/apps";
 static const char *meminfo_file = "/proc/meminfo";
@@ -133,10 +131,11 @@ struct row {
 };
 enum { NET_NONE, NET_OWN, NET_HOST, NET_OFF };   /* a service; own cards; the laptop's network (not counted); only lo */
 
-static struct proc procs[2][MAX_PROCS];
-static int nprocs[2], cur_set;
-static struct row rows[MAX_ROWS];
-static int nrows;
+/* The tables grow as they fill (vk_grow), so they hold only what this laptop has (desktop review, 2026-12-06). */
+static struct proc *procs[2];             /* the last two samples, each sorted by pid */
+static int nprocs[2], procs_cap[2], cur_set;
+static struct row *rows;                  /* never shrinks: a row keeps its open state and counters while it is gone */
+static int nrows, rows_cap;
 static int samples;                       /* how many samples were taken */
 static double last_t;
 static long ncpu = 1, hz = 100;
@@ -163,8 +162,8 @@ static int ngcls[2];
 /* ---- the app names --------------------------------------------------------------------------------------------------------- */
 
 struct appinfo { char id[64], name[64]; int icon; };
-static struct appinfo infos[MAX_ROWS];
-static int ninfos;
+static struct appinfo *infos;
+static int ninfos, infos_cap;
 
 static void trim(char *s)
 {
@@ -181,12 +180,15 @@ static void load_names(void)
 	DIR *d = opendir(app_dir);
 	if (!d) return;
 	struct dirent *e;
-	while ((e = readdir(d)) && ninfos < MAX_ROWS) {
+	while ((e = readdir(d))) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || n > 60 || strcmp(e->d_name + n - 4, ".app")) continue;
 		char p[600], text[4096];
 		snprintf(p, sizeof p, "%s/%s", app_dir, e->d_name);
 		if (read_file(p, text, sizeof text) < 0) continue;
+		struct appinfo *g = vk_grow(infos, &infos_cap, ninfos + 1, sizeof *infos);
+		if (!g) break;
+		infos = g;
 		struct appinfo *a = &infos[ninfos];
 		snprintf(a->id, sizeof a->id, "%.*s", (int)n - 4, e->d_name);
 		memcpy(a->name, a->id, sizeof a->name);
@@ -219,7 +221,9 @@ static const struct appinfo *info_of(const char *id)
 static int row_of(const char *key, int service)
 {
 	for (int i = 0; i < nrows; i++) if (rows[i].service == service && !strcmp(rows[i].key, key)) return i;
-	if (nrows >= MAX_ROWS) return -1;
+	struct row *g = vk_grow(rows, &rows_cap, nrows + 1, sizeof *rows);
+	if (!g) return -1;
+	rows = g;
 	struct row *r = &rows[nrows];
 	memset(r, 0, sizeof *r);
 	snprintf(r->key, sizeof r->key, "%s", key);
@@ -243,7 +247,7 @@ static int by_pid(const void *a, const void *b) { return ((const struct proc *)a
 static struct proc *find_proc(struct proc *set, int n, int pid)
 {
 	struct proc key = { .pid = pid };
-	return bsearch(&key, set, (size_t)n, sizeof *set, by_pid);
+	return n > 0 ? bsearch(&key, set, (size_t)n, sizeof *set, by_pid) : NULL;
 }
 
 /* The app a process belongs to: its control group is .../apps/ID[/...]. */
@@ -622,15 +626,18 @@ static void sample(void)
 
 	DIR *d = opendir("/proc");
 	struct dirent *e;
-	while (d && (e = readdir(d)) && n < MAX_PROCS) {
+	while (d && (e = readdir(d))) {
 		if (!isdigit((unsigned char)e->d_name[0])) continue;
+		struct proc *g = vk_grow(cur, &procs_cap[cur_set], n + 1, sizeof *cur);
+		if (!g) break;
+		procs[cur_set] = cur = g;
 		int pid = atoi(e->d_name);
 		if (read_proc(pid, &cur[n])) continue;
 		cur[n].app = proc_app(pid);
 		n++;
 	}
 	if (d) closedir(d);
-	qsort(cur, (size_t)n, sizeof *cur, by_pid);
+	if (n > 1) qsort(cur, (size_t)n, sizeof *cur, by_pid);
 	nprocs[cur_set] = n;
 
 	/* the services: vinit's status (name state pid ...); each counts its main process and those it started (not apps) */
@@ -747,11 +754,17 @@ static int cmp_rows(const void *pa, const void *pb)
 	return strcasecmp(a->name, b->name);
 }
 
-static int list_rows(int service, int *out)
+/* The rows of apps (service 0) or services that are running, in the sort order: *out points to them until the next call. */
+static int list_rows(int service, const int **out)
 {
+	static int *order, order_cap;
 	int k = 0;
-	for (int i = 0; i < nrows; i++) if (rows[i].alive && rows[i].service == service && rows[i].pids) out[k++] = i;
-	qsort(out, (size_t)k, sizeof *out, cmp_rows);
+	int *g = vk_grow(order, &order_cap, nrows, sizeof *order);
+	if (!g) { *out = order; return 0; }
+	order = g;
+	for (int i = 0; i < nrows; i++) if (rows[i].alive && rows[i].service == service && rows[i].pids) order[k++] = i;
+	if (k > 1) qsort(order, (size_t)k, sizeof *order, cmp_rows);
+	*out = order;
 	return k;
 }
 
@@ -878,10 +891,16 @@ static int draw_details(struct cols c, int y, int r)
 	fmt_split(b, sizeof b, w->anon_kb, w->file_kb, w->shm_kb, w->gpu_kb, 1);
 	vui_text(&ui, ind, y, lh, b, S(&ui, 12), C_TEXT2, VK_REGULAR, c.right - ind);
 	y += lh;
-	static struct proc *list[MAX_PROCS];
+	static struct proc **list;
+	static int list_cap;
 	int n = 0, np = nprocs[cur_set];
+	for (int i = 0; i < np; i++) n += procs[cur_set][i].row == r;
+	struct proc **g = vk_grow(list, &list_cap, n, sizeof *list);
+	if (!g) return y + S(&ui, 6);
+	list = g;
+	n = 0;
 	for (int i = 0; i < np; i++) if (procs[cur_set][i].row == r) list[n++] = &procs[cur_set][i];
-	qsort(list, (size_t)n, sizeof *list, by_pss);
+	if (n > 1) qsort(list, (size_t)n, sizeof *list, by_pss);
 	for (int i = 0; i < n; i++) {
 		struct proc *p = list[i];
 		char nm[48];
@@ -947,17 +966,17 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 /* The list (apps, services, system lines) from content row `ly` on; returns the height it needs (for the scroll area). */
 static int draw_list(struct cols c, struct vui_rect area, int w)
 {
-	static int idx[MAX_ROWS];
+	const int *idx;
 	int ly = area.y + S(&ui, 6);
 	vui_text(&ui, c.name, ly, S(&ui, 24), "APPS", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
-	int k = list_rows(0, idx);
+	int k = list_rows(0, &idx);
 	if (!k) { vui_text(&ui, c.name, ly, S(&ui, 36), "No apps running.", S(&ui, 13), C_TEXT2, VK_REGULAR, w); ly += S(&ui, 36); }
 	else ly = draw_rows(c, ly, idx, k, 0);
 	ly += S(&ui, 14);
 	vui_text(&ui, c.name, ly, S(&ui, 24), "VOIDIX SERVICES", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
-	k = list_rows(1, idx);
+	k = list_rows(1, &idx);
 	ly = draw_rows(c, ly, idx, k, 1);
 	ly += S(&ui, 14);
 	vui_text(&ui, c.name, ly, S(&ui, 24), "SYSTEM (MEMORY NO APP OR SERVICE OWNS)", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
@@ -1240,10 +1259,10 @@ static void print_table(int details)
 	printf("  network down %s up %s", a, b);
 	if (tot.gpu >= 0) printf("  GPU %.0f%%", tot.gpu); else printf("  GPU -");
 	if (tot.temp > -200) printf("  temperature %.0f C\n", tot.temp); else printf("  temperature -\n");
-	static int idx[MAX_ROWS];
+	const int *idx;
 	for (int service = 0; service < 2; service++) {
 		printf("%s\n", service ? "VOIDIX SERVICES" : "APPS");
-		int k = list_rows(service, idx);
+		int k = list_rows(service, &idx);
 		for (int i = 0; i < k; i++) {
 			struct row *w = &rows[idx[i]];
 			fmt_bytes(a, sizeof a, (double)w->mem_kb * 1024);

@@ -46,7 +46,7 @@ void srv_destroy(struct srv *s);
 const char *srv_socket_name(const struct srv *s);
 
 int srv_fd(struct srv *s);          /* poll this for readable, then call srv_dispatch */
-void srv_dispatch(struct srv *s);
+void srv_dispatch(struct srv *s, int wait_ms);   /* handle what the apps sent (waiting up to wait_ms for it), then flush */
 void srv_flush(struct srv *s);      /* send what is queued to the apps */
 
 /* The GPU every picture is drawn with (set once, right after srv_create, before anything is shown). The server keeps GPU

@@ -19,6 +19,7 @@
         --argb        the picture in ARGB8888 (alpha 255 everywhere), like a browser's
         --opaque WHAT set_opaque_region with each picture: all (the whole window), left (its left half) or none (an empty region)
         --no-pong SEC do not answer the compositor's pings for SEC seconds (then answer the last one)
+        --no-close    do not close when asked to (as a stuck app: the compositor ends it after 5 s)
      wltest abuse CASE                     do something a good app would not; expect to be thrown out
    Keys in the window: Q quit, C copy "voidix-clipboard-test", V print the clipboard,
    P open a popup, M maximise or restore, F full screen or back, N minimise,
@@ -74,6 +75,7 @@ struct app {
 	int scale;
 	int configured, mapped, quit, maximized, snoop_after;
 	long mute_until_ms;           /* --no-pong: do not answer pings until then */
+	int no_close;                 /* --no-close: a close request is ignored */
 	uint32_t held_serial;
 	int held;                     /* a ping is waiting for an answer */
 	uint32_t last_serial;              /* newest input serial */
@@ -254,7 +256,13 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	LOG(a, "configure %dx%d states=%s", w, h, st);
 	if (w > 0 && h > 0) { a->lw = w; a->lh = h; }
 }
-static void top_close(void *data, struct xdg_toplevel *t) { struct app *a = data; (void)t; LOG(a, "close requested"); a->quit = 1; }
+static void top_close(void *data, struct xdg_toplevel *t)
+{
+	struct app *a = data;
+	(void)t;
+	LOG(a, "close requested%s", a->no_close ? " (ignored: --no-close)" : "");
+	if (!a->no_close) a->quit = 1;
+}
 static void top_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h) { struct app *a = data; (void)t; LOG(a, "bounds %dx%d", w, h); }
 static void top_caps(void *data, struct xdg_toplevel *t, struct wl_array *c)
 {
@@ -841,7 +849,7 @@ int main(int argc, char **argv)
 		if (connect_app(&a)) return 2;
 		return abuse(&a, argv[2]);
 	}
-	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] [--argb] [--opaque all|left|none] | abuse CASE\n"); return 2; }
+	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] [--argb] [--opaque all|left|none] [--no-pong SEC] [--no-close] | abuse CASE\n"); return 2; }
 	a.name = argv[2];
 	a.lw = atoi(argv[3]); a.lh = atoi(argv[4]);
 	a.color = strtoul(argv[5], NULL, 16);
@@ -852,6 +860,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--scale1")) force_scale1 = 1;
 		else if (!strcmp(argv[i], "--snoop") && i + 1 < argc) a.snoop_after = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--no-pong") && i + 1 < argc) a.mute_until_ms = ms_now() + atoi(argv[++i]) * 1000L;
+		else if (!strcmp(argv[i], "--no-close")) a.no_close = 1;
 		else if (!strcmp(argv[i], "--title") && i + 1 < argc) a.title = argv[++i];
 		else if (!strcmp(argv[i], "--app-id") && i + 1 < argc) a.app_id = argv[++i];
 		else if (!strcmp(argv[i], "--min") && i + 2 < argc) { a.min_w = atoi(argv[i + 1]); a.min_h = atoi(argv[i + 2]); i += 2; }

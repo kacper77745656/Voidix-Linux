@@ -103,7 +103,7 @@ static const struct panel_ops pv_ops = { .draw = pv_draw, .enter = pv_motion, .m
 static int collect(struct shell *sh, const char *app_id, uint32_t *ids)
 {
 	int n = 0;
-	for (int i = 0; i < MAX_WINDOWS && n < PREVIEW_MAX; i++)
+	for (int i = 0; i < sh->nwins && n < PREVIEW_MAX; i++)
 		if (sh->wins[i].used && !strcmp(sh->wins[i].app_id, app_id)) ids[n++] = sh->wins[i].id;
 	for (int i = 1; i < n; i++)                          /* window ids only grow: oldest first */
 		for (int k = i; k > 0 && ids[k] < ids[k - 1]; k--) { uint32_t t = ids[k]; ids[k] = ids[k - 1]; ids[k - 1] = t; }

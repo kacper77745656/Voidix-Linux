@@ -341,7 +341,8 @@ static void cards_layout(struct shell *sh)
 	}
 }
 
-void cards_notify(struct shell *sh, const char *icon, const char *title, const char *detail)
+/* A new card at the front (index 0), empty; NULL if memory ran out. k->n is raised by the caller once it is filled in. */
+static struct card *card_new(struct shell *sh)
 {
 	struct cards *k = K(sh);
 	if (k->n == MAX_CARDS) {                                 /* the oldest goes */
@@ -349,11 +350,22 @@ void cards_notify(struct shell *sh, const char *icon, const char *title, const c
 		retire(sh, gone);
 		k->n--;
 	}
+	struct card *g = vk_grow(k->c, &k->cap, k->n + 1, sizeof *k->c);
+	if (!g) return NULL;
+	k->c = g;
 	memmove(&k->c[1], &k->c[0], sizeof k->c[0] * (size_t)k->n);
 	struct card *c = &k->c[0];
 	memset(c, 0, sizeof *c);
 	c->used = 1;
 	c->id = ++k->next_id;
+	return c;
+}
+
+void cards_notify(struct shell *sh, const char *icon, const char *title, const char *detail)
+{
+	struct cards *k = K(sh);
+	struct card *c = card_new(sh);
+	if (!c) return;
 	snprintf(c->icon, sizeof c->icon, "%s", icon && icon[0] ? icon : "app");
 	snprintf(c->title, sizeof c->title, "%s", title ? title : "");
 	snprintf(c->detail, sizeof c->detail, "%s", detail ? detail : "");
@@ -367,16 +379,8 @@ void cards_ask_network(struct shell *sh, struct app *a)
 {
 	struct cards *k = K(sh);
 	for (int i = 0; i < k->n; i++) if (k->c[i].ask && !strcmp(k->c[i].ask_app, a->id)) return;   /* already asking */
-	if (k->n == MAX_CARDS) {
-		struct panel *gone = k->c[k->n - 1].p;
-		retire(sh, gone);
-		k->n--;
-	}
-	memmove(&k->c[1], &k->c[0], sizeof k->c[0] * (size_t)k->n);
-	struct card *c = &k->c[0];
-	memset(c, 0, sizeof *c);
-	c->used = 1;
-	c->id = ++k->next_id;
+	struct card *c = card_new(sh);
+	if (!c) return;
 	c->ask = 1;
 	snprintf(c->ask_app, sizeof c->ask_app, "%s", a->id);
 	snprintf(c->icon, sizeof c->icon, "wifi");

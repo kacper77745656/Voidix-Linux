@@ -1,3 +1,3 @@
 # Development notes
 
-Kit m33: voidix-core 0.36, voidix-desktop 0.69, voidix-release; installed as generation 74
+Grow tables as they fill instead of fixed arrays; fix a compositor crash when many apps end at once

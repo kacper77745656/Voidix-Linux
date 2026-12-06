@@ -62,7 +62,9 @@ static uint32_t back_col(struct shell *sh, uint32_t col)
 
 static void add_item(struct bar *b, int kind, int app, const char *app_id, int nwin, int focused, int pinned)
 {
-	if (b->nitems >= (int)(sizeof b->items / sizeof b->items[0])) return;
+	struct bar_item *g = vk_grow(b->items, &b->items_cap, b->nitems + 1, sizeof *b->items);
+	if (!g) return;
+	b->items = g;
 	struct bar_item *it = &b->items[b->nitems++];
 	memset(it, 0, sizeof *it);
 	it->kind = kind;
@@ -79,29 +81,37 @@ void bar_rebuild(struct shell *sh, int force)
 {
 	struct bar *b = B(sh);
 	if (!b->mid) return;
-	struct bar_item old[sizeof b->items / sizeof b->items[0]];
+	/* the pills so far become prev, to compare with (the two tables swap: nothing is copied) */
+	struct bar_item *t = b->prev; b->prev = b->items; b->items = t;
+	int tc = b->prev_cap; b->prev_cap = b->items_cap; b->items_cap = tc;
 	int nold = b->nitems;
-	memcpy(old, b->items, sizeof(struct bar_item) * (size_t)nold);
 	b->nitems = 0;
 	struct win *act = window_active(sh);
 
-	/* apps with windows that are not pinned, in the order their first window appeared */
-	char open_ids[MAX_WINDOWS][128];
-	uint32_t open_first[MAX_WINDOWS];
+	/* apps with windows that are not pinned, in the order their first window appeared (open_ids point into sh->wins, which
+	   does not change while the pills are made) */
+	static const char **open_ids;
+	static uint32_t *open_first;
+	static int ids_cap, first_cap;
+	const char **gi = vk_grow(open_ids, &ids_cap, sh->nwins, sizeof *open_ids);
+	if (gi) open_ids = gi;
+	uint32_t *gf = vk_grow(open_first, &first_cap, sh->nwins, sizeof *open_first);
+	if (gf) open_first = gf;
+	int room = gi && gf ? sh->nwins : 0;
 	int nopen = 0;
-	for (int i = 0; i < MAX_WINDOWS; i++) {
+	for (int i = 0; i < sh->nwins; i++) {
 		struct win *w = &sh->wins[i];
 		if (!w->used || (is_pinned(sh, w->app_id) && app_index(sh, w->app_id) >= 0)) continue;      /* those are in the pinned group */
 		int k;
 		for (k = 0; k < nopen; k++) if (!strcmp(open_ids[k], w->app_id)) break;
-		if (k == nopen) { snprintf(open_ids[nopen], sizeof open_ids[0], "%s", w->app_id); open_first[nopen++] = w->id; }
+		if (k == nopen) { if (nopen < room) { open_ids[nopen] = w->app_id; open_first[nopen++] = w->id; } }
 		else if (w->id < open_first[k]) open_first[k] = w->id;
 	}
 	for (int i = 0; i < nopen; i++)                 /* by first window, oldest first */
 		for (int j = i + 1; j < nopen; j++)
 			if (open_first[j] < open_first[i]) {
-				char t[128]; uint32_t u = open_first[i];
-				memcpy(t, open_ids[i], sizeof t); memcpy(open_ids[i], open_ids[j], sizeof t); memcpy(open_ids[j], t, sizeof t);
+				const char *s = open_ids[i]; uint32_t u = open_first[i];
+				open_ids[i] = open_ids[j]; open_ids[j] = s;
 				open_first[i] = open_first[j]; open_first[j] = u;
 			}
 	int npin = 0;
@@ -124,7 +134,7 @@ void bar_rebuild(struct shell *sh, int force)
 	b->mid_hover = b->mid_hover >= b->nitems ? -1 : b->mid_hover;
 	b->mid_down = -1;
 
-	int same = !force && w == b->mid_w && nold == b->nitems && !memcmp(old, b->items, sizeof(struct bar_item) * (size_t)nold);
+	int same = !force && w == b->mid_w && nold == b->nitems && (!nold || !memcmp(b->prev, b->items, sizeof(struct bar_item) * (size_t)nold));
 	if (same) return;
 	int animate = b->mid->shown && w != b->mid_w && !(sh->look.bar && sh->look.left);   /* (on the left it only grows to the right) */
 	b->mid_w = w;

@@ -44,15 +44,20 @@ static int contains_nocase(const char *hay, const char *needle, int *prefix)
 void home_refilter(struct shell *sh)
 {
 	struct home *h = H(sh);
-	int pre[MAX_APPS], npre = 0, rest[MAX_APPS], nrest = 0;
-	for (int i = 0; i < sh->napps; i++) {
+	/* the names that start with the query first, then the others that contain it (each in the apps' order): the first ones
+	   fill the list from the front, the others from the back, which is then turned round and moved up */
+	int *g = vk_grow(h->list, &h->list_cap, sh->napps, sizeof *h->list);
+	int n = g ? sh->napps : 0;                       /* (no memory: an empty list) */
+	if (g) h->list = g;
+	int npre = 0, back = n;
+	for (int i = 0; i < n; i++) {
 		int prefix;
 		if (!contains_nocase(sh->apps[i].name, h->query, &prefix)) continue;
-		if (prefix) pre[npre++] = i; else rest[nrest++] = i;
+		if (prefix) h->list[npre++] = i; else h->list[--back] = i;
 	}
-	h->n = 0;
-	for (int i = 0; i < npre; i++) h->list[h->n++] = pre[i];
-	for (int i = 0; i < nrest; i++) h->list[h->n++] = rest[i];
+	for (int a = back, b = n - 1; a < b; a++, b--) { int t = h->list[a]; h->list[a] = h->list[b]; h->list[b] = t; }
+	if (n > back) memmove(h->list + npre, h->list + back, sizeof *h->list * (size_t)(n - back));
+	h->n = npre + n - back;
 	h->rows = h->n < 1 ? 1 : h->n > MAX_ROWS ? MAX_ROWS : h->n;
 	if (h->sel >= h->n) h->sel = h->n ? h->n - 1 : 0;
 	if (h->scroll > h->n - h->rows) h->scroll = h->n > h->rows ? h->n - h->rows : 0;

@@ -781,7 +781,7 @@ int main(int argc, char **argv)
 		if (p[7].revents) look_event(v);            /* (read even without the screen: the event must not stay pending) */
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);
-		if (p[4].revents) srv_dispatch(v->srv);
+		if (p[4].revents) srv_dispatch(v->srv, 0);
 		if (p[3].revents) {
 			struct signalfd_siginfo si;
 			while (read(sfd, &si, sizeof si) == sizeof si) {

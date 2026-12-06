@@ -17,6 +17,7 @@
    For tests: VCOMP_APPS_CGROUP (default /sys/fs/cgroup/apps), VCOMP_BACKGROUND (default /etc/voidix/background). */
 #define _GNU_SOURCE
 #include "srv_priv.h"
+#include "../vkit/vk_grow.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -28,8 +29,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_APPS 64
-#define MAX_CLIENTS 256
 #define GRACE_MS 5000          /* last window closed -> ended (maintainer: 5 seconds) */
 #define HIDE_MS 400            /* hidden this long before freezing (no freeze/thaw flicker while windows move) */
 
@@ -46,12 +45,17 @@ struct app {
 	int awake_hidden;           /* hidden, but kept running (sound, background list) */
 	int sound_watch;            /* ... and its sound is looked at again every second (not when the watched list keeps it) */
 	long long closing_until;    /* a window of it is being closed: not frozen until then */
+	char sounding;              /* playing sound (from the last slow check) */
+	int windows, visible;       /* apps_tick's count of its windows; one of them is not minimised (covered or not) */
 };
 
 struct cl { struct wl_client *c; int app; struct wl_listener gone; };
 
-static struct app apps[MAX_APPS];
-static struct cl *clients[MAX_CLIENTS];
+/* The apps seen since the compositor started: a slot is reused when its app has ended, and the table grows when all are in
+   use (before 2026-12-06: 64 fixed slots, every one of them looked at after every event). A connection's record is found
+   through its destroy listener (wl_client_get_destroy_listener), not in a table. */
+static struct app *apps;
+static int napps, apps_cap;              /* slots in use or free (below napps); room */
 static char cg_root[256] = "/sys/fs/cgroup/apps";
 static char uids_file[256] = "/var/lib/voidix/apps/uids";
 #define APP_UID_FIRST 20001
@@ -66,7 +70,6 @@ static char background[2048];             /* the list file's contents */
 static char bg_file[256] = "/etc/voidix/background";
 static int bg_tried, bg_watch_ok;         /* the watch on bg_file's folder was tried; it works */
 static int bg_changed;                    /* the list changed since the last apps_tick */
-static char sounding[MAX_APPS];           /* per app: playing sound (from the last slow check) */
 
 static long long ms_now(void)
 {
@@ -113,11 +116,17 @@ static int write_cg(const char *id, const char *file, const char *text)
 static int find_app(const char *id, int make)
 {
 	int free_slot = -1;
-	for (int i = 0; i < MAX_APPS; i++) {
+	for (int i = 0; i < napps; i++) {
 		if (apps[i].used && !strcmp(apps[i].id, id)) return i;
 		if (!apps[i].used && free_slot < 0) free_slot = i;
 	}
-	if (!make || free_slot < 0) return -1;
+	if (!make) return -1;
+	if (free_slot < 0) {
+		struct app *g = vk_grow(apps, &apps_cap, napps + 1, sizeof *apps);
+		if (!g) return -1;
+		apps = g;
+		free_slot = napps++;
+	}
 	memset(&apps[free_slot], 0, sizeof apps[0]);
 	apps[free_slot].used = 1;
 	snprintf(apps[free_slot].id, sizeof apps[0].id, "%s", id);
@@ -180,7 +189,6 @@ static void client_gone(struct wl_listener *l, void *data)
 {
 	(void)data;
 	struct cl *c = wl_container_of(l, c, gone);
-	for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i] == c) clients[i] = NULL;
 	if (c->app >= 0 && apps[c->app].nclients > 0) apps[c->app].nclients--;
 	wl_list_remove(&l->link);
 	free(c);
@@ -191,11 +199,8 @@ static int app_of_client(struct wl_client *wc)
 {
 	if (!wc) return -1;
 	setup();
-	int free_slot = -1;
-	for (int i = 0; i < MAX_CLIENTS; i++) {
-		if (clients[i] && clients[i]->c == wc) return clients[i]->app;
-		if (!clients[i] && free_slot < 0) free_slot = i;
-	}
+	struct wl_listener *l = wl_client_get_destroy_listener(wc, client_gone);
+	if (l) { struct cl *c = wl_container_of(l, c, gone); return c->app; }
 	pid_t pid = 0; uid_t u = 0; gid_t g;
 	wl_client_get_credentials(wc, &pid, &u, &g);
 	char id[64];
@@ -207,16 +212,13 @@ static int app_of_client(struct wl_client *wc)
 		apps[a].had_windows = 0;
 		apps[a].nowin_since = 0;
 	}
-	if (free_slot >= 0) {
-		struct cl *c = calloc(1, sizeof *c);
-		if (c) {
-			c->c = wc;
-			c->app = a;
-			if (a >= 0) apps[a].nclients++;
-			c->gone.notify = client_gone;
-			wl_client_add_destroy_listener(wc, &c->gone);
-			clients[free_slot] = c;
-		}
+	struct cl *c = calloc(1, sizeof *c);
+	if (c) {
+		c->c = wc;
+		c->app = a;
+		if (a >= 0) apps[a].nclients++;
+		c->gone.notify = client_gone;
+		wl_client_add_destroy_listener(wc, &c->gone);
 	}
 	return a;
 }
@@ -333,7 +335,7 @@ static int listed_background(const char *id)
    itself (a trusted one) is found the old way: ALSA lists every open playback stream with its state and owner process. */
 static void scan_sound(void)
 {
-	memset(sounding, 0, sizeof sounding);
+	for (int a = 0; a < napps; a++) apps[a].sounding = 0;
 	const char *pp = getenv("VCOMP_PLAYING");                      /* tests */
 	FILE *pf = fopen(pp ? pp : VAUDIO_PLAYING, "re");
 	if (pf) {
@@ -341,7 +343,7 @@ static void scan_sound(void)
 		while (fgets(line, sizeof line, pf)) {
 			line[strcspn(line, "\n")] = 0;
 			int a = line[0] ? find_app(line, 0) : -1;
-			if (a >= 0) sounding[a] = 1;
+			if (a >= 0) apps[a].sounding = 1;
 		}
 		fclose(pf);
 	}
@@ -373,7 +375,7 @@ static void scan_sound(void)
 					char id[64];
 					app_of_pid(owner, id, sizeof id);
 					int a = id[0] ? find_app(id, 0) : -1;
-					if (a >= 0) sounding[a] = 1;
+					if (a >= 0) apps[a].sounding = 1;
 				}
 			}
 		}
@@ -430,7 +432,7 @@ static int app_has_client(int a) { return apps[a].nclients > 0; }   /* (counted,
    compositor can have ended, so only those are looked at. */
 static void check_ended(void)
 {
-	for (int a = 0; a < MAX_APPS; a++) {
+	for (int a = 0; a < napps; a++) {
 		if (!apps[a].used || app_has_client(a)) continue;
 		char p[512], line[64];
 		snprintf(p, sizeof p, "%s/%.63s/cgroup.events", cg_root, apps[a].id);
@@ -475,13 +477,15 @@ void apps_tick(struct srv *s)
 	long long now = ms_now();
 	wake_at = 0;
 	int any_ended = 0;
-	for (int a = 0; a < MAX_APPS; a++) if (apps[a].used && !app_has_client(a)) any_ended = 1;
+	for (int a = 0; a < napps; a++) {
+		if (apps[a].used && !app_has_client(a)) any_ended = 1;
+		apps[a].windows = apps[a].visible = 0;
+	}
 	if (any_ended) {                                             /* an app lost its connection: has it ended? */
 		if (now >= slow_at) { check_ended(); slow_at = now + 1000; }
-		for (int a = 0; a < MAX_APPS; a++) if (apps[a].used && !app_has_client(a)) want_wake(slow_at);
+		for (int a = 0; a < napps; a++) if (apps[a].used && !app_has_client(a)) want_wake(slow_at);
 	}
 
-	int windows[MAX_APPS] = { 0 }, visible[MAX_APPS] = { 0 };   /* visible: a window that is not minimised (covered or not) */
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {                       /* top first */
 		if (!w->mapped || (!w->res && !w->xw)) continue;
@@ -492,23 +496,23 @@ void apps_tick(struct srv *s)
 			if (xwl_app_id(w, id, sizeof id) == 0) a = find_app(id, 1);
 		}
 		if (a < 0) continue;
-		windows[a]++;
-		if ((!w->minimized || w->wake_at) && !s->screen_away) visible[a] = 1;   /* (being brought back: it must draw) */
+		apps[a].windows++;
+		if ((!w->minimized || w->wake_at) && !s->screen_away) apps[a].visible = 1;   /* (being brought back: it must draw) */
 	}
 	/* An app that has just become hidden: look at sound and the background list now, before deciding (once a second after
 	   that while it is kept awake by them). */
 	int look = bg_changed;                                         /* the list changed: at once (it may thaw a frozen app) */
 	bg_changed = 0;
-	for (int a = 0; a < MAX_APPS; a++) {
+	for (int a = 0; a < napps; a++) {
 		struct app *p = &apps[a];
-		if (!p->used || !windows[a] || visible[a] || p->frozen) continue;
+		if (!p->used || !p->windows || p->visible || p->frozen) continue;
 		if ((!p->hidden_since && !p->awake_hidden) || (p->awake_hidden && p->sound_watch && now >= sound_at)) look = 1;
 	}
 	if (look) { scan_sound(); read_background(); sound_at = now + 1000; }
-	for (int a = 0; a < MAX_APPS; a++) {
+	for (int a = 0; a < napps; a++) {
 		struct app *p = &apps[a];
 		if (!p->used) continue;
-		if (windows[a]) { p->had_windows = 1; p->nowin_since = 0; }
+		if (p->windows) { p->had_windows = 1; p->nowin_since = 0; }
 		else if (p->had_windows) {                                      /* its last window closed */
 			if (!p->nowin_since) { p->nowin_since = now; p->nowin_holder = sandbox_of(p->id); dbg("app %s has no windows left: ended in 5 s", p->id); }
 			else if (now - p->nowin_since >= GRACE_MS) {
@@ -523,17 +527,17 @@ void apps_tick(struct srv *s)
 			freeze(a, 0, "no windows");                                /* thawed for its 5 seconds, so it can save */
 			continue;
 		}
-		if (!windows[a]) continue;                                     /* starting up: nothing to judge yet */
+		if (!p->windows) continue;                                     /* starting up: nothing to judge yet */
 		int closing = now < p->closing_until;
 		if (closing) want_wake(p->closing_until);
 		int listed = listed_background(p->id);
-		int keep = visible[a] || closing || sounding[a] || listed;
+		int keep = p->visible || closing || p->sounding || listed;
 		if (keep) {
 			p->hidden_since = 0;
-			p->awake_hidden = !visible[a];
+			p->awake_hidden = !p->visible;
 			/* hidden but awake: look again in a second, unless the list keeps it running and the list is watched */
-			p->sound_watch = !visible[a] && !(listed && bg_watch_ok);
-			freeze(a, 0, visible[a] ? "visible" : closing ? "closing a window" : sounding[a] ? "playing sound" : "may run in background");
+			p->sound_watch = !p->visible && !(listed && bg_watch_ok);
+			freeze(a, 0, p->visible ? "visible" : closing ? "closing a window" : p->sounding ? "playing sound" : "may run in background");
 			if (p->sound_watch) want_wake(sound_at);
 		} else {
 			p->awake_hidden = 0;

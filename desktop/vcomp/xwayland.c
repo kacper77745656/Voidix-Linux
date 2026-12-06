@@ -1151,7 +1151,7 @@ static void handle_events(struct xwl *x)
 	if (xcb_connection_has_error(x->conn)) {
 		fprintf(stderr, "vcomp: the X server connection broke\n");
 		wm_stop(x);
-		if (x->client) wl_client_destroy(x->client);     /* Xwayland without its window manager is no use: it ends */
+		if (x->client) srv_client_destroy(x->srv, x->client);   /* Xwayland without its window manager is no use: it ends */
 		return;
 	}
 	xcb_flush(x->conn);
