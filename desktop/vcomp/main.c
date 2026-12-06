@@ -85,9 +85,9 @@ struct vcomp {
 	struct rect cursor_rect;       /* where the pointer is drawn now (physical) */
 	struct region dmg;
 	int hwcur;                     /* the display shows the pointer (kms cursor plane): it is not in the picture */
-	struct rect hist[4];           /* what changed in each of the last frames (newest first), for drawing only part of the screen */
-	struct rect clip;              /* the part of the screen the frame being drawn covers (frame_clip) */
-	int covered;                   /* TEMPORARY measuring: this frame skipped what a window hides */
+	struct region hist[4];         /* what changed in each of the last frames (newest first), for drawing only part of the screen */
+	struct region clips;           /* the parts of the screen the frame being drawn covers (frame_clip; at most FRAME_BOXES) */
+	int covered;                   /* TEMPORARY measuring: this frame skipped what a window hides (in every part) */
 	int nhist;
 
 	int test, trace, stress, nobox;
@@ -526,34 +526,44 @@ static void draw_bg(void *ctx)
 	gpu_draw_texture(&v->gpu, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
 }
 
+/* Each part of the frame (frame_clip) is drawn on its own, everything in it from the wallpaper up, cut to that part. */
 static void scene(struct vcomp *v)
 {
 	struct gpu *g = &v->gpu;
-	gpu_begin(g);
-	v->covered = srv_render_frame(v->srv, v->clip, draw_bg, v) != NULL;   /* (covered: TEMPORARY measuring) */
-	if (v->box.w > 0) {
-		if (v->box_tex_dirty) gpu_make_box(v);
-		if (v->box_tex) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
+	if (v->box.w > 0 && v->box_tex_dirty) gpu_make_box(v);
+	struct rect sr = { v->stress_x, v->kms.height / 2 - 100, 200, 200 }, cr = cursor_box(v);
+	int covered = v->clips.n > 0;
+	for (int i = 0; i < v->clips.n; i++) {
+		struct rect c = v->clips.r[i];
+		gpu_set_clip(g, c.x, c.y, c.w, c.h);
+		gpu_begin(g);
+		if (!srv_render_frame(v->srv, c, draw_bg, v)) covered = 0;   /* (covered: TEMPORARY measuring) */
+		if (v->box.w > 0 && v->box_tex && !rect_empty(rect_intersect(v->box, c))) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
+		if (v->stress && !rect_empty(rect_intersect(sr, c))) gpu_fill(g, sr, 0x4a7ac4, 1.0f);
+		if (!v->hwcur && !rect_empty(rect_intersect(cr, c))) gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
 	}
-	if (v->stress) gpu_fill(g, (struct rect){ v->stress_x, v->kms.height / 2 - 100, 200, 200 }, 0x4a7ac4, 1.0f);
-	if (!v->hwcur) {
-		struct rect cr = cursor_box(v);
-		gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
-	}
+	v->covered = covered;
 }
 
-/* Which part of the screen this frame must draw: what changed now, plus what changed since the buffer being drawn into was
-   last shown (its age). Unknown age, or a buffer older than the history: the whole screen. */
+/* Which parts of the screen this frame must draw: what changed now, plus what changed since the buffer being drawn into was
+   last shown (its age). Unknown age, or a buffer older than the history: the whole screen. Up to FRAME_BOXES separate parts
+   (desktop review item 8, 2026-12-06: they were joined into one box, so the clock in the top right and a caret in the bottom
+   left drew nearly the whole screen); more are joined where that adds the least (region_reduce). Each part is drawn on its
+   own (scene), so a part costs a pass over the windows: 4 at most. */
+#define FRAME_BOXES 4
 static void frame_clip(struct vcomp *v)
 {
-	struct rect now = { 0, 0, 0, 0 };
-	for (int i = 0; i < v->dmg.n; i++) now = rect_empty(now) ? v->dmg.r[i] : rect_union(now, v->dmg.r[i]);
+	struct region now = v->dmg, cl;
+	for (int i = 0; i < now.n; i++) now.r[i] = rect_clip(now.r[i], v->kms.width, v->kms.height);
+	region_clear(&cl);
+	for (int i = 0; i < now.n; i++) region_add(&cl, now.r[i]);  /* (drops what lies off the screen) */
+	region_reduce(&cl, FRAME_BOXES);
+	now = cl;
 	int age = gpu_buffer_age(&v->gpu);
-	struct rect clip = now;
-	if (age < 1 || age - 1 > v->nhist) clip = (struct rect){ 0, 0, v->kms.width, v->kms.height };
-	else for (int i = 0; i < age - 1; i++) if (!rect_empty(v->hist[i])) clip = rect_empty(clip) ? v->hist[i] : rect_union(clip, v->hist[i]);
-	gpu_set_clip(&v->gpu, clip.x, clip.y, clip.w, clip.h);
-	v->clip = clip;
+	if (age < 1 || age - 1 > v->nhist) { region_clear(&cl); region_add(&cl, (struct rect){ 0, 0, v->kms.width, v->kms.height }); }
+	else for (int i = 0; i < age - 1; i++) region_add_region(&cl, &v->hist[i]);
+	region_reduce(&cl, FRAME_BOXES);
+	v->clips = cl;
 	memmove(v->hist + 1, v->hist, sizeof v->hist[0] * 3);    /* remember this frame's change for the buffers after it */
 	v->hist[0] = now;
 	if (v->nhist < 4) v->nhist++;

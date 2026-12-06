@@ -272,6 +272,8 @@ void anim_render_window(struct srv *s, struct window *w)
 	struct rect f = window_frame_phys(s, w);
 	struct gpu *g = s->gpu;
 	unsigned tex = 0;
+	/* (not where this part of the frame draws: nothing to make off the screen; desktop review item 8) */
+	if (rect_empty(rect_intersect(f, gpu_draw_area(g)))) { w->x = ox; w->y = oy; return; }
 	if (a < 256 && !rect_empty(f)) tex = gpu_scratch(g, f.w, f.h);
 	if (tex && gpu_target_picture(g, tex, f) == 0) {
 		srv_render_window_plain(s, w);

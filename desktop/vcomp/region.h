@@ -1,7 +1,9 @@
 /* Rectangles and damage regions: the parts of the screen that changed and
    must be drawn and sent to the display again. A region is a short list of
-   rectangles; touching rectangles are merged, and if there are too many
-   they collapse into their bounding box. */
+   rectangles; touching rectangles are merged, and if there are too many the
+   two whose joining adds the least area are joined (before 2026-12-06 all of
+   them collapsed into their bounding box: the clock in one corner and a caret
+   in the other made nearly the whole screen; desktop review item 8). */
 #ifndef VCOMP_REGION_H
 #define VCOMP_REGION_H
 
@@ -47,17 +49,24 @@ static inline struct rect rect_clip(struct rect a, int w, int h)
 
 static inline void region_clear(struct region *g) { g->n = 0; }
 
-static inline void region_add(struct region *g, struct rect a)
+static inline long rect_area(struct rect a) { return rect_empty(a) ? 0 : (long)a.w * a.h; }
+
+/* The two rectangles whose joining adds the least area, joined (n > 1). */
+static inline void region_join_closest(struct region *g)
 {
-	if (rect_empty(a)) return;
-	g->r[g->n++] = a;                    /* n stays below REGION_MAX between calls */
-	if (g->n == REGION_MAX) {            /* full: collapse into the bounding box */
-		struct rect b = g->r[0];
-		for (int i = 1; i < g->n; i++) b = rect_union(b, g->r[i]);
-		g->r[0] = b;
-		g->n = 1;
-		return;
-	}
+	int bi = 0, bj = 1;
+	long best = 0;
+	for (int i = 0; i < g->n; i++)
+		for (int j = i + 1; j < g->n; j++) {
+			long waste = rect_area(rect_union(g->r[i], g->r[j])) - rect_area(g->r[i]) - rect_area(g->r[j]);
+			if ((i == 0 && j == 1) || waste < best) { best = waste; bi = i; bj = j; }
+		}
+	g->r[bi] = rect_union(g->r[bi], g->r[bj]);
+	g->r[bj] = g->r[--g->n];
+}
+
+static inline void region_merge_touching(struct region *g)
+{
 	for (int merged = 1; merged;) {      /* merge until nothing touches */
 		merged = 0;
 		for (int i = 0; i < g->n && !merged; i++)
@@ -68,6 +77,22 @@ static inline void region_add(struct region *g, struct rect a)
 					merged = 1;
 				}
 	}
+}
+
+static inline void region_add(struct region *g, struct rect a)
+{
+	if (rect_empty(a)) return;
+	g->r[g->n++] = a;                    /* n stays below REGION_MAX between calls */
+	if (g->n == REGION_MAX) region_join_closest(g);
+	region_merge_touching(g);
+}
+
+/* At most `max` rectangles (max >= 1), still covering all of it. */
+static inline void region_reduce(struct region *g, int max)
+{
+	if (g->n <= max) return;
+	while (g->n > max) region_join_closest(g);
+	region_merge_touching(g);
 }
 
 static inline void region_add_region(struct region *g, const struct region *o)
