@@ -25,9 +25,6 @@ extern uint32_t vui_theme[13];
 #define C_FIELD     vui_theme[11]
 #define C_DANGER    vui_theme[12]
 
-#define VUI_MAX_HITS 256
-#define VUI_MAX_KEYS 16
-
 struct vui_rect { int x, y, w, h; };
 
 struct vui {
@@ -49,10 +46,10 @@ struct vui {
 	                                         (vwin_redraw_rows; the app clears its picture with vk_fill or vk_clear) */
 	int caret_y0, caret_y1;               /* the window's rows of the text field with the focus in this picture (none: equal) */
 	int caret_still;                      /* set by the app: the text fields' caret stays lit and does not blink */
-	struct { struct vui_rect r; int id; } hits[VUI_MAX_HITS];
-	int nhits;
-	struct { unsigned code; uint32_t ch; int mods, after_press; } keys[VUI_MAX_KEYS];
-	int nkeys;
+	struct vui_hit { struct vui_rect r; int id; } *hits;   /* where each widget of the last picture can be clicked (grows as needed: */
+	int nhits, hits_cap;                                    /* before 2026-12-06 a fixed 256, and widgets after those could not be hit) */
+	struct vui_key { unsigned code; uint32_t ch; int mods, after_press; } *keys;   /* typed since the last picture */
+	int nkeys, keys_cap;                                    /* (before, a fixed 16: more between two pictures were lost) */
 	int cursor, anchor;                   /* text field editing (byte offsets) */
 	long long blink0;
 	struct vui_rect clip;                 /* widgets outside it cannot be hit (a scroll area's window) */
@@ -96,6 +93,12 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
 /* A text field. Returns 1 when Enter was pressed in it, -1 when Escape was. `password` shows dots.
    The field takes the keys while it has the focus (click it to give it the focus; vui_focus sets it from code). */
 int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint);
+/* The same for text on the heap, of the size it needs: *buf (malloc'd, or vk_nothing with *cap 0) grows as it is typed into,
+   up to max bytes with its 0. vui_buf_set puts a text in (at most max - 1 bytes of it; max 0: all), vui_buf_free gives the
+   room back (*buf becomes vk_nothing). (2026-12-06) */
+int vui_field_grow(struct vui *ui, struct vui_rect r, char **buf, size_t *cap, size_t max, int password, const char *hint);
+void vui_buf_set(char **buf, size_t *cap, size_t max, const char *s);
+void vui_buf_free(char **buf, size_t *cap);
 void vui_focus(struct vui *ui, int id);
 void vui_focus_next(struct vui *ui);       /* the next text field drawn gets the focus (when a form appears) */
 /* The caret of a text field blinks for ten seconds after the last key or click and then stays lit, and it is only there while

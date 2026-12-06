@@ -58,7 +58,8 @@ static struct { int tb_h, fb_y, grid_x, grid_y, grid_w, grid_h, st_y; } G;
 static int cur_r, cur_c, anc_r, anc_c;          /* the cell with the frame, and the other corner of the selection */
 static int top_row, left_col;                   /* the first row and column shown */
 static int editing, edit_cur;                   /* typing into the current cell; caret (byte offset) */
-static char edit_buf[VS_MAX_SRC + 1];
+static char *edit_buf = vk_nothing;             /* the text being typed: of the size it needs, up to VS_MAX_SRC bytes (2026-12-06: */
+static size_t edit_cap;                         /* was 4 KB always); given back when the typing ends */
 static char *hidden;                            /* VS_ROWS flags: rows hidden by the filters */
 static int any_filter;
 static int chart_sel = -1;                      /* the selected chart */
@@ -228,10 +229,10 @@ static int step_row(int r, int d)
 static void edit_start(const char *with)
 {
 	editing = 1;
-	if (with) snprintf(edit_buf, sizeof edit_buf, "%s", with);
+	if (with) vui_buf_set(&edit_buf, &edit_cap, VS_MAX_SRC + 1, with);
 	else {
 		struct vs_cell *cl = vs_get(sh, cur_r, cur_c);
-		snprintf(edit_buf, sizeof edit_buf, "%s", cl && cl->src ? cl->src : "");
+		vui_buf_set(&edit_buf, &edit_cap, VS_MAX_SRC + 1, cl && cl->src ? cl->src : "");
 	}
 	edit_cur = (int)strlen(edit_buf);
 	vwin_redraw(win);
@@ -248,15 +249,26 @@ static void edit_commit(void)
 		if (vs_set_src(sh, cur_r, cur_c, edit_buf)) da_message("Cannot change the cell", "Out of memory.");
 		changed();
 	}
+	vui_buf_free(&edit_buf, &edit_cap);
 	vwin_redraw(win);
 }
 
-static void edit_cancel(void) { editing = 0; vwin_redraw(win); }
+static void edit_cancel(void) { editing = 0; vui_buf_free(&edit_buf, &edit_cap); vwin_redraw(win); }
 
 static void edit_insert(const char *t)
 {
 	size_t l = strlen(edit_buf), tl = strlen(t);
-	if (l + tl >= sizeof edit_buf) return;
+	if (l + tl > VS_MAX_SRC) return;
+	if (l + tl + 1 > edit_cap) {                /* more room: twice as much, at least 64 bytes, at most VS_MAX_SRC + 1 */
+		size_t nc = edit_cap * 2 > l + tl + 1 ? edit_cap * 2 : l + tl + 1;
+		if (nc < 64) nc = 64;
+		if (nc > VS_MAX_SRC + 1) nc = VS_MAX_SRC + 1;
+		char *p = realloc(edit_cap ? edit_buf : NULL, nc);
+		if (!p) return;
+		if (!edit_cap) p[0] = 0;
+		edit_buf = p;
+		edit_cap = nc;
+	}
 	memmove(edit_buf + edit_cur + tl, edit_buf + edit_cur, l - (size_t)edit_cur + 1);
 	memcpy(edit_buf + edit_cur, t, tl);
 	edit_cur += (int)tl;
@@ -1264,6 +1276,7 @@ static int doc_load(const char *data, size_t n, char *err, size_t el)
 	if (vs_load(sh, data, n, err, el)) return -1;
 	cur_r = cur_c = anc_r = anc_c = top_row = left_col = 0;
 	editing = 0;
+	vui_buf_free(&edit_buf, &edit_cap);
 	chart_sel = -1;
 	for (int i = 0; i < nundo; i++) free(undo_s[i]);
 	for (int i = 0; i < nredo; i++) free(redo_s[i]);

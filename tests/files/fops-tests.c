@@ -236,7 +236,7 @@ int main(void)
 	int nh;
 	const struct fhit *h = fsearch_hits(s, &nh);
 	CHECK("search finds names containing the text, ignoring case, in sub folders (2 hits)", nh == 2);
-	CHECK("... paths are relative to the search folder", nh == 2 && ({ int a = 0, b = 0; for (int i = 0; i < nh; i++) { if (!strcmp(h[i].path, "Documents/Reports/Budget.txt")) a = 1; if (!strcmp(h[i].path, "Documents/Reports/2024/budget-final.ods")) b = 1; } a && b; }));
+	CHECK("... paths are relative to the search folder", nh == 2 && ({ int a = 0, b = 0; for (int i = 0; i < nh; i++) { if (!strcmp(fsearch_path(s, &h[i]), "Documents/Reports/Budget.txt")) a = 1; if (!strcmp(fsearch_path(s, &h[i]), "Documents/Reports/2024/budget-final.ods")) b = 1; } a && b; }));
 	CHECK("... a link to a folder outside is not followed", nh == 2);
 	fsearch_free(s);
 	s = fsearch_start(H, "budget", 1);

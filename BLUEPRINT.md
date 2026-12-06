@@ -1,3 +1,3 @@
 # Development notes
 
-Grow tables as they fill instead of fixed arrays; fix a compositor crash when many apps end at once
+Exact-size text instead of fixed buffers: paths, Files' rows and search hits, Database's and Spreadsheet's editors, vshell's records; Settings lists every picture

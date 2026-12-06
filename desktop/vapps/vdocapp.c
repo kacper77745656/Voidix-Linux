@@ -24,9 +24,16 @@ struct da da;
 
 enum { M_NONE, M_SAVEAS, M_UNSAVED, M_OVERWRITE, M_MESSAGE };
 static int modal, modal_fresh, exporting, overwrite_ok, after_quit, name_fid = -1;
-static char modal_title[160], modal_text[800], name_buf[256], pending_path[PATH_MAX];
-static char folders[3][PATH_MAX], folder_label[3][64];
+static char modal_title[160], modal_text[800], name_buf[256], *pending_path = vk_nothing;
+static char *folders[3] = { vk_nothing, vk_nothing, vk_nothing }, folder_label[3][64];
 static int nfolders, folder_sel;
+
+/* *d = s. Nothing happens when they are already the same text: a caller can pass da.file_path or pending_path itself as s
+   and keep using it. */
+static void set_path(char **d, const char *s)
+{
+	if (*d != s && strcmp(*d, s)) vk_set(d, "%s", s);
+}
 
 static void cp(char *d, size_t n, const char *s)
 {
@@ -59,17 +66,20 @@ static int has_ctrl(const char *s)
 void da_setup(const struct da_spec *sp)
 {
 	memset(&da, 0, sizeof da);
+	da.root = da.home = da.file_path = vk_nothing;
 	da.sp = sp;
 	char k[64];
 	snprintf(k, sizeof k, "%s_ROOT", sp->env_prefix);
-	if (getenv(k)) cp(da.root, sizeof da.root, getenv(k));
+	if (getenv(k)) vk_set(&da.root, "%s", getenv(k));
 	snprintf(k, sizeof k, "%s_DEBUG", sp->env_prefix);
 	da.dbg = getenv(k) != NULL;
 	snprintf(k, sizeof k, "%s_HOME", sp->env_prefix);
 	const char *h = getenv(k);
 	if (!h || !*h) h = getenv("HOME");
 	if (!h || !*h) { struct passwd *pw = getpwuid(getuid()); h = pw ? pw->pw_dir : "/root"; }
-	if (!realpath(h, da.home)) cp(da.home, sizeof da.home, h);
+	char *rh = realpath(h, NULL);
+	if (rh) da.home = rh;
+	else vk_set(&da.home, "%s", h);
 	if (fops_prepare_home(da.home, APPS_GID)) fprintf(stderr, "%s: cannot prepare %s: %s\n", sp->app_id, da.home, strerror(errno));
 }
 
@@ -186,7 +196,7 @@ int da_open_path(const char *path)
 		return -1;
 	}
 	free(data);
-	cp(da.file_path, sizeof da.file_path, path);
+	set_path(&da.file_path, path);
 	da.modified = 0;
 	da_update_title();
 	vwin_redraw(da.win);
@@ -212,7 +222,7 @@ static void do_write(const char *path)
 	int r = da_write_file(path, data, n, err, sizeof err);
 	free(data);
 	if (r) { da_message("Cannot save", "%s: %s", da_base(path), err); after_quit = 0; return; }
-	cp(da.file_path, sizeof da.file_path, path);
+	set_path(&da.file_path, path);
 	da.modified = 0;
 	da_update_title();
 	da_say("Saved %s.", da_base(path));
@@ -223,7 +233,7 @@ static void finish_target(const char *path)
 {
 	struct stat st;
 	if ((exporting || strcmp(path, da.file_path)) && !overwrite_ok && !lstat(path, &st)) {
-		cp(pending_path, sizeof pending_path, path);
+		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Replace the file?");
 		snprintf(modal_text, sizeof modal_text, "A file called %.200s is already there. %s will replace it.", da_base(path), exporting ? "Exporting" : "Saving");
 		modal = M_OVERWRITE;
@@ -243,14 +253,14 @@ static void load_folders(void)
 		char *sl = strrchr(d, '/');
 		if (sl && sl != d) {
 			*sl = 0;
-			cp(folders[nfolders], PATH_MAX, d);
+			vk_set(&folders[nfolders], "%s", d);
 			cp(folder_label[nfolders], sizeof folder_label[0], da_base(d));
 			nfolders++;
 		}
 	}
 	const char *names[2] = { "Documents", "Downloads" };
 	for (int i = 0; i < 2; i++) {
-		snprintf(folders[nfolders], PATH_MAX, "%.4000s/%s", da.home, names[i]);
+		vk_set(&folders[nfolders], "%s/%s", da.home, names[i]);
 		int dup = 0;
 		for (int k = 0; k < nfolders; k++) if (!strcmp(folders[k], folders[nfolders])) dup = 1;
 		if (dup) continue;
@@ -357,7 +367,7 @@ void da_launch(const char *id, const char *file)
 /* ---- Open: Files picks the document (as Writer's Open, writer.c) ------------------------------------------------------------ */
 
 static int open_lfd = -1;
-static char open_sock[PATH_MAX];
+static char open_sock[sizeof ((struct sockaddr_un *)0)->sun_path];   /* (the longest a socket's path can be) */
 
 static void open_conn(struct vwin *w, int lfd, void *ud)
 {

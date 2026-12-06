@@ -61,12 +61,13 @@ int fops_restore(const char *home, const char *name, char *where, size_t wherele
 int fops_empty_trash(const char *home, fops_progress progress, void *ud);
 
 /* ---- searching by name, in small steps so a window can stay alive ------------------------------------------------------- */
-struct fhit { char path[1024]; int type; uint64_t size; time_t mtime; };   /* path relative to the search folder */
+struct fhit { int at; int type; uint64_t size; time_t mtime; };   /* at: its path (relative to the search folder), fsearch_path */
 struct fsearch;
 struct fsearch *fsearch_start(const char *root, const char *needle, int show_hidden);
 /* Work for about max_ms. Returns 1 while there is more to look at, 0 when done. */
 int fsearch_step(struct fsearch *s, int max_ms);
 const struct fhit *fsearch_hits(const struct fsearch *s, int *n);
+const char *fsearch_path(const struct fsearch *s, const struct fhit *h);   /* (moves when more hits come: use it at once) */
 int fsearch_truncated(const struct fsearch *s);          /* stopped at the limit (1000 hits) */
 void fsearch_free(struct fsearch *s);
 

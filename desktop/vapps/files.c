@@ -60,14 +60,14 @@ static struct vwin *win;
 static struct vui ui;
 static void rearm(void);
 static int search_fid = -1, modal_fid = -1;      /* the widget numbers of the text fields drawn in this picture */
-static char home[PATH_MAX];
+static char *home = vk_nothing;           /* (vk_set texts: the memory they need, 2026-12-06) */
 static int dbg;                           /* VFILES_DEBUG: say what happens on stderr (for the tests) */
 static long long quit_at;
 /* Opened by Writer's Open (2026-11-23, maintainer: Files and the blank document should not stay behind; "Show only documents"):
    the file to open given to Files is Writer's socket (writer.c, cmd_open). Then only folders and the documents Writer opens
    (.vxd, .txt) are listed, the Trash is not offered, and opening a document sends "open PATH" to that Writer, which opens it
    (in its own window if that is still blank), and Files closes. */
-static char pick_sock[PATH_MAX];
+static char *pick_sock = vk_nothing;
 static int pick_quit_after_launch;
 /* Which app asked (2026-11-24: the Spreadsheet and the Database have the same Open): known by the folder of its socket. */
 static const struct { const char *dir, *app, *ext1, *ext2; } pickers[] = {
@@ -139,10 +139,9 @@ static void rel_parent(const char *p, char *o, size_t n)
 
 /* ---- the apps (for "open with") ---------------------------------------------------------------------------------------- */
 
-#define MAX_APPS 64
 struct app { char id[64], name[64]; int pkg, utrusted, root; };
-static struct app apps[MAX_APPS];
-static int napps;
+static struct app *apps;                  /* by name (grows as needed; before 2026-12-06 64, the rest could not be chosen) */
+static int napps, apps_cap;
 
 static void trim(char *s)
 {
@@ -191,9 +190,12 @@ static void load_apps(void)
 	DIR *d = opendir(path("/usr/share/apps"));
 	if (!d) return;
 	struct dirent *e;
-	while ((e = readdir(d)) && napps < MAX_APPS) {
+	while ((e = readdir(d))) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || strcmp(e->d_name + n - 4, ".app") || n - 4 >= sizeof apps[0].id) continue;
+		struct app *g = vk_grow(apps, &apps_cap, napps + 1, sizeof *apps);
+		if (!g) break;
+		apps = g;
 		FILE *f = fopen(path("/usr/share/apps/%s", e->d_name), "re");
 		if (!f) continue;
 		struct app *a = &apps[napps];
@@ -221,7 +223,7 @@ static void load_apps(void)
 		napps++;
 	}
 	closedir(d);
-	qsort(apps, (size_t)napps, sizeof apps[0], by_name);
+	if (napps > 1) qsort(apps, (size_t)napps, sizeof apps[0], by_name);
 }
 
 static int find_app(const char *id)
@@ -254,30 +256,48 @@ static const char *opener_for(const char *name)
 
 /* ---- what is shown --------------------------------------------------------------------------------------------------- */
 
-struct row { char name[256]; char path[1024]; char sub[512]; uint64_t size; time_t mtime; int type; int sel; };
+/* A row: a file of the folder, a search result or a file in the Trash. Its path, and the line under its name (search results
+   and the Trash), are in rpool one after the other ("path\0line\0"); the name is the path's last part. Before 2026-12-06 each
+   row kept 1.8 KB of fixed text for them (maintainer chose text of the size it needs). */
+struct row { int at, name_at, sub_at; uint64_t size; time_t mtime; int type; int sel; };
 static struct row *rows;
 static int nrows, cap_rows;
+static char *rpool;
+static int rpool_len, rpool_cap;
+static const char *row_path(const struct row *r) { return rpool + r->at; }
+static const char *row_name(const struct row *r) { return rpool + r->at + r->name_at; }
+static const char *row_sub(const struct row *r) { return r->sub_at ? rpool + r->at + r->sub_at : ""; }
 static int cursor = -1, anchor_row = -1;
 static int nclicks;                     /* quick left clicks in a row (counted by on_pointer) */
 
 enum { V_FOLDER, V_TRASH, V_SEARCH };
 static int view = V_FOLDER;
-static char cwd[PATH_MAX];
+static char *cwd = vk_nothing;
 static int show_hidden;
 static int scroll_off, list_h, content_h;
 static char pending_select[256];
 
-static struct row *row_add(void)
+static void rows_clear(void) { nrows = 0; rpool_len = 0; }
+
+/* A new row for `path` (sub: its line, or NULL). Neither may point into rpool. */
+static struct row *row_add(const char *path, const char *sub)
 {
-	if (nrows == cap_rows) {
-		int nc = cap_rows ? cap_rows * 2 : 256;
-		struct row *nr = realloc(rows, (size_t)nc * sizeof *rows);
-		if (!nr) return NULL;
-		rows = nr;
-		cap_rows = nc;
-	}
+	int pl = (int)strlen(path), sl = sub && sub[0] ? (int)strlen(sub) : 0;
+	int need = rpool_len + pl + 1 + (sl ? sl + 1 : 0);
+	char *g = vk_grow(rpool, &rpool_cap, need, 1);
+	if (!g) return NULL;
+	rpool = g;
+	struct row *nr = vk_grow(rows, &cap_rows, nrows + 1, sizeof *rows);
+	if (!nr) return NULL;
+	rows = nr;
 	struct row *r = &rows[nrows++];
 	memset(r, 0, sizeof *r);
+	r->at = rpool_len;
+	memcpy(rpool + rpool_len, path, (size_t)pl + 1);
+	const char *slash = strrchr(path, '/');
+	r->name_at = slash ? (int)(slash - path) + 1 : 0;
+	if (sl) { r->sub_at = pl + 1; memcpy(rpool + rpool_len + pl + 1, sub, (size_t)sl + 1); }
+	rpool_len = need;
 	return r;
 }
 
@@ -308,7 +328,7 @@ static void apply_pending_select(void)
 {
 	if (!pending_select[0]) return;
 	for (int i = 0; i < nrows; i++)
-		if (!strcmp(rows[i].name, pending_select)) {
+		if (!strcmp(row_name(&rows[i]), pending_select)) {
 			select_only(i);
 			cursor = anchor_row = i;
 			int y0 = i * S(&ui, ROWH);
@@ -326,19 +346,19 @@ static int load_folder(void)
 	struct fentry *e = NULL;
 	int n = fops_list(cwd, show_hidden, &e);
 	if (n < 0) return -1;
-	nrows = 0;
+	rows_clear();
 	int in_home = !strcmp(cwd, home);
 	for (int i = 0; i < n; i++) {
 		if (in_home && !strcmp(e[i].name, "Trash")) continue;     /* the Trash is shown as a place of its own */
 		if (!pick_shows(e[i].name, e[i].type)) continue;
-		struct row *r = row_add();
+		char p[PATH_MAX];
+		if (pj(p, sizeof p, cwd, e[i].name)) continue;
+		struct row *r = row_add(p, NULL);
 		if (!r) break;
-		snprintf(r->name, sizeof r->name, "%s", e[i].name);
-		if (pj(r->path, sizeof r->path, cwd, e[i].name)) { nrows--; continue; }
 		r->size = e[i].size;
 		r->mtime = e[i].mtime;
 		r->type = e[i].type;
-		if (dbg) fprintf(stderr, "listed %s\n", r->name);
+		if (dbg) fprintf(stderr, "listed %s\n", row_name(r));
 	}
 	free(e);
 	return 0;
@@ -349,15 +369,14 @@ static int load_trash(void)
 	struct ftrash *t = NULL;
 	int n = fops_trash_list(home, &t);
 	if (n < 0) return -1;
-	nrows = 0;
+	rows_clear();
 	for (int i = 0; i < n; i++) {
-		struct row *r = row_add();
-		if (!r) break;
-		snprintf(r->name, sizeof r->name, "%s", t[i].name);
-		char tdir[PATH_MAX];
+		char tdir[PATH_MAX], p[PATH_MAX], sub[512];
 		pj(tdir, sizeof tdir, home, "Trash");
-		if (pj(r->path, sizeof r->path, tdir, t[i].name)) { nrows--; continue; }
-		rel_parent(t[i].from[0] ? t[i].from : home, r->sub, sizeof r->sub);
+		if (pj(p, sizeof p, tdir, t[i].name)) continue;
+		rel_parent(t[i].from[0] ? t[i].from : home, sub, sizeof sub);
+		struct row *r = row_add(p, sub);
+		if (!r) break;
 		r->size = t[i].size;
 		r->mtime = t[i].when;
 		r->type = t[i].type;
@@ -370,7 +389,7 @@ static int load_trash(void)
 
 static struct fsearch *srch;
 static int search_done, search_nrows_seen;
-static char search_root[PATH_MAX];
+static char *search_root = vk_nothing;
 static char search_buf[200], search_last[200];
 static long long search_due;
 
@@ -389,17 +408,18 @@ static void search_sync(void)
 	int in_home = !strcmp(search_root, home);
 	for (; search_nrows_seen < n; search_nrows_seen++) {
 		const struct fhit *x = &h[search_nrows_seen];
-		if (in_home && !strncmp(x->path, "Trash/", 6)) continue;
-		if (!pick_shows(base_of(x->path), x->type)) continue;
-		struct row *r = row_add();
+		const char *xp = fsearch_path(srch, x);
+		if (in_home && !strncmp(xp, "Trash/", 6)) continue;
+		if (!pick_shows(base_of(xp), x->type)) continue;
+		char p[PATH_MAX], sub[512];
+		size_t xl = strlen(xp);
+		if (rl + 1 + xl >= sizeof p) continue;
+		memcpy(p, search_root, rl);
+		p[rl] = '/';
+		memcpy(p + rl + 1, xp, xl + 1);
+		rel_parent(p, sub, sizeof sub);
+		struct row *r = row_add(p, sub);
 		if (!r) return;
-		size_t xl = strlen(x->path);
-		if (rl + 1 + xl >= sizeof r->path) { nrows--; continue; }
-		memcpy(r->path, search_root, rl);
-		r->path[rl] = '/';
-		memcpy(r->path + rl + 1, x->path, xl + 1);
-		snprintf(r->name, sizeof r->name, "%s", base_of(x->path));
-		rel_parent(r->path, r->sub, sizeof r->sub);
 		r->size = x->size;
 		r->mtime = x->mtime;
 		r->type = x->type;
@@ -410,10 +430,10 @@ static void search_start(void)
 {
 	search_stop();
 	snprintf(search_last, sizeof search_last, "%s", search_buf);
-	if (view != V_SEARCH) snprintf(search_root, sizeof search_root, "%s", cwd);
+	if (view != V_SEARCH) vk_set(&search_root, "%s", cwd);
 	srch = fsearch_start(search_root, search_buf, show_hidden);
 	view = V_SEARCH;
-	nrows = 0;
+	rows_clear();
 	cursor = anchor_row = -1;
 	scroll_off = 0;
 	search_nrows_seen = 0;
@@ -483,7 +503,7 @@ static int enter_folder(const char *p, int push)
 	char old[PATH_MAX];
 	snprintf(old, sizeof old, "%s", cwd);
 	reset_view();
-	snprintf(cwd, sizeof cwd, "%s", rp);
+	if (vk_set(&cwd, "%s", rp)) { say("Out of memory."); return -1; }
 	view = V_FOLDER;
 	pending_select[0] = 0;
 	if (fops_inside(cwd, old) && strcmp(cwd, old)) {       /* came up from below: select the folder we left */
@@ -492,7 +512,7 @@ static int enter_folder(const char *p, int push)
 		const char *slash = strchr(rest, '/');
 		snprintf(pending_select, sizeof pending_select, "%.*s", slash ? (int)(slash - rest) : (int)strlen(rest), rest);
 	}
-	if (load_folder()) { say("Cannot read this folder: %s", strerror(errno)); nrows = 0; }
+	if (load_folder()) { say("Cannot read this folder: %s", strerror(errno)); rows_clear(); }
 	apply_pending_select();
 	if (dbg) fprintf(stderr, "entered %s: %d rows\n", cwd, nrows);
 	vwin_redraw(win);
@@ -504,7 +524,7 @@ static void enter_trash(int push)
 	if (push) hist_push();
 	reset_view();
 	view = V_TRASH;
-	if (load_trash()) { say("Cannot read the Trash: %s", strerror(errno)); nrows = 0; }
+	if (load_trash()) { say("Cannot read the Trash: %s", strerror(errno)); rows_clear(); }
 	vwin_redraw(win);
 }
 
@@ -539,7 +559,7 @@ enum {
 	A_EMPTYTRASH, A_REFRESH, A_HIDDEN
 };
 static int modal, modal_act, modal_fresh;
-static char modal_title[96], modal_text[600], modal_field[256], modal_target[1024];
+static char modal_title[96], modal_text[600], modal_field[256], *modal_target = vk_nothing;
 
 static void show_message(const char *title, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void show_message(const char *title, const char *fmt, ...)
@@ -935,17 +955,17 @@ static void open_row(int i)
 	struct row *r = &rows[i];
 	if (r->type == FT_DIR) {
 		if (view == V_TRASH) { say("Restore a folder from the Trash to open it."); return; }
-		enter_folder(r->path, 1);
+		enter_folder(row_path(r), 1);
 		return;
 	}
 	if (view == V_TRASH) { say("Restore the file from the Trash to open it."); return; }
 	if (r->type != FT_FILE) { say("This kind of file cannot be opened."); return; }
-	if (pick_sock[0]) { pick_send(r->path); return; }
-	const char *id = opener_for(r->name);
-	if (id && find_app(id) >= 0) { open_with_app(r->path, id); return; }
-	snprintf(modal_target, sizeof modal_target, "%s", r->path);
+	if (pick_sock[0]) { pick_send(row_path(r)); return; }
+	const char *id = opener_for(row_name(r));
+	if (id && find_app(id) >= 0) { open_with_app(row_path(r), id); return; }
+	vk_set(&modal_target, "%s", row_path(r));
 	snprintf(modal_title, sizeof modal_title, "Open with");
-	snprintf(modal_text, sizeof modal_text, "Which app should open \"%s\"?", r->name);
+	snprintf(modal_text, sizeof modal_text, "Which app should open \"%s\"?", row_name(r));
 	ask_which_app = 0;
 	modal = M_OPENWITH;
 	load_apps();
@@ -959,7 +979,7 @@ static char **collect_selected(int *n)
 	int c = count_sel(), k = 0;
 	char **a = calloc((size_t)(c ? c : 1), sizeof *a);
 	if (!a) { *n = 0; return NULL; }
-	for (int i = 0; i < nrows; i++) if (rows[i].sel && (a[k] = strdup(rows[i].path))) k++;
+	for (int i = 0; i < nrows; i++) if (rows[i].sel && (a[k] = strdup(row_path(&rows[i])))) k++;
 	*n = k;
 	return a;
 }
@@ -997,9 +1017,9 @@ static void do_action(int act)
 	case A_OPENWITH: {
 		int i = first_sel();
 		if (ns != 1 || rows[i].type != FT_FILE || view == V_TRASH) break;
-		snprintf(modal_target, sizeof modal_target, "%s", rows[i].path);
+		vk_set(&modal_target, "%s", row_path(&rows[i]));
 		snprintf(modal_title, sizeof modal_title, "Open with");
-		snprintf(modal_text, sizeof modal_text, "Which app should open \"%s\"?", rows[i].name);
+		snprintf(modal_text, sizeof modal_text, "Which app should open \"%s\"?", row_name(&rows[i]));
 		modal = M_OPENWITH;
 		load_apps();
 		break;
@@ -1037,9 +1057,9 @@ static void do_action(int act)
 	case A_RENAME: {
 		int i = first_sel();
 		if (ns != 1 || !can_edit()) break;
-		if (fops_protected(home, rows[i].path)) { say("\"%s\" is a standard folder and cannot be renamed.", rows[i].name); break; }
-		snprintf(modal_target, sizeof modal_target, "%s", rows[i].path);
-		snprintf(modal_field, sizeof modal_field, "%s", rows[i].name);
+		if (fops_protected(home, row_path(&rows[i]))) { say("\"%s\" is a standard folder and cannot be renamed.", row_name(&rows[i])); break; }
+		vk_set(&modal_target, "%s", row_path(&rows[i]));
+		snprintf(modal_field, sizeof modal_field, "%s", row_name(&rows[i]));
 		snprintf(modal_title, sizeof modal_title, "Rename");
 		modal_text[0] = 0;
 		modal_act = A_RENAME;
@@ -1079,7 +1099,7 @@ static void do_action(int act)
 	case A_DELFOREVER: {
 		if (view != V_TRASH || !ns || job.active) break;
 		snprintf(modal_title, sizeof modal_title, "Delete for good");
-		if (ns == 1) snprintf(modal_text, sizeof modal_text, "Delete \"%s\" for good?\nThis cannot be undone.", rows[first_sel()].name);
+		if (ns == 1) snprintf(modal_text, sizeof modal_text, "Delete \"%s\" for good?\nThis cannot be undone.", row_name(&rows[first_sel()]));
 		else snprintf(modal_text, sizeof modal_text, "Delete these %d items for good?\nThis cannot be undone.", ns);
 		modal_act = A_DELFOREVER;
 		modal = M_CONFIRM;
@@ -1103,13 +1123,12 @@ static void do_action(int act)
    row is part of it). Dropped on a folder row, a sidebar place or a piece of the path, it is moved there (Ctrl held at
    the drop: copied); dropped on the Trash it goes to the Trash. Every picture lists where things can be dropped (window
    coordinates), and the release is looked up in that list. */
-#define MAX_DROPS 96
 static int drag_row = -1;                       /* the row the left button went down on */
 static int drag_on, drag_swallow, drag_scroll;  /* dragging; eat the next release; the list scrolls by itself (-1/+1) */
 static char **drag_list;
 static int drag_n;
-static struct { struct vui_rect r; int trash; size_t at; } drops[MAX_DROPS];   /* at: its folder in dpool */
-static int ndrops, drop_hot = -1;
+static struct drop { struct vui_rect r; int trash; size_t at; } *drops;   /* at: its folder in dpool */
+static int ndrops, drops_cap, drop_hot = -1;
 static char *dpool;                             /* the drop folders' paths, one after another (review 2026-12-06: was */
 static size_t dpool_n, dpool_cap;               /* 96 x 4 KB); kept only while dragging */
 #define DROP_PATH(i) (dpool + drops[i].at)
@@ -1125,6 +1144,9 @@ static void drag_end(void)
 	free(dpool);
 	dpool = NULL;
 	dpool_n = dpool_cap = 0;
+	free(drops);
+	drops = NULL;
+	drops_cap = 0;
 }
 
 static void drag_begin(void)
@@ -1157,7 +1179,10 @@ static int drop_ok(const char *dir, int trash, int copy)
 /* A place to drop on (r as given to the widget calls). Draws the mark when the pointer is over it. */
 static void drop_zone(struct vui_rect r, const char *dir, int trash, float radius)
 {
-	if (!drag_on || ndrops >= MAX_DROPS || !drop_ok(dir ? dir : "", trash, (win->mods & VW_CTRL) != 0)) return;
+	if (!drag_on || !drop_ok(dir ? dir : "", trash, (win->mods & VW_CTRL) != 0)) return;
+	struct drop *dg = vk_grow(drops, &drops_cap, ndrops + 1, sizeof *drops);
+	if (!dg) return;
+	drops = dg;
 	struct vui_rect w = { r.x + ui.shx, r.y + ui.shy, r.w, r.h };            /* in the window */
 	if (ui.clip_on) {
 		int x0 = w.x > ui.clip.x ? w.x : ui.clip.x, y0 = w.y > ui.clip.y ? w.y : ui.clip.y;
@@ -1433,9 +1458,9 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 static int icon_for(const struct row *r)
 {
 	if (r->type == FT_DIR) return VK_ICON_FILES;
-	const char *o = opener_for(r->name);
+	const char *o = opener_for(row_name(r));
 	if (o && !strcmp(o, "chromium")) {
-		const char *dot = strrchr(r->name, '.');
+		const char *dot = strrchr(row_name(r), '.');
 		if (dot && strcasecmp(dot, ".pdf") && strcasecmp(dot, ".html") && strcasecmp(dot, ".htm") && strcasecmp(dot, ".xhtml")) return VK_ICON_IMAGE;
 	}
 	return VK_ICON_TEXT;
@@ -1590,7 +1615,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int clicked = vui_row(&ui, rr, r->sel, (float)S(&ui, 6));
 		if (ui.rclick && vui_over(&ui, rr)) rclick_row = i;
 		if (ui.press && !drag_on && vui_over(&ui, rr) && drag_allowed()) drag_row = i;
-		if (r->type == FT_DIR) drop_zone(rr, r->path, 0, (float)S(&ui, 6));
+		if (r->type == FT_DIR) drop_zone(rr, row_path(r), 0, (float)S(&ui, 6));
 		if (clicked) {
 			int mods = win->mods;
 			if (mods & VW_CTRL) { r->sel ^= 1; cursor = anchor_row = i; }
@@ -1601,12 +1626,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 				cursor = anchor_row = i;
 			}
 		}
-		int dim = in_clip_cut(r->path);
+		int dim = in_clip_cut(row_path(r));
 		uint32_t tc = dim ? C_OFF : C_TEXT;
 		int ic = icon_for(r);
 		vk_icon(ui.cv, ic, VX(&ui, rr.x + S(&ui, 12)), VY(&ui, rr.y + (rh - S(&ui, 20)) / 2), S(&ui, 20), r->type == FT_DIR ? (dim ? C_OFF : C_LIGHT) : (dim ? C_OFF : C_TEXT2));
-		vui_text(&ui, name_x, rr.y, rh, r->name, S(&ui, 14), tc, VK_REGULAR, name_w);
-		if (view != V_FOLDER) vui_text(&ui, det_x, rr.y, rh, r->sub, S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 190));
+		vui_text(&ui, name_x, rr.y, rh, row_name(r), S(&ui, 14), tc, VK_REGULAR, name_w);
+		if (view != V_FOLDER) vui_text(&ui, det_x, rr.y, rh, row_sub(r), S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 190));
 		if (r->type != FT_DIR) {
 			char sz[32];
 			fmt_size(r->size, sz, sizeof sz);
@@ -1742,11 +1767,11 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 			if (!napps) vui_text(&ui, cr.x + S(&ui, 24), ty2, S(&ui, 30), "There are no apps to choose from.", S(&ui, 14), C_OFF, VK_REGULAR, cr.w - S(&ui, 48));
 			if (vui_button(&ui, R(cr.x + cr.w - S(&ui, 24) - bw, by, bw, bh), "Cancel", 0, 1)) close_modal = 1;
 			if (pick >= 0) {
-				char target[1024], id[64];
-				snprintf(target, sizeof target, "%s", modal_target);
+				char *target = strdup(modal_target), id[64];   /* (modal_target is exact-size: a path of any length) */
 				snprintf(id, sizeof id, "%s", apps[pick].id);
 				modal = M_NONE;
-				open_with_app(target, id);
+				if (target) open_with_app(target, id); else say("Out of memory.");
+				free(target);
 			}
 		}
 		if (ok) { modal_ok(); if (modal == M_NONE && ui.focus >= 0) vui_focus(&ui, -1); }
@@ -1928,7 +1953,9 @@ int main(int argc, char **argv)
 	const char *h = getenv("VFILES_HOME");
 	if (!h || !*h) h = getenv("HOME");
 	if (!h || !*h) { struct passwd *pw = getpwuid(getuid()); h = pw ? pw->pw_dir : "/root"; }
-	if (!realpath(h, home)) snprintf(home, sizeof home, "%s", h);
+	char *rh = realpath(h, NULL);
+	if (rh) home = rh;
+	else vk_set(&home, "%s", h);
 	int shot = 0, start_trash = 0;
 	const char *start = NULL;
 	for (int i = 1; i < argc; i++) {
@@ -1937,8 +1964,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--trash")) start_trash = 1;
 		else if (argv[i][0] == '/') {                     /* the file to open: Writer's socket (opened by Writer's Open) */
 			struct stat st;
-			if (!stat(argv[i], &st) && S_ISSOCK(st.st_mode) && strlen(argv[i]) < sizeof pick_sock) {
-				snprintf(pick_sock, sizeof pick_sock, "%s", argv[i]);
+			if (!stat(argv[i], &st) && S_ISSOCK(st.st_mode) && strlen(argv[i]) < sizeof ((struct sockaddr_un *)0)->sun_path) {
+				vk_set(&pick_sock, "%s", argv[i]);
 				for (int k = 0; k < (int)(sizeof pickers / sizeof pickers[0]); k++)
 					if (strstr(argv[i], pickers[k].dir)) pick_kind = k;
 			}
@@ -1950,8 +1977,8 @@ int main(int argc, char **argv)
 	vui_init(&ui, win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	load_apps();
-	snprintf(cwd, sizeof cwd, "%s", home);
-	if (start && enter_folder(start, 0)) snprintf(cwd, sizeof cwd, "%s", home);
+	vk_set(&cwd, "%s", home);
+	if (start && enter_folder(start, 0)) vk_set(&cwd, "%s", home);
 	if (start_trash && !pick_sock[0]) enter_trash(0);
 	else if (!start) load_folder();
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;

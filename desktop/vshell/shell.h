@@ -93,10 +93,12 @@ void panel_ungrab(struct panel *p);
 /* ---- apps, windows ------------------------------------------------------------------------------------------------------ */
 
 struct app {
-	char id[64];                       /* the file name without ".app": also what windows report as app_id */
-	char name[96];
-	char command[256];
-	char icon[256];                    /* a PNG file, or "vk:NAME" for a drawing of vkit's */
+	/* (2026-12-06: the four texts are one block of the size they need, id\0name\0command\0icon\0, owned by id; before, 672 bytes
+	   of each record were for them, about 100 used) */
+	char *id;                          /* the file name without ".app": also what windows report as app_id (at most 63 bytes) */
+	char *name;
+	char *command;
+	char *icon;                        /* a PNG file, or "vk:NAME" for a drawing of vkit's */
 	int trusted, network, many;
 	int join;                          /* `join = yes`: a second start runs inside the running app (else only one copy) */
 	long long starting_until;          /* asked to start and no window yet: more clicks start nothing until then (0: not) */
@@ -108,8 +110,8 @@ struct app {
 struct win {
 	int used;
 	uint32_t id;
-	char app_id[128];
-	char title[256];
+	char *app_id;                      /* (vk_set texts of the size they need, 2026-12-06; vk_nothing in a free place. Cut as */
+	char *title;                       /* before: app_id at 127 bytes, like the bar's and preview's copies it is compared with; title 255) */
 	uint32_t flags;                    /* voidix_shell window_flag bits */
 	unsigned stamp;                    /* larger = was active more recently */
 };

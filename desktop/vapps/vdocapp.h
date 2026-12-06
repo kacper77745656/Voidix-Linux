@@ -30,8 +30,8 @@ struct da {
 	const struct da_spec *sp;
 	struct vwin *win;
 	struct vui *ui;
-	char root[PATH_MAX], home[PATH_MAX];
-	char file_path[PATH_MAX];
+	char *root, *home;                  /* (vk_set texts of the size they need, 2026-12-06; never NULL after da_setup) */
+	char *file_path;                    /* "" for a document that was never saved */
 	int modified;                       /* the app sets it when the document changes; saving clears it */
 	int dbg;
 	char status[300];

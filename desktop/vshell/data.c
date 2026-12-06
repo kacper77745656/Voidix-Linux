@@ -57,7 +57,8 @@ static int parse_app(struct shell *sh, const char *dir, const char *file, struct
 	if (!f) return -1;
 	memset(a, 0, sizeof *a);
 	a->vk_icon = VK_ICON_NONE;
-	snprintf(a->id, sizeof a->id, "%.*s", (int)(strlen(file) - 4), file);
+	char id[64], name[600] = "", command[600] = "", icon[600] = "";
+	snprintf(id, sizeof id, "%.*s", (int)(strlen(file) - 4), file);
 	char line[600];
 	int lines = 0;
 	while (fgets(line, sizeof line, f) && lines++ < 64) {
@@ -69,22 +70,24 @@ static int parse_app(struct shell *sh, const char *dir, const char *file, struct
 		char *key = line, *val = eq + 1;
 		trim(key);
 		trim(val);
-		if (!strcmp(key, "name")) snprintf(a->name, sizeof a->name, "%s", val);
-		else if (!strcmp(key, "command")) snprintf(a->command, sizeof a->command, "%s", val);
-		else if (!strcmp(key, "icon")) snprintf(a->icon, sizeof a->icon, "%s", val);
+		if (!strcmp(key, "name")) snprintf(name, sizeof name, "%s", val);
+		else if (!strcmp(key, "command")) snprintf(command, sizeof command, "%s", val);
+		else if (!strcmp(key, "icon")) snprintf(icon, sizeof icon, "%s", val);
 		else if (!strcmp(key, "trusted")) a->trusted = yes(val);
 		else if (!strcmp(key, "network")) a->network = yes(val);
 		else if (!strcmp(key, "windows")) a->many = !strcmp(val, "many");
 		else if (!strcmp(key, "join")) a->join = !strcmp(val, "yes");
 	}
 	fclose(f);
-	if (!valid_id(a->id) || !a->command[0]) { shell_log("app file %s ignored (%s)", file, !valid_id(a->id) ? "bad name" : "no command"); return -1; }
-	if (!a->name[0]) {
-		size_t il = strlen(a->id);
-		if (il >= sizeof a->name) il = sizeof a->name - 1;
-		memcpy(a->name, a->id, il);
-		a->name[il] = 0;
-	}
+	if (strlen(file) - 4 >= sizeof id || !valid_id(id) || !command[0]) { shell_log("app file %s ignored (%s)", file, !command[0] ? "no command" : "bad name"); return -1; }
+	if (!name[0]) snprintf(name, sizeof name, "%s", id);
+	size_t li = strlen(id) + 1, ln = strlen(name) + 1, lc = strlen(command) + 1, lk = strlen(icon) + 1;
+	char *b = malloc(li + ln + lc + lk);
+	if (!b) return -1;
+	a->id = memcpy(b, id, li);
+	a->name = memcpy(b + li, name, ln);
+	a->command = memcpy(b + li + ln, command, lc);
+	a->icon = memcpy(b + li + ln + lc, icon, lk);
 	if (!strncmp(a->icon, "vk:", 3)) a->vk_icon = vk_icon_by_name(a->icon + 3);
 	(void)sh;
 	return 0;
@@ -129,9 +132,10 @@ int data_load_apps(struct shell *sh)
 	struct was { char id[64]; long long until; } *was = nwas ? malloc(sizeof *was * (size_t)nwas) : NULL;
 	nwas = 0;
 	for (int i = 0; i < sh->napps; i++) {
-		if (sh->apps[i].starting_until && was) { memcpy(was[nwas].id, sh->apps[i].id, 64); was[nwas++].until = sh->apps[i].starting_until; }
+		if (sh->apps[i].starting_until && was) { snprintf(was[nwas].id, sizeof was[nwas].id, "%s", sh->apps[i].id); was[nwas++].until = sh->apps[i].starting_until; }
 		vk_image_free(sh->apps[i].img);
 		sh->apps[i].img = NULL;
+		free(sh->apps[i].id);                                    /* (the block of its four texts) */
 	}
 	sh->napps = 0;
 	DIR *d = opendir(sh->apps_dir);
@@ -291,14 +295,18 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 			w = &sh->wins[sh->nwins++];
 		}
 		memset(w, 0, sizeof *w);
+		w->app_id = w->title = vk_nothing;
 		w->used = 1;
 		w->id = id;
 		w->stamp = ++sh->stamp;
 	}
-	snprintf(w->app_id, sizeof w->app_id, "%s", app_id ? app_id : "");
+	char t[256];                                           /* (cut as before: app_id 127 bytes, title 255) */
+	snprintf(t, 128, "%s", app_id ? app_id : "");
+	if (strcmp(w->app_id, t)) vk_set(&w->app_id, "%s", t);
 	struct app *ap = app_by_id(sh, w->app_id);
 	if (ap) ap->starting_until = 0;                        /* its window is here: it has started */
-	snprintf(w->title, sizeof w->title, "%s", title ? title : "");
+	snprintf(t, sizeof t, "%s", title ? title : "");
+	if (strcmp(w->title, t)) vk_set(&w->title, "%s", t);
 	if ((flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE) && !(w->flags & VOIDIX_SHELL_WINDOW_FLAG_ACTIVE)) w->stamp = ++sh->stamp;
 	w->flags = flags;
 	bar_rebuild(sh, 0);
@@ -308,7 +316,7 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 void window_closed(struct shell *sh, uint32_t id)
 {
 	struct win *w = window_find(sh, id);
-	if (w) w->used = 0;
+	if (w) { w->used = 0; vk_unset(&w->app_id); vk_unset(&w->title); }
 	bar_rebuild(sh, 0);
 	preview_windows_changed(sh);
 }
@@ -657,7 +665,7 @@ int launch_app_now(struct shell *sh, struct app *a)
 		return -1;
 	}
 	sh->launches[slot] = (struct launch){ .fd = fd, .until = now + 3000 };
-	memcpy(sh->launches[slot].id, a->id, sizeof a->id);
+	snprintf(sh->launches[slot].id, sizeof sh->launches[slot].id, "%s", a->id);
 	a->starting_until = now + START_MS;
 	return 0;
 }

@@ -6,14 +6,20 @@
  *
  * Shapes have smooth edges (the coverage of each edge pixel is worked out from the distance to the shape). Icons are
  * drawn from the mock-up's own path data (24 x 24 drawings, round line ends) at any size. App icons are PNG files read by
- * a small reader that accepts only plain 8-bit PNGs and refuses everything else. Text is shaped with HarfBuzz and drawn with
- * FreeType from our own Inter files (the code in vcomp/text.c).
+ * a small reader that accepts only plain 8-bit PNGs and refuses everything else. Text is shaped and drawn from our own Inter
+ * files by our own font code (vcomp/text.c and ttf.c; HarfBuzz and FreeType before 2026-12-06).
  */
 #ifndef VKIT_VK_H
 #define VKIT_VK_H
 #include <stdint.h>
 #include <stddef.h>
 #include "vk_grow.h"
+
+/* A text that takes the memory it needs: char *t = vk_nothing (""; never NULL, never freed) to start, then vk_set(&t, fmt, ...)
+   (0, or -1 with t kept if memory ran out; fmt's arguments may be t itself) and vk_unset(&t) (back to vk_nothing). */
+extern char vk_nothing[1];
+int vk_set(char **s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void vk_unset(char **s);
 
 struct vk_canvas {
 	int w, h;

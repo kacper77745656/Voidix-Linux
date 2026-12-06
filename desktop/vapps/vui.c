@@ -13,7 +13,12 @@ uint32_t vui_theme[13] = {
 
 void vui_init(struct vui *ui, struct vwin *w)
 {
+	struct vui_hit *hits = ui->hits;                    /* (ui starts zeroed, as a static; tables of an earlier vui_init are kept) */
+	struct vui_key *keys = ui->keys;
+	int hits_cap = ui->hits_cap, keys_cap = ui->keys_cap;
 	memset(ui, 0, sizeof *ui);
+	ui->hits = hits; ui->hits_cap = hits_cap;
+	ui->keys = keys; ui->keys_cap = keys_cap;
 	ui->win = w;
 	ui->font = w->font;
 	ui->s = w->scale;
@@ -82,12 +87,10 @@ void vui_scroll(struct vui *ui, int dy) { ui->scroll += dy; vwin_redraw(ui->win)
 
 void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 {
-	if (ui->nkeys < VUI_MAX_KEYS) {
-		ui->keys[ui->nkeys].code = code;
-		ui->keys[ui->nkeys].ch = ch;
-		ui->keys[ui->nkeys].mods = mods;
-		ui->keys[ui->nkeys].after_press = ui->press;        /* typed after a click that this frame has still to handle */
-		ui->nkeys++;
+	struct vui_key *k = ui->nkeys < 4096 ? vk_grow(ui->keys, &ui->keys_cap, ui->nkeys + 1, sizeof *ui->keys) : NULL;
+	if (k) {                                                /* (4096: a picture that never comes cannot make it grow for ever) */
+		ui->keys = k;
+		k[ui->nkeys++] = (struct vui_key){ code, ch, mods, ui->press };   /* after_press: typed after a click this frame has still to handle */
 	}
 	ui->blink0 = vwin_now_ms();
 	vwin_redraw(ui->win);
@@ -172,7 +175,8 @@ static int reg(struct vui *ui, struct vui_rect r)
 		if (x1 <= x0 || y1 <= y0) return id;
 		sr = (struct vui_rect){ x0, y0, x1 - x0, y1 - y0 };
 	}
-	if (ui->nhits < VUI_MAX_HITS) { ui->hits[ui->nhits].r = sr; ui->hits[ui->nhits].id = id; ui->nhits++; }
+	struct vui_hit *h = vk_grow(ui->hits, &ui->hits_cap, ui->nhits + 1, sizeof *ui->hits);
+	if (h) { ui->hits = h; h[ui->nhits++] = (struct vui_hit){ sr, id }; }
 	return id;
 }
 
@@ -337,10 +341,30 @@ static void delete_sel(struct vui *ui, char *buf, size_t *n)
 	ui->cursor = ui->anchor = (int)a;
 }
 
-static void insert_text(struct vui *ui, char *buf, size_t cap, size_t *n, const char *t, size_t tl)
+/* A field's text: *s with room for *cap bytes. max 0: that is all (a fixed buffer); otherwise *s is malloc'd (or vk_nothing
+   with *cap 0) and grows as it is typed into, up to max bytes with its 0 (vui_field_grow, 2026-12-06). */
+struct fbuf { char **s; size_t *cap; size_t max; };
+
+static int fbuf_room(struct fbuf *f, size_t need)
 {
-	delete_sel(ui, buf, n);
-	if (*n + tl + 1 > cap) return;
+	if (need <= *f->cap) return 1;
+	if (!f->max || need > f->max) return 0;
+	size_t nc = *f->cap * 2 > need ? *f->cap * 2 : need;
+	if (nc < 32) nc = 32;
+	if (nc > f->max) nc = f->max;
+	char *p = realloc(*f->cap ? *f->s : NULL, nc);
+	if (!p) return 0;
+	if (!*f->cap) p[0] = 0;
+	*f->s = p;
+	*f->cap = nc;
+	return 1;
+}
+
+static void insert_text(struct vui *ui, struct fbuf *f, size_t *n, const char *t, size_t tl)
+{
+	delete_sel(ui, *f->s, n);
+	if (!fbuf_room(f, *n + tl + 1)) return;
+	char *buf = *f->s;
 	memmove(buf + ui->cursor + tl, buf + ui->cursor, *n - (size_t)ui->cursor + 1);
 	memcpy(buf + ui->cursor, t, tl);
 	*n += tl;
@@ -350,9 +374,10 @@ static void insert_text(struct vui *ui, char *buf, size_t cap, size_t *n, const 
 
 /* The keys of this frame go into the field that has the focus: `which` -1 all of them, 0 only those that came before this
    frame's press of the mouse button, 1 only those after it (see vui_field). Returns 1 for Enter, -1 for Esc. */
-static int field_keys(struct vui *ui, char *buf, size_t cap, int password, int which)
+static int field_keys(struct vui *ui, struct fbuf *f, int password, int which)
 {
 	int result = 0;
+	char *buf = *f->s;
 	size_t n = strlen(buf);
 	if ((size_t)ui->cursor > n) ui->cursor = (int)n;
 	if ((size_t)ui->anchor > n) ui->anchor = (int)n;
@@ -375,7 +400,7 @@ static int field_keys(struct vui *ui, char *buf, size_t cap, int password, int w
 			if (t) {
 				char *nl = strpbrk(t, "\r\n");
 				if (nl) *nl = 0;
-				insert_text(ui, buf, cap, &n, t, strlen(t));
+				insert_text(ui, f, &n, t, strlen(t));
 				free(t);
 			}
 		} else if (code == KEY_ENTER || code == KEY_KPENTER) result = 1;
@@ -397,15 +422,17 @@ static int field_keys(struct vui *ui, char *buf, size_t cap, int password, int w
 		else if (ch >= 32 && ch != 127) {
 			char u[4];
 			int ul = vk_utf8(ch, u, sizeof u);
-			if (ul > 0) insert_text(ui, buf, cap, &n, u, (size_t)ul);
+			if (ul > 0) insert_text(ui, f, &n, u, (size_t)ul);
 		}
+		buf = *f->s;                               /* (insert_text may have moved it) */
 		n = strlen(buf);
 	}
 	return result;
 }
 
-int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint)
+static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password, const char *hint)
 {
+	char *buf = *f->s;
 	int id = reg(ui, r), hover, held, clicked, result = 0;
 	state(ui, id, r, &hover, &held, &clicked);
 	int took = 0;                                  /* got the focus from vui_focus_next in this very call */
@@ -418,7 +445,8 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		/* A click somewhere else takes the focus away. What was typed before that click still belongs in here: when the
 		   keys and the click come in the same picture (a busy machine, a quick hand) they were thrown away until the
 		   review of 2026-11, and the field that the click gave the focus to got the keys typed before it. */
-		result = field_keys(ui, buf, cap, password, 0);
+		result = field_keys(ui, f, password, 0);
+		buf = *f->s;
 		ui->focus = -1;
 	}
 	int focused = ui->focus == id;
@@ -441,7 +469,8 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		ui->cursor = ui->anchor = best;
 	}
 	if (focused) {
-		int kr = field_keys(ui, buf, cap, password, gained ? 1 : -1);
+		int kr = field_keys(ui, f, password, gained ? 1 : -1);
+		buf = *f->s;
 		if (kr) result = kr;
 		n = strlen(buf);
 		ui->nkeys = 0;
@@ -496,6 +525,47 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		vk_rrect(ui->cv, (float)VX(ui, tx + caret_x - scroll_x), (float)VY(ui, r.y + S(ui, 7)), (float)(S(ui, 1) < 1 ? 1 : S(ui, 1)),
 		         (float)(r.h - S(ui, 14)), 0, C_TEXT);
 	return result;
+}
+
+int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint)
+{
+	struct fbuf f = { &buf, &cap, 0 };
+	return field(ui, r, &f, password, hint);
+}
+
+int vui_field_grow(struct vui *ui, struct vui_rect r, char **buf, size_t *cap, size_t max, int password, const char *hint)
+{
+	struct fbuf f = { buf, cap, max };
+	return field(ui, r, &f, password, hint);
+}
+
+void vui_buf_set(char **buf, size_t *cap, size_t max, const char *s)
+{
+	size_t l = strlen(s);
+	if (max && l >= max) {                         /* at most max - 1 bytes, not cutting a character in two */
+		l = max - 1;
+		while (l > 0 && ((unsigned char)s[l] & 0xc0) == 0x80) l--;
+	}
+	if (!l) { if (*cap) (*buf)[0] = 0; return; }
+	if (l + 1 > *cap || (*cap > 64 && l + 1 < *cap / 4)) {  /* (a much shorter text gives the room back) */
+		char *p = malloc(l + 1);
+		if (!p) { if (*cap) (*buf)[0] = 0; return; }
+		memcpy(p, s, l);                            /* (before the old one goes: s may be part of it) */
+		p[l] = 0;
+		vui_buf_free(buf, cap);
+		*buf = p;
+		*cap = l + 1;
+		return;
+	}
+	memmove(*buf, s, l);
+	(*buf)[l] = 0;
+}
+
+void vui_buf_free(char **buf, size_t *cap)
+{
+	if (*cap) free(*buf);
+	*buf = vk_nothing;
+	*cap = 0;
 }
 
 /* ---- scroll area ------------------------------------------------------------------------------------------------------- */

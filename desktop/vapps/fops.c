@@ -1,6 +1,7 @@
 /* fops: see fops.h. */
 #define _GNU_SOURCE
 #include "fops.h"
+#include "../vkit/vk_grow.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -597,6 +598,8 @@ struct fsearch {
 	char rel[PATH_MAX];
 	struct fhit *hits;
 	int nhits, cap;
+	char *pool;                                              /* the hits' paths, one after another (2026-12-06: before, each */
+	int pool_len, pool_cap;                                  /* hit had 1 KB for it; up to 1000 hits) */
 };
 
 static long long now_us(void)
@@ -623,15 +626,17 @@ struct fsearch *fsearch_start(const char *root, const char *needle, int show_hid
 static int add_hit(struct fsearch *s, const char *rel, const struct stat *st)
 {
 	if (s->nhits >= MAX_HITS) { s->truncated = 1; return -1; }
-	if (s->nhits == s->cap) {
-		int nc = s->cap ? s->cap * 2 : 64;
-		struct fhit *t = realloc(s->hits, (size_t)nc * sizeof *t);
-		if (!t) return -1;
-		s->hits = t;
-		s->cap = nc;
-	}
+	int l = (int)strlen(rel) + 1;
+	char *p = vk_grow(s->pool, &s->pool_cap, s->pool_len + l, 1);
+	if (!p) return -1;
+	s->pool = p;
+	struct fhit *t = vk_grow(s->hits, &s->cap, s->nhits + 1, sizeof *t);
+	if (!t) return -1;
+	s->hits = t;
 	struct fhit *h = &s->hits[s->nhits++];
-	snprintf(h->path, sizeof h->path, "%.1023s", rel);
+	h->at = s->pool_len;
+	memcpy(s->pool + s->pool_len, rel, (size_t)l);
+	s->pool_len += l;
 	h->type = S_ISDIR(st->st_mode) ? FT_DIR : S_ISREG(st->st_mode) ? FT_FILE : FT_OTHER;
 	h->size = S_ISREG(st->st_mode) ? (uint64_t)st->st_size : 0;
 	h->mtime = st->st_mtime;
@@ -688,6 +693,8 @@ const struct fhit *fsearch_hits(const struct fsearch *s, int *n)
 	return s->hits;
 }
 
+const char *fsearch_path(const struct fsearch *s, const struct fhit *h) { return s->pool + h->at; }
+
 int fsearch_truncated(const struct fsearch *s) { return s->truncated; }
 
 void fsearch_free(struct fsearch *s)
@@ -695,5 +702,6 @@ void fsearch_free(struct fsearch *s)
 	if (!s) return;
 	while (s->depth > 0) closedir(s->dir[--s->depth]);
 	free(s->hits);
+	free(s->pool);
 	free(s);
 }

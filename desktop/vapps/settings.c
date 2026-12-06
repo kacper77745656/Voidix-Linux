@@ -194,7 +194,6 @@ static int list_set(const char *file, const char *id, int on)
 
 /* ---- apps -------------------------------------------------------------------------------------------------------------- */
 
-#define MAX_APPS 64
 struct app {
 	char id[64], name[64], icon[128];
 	int vk_icon;
@@ -202,8 +201,8 @@ struct app {
 	int trusted, net, bg;                 /* what the settings files say: read when the list is loaded and after a change made
 	                                         here, not for every picture (net: 1 allowed, 0 denied, -1 never asked) */
 };
-static struct app apps[MAX_APPS];
-static int napps;
+static struct app *apps;                  /* every app file, by name (grows as needed; before 2026-12-06 64, the rest not shown) */
+static int napps, apps_cap;
 static char confirm_id[64];                /* the app whose "Trust" is being confirmed */
 static char netask_id[64];                 /* the open app whose internet was just changed: "End now" or "Next start" */
 static int netask_allow;
@@ -270,9 +269,12 @@ static void load_apps(void)
 	DIR *d = opendir(path("/usr/share/apps"));
 	if (!d) return;
 	struct dirent *e;
-	while ((e = readdir(d)) && napps < MAX_APPS) {
+	while ((e = readdir(d))) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
+		struct app *g = vk_grow(apps, &apps_cap, napps + 1, sizeof *apps);
+		if (!g) break;
+		apps = g;
 		FILE *f = fopen(path("/usr/share/apps/%s", e->d_name), "re");
 		if (!f) continue;
 		struct app *a = &apps[napps];
@@ -306,7 +308,7 @@ static void load_apps(void)
 		napps++;
 	}
 	closedir(d);
-	qsort(apps, (size_t)napps, sizeof apps[0], by_name);
+	if (napps > 1) qsort(apps, (size_t)napps, sizeof apps[0], by_name);
 	load_states();
 }
 
@@ -397,23 +399,37 @@ static void power_connect(void)
 
 /* ---- Wi-Fi (vwifi's control socket) ------------------------------------------------------------------------------------- */
 
-#define MAX_NETS 64
 struct wnet { char ssid[40]; char hex[72]; int saved; int signal; int secure; int joinable; int bad; };
-static struct wnet saved[MAX_NETS], nearby[MAX_NETS];
-static int nsaved, nnearby;
+/* The saved and the nearby networks. Each answer is gathered in tmp_*; at its "end" the two lists swap. They grow as needed
+   (before 2026-12-06, 64 each: more were not shown). */
+static struct wnet *saved, *nearby, *tmp_saved, *tmp_nearby;
+static int nsaved, nnearby, ntmp_saved, ntmp_nearby, saved_cap, nearby_cap, tmp_saved_cap, tmp_nearby_cap;
 static int wifi_fd = -1;
-static char wifi_in[8192];
-static size_t wifi_inlen;
-static char wifi_cmds[8][700];
+static char *wifi_part;                     /* the start of a line whose end has not come yet (malloc'd; usually none) */
+static size_t wifi_partlen;
+static char *wifi_cmds[8];                  /* waiting to be sent, malloc'd (wiped when sent: "add" carries the password) */
 static int wifi_ncmds, wifi_busy;           /* a command is out and its answer (up to "end") has not come */
 static char wifi_cur[16];                   /* its name */
 static int scanning;
 static char wifi_msg[200];
 static char join_hex[72], join_name[40], join_pass[80];
 static int joining;                         /* the password field for join_name is shown */
-static struct wnet tmp_saved[MAX_NETS], tmp_nearby[MAX_NETS];
-static int ntmp_saved, ntmp_nearby;
 static long long wifi_retry;
+
+static void wifi_drop(char *c) { if (c) { explicit_bzero(c, strlen(c)); free(c); } }
+
+static void wifi_reset(void)                /* the connection is new or gone: nothing waits, nothing is half read */
+{
+	for (int i = 0; i < wifi_ncmds; i++) wifi_drop(wifi_cmds[i]);
+	wifi_ncmds = 0; wifi_busy = 0;
+	free(wifi_part); wifi_part = NULL; wifi_partlen = 0;
+}
+
+static void swap_nets(struct wnet **a, int *acap, struct wnet **b, int *bcap)
+{
+	struct wnet *t = *a; *a = *b; *b = t;
+	int c = *acap; *acap = *bcap; *bcap = c;
+}
 
 static int unhex_text(const char *hex, char *out, size_t cap)
 {
@@ -448,7 +464,8 @@ static void wifi_pump(void)
 	if (!strcmp(wifi_cur, "list")) ntmp_saved = 0;
 	else if (!strcmp(wifi_cur, "scan")) ntmp_nearby = 0;
 	wifi_busy = 1;
-	memmove(wifi_cmds[0], wifi_cmds[1], sizeof wifi_cmds[0] * (size_t)(wifi_ncmds - 1));
+	wifi_drop(c);
+	memmove(wifi_cmds, wifi_cmds + 1, sizeof wifi_cmds[0] * (size_t)(wifi_ncmds - 1));
 	wifi_ncmds--;
 }
 
@@ -458,9 +475,11 @@ static void wifi_cmd(const char *fmt, ...)
 	if (wifi_ncmds >= 8) return;
 	va_list ap;
 	va_start(ap, fmt);
-	vsnprintf(wifi_cmds[wifi_ncmds], sizeof wifi_cmds[0], fmt, ap);
+	char *c = NULL;
+	int r = vasprintf(&c, fmt, ap);
 	va_end(ap);
-	wifi_ncmds++;
+	if (r < 0) return;
+	wifi_cmds[wifi_ncmds++] = c;
 	wifi_pump();
 }
 
@@ -468,8 +487,8 @@ static void wifi_line(char *l)
 {
 	if (!strcmp(l, "changed")) { wifi_cmd("list"); return; }
 	if (!strcmp(l, "end")) {
-		if (!strcmp(wifi_cur, "list")) { memcpy(saved, tmp_saved, sizeof saved); nsaved = ntmp_saved; }
-		else if (!strcmp(wifi_cur, "scan")) { memcpy(nearby, tmp_nearby, sizeof nearby); nnearby = ntmp_nearby; scanning = 0; }
+		if (!strcmp(wifi_cur, "list")) { swap_nets(&saved, &saved_cap, &tmp_saved, &tmp_saved_cap); nsaved = ntmp_saved; }
+		else if (!strcmp(wifi_cur, "scan")) { swap_nets(&nearby, &nearby_cap, &tmp_nearby, &tmp_nearby_cap); nnearby = ntmp_nearby; scanning = 0; }
 		else if (!strcmp(wifi_cur, "add")) { wifi_cmd("list"); }
 		else if (!strcmp(wifi_cur, "forget")) { wifi_cmd("list"); }
 		wifi_busy = 0;
@@ -478,9 +497,11 @@ static void wifi_line(char *l)
 		vwin_redraw(win);
 		return;
 	}
-	if (!strncmp(l, "net ", 4) && ntmp_saved < MAX_NETS) {
-		char hex[72], st[32];
-		if (sscanf(l + 4, "%71s %31s", hex, st) >= 1) {
+	if (!strncmp(l, "net ", 4)) {
+		char hex[72], st[32] = "";
+		struct wnet *g;
+		if (sscanf(l + 4, "%71s %31s", hex, st) >= 1 && (g = vk_grow(tmp_saved, &tmp_saved_cap, ntmp_saved + 1, sizeof *g))) {
+			tmp_saved = g;
 			struct wnet *n = &tmp_saved[ntmp_saved++];
 			memset(n, 0, sizeof *n);
 			snprintf(n->hex, sizeof n->hex, "%s", hex);
@@ -488,12 +509,15 @@ static void wifi_line(char *l)
 			n->saved = 1;
 			n->bad = !strcmp(st, "wrong-password");
 		}
-	} else if (!strncmp(l, "bss ", 4) && ntmp_nearby < MAX_NETS) {
+	} else if (!strncmp(l, "bss ", 4)) {
 		char mac[24], sec[24], hex[72];
 		unsigned freq;
 		int sig, akm, sv;
 		if (sscanf(l + 4, "%23s %u %d %23s %d %d %71s", mac, &freq, &sig, sec, &akm, &sv, hex) == 7 && strcmp(hex, "-")) {
 			for (int i = 0; i < ntmp_nearby; i++) if (!strcmp(tmp_nearby[i].hex, hex)) return;   /* one entry per name */
+			struct wnet *g = vk_grow(tmp_nearby, &tmp_nearby_cap, ntmp_nearby + 1, sizeof *g);
+			if (!g) return;
+			tmp_nearby = g;
 			struct wnet *n = &tmp_nearby[ntmp_nearby++];
 			memset(n, 0, sizeof *n);
 			snprintf(n->hex, sizeof n->hex, "%s", hex);
@@ -513,28 +537,42 @@ static void wifi_line(char *l)
 static void wifi_read(struct vwin *w, int fd, void *ud)
 {
 	(void)w; (void)ud;
-	ssize_t n = recv(fd, wifi_in + wifi_inlen, sizeof wifi_in - 1 - wifi_inlen, MSG_DONTWAIT);
+	char buf[4096];                             /* (on the stack: nothing is kept between reads but an unfinished line) */
+	ssize_t n = recv(fd, buf, sizeof buf, MSG_DONTWAIT);
 	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
 		vwin_unwatch_fd(win, fd);
 		close(fd);
-		wifi_fd = -1; wifi_busy = 0; wifi_ncmds = 0; scanning = 0;
+		wifi_fd = -1; scanning = 0;
+		wifi_reset();
 		wifi_retry = vwin_now_ms() + 2000;
 		vwin_wake_at(win, wifi_retry);
 		return;
 	}
 	if (n < 0) return;
-	wifi_inlen += (size_t)n;
-	wifi_in[wifi_inlen] = 0;
-	char *nl;
-	while ((nl = memchr(wifi_in, '\n', wifi_inlen))) {
-		*nl = 0;
-		wifi_line(wifi_in);
-		size_t used = (size_t)(nl - wifi_in) + 1;
-		memmove(wifi_in, wifi_in + used, wifi_inlen - used);
-		wifi_inlen -= used;
-		wifi_in[wifi_inlen] = 0;
+	char *data = buf, *joined = NULL;
+	size_t len = (size_t)n;
+	if (wifi_partlen) {                         /* the rest of the line the last read ended in */
+		joined = malloc(wifi_partlen + len);
+		if (joined) {
+			memcpy(joined, wifi_part, wifi_partlen);
+			memcpy(joined + wifi_partlen, buf, len);
+			data = joined;
+			len += wifi_partlen;
+		}
+		free(wifi_part); wifi_part = NULL; wifi_partlen = 0;
 	}
-	if (wifi_inlen >= sizeof wifi_in - 1) wifi_inlen = 0;
+	size_t start = 0;
+	char *nl;
+	while ((nl = memchr(data + start, '\n', len - start))) {
+		*nl = 0;
+		wifi_line(data + start);
+		start = (size_t)(nl - data) + 1;
+	}
+	if (start < len && len - start < 8192 && (wifi_part = malloc(len - start))) {   /* (a longer line is dropped, as before) */
+		wifi_partlen = len - start;
+		memcpy(wifi_part, data + start, wifi_partlen);
+	}
+	free(joined);
 }
 
 static void wifi_connect(void)
@@ -542,7 +580,7 @@ static void wifi_connect(void)
 	if (wifi_fd >= 0) return;
 	const char *p = getenv("VSETTINGS_WIFI");
 	wifi_fd = unix_connect(p ? p : path("/run/vwifi/control"));
-	wifi_inlen = 0; wifi_busy = 0; wifi_ncmds = 0;
+	wifi_reset();
 	if (wifi_fd < 0) { wifi_retry = vwin_now_ms() + 2000; return; }
 	vwin_watch_fd(win, wifi_fd, wifi_read, NULL);
 	wifi_cmd("watch");
@@ -952,16 +990,18 @@ static int read_int(const char *p, int def)
 static struct look look;
 static int look_loaded, look_dirty;
 static long long look_written;
-#define MAX_PICS 60
-struct pic { char path[512]; char name[128]; char where[32]; long long mtime; };
-static struct pic pics[MAX_PICS];
-static int npics;
+/* The pictures that can be the wallpaper: all of them in Gallery (3 folders deep) and Downloads, newest first (maintainer,
+   2026-12-06: no limit; before, the first 60 found, in folder order, so a big Gallery could hide the newest). name: the
+   end of path; where: "Gallery" or "Downloads". */
+struct pic { char *path; const char *name, *where; long long mtime; };
+static struct pic *pics;
+static int npics, pics_cap;
 static uint32_t *thumbs[WP_COUNT + 1];             /* premultiplied, thumb_w x thumb_h; [i]: look_wallpapers[i], [WP_COUNT]: the user's picture */
 static int thumb_w, thumb_h;
 static char pthumb_key[64];
 static pid_t prep_pid = -1;
 static int prep_fd = -1;
-static char prep_msg[200], prep_path[512], prep_out[100];
+static char prep_msg[200], *prep_path = vk_nothing, prep_out[100];
 static int prep_ok;
 static int pick = -1;                               /* --pick N: the tests click picture N of the list */
 
@@ -1000,20 +1040,24 @@ static void scan_dir(const char *dir, const char *where, int depth)
 	DIR *d = opendir(dir);
 	if (!d) return;
 	struct dirent *e;
-	while ((e = readdir(d)) && npics < MAX_PICS) {
+	while ((e = readdir(d))) {
 		if (e->d_name[0] == '.') continue;
-		char p[600];
-		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+		char p[PATH_MAX];
+		if ((size_t)snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= sizeof p) continue;
 		struct stat st;
 		if (stat(p, &st)) continue;
 		if (S_ISDIR(st.st_mode)) { if (depth > 0) scan_dir(p, where, depth - 1); continue; }
 		const char *dot = strrchr(e->d_name, '.');
 		if (!S_ISREG(st.st_mode) || !dot || (strcasecmp(dot, ".png") && strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg"))) continue;
-		if (strlen(p) >= sizeof pics[0].path) continue;
+		if (strlen(p) >= sizeof look.picture) continue;         /* the look file could not keep where it came from */
+		struct pic *g = vk_grow(pics, &pics_cap, npics + 1, sizeof *pics);
+		char *cp = g ? strdup(p) : NULL;
+		if (!cp) break;
+		pics = g;
 		struct pic *q = &pics[npics++];
-		snprintf(q->path, sizeof q->path, "%.511s", p);
-		snprintf(q->name, sizeof q->name, "%.127s", e->d_name);
-		snprintf(q->where, sizeof q->where, "%s", where);
+		q->path = cp;
+		q->name = cp + strlen(cp) - strlen(e->d_name);
+		q->where = where;
 		q->mtime = (long long)st.st_mtime;
 	}
 	closedir(d);
@@ -1021,8 +1065,9 @@ static void scan_dir(const char *dir, const char *where, int depth)
 
 static void pics_scan(void)
 {
+	for (int i = 0; i < npics; i++) free(pics[i].path);
 	npics = 0;
-	char d[600];
+	char d[PATH_MAX];
 	snprintf(d, sizeof d, "%s/Gallery", home_dir());
 	scan_dir(d, "Gallery", 3);
 	snprintf(d, sizeof d, "%s/Downloads", home_dir());
@@ -1196,7 +1241,7 @@ static void prep_start(const struct pic *q)
 	prep_pid = pid;
 	prep_fd = pp[0];
 	prep_out[0] = 0;
-	snprintf(prep_path, sizeof prep_path, "%s", q->path);
+	vk_set(&prep_path, "%s", q->path);
 	snprintf(prep_msg, sizeof prep_msg, "Making the wallpaper from %.120s...", q->name);
 	prep_ok = 1;
 	vwin_watch_fd(win, prep_fd, prep_done, NULL);
@@ -1433,10 +1478,10 @@ static void draw_power(int x, int y, int w)
 #define KITS_FILE "/var/lib/voidix/kits"
 #define SVC_DIR "/usr/lib/voidix/services"
 #define VX_DB "/usr/lib/vx/db"
-#define MAX_SVC 32
 
-static struct { char name[32], pkg[48], ver[48], state[24]; } svc[MAX_SVC];
-static int nsvc, about_loaded, run_gen = -1;
+struct svc { char name[32], pkg[48], ver[48], state[24]; };
+static struct svc *svc;                     /* grows as needed (before 2026-12-06, 32: more were not shown) */
+static int nsvc, svc_cap, about_loaded, run_gen = -1;
 static char kit_name[48], kit_date[24], kernel_ver[96], core_ver[48], desk_ver[48];
 
 static void pkg_version(const char *pkg, char *out, size_t n)          /* "0.30-1", or "" when not installed */
@@ -1490,14 +1535,17 @@ static void about_load(void)
 	nsvc = 0;
 	DIR *d = opendir(path(SVC_DIR));
 	struct dirent *e;
-	while (d && (e = readdir(d)) && nsvc < MAX_SVC) {
+	while (d && (e = readdir(d))) {
 		if (e->d_name[0] == '.') continue;
+		struct svc *g = vk_grow(svc, &svc_cap, nsvc + 1, sizeof *svc);
+		if (!g) break;
+		svc = g;
 		snprintf(svc[nsvc].name, sizeof svc[0].name, "%.31s", e->d_name);
 		svc[nsvc].pkg[0] = svc[nsvc].ver[0] = svc[nsvc].state[0] = 0;
 		nsvc++;
 	}
 	if (d) closedir(d);
-	qsort(svc, (size_t)nsvc, sizeof svc[0], svc_cmp);
+	if (nsvc > 1) qsort(svc, (size_t)nsvc, sizeof svc[0], svc_cmp);
 	DIR *db = opendir(path(VX_DB));
 	while (db && (e = readdir(db))) {
 		if (e->d_name[0] == '.') continue;

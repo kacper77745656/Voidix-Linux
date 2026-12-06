@@ -38,7 +38,7 @@ static struct vwin *win;
 static struct vui ui;
 static int dbg;
 static long long quit_at;
-static char home[PATH_MAX];
+static char *home = vk_nothing;             /* (a vk_set text of the size it needs, 2026-12-06) */
 
 static struct wl_display *dpy;
 static struct voidix_capture *cap;
@@ -610,7 +610,9 @@ int main(int argc, char **argv)
 	const char *h = getenv("VSNIP_HOME");
 	if (!h || !*h) h = getenv("HOME");
 	if (!h || !*h) { struct passwd *pw = getpwuid(getuid()); h = pw ? pw->pw_dir : "/root"; }
-	if (!realpath(h, home)) snprintf(home, sizeof home, "%s", h);
+	char *rh = realpath(h, NULL);
+	if (rh) home = rh;
+	else vk_set(&home, "%s", h);
 	int secs = 0;
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);
 	vwin_set_prepare(prepare, NULL);

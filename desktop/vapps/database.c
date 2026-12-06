@@ -76,16 +76,27 @@ static int last_click_rec = -1, last_click_col = -1;
 
 /* each open table is a tab; the working variables above belong to the shown one and are put back into it when leaving it */
 struct tab { int table, mode, saved, sel, selc, scroll, hscroll; struct vb_view v; };
-static struct tab tabs[VB_MAX_TABLES];
-static int ntabs, atab = -1;
+static struct tab *tabs;                    /* (grows as tabs open, 2026-12-06: was VB_MAX_TABLES of them always) */
+static int ntabs, tabs_cap, atab = -1;
+
+static int tabs_room(int n)
+{
+	struct tab *g = vk_grow(tabs, &tabs_cap, n, sizeof *tabs);
+	if (!g) return 0;
+	tabs = g;
+	return 1;
+}
 
 /* the datasheet's cell being typed in */
 static int editing, edit_rec, edit_col, edit_grace;
-static char edit_buf[VB_VALUE];
+static char *edit_buf = vk_nothing;         /* (of the size it needs, up to VB_VALUE; given back when the typing ends) */
+static size_t edit_cap;
 static struct vui_rect edit_rect;
 
 /* the form: what is typed, per field, for record form_loaded of table form_tab */
-static char fbuf[VB_MAX_FIELDS][VB_VALUE], ferr[VB_MAX_FIELDS][160];
+struct ffield { char *val; size_t cap; char err[160]; };   /* val: of the size it needs (vui_field_grow), up to VB_VALUE */
+static struct ffield *ff;                   /* one for each field of the table (2026-12-06: was 32 x 1 KB always) */
+static int ff_cap;
 static int form_loaded = -1, form_tab = -1, form_cp = -1;
 static unsigned version, form_version;      /* version goes up with every change of the data */
 
@@ -97,12 +108,27 @@ static int pf_field, pf_op;
 
 /* a list to pick from (the data type of a field, the choice of a cell) */
 enum { DD_TYPE, DD_CHOICE, DD_COLTYPE };       /* DD_COLTYPE: a column's type, chosen from its heading in the datasheet */
-static char dd_item[24][VB_NAME];
+static const char *dd_item[24];             /* the type names, or parts of dd_text (a copy of the field's choices) */
+static char *dd_text;
 static int dd_n, dd_cur, dd_kind, dd_a, dd_b;
 
 /* Design view: a copy of the table's fields being changed */
-static struct vb_field ed_f[VB_MAX_FIELDS];
-static int ed_orig[VB_MAX_FIELDS], ed_n, ed_sel, ed_top;
+static struct vb_field *ed_f;               /* (as many as the table has, 2026-12-06: was VB_MAX_FIELDS of them always) */
+static int *ed_orig, ed_n, ed_cap, ed_sel, ed_top;
+
+static int ed_room(int n)
+{
+	if (n <= ed_cap) return 1;
+	int c1 = ed_cap, c2 = ed_cap;
+	struct vb_field *f = vk_grow(ed_f, &c1, n, sizeof *ed_f);
+	if (!f) return 0;
+	ed_f = f;
+	int *o = vk_grow(ed_orig, &c2, n, sizeof *ed_orig);
+	if (!o) return 0;
+	ed_orig = o;
+	ed_cap = c1 < c2 ? c1 : c2;
+	return 1;
+}
 static char tname_buf[VB_NAME];
 
 /* what was asked while Design view had changes not saved: done after the answer */
@@ -182,7 +208,7 @@ static void open_design(void);
 
 static void tab_store(void)
 {
-	if (atab < 0 || atab >= ntabs) return;
+	if (atab < 0 || atab >= ntabs || atab >= tabs_cap) return;
 	struct tab *t = &tabs[atab];
 	t->table = cur.table; t->mode = mode; t->saved = cur_saved; t->sel = sel; t->selc = selc;
 	t->scroll = scroll_px; t->hscroll = hscroll_px; t->v = cur;
@@ -200,6 +226,7 @@ static void tab_load(int i)
 	scroll_px = t->scroll; hscroll_px = t->hscroll;
 	snprintf(search_buf, sizeof search_buf, "%s", cur.search);
 	editing = 0;
+	vui_buf_free(&edit_buf, &edit_cap);
 	form_loaded = -1;
 	requery();
 	if (mode == M_DESIGN) open_design();
@@ -209,7 +236,7 @@ static void do_open_table(int t)            /* its tab comes to the front (made 
 {
 	tab_store();
 	for (int i = 0; i < ntabs; i++) if (tabs[i].table == t) { tab_load(i); return; }
-	if (ntabs >= VB_MAX_TABLES) return;
+	if (ntabs >= VB_MAX_TABLES || !tabs_room(ntabs + 1)) return;
 	view_all(t);
 	mode = M_DATA;
 	atab = ntabs++;
@@ -293,10 +320,16 @@ static void undo_redo(int redo)
 static void form_load(int rec)
 {
 	struct vb_table *t = T();
+	int had = ff_cap;
+	struct ffield *g = vk_grow(ff, &ff_cap, t->nf, sizeof *ff);
+	if (!g) { da_say("Out of memory."); return; }
+	ff = g;
+	for (int k = had; k < ff_cap; k++) ff[k] = (struct ffield){ .val = vk_nothing };
 	for (int k = 0; k < t->nf; k++) {
-		if (rec >= 0 && rec < t->nrec) vb_show(&t->f[k], t->rec[rec][k], fbuf[k], sizeof fbuf[k]);
-		else fbuf[k][0] = 0;
-		ferr[k][0] = 0;
+		char v[VB_VALUE] = "";
+		if (rec >= 0 && rec < t->nrec) vb_show(&t->f[k], t->rec[rec][k], v, sizeof v);
+		vui_buf_set(&ff[k].val, &ff[k].cap, VB_VALUE, v);
+		ff[k].err[0] = 0;
 	}
 	form_loaded = rec;
 	form_tab = cur.table;
@@ -309,10 +342,10 @@ static void form_apply(int k)
 {
 	struct vb_table *t = T();
 	int rec = form_loaded;                                   /* the record the typing belongs to, never another one */
-	if (rec < 0 || rec >= t->nrec || form_tab != cur.table || k >= t->nf) return;
+	if (rec < 0 || rec >= t->nrec || form_tab != cur.table || k >= t->nf || k >= ff_cap) return;
 	char val[VB_VALUE];
-	if (vb_check(&t->f[k], fbuf[k], val, sizeof val, ferr[k], sizeof ferr[k])) return;
-	ferr[k][0] = 0;
+	if (vb_check(&t->f[k], ff[k].val, val, sizeof val, ff[k].err, sizeof ff[k].err)) return;
+	ff[k].err[0] = 0;
 	if (!strcmp(val, t->rec[rec][k])) return;
 	if (form_cp != rec) { checkpoint(); form_cp = rec; }     /* one undo step for a record's changes */
 	vb_set(t, rec, k, val);
@@ -322,7 +355,7 @@ static void form_apply(int k)
 
 /* ---- the datasheet's cell editing -------------------------------------------------------------------------------------- */
 
-static void cancel_edit(void) { if (editing) { editing = 0; vui_focus(&ui, -1); vwin_redraw(win); } }
+static void cancel_edit(void) { if (editing) { editing = 0; vui_buf_free(&edit_buf, &edit_cap); vui_focus(&ui, -1); vwin_redraw(win); } }
 
 /* Keep what was typed in the cell. 1 = done (or nothing to do); 0 = it does not fit the field's type (the status line says so). */
 static int commit_edit(void)
@@ -337,13 +370,15 @@ static int commit_edit(void)
 			snprintf(t->f[edit_col].name, sizeof t->f[edit_col].name, "%.*s", (int)sizeof t->f[edit_col].name - 1, edit_buf);
 			changed();
 		}
+		vui_buf_free(&edit_buf, &edit_cap);
 		vwin_redraw(win);
 		return 1;
 	}
-	if (edit_rec < 0 || edit_rec >= t->nrec || edit_col < 0 || edit_col >= t->nf) { editing = 0; return 1; }
+	if (edit_rec < 0 || edit_rec >= t->nrec || edit_col < 0 || edit_col >= t->nf) { editing = 0; vui_buf_free(&edit_buf, &edit_cap); return 1; }
 	char val[VB_VALUE], err[160];
 	if (vb_check(&t->f[edit_col], edit_buf, val, sizeof val, err, sizeof err)) { da_say("%s", err); return 0; }
 	editing = 0;
+	vui_buf_free(&edit_buf, &edit_cap);
 	vui_focus(&ui, -1);
 	if (strcmp(val, t->rec[edit_rec][edit_col])) { checkpoint(); vb_set(t, edit_rec, edit_col, val); changed(); }
 	vwin_redraw(win);
@@ -398,8 +433,12 @@ static void start_edit(const char *init)
 	edit_rec = sel;
 	edit_col = selc;
 	edit_grace = 1;
-	if (init) snprintf(edit_buf, sizeof edit_buf, "%s", init);
-	else vb_show(f, t->rec[sel][selc], edit_buf, sizeof edit_buf);
+	if (init) vui_buf_set(&edit_buf, &edit_cap, VB_VALUE, init);
+	else {
+		char v[VB_VALUE];
+		vb_show(f, t->rec[sel][selc], v, sizeof v);
+		vui_buf_set(&edit_buf, &edit_cap, VB_VALUE, v);
+	}
 	vui_focus_next(&ui);
 	vwin_redraw(win);
 }
@@ -417,7 +456,7 @@ static void start_rename(int k, int fresh)             /* the column heading is 
 	edit_col = k;
 	edit_grace = 1;
 	rename_fresh = fresh;
-	snprintf(edit_buf, sizeof edit_buf, "%s", fresh ? "" : t->f[k].name);
+	vui_buf_set(&edit_buf, &edit_cap, VB_VALUE, fresh ? "" : t->f[k].name);
 	vwin_redraw(win);                       /* (the heading takes the focus when it is drawn: see datasheet()) */
 }
 
@@ -505,6 +544,7 @@ static void show_def(const struct vb_field *f, char *out, size_t n)      /* the 
 static void open_design(void)
 {
 	struct vb_table *t = T();
+	if (!ed_room(t->nf)) { ed_n = 0; da_say("Out of memory."); return; }
 	ed_n = t->nf;
 	for (int k = 0; k < t->nf; k++) {
 		ed_f[k] = t->f[k];
@@ -536,7 +576,8 @@ static int design_dirty(void)
 static int apply_design(void)
 {
 	struct vb_table *t = T();
-	struct vb_field nf[VB_MAX_FIELDS];
+	struct vb_field *nf = malloc((size_t)(ed_n ? ed_n : 1) * sizeof *nf);   /* (on the heap: 27 KB of stack before) */
+	if (!nf) { da_message("Cannot change the fields", "Out of memory."); return 0; }
 	for (int k = 0; k < ed_n; k++) {
 		nf[k] = ed_f[k];
 		if (!nf[k].name[0]) snprintf(nf[k].name, sizeof nf[k].name, "Field");
@@ -548,6 +589,7 @@ static int apply_design(void)
 			if (vb_check(&probe, nf[k].defval, out, sizeof out, err, sizeof err)) {
 				ed_sel = k;
 				da_message("The default value does not fit", "%s", err);
+				free(nf);
 				return 0;
 			}
 			snprintf(nf[k].defval, sizeof nf[k].defval, "%.127s", out);
@@ -555,6 +597,7 @@ static int apply_design(void)
 	}
 	checkpoint();
 	int em = vb_reshape(t, nf, ed_orig, ed_n);
+	free(nf);
 	if (em < 0) { da_message("Cannot change the fields", "Out of memory."); return 0; }
 	snprintf(t->name, sizeof t->name, "%s", tname_buf[0] ? tname_buf : "Table");
 	/* the views of this table follow their fields */
@@ -578,6 +621,7 @@ static int apply_design(void)
 static void design_insert(int at)           /* a new field before row `at` (at == ed_n: at the end) */
 {
 	if (ed_n >= VB_MAX_FIELDS) { da_say("A table can have %d fields at most.", VB_MAX_FIELDS); return; }
+	if (!ed_room(ed_n + 1)) { da_say("Out of memory."); return; }
 	if (at < 0 || at > ed_n) at = ed_n;
 	memmove(&ed_f[at + 1], &ed_f[at], sizeof ed_f[0] * (size_t)(ed_n - at));
 	memmove(&ed_orig[at + 1], &ed_orig[at], sizeof ed_orig[0] * (size_t)(ed_n - at));
@@ -930,7 +974,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 		else {
 			struct vui_rect cr = cell_rect(p, edit_col);
 			edit_rect = cr;
-			int r = vui_field(&ui, cr, edit_buf, sizeof edit_buf, 0, "");
+			int r = vui_field_grow(&ui, cr, &edit_buf, &edit_cap, VB_VALUE, 0, "");
 			frame(c, cr.x, cr.y, cr.w, cr.h - s, 2 * s, C_ACCENT);
 			edit_grace = 0;
 			if (r == 1) {
@@ -961,7 +1005,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 		if (editing && edit_rec == -1 && edit_col == k) {          /* this heading is being renamed */
 			edit_rect = r;
 			if (edit_grace) vui_focus_next(&ui);
-			int rr = vui_field(&ui, r, edit_buf, sizeof edit_buf, 0, rename_fresh ? t->f[k].name : "");
+			int rr = vui_field_grow(&ui, r, &edit_buf, &edit_cap, VB_VALUE, 0, rename_fresh ? t->f[k].name : "");
 			edit_grace = 0;
 			if (rr == 1) commit_edit(); else if (rr == -1) cancel_edit();
 			continue;
@@ -1004,14 +1048,14 @@ static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
 	int cw = W - s_(64) > s_(640) ? s_(640) : W - s_(64), cx = x0 + s_(32), y = y0 + s_(20);
 	vk_rrect_border(c, (float)cx, (float)y, (float)cw, (float)(t->nf * s_(72) + s_(16)), (float)s_(12), (float)s, C_TILE, C_BORDER);
 	y += s_(8);
-	for (int k = 0; k < t->nf; k++) {
+	for (int k = 0; k < t->nf && k < ff_cap; k++) {
 		const struct vb_field *f = &t->f[k];
 		vui_text(&ui, cx + s_(20), y, s_(24), f->name, s_(13), C_TEXT, VK_SEMIBOLD, s_(220));
 		vui_text(&ui, cx + s_(20), y + s_(22), s_(20), f->required ? "Required" : vb_type_name[f->type], s_(11), C_TEXT2, VK_REGULAR, s_(220));
 		int fx = cx + s_(240), fw = cw - s_(260);
 		if (f->type == VT_YESNO) {
 			int on = t->rec[rec][k][0] == '1';
-			if (vui_toggle(&ui, fx, y + s_(8), on, 1)) { snprintf(fbuf[k], sizeof fbuf[k], "%s", on ? "No" : "Yes"); form_apply(k); }
+			if (vui_toggle(&ui, fx, y + s_(8), on, 1)) { vui_buf_set(&ff[k].val, &ff[k].cap, VB_VALUE, on ? "No" : "Yes"); form_apply(k); }
 			vui_text(&ui, fx + s_(56), y + s_(6), s_(28), t->rec[rec][k][0] ? (on ? "Yes" : "No") : "(empty)", s_(13), C_TEXT2, VK_REGULAR, s_(100));
 		} else if (f->type == VT_CHOICE && f->choices[0]) {
 			char ch[512];
@@ -1023,16 +1067,16 @@ static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
 				int ow = vk_text_width(ui.font, VK_REGULAR, s_(13), o) + s_(24);
 				if (bx + ow > fx + fw) break;
 				int on = !strcasecmp(t->rec[rec][k], o);
-				if (vui_button(&ui, R(bx, y + s_(4), ow, s_(32)), o, on ? 1 : 0, 1)) { snprintf(fbuf[k], sizeof fbuf[k], "%s", on ? "" : o); form_apply(k); }
+				if (vui_button(&ui, R(bx, y + s_(4), ow, s_(32)), o, on ? 1 : 0, 1)) { vui_buf_set(&ff[k].val, &ff[k].cap, VB_VALUE, on ? "" : o); form_apply(k); }
 				bx += ow + s_(6);
 			}
 		} else {
 			char hint[40];
 			snprintf(hint, sizeof hint, "%s", f->type == VT_DATE ? "e.g. 24/11/2026" : f->type == VT_NUMBER ? "a number" : f->type == VT_CHOICE ? "add choices in Design view" : "");
-			vui_field(&ui, R(fx, y + s_(2), fw, s_(36)), fbuf[k], sizeof fbuf[k], 0, hint);
+			vui_field_grow(&ui, R(fx, y + s_(2), fw, s_(36)), &ff[k].val, &ff[k].cap, VB_VALUE, 0, hint);
 			form_apply(k);
 		}
-		if (ferr[k][0]) vui_text(&ui, fx, y + s_(40), s_(20), ferr[k], s_(11), C_DANGER, VK_REGULAR, fw);
+		if (ff[k].err[0]) vui_text(&ui, fx, y + s_(40), s_(20), ff[k].err, s_(11), C_DANGER, VK_REGULAR, fw);
 		y += s_(72);
 	}
 }
@@ -1190,21 +1234,23 @@ static void status_line(struct vk_canvas *c)
 static void open_dropdown(int kind, int a, int b, struct vui_rect anchor)
 {
 	dd_kind = kind; dd_a = a; dd_b = b; dd_n = 0; dd_cur = 0;
+	free(dd_text);
+	dd_text = NULL;
 	if (kind == DD_TYPE || kind == DD_COLTYPE) {
-		for (int ty = 0; ty < VT_COUNT; ty++) snprintf(dd_item[dd_n++], sizeof dd_item[0], "%s", vb_type_name[ty]);
+		for (int ty = 0; ty < VT_COUNT; ty++) dd_item[dd_n++] = vb_type_name[ty];
 		dd_cur = kind == DD_COLTYPE ? T()->f[a].type : ed_f[a].type;
 	} else {
 		const struct vb_field *f = &T()->f[b];
-		snprintf(dd_item[dd_n++], sizeof dd_item[0], "(empty)");
-		char ch[512], *sv = NULL;
-		snprintf(ch, sizeof ch, "%s", f->choices);
-		for (char *o = strtok_r(ch, ",", &sv); o && dd_n < 24; o = strtok_r(NULL, ",", &sv)) {
+		dd_item[dd_n++] = "(empty)";
+		char *sv = NULL;
+		if (!(dd_text = strdup(f->choices))) return;
+		for (char *o = strtok_r(dd_text, ",", &sv); o && dd_n < 24; o = strtok_r(NULL, ",", &sv)) {
 			while (*o == ' ') o++;
 			size_t l = strlen(o);
 			while (l && o[l - 1] == ' ') o[--l] = 0;
 			if (!*o) continue;
 			if (!strcasecmp(o, T()->rec[a][b])) dd_cur = dd_n;
-			snprintf(dd_item[dd_n++], sizeof dd_item[0], "%s", o);
+			dd_item[dd_n++] = o;
 		}
 	}
 	popup = P_DROP;
@@ -1613,7 +1659,7 @@ int main(int argc, char **argv)
 	}
 	da_setup(&spec);
 	db = vb_new();
-	if (!db) return 1;
+	if (!db || !tabs_room(1)) return 1;
 	view_all(0);
 	atab = 0;
 	ntabs = 1;

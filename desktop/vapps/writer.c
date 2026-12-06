@@ -41,10 +41,10 @@ static struct vwin *win;
 static struct vui ui;
 static struct wdoc *doc;
 static const char *root = "";
-static char home[PATH_MAX];
+static char *home = vk_nothing;             /* (paths: vk_set texts of the size they need, 2026-12-06) */
 static int dbg;
 static long long quit_at;
-static char file_path[PATH_MAX];            /* "" for a document that has not been saved */
+static char *file_path = vk_nothing;        /* "" for a document that has not been saved */
 static int file_kind = WF_VXD;
 static int txt_ok;                          /* the person agreed to lose the formatting in this .txt file */
 
@@ -53,6 +53,13 @@ static int R_(int n) { return n * win->scale; }
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
 
 /* ---- small helpers ------------------------------------------------------------------------------------------------------ */
+
+/* *d = s. Nothing happens when they are already the same text: a caller can pass file_path or pending_path itself as s
+   and keep using it. */
+static void set_path(char **d, const char *s)
+{
+	if (*d != s && strcmp(*d, s)) vk_set(d, "%s", s);
+}
 
 static void cp(char *d, size_t n, const char *s)
 {
@@ -876,10 +883,10 @@ enum { M_NONE, M_SAVEAS, M_UNSAVED, M_TXTWARN, M_OVERWRITE, M_MESSAGE };
 static int modal, modal_fresh;
 static char modal_title[80], modal_text[500], name_buf[256];
 static int folder_sel, nfolders;
-static char folders[3][PATH_MAX];
+static char *folders[3] = { vk_nothing, vk_nothing, vk_nothing };
 static char folder_label[3][40];
 static int after_quit;                       /* quit when the save is done */
-static char pending_path[PATH_MAX];
+static char *pending_path = vk_nothing;
 static int overwrite_ok;
 static int name_fid = -1;
 
@@ -955,7 +962,7 @@ static int open_path(const char *path)
 		return -1;
 	}
 	free(data);
-	cp(file_path, sizeof file_path, path);
+	set_path(&file_path, path);
 	file_kind = kind;
 	txt_ok = 0;
 	caret = anchor_ = 0;
@@ -1008,7 +1015,7 @@ static void do_write(const char *path, int kind)
 	snprintf(dl, sizeof dl, "%.4000s/Downloads", home);
 	if (fops_inside(dl, path)) fops_share(path, APPS_GID);
 	if (strcmp(path, file_path)) txt_ok = 0;
-	cp(file_path, sizeof file_path, path);
+	set_path(&file_path, path);
 	file_kind = kind;
 	doc->modified = 0;
 	say("Saved %s.", base_of(path));
@@ -1043,7 +1050,7 @@ static void finish_target(const char *path)
 	int kind = kind_of(path);
 	struct stat st;
 	if ((exporting || strcmp(path, file_path)) && !overwrite_ok && !lstat(path, &st)) {
-		cp(pending_path, sizeof pending_path, path);
+		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Replace the file?");
 		snprintf(modal_text, sizeof modal_text, "A file called %s is already there. %s will replace it.", base_of(path), exporting ? "Exporting" : "Saving");
 		modal = M_OVERWRITE;
@@ -1052,7 +1059,7 @@ static void finish_target(const char *path)
 	overwrite_ok = 0;
 	if (exporting) { modal = M_NONE; do_export(path); return; }
 	if (kind == WF_TXT && !txt_ok && wd_has_format(doc)) {
-		cp(pending_path, sizeof pending_path, path);
+		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Plain text keeps no formatting");
 		snprintf(modal_text, sizeof modal_text, "A .txt file cannot keep bold, italic, sizes, colours, headings, lists or alignment. Save as a Writer document (.vxd) instead, or as plain text?");
 		modal = M_TXTWARN;
@@ -1071,14 +1078,14 @@ static void load_folders(void)
 		char *sl = strrchr(d, '/');
 		if (sl && sl != d) {
 			*sl = 0;
-			cp(folders[nfolders], PATH_MAX, d);
+			vk_set(&folders[nfolders], "%s", d);
 			cp(folder_label[nfolders], sizeof folder_label[0], base_of(d));
 			nfolders++;
 		}
 	}
 	const char *names[2] = { "Documents", "Downloads" };
 	for (int i = 0; i < 2; i++) {
-		snprintf(folders[nfolders], PATH_MAX, "%.4000s/%s", home, names[i]);
+		vk_set(&folders[nfolders], "%s/%s", home, names[i]);
 		int dup = 0;
 		for (int k = 0; k < nfolders; k++) if (!strcmp(folders[k], folders[nfolders])) dup = 1;
 		if (dup) continue;
@@ -1201,7 +1208,7 @@ static void launch_app(const char *id) { launch_with(id, NULL); }
    "open PATH" here and closes. This window opens the document itself if it is still an empty, unsaved one (it is replaced, so
    no blank window is left); otherwise the document gets a new Writer window. Only root (Files runs as root) may talk to it. */
 static int open_lfd = -1;
-static char open_sock[PATH_MAX];
+static char open_sock[sizeof ((struct sockaddr_un *)0)->sun_path];   /* (the longest a socket's path can be) */
 
 static void open_conn(struct vwin *w, int fd, void *ud);
 
@@ -2019,7 +2026,9 @@ int main(int argc, char **argv)
 	const char *h = getenv("VWRITER_HOME");
 	if (!h || !*h) h = getenv("HOME");
 	if (!h || !*h) { struct passwd *pw = getpwuid(getuid()); h = pw ? pw->pw_dir : "/root"; }
-	if (!realpath(h, home)) snprintf(home, sizeof home, "%s", h);
+	char *rh = realpath(h, NULL);
+	if (rh) home = rh;
+	else vk_set(&home, "%s", h);
 	int secs = 0, lw = 1100, lh = 780;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
