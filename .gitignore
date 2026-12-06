@@ -52,3 +52,7 @@ core/vaudio/libasound_module_pcm_voidix.so
 desktop/vcomp/xwayland-shell-v1-*
 tests/xwayland/kit/x11-test/x11-test-*.tar.gz
 kit-out/
+desktop/vapps/vactivity
+desktop/vapps/vterminal
+desktop/vapps/vspreadsheet
+desktop/vapps/vdatabase
