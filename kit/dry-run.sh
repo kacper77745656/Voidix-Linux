@@ -5,6 +5,8 @@
 #   usage: sh kit/dry-run.sh kit-out/build-kit-NAME.tar [INSTALLED-PACKAGES]
 # INSTALLED-PACKAGES: names the pretend vx says are installed (default: everything the recipes in the kit list under `needs`,
 # so only the recipes themselves are installed). Name some less to try the "needs a package that is not installed" branch.
+# A kit with a boot file (BOOT= in make-kit.sh): give ESP=DIR, a folder holding a copy of the laptop's current BOOTX64.EFI;
+# without it the boot step looks at the real /boot/EFI/BOOT and stops (2026-12-06, kit m35).
 set -e
 TAR=$1; INSTALLED=$2
 [ -f "$TAR" ] || { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }

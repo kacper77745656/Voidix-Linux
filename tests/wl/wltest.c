@@ -8,6 +8,7 @@
      wltest win NAME W H COLOR [options]   window of logical size W x H, filled with COLOR (rrggbb)
         --secs N      stop after N seconds (default 40)
         --anim        move a small box with frame callbacks, 60 frames, then print ANIM
+        --anim-on     move it back and forth for as long as frame callbacks come; print FRAMES N every 10 frames
         --scale1      draw at buffer scale 1 (an app that knows nothing about scale)
         --snoop SEC   keep every clipboard offer, try to read the last one after SEC seconds
         --title TEXT  window title (default: NAME)
@@ -82,7 +83,7 @@ struct app {
 	struct wl_buffer *buf;
 	void *map; size_t map_size; int buf_w, buf_h;
 	int released;
-	int anim, anim_frames, anim_x;
+	int anim, anim_frames, anim_x, anim_on;
 	struct timespec anim_t0;
 	struct wl_callback *frame_cb;
 	/* popup */
@@ -188,7 +189,8 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t time)
 	a->frame_cb = NULL;
 	if (!a->anim || !a->mapped) return;
 	if (a->anim_frames == 0) clock_gettime(CLOCK_MONOTONIC, &a->anim_t0);
-	if (a->anim_frames >= 60) {
+	if (a->anim_on && a->anim_frames % 10 == 0 && a->anim_frames) LOG(a, "FRAMES %d", a->anim_frames);
+	if (a->anim_frames >= 60 && !a->anim_on) {
 		struct timespec t1;
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		long ms = (t1.tv_sec - a->anim_t0.tv_sec) * 1000 + (t1.tv_nsec - a->anim_t0.tv_nsec) / 1000000;
@@ -200,7 +202,7 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t time)
 	int ox, oy;
 	box_rect(a, a->anim_x, &ox, &oy);
 	if (a->anim_frames) draw_box(a, a->anim_x, a->color);
-	a->anim_x = 40 + a->anim_frames * 4;
+	a->anim_x = 40 + (a->anim_on ? a->anim_frames % 100 : a->anim_frames) * 4;
 	if (a->anim_x + 16 > a->lw - 20) a->anim_x = a->lw - 36;
 	draw_box(a, a->anim_x, 0x3050ff);
 	int nx, ny;
@@ -249,7 +251,8 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	wl_array_for_each(s, states) {
 		const char *n = *s == XDG_TOPLEVEL_STATE_MAXIMIZED ? "maximized" : *s == XDG_TOPLEVEL_STATE_FULLSCREEN ? "fullscreen" :
 			*s == XDG_TOPLEVEL_STATE_ACTIVATED ? "activated" : *s == XDG_TOPLEVEL_STATE_RESIZING ? "resizing" :
-			*s == XDG_TOPLEVEL_STATE_TILED_LEFT ? "tiled_left" : *s == XDG_TOPLEVEL_STATE_TILED_RIGHT ? "tiled_right" : "other";
+			*s == XDG_TOPLEVEL_STATE_TILED_LEFT ? "tiled_left" : *s == XDG_TOPLEVEL_STATE_TILED_RIGHT ? "tiled_right" :
+			*s == XDG_TOPLEVEL_STATE_SUSPENDED ? "suspended" : "other";
 		strncat(st, st[0] ? "," : "", sizeof st - strlen(st) - 1);
 		strncat(st, n, sizeof st - strlen(st) - 1);
 	}
@@ -849,7 +852,7 @@ int main(int argc, char **argv)
 		if (connect_app(&a)) return 2;
 		return abuse(&a, argv[2]);
 	}
-	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] [--argb] [--opaque all|left|none] [--no-pong SEC] [--no-close] | abuse CASE\n"); return 2; }
+	if (argc < 6 || strcmp(argv[1], "win")) { fprintf(stderr, "usage: wltest win NAME W H COLOR [--secs N] [--anim] [--anim-on] [--scale1] [--snoop SEC] [--title TEXT] [--app-id ID] [--min W H] [--max W H] [--csd] [--nodeco] [--argb] [--opaque all|left|none] [--no-pong SEC] [--no-close] | abuse CASE\n"); return 2; }
 	a.name = argv[2];
 	a.lw = atoi(argv[3]); a.lh = atoi(argv[4]);
 	a.color = strtoul(argv[5], NULL, 16);
@@ -857,6 +860,7 @@ int main(int argc, char **argv)
 	for (int i = 6; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--anim")) a.anim = 1;
+		else if (!strcmp(argv[i], "--anim-on")) a.anim = a.anim_on = 1;
 		else if (!strcmp(argv[i], "--scale1")) force_scale1 = 1;
 		else if (!strcmp(argv[i], "--snoop") && i + 1 < argc) a.snoop_after = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--no-pong") && i + 1 < argc) a.mute_until_ms = ms_now() + atoi(argv[++i]) * 1000L;

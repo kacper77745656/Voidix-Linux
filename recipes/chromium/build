@@ -157,11 +157,14 @@ cat > "$E/voidix.json" <<'JSON'
 JSON
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d), "policies")' "$E/voidix.json"
 # Recommended, not locked (maintainer can turn it off in the settings): Memory Saver, which unloads tabs not looked at for a
-# while and reloads them when he comes back (maintainer, 2026-11-21: "On").
+# while and reloads them when he comes back (maintainer, 2026-11-21: "On"), at its Maximum level, tabs unloaded soonest (maintainer,
+# 2026-12-06, battery look: "Maximum"; 0 moderate, 1 balanced, 2 maximum; chrome://policy of Chromium 158 shows it as
+# Recommended, OK).
 mkdir -p "$E/../recommended"
 cat > "$E/../recommended/voidix.json" <<'JSON'
 {
-  "HighEfficiencyModeEnabled": true
+  "HighEfficiencyModeEnabled": true,
+  "MemorySaverModeSavings": 2
 }
 JSON
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E/../recommended/voidix.json"
@@ -298,10 +301,14 @@ set -- \
 # The first copy: this script stays (one small shell) and copies the settings back to K every 30 s and when Chromium ends.
 # (The desktop ends the app's whole group 5 s after its last window closed: Chromium has written its files by then, and the
 # last save takes well under a second.) Being asked to end (End in Activity), it passes that on to Chromium and saves after.
+# Python starts only for a file Chromium changed since its last copy (battery look, 2026-12-06: it started three times every
+# 30 s with nothing to do, about 46 ms of processor each time). The test is keep-settings.py's own (src newer than dst, or
+# no dst yet; bash compares the times to the nanosecond); a file it could not read is tried again the next time.
 save() {
-	python3 -I "$KS" prefs "$P/Default/Preferences" "$K/Preferences"
-	python3 -I "$KS" copy "$P/Default/Secure Preferences" "$K/Secure Preferences"
-	python3 -I "$KS" local-state "$P/Local State" "$K/Local State"
+	[ "$P/Default/Preferences" -nt "$K/Preferences" ] && python3 -I "$KS" prefs "$P/Default/Preferences" "$K/Preferences"
+	[ "$P/Default/Secure Preferences" -nt "$K/Secure Preferences" ] && python3 -I "$KS" copy "$P/Default/Secure Preferences" "$K/Secure Preferences"
+	[ "$P/Local State" -nt "$K/Local State" ] && python3 -I "$KS" local-state "$P/Local State" "$K/Local State"
+	return 0
 }
 /usr/lib/chromium/chromium "$@" &
 c=$!

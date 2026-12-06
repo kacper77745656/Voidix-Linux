@@ -69,6 +69,20 @@ w(f"{ROOT}/sys/fs/cgroup/apps/cheater/cpu.max", "400000 100000\n")
 w(f"{ROOT}/apps/terminal.app", "name = Terminal\ncommand = /usr/bin/vterminal\nuser = root\ncpu = all\n")
 w(f"{ROOT}/apps/cheater.app", "name = Cheater\ncommand = /usr/bin/true\ncpu = all\n")
 os.environ["VPOWER_APPS"] = f"{ROOT}/apps"
+# (2026-12-06) USB devices without a driver may sleep: a root hub, a hub, one with a driver, two without (one already auto)
+def usbdev(name, cls, control, ifaces):
+    w(f"{ROOT}/sys/bus/usb/devices/{name}/bDeviceClass", cls + "\n")
+    w(f"{ROOT}/sys/bus/usb/devices/{name}/power/control", control + "\n")
+    for i, driven in ifaces:
+        os.makedirs(f"{ROOT}/sys/bus/usb/devices/{name}:{i}", exist_ok=True)
+        if driven:
+            os.makedirs(f"{ROOT}/sys/bus/usb/devices/{name}:{i}/driver", exist_ok=True)
+usbdev("usb3", "09", "auto", [("1.0", True)])
+usbdev("3-1", "09", "on", [("1.0", False)])
+usbdev("3-4", "ff", "on", [("1.0", False)])
+usbdev("3-5", "00", "on", [("1.0", False), ("1.1", True)])
+usbdev("3-6", "e0", "on", [("1.0", False), ("1.1", False)])
+usbdev("3-7", "00", "auto", [("1.0", False)])
 w(f"{ROOT}/sys/power/state", "")
 os.makedirs(f"{ROOT}/run/vwifi", exist_ok=True)
 os.makedirs(f"{ROOT}/var/power", exist_ok=True)
@@ -495,6 +509,9 @@ def ps_files():
 flag = f"{ROOT}/run/vpower/saver"
 note = f"{ROOT}/run/vpower/saver-before"
 f0 = ps_files()
+usbc = {n: r(f"{ROOT}/sys/bus/usb/devices/{n}/power/control") for n in ("usb3", "3-1", "3-4", "3-5", "3-6", "3-7")}
+ok("USB at start: devices without a driver may sleep, hubs and driven devices are left as they were",
+   usbc == {"usb3": "auto", "3-1": "on", "3-4": "auto", "3-5": "on", "3-6": "auto", "3-7": "auto"}, str(usbc))
 ok("normal mode: the processor is balanced (not touched otherwise), no flag, no note",
    f0["epp0"] == "balance_performance" and f0["epp1"] == "balance_performance" and f0["turbo"] == "0" and f0["maxp"] == "85" and f0["alpha"] == "400000 100000"
    and not os.path.exists(flag) and not os.path.exists(note), f0)

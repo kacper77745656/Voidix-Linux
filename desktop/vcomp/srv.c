@@ -294,6 +294,174 @@ struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], 
 	return NULL;
 }
 
+/* Covered windows (battery look, 2026-12-06; maintainer chose "Non-Voidix apps"). A window that other windows hide completely
+   is not seen: its app is told so and gets no frame callbacks until a part of it shows again (see COVER_SUSPEND_MS). Our own
+   apps draw only when something changes and are left as they were. Hidden: every pixel of the app's part of the
+   window (its content rectangle; vcomp's title bar is drawn by us) lies under the solid part of windows above it that are
+   shown as they are (not minimised, no animation; see window_solid). A window shown live in a panel (the shell's previews)
+   is not hidden. */
+
+/* r[0..n) less h, into r (room for cap). The new count, or -1 if it does not fit (then: not hidden). */
+static int rects_less(struct rect *r, int n, int cap, struct rect h)
+{
+	struct rect out[32];
+	int m = 0;
+	if (cap > 32) cap = 32;
+	for (int i = 0; i < n; i++) {
+		struct rect a = r[i], in = rect_intersect(a, h);
+		if (rect_empty(in)) { if (m >= cap) return -1; out[m++] = a; continue; }
+		struct rect part[4] = {
+			{ a.x, a.y, a.w, in.y - a.y },                                   /* above */
+			{ a.x, in.y + in.h, a.w, a.y + a.h - in.y - in.h },             /* below */
+			{ a.x, in.y, in.x - a.x, in.h },                                 /* left */
+			{ in.x + in.w, in.y, a.x + a.w - in.x - in.w, in.h },           /* right */
+		};
+		for (int k = 0; k < 4; k++) {
+			if (rect_empty(part[k])) continue;
+			if (m >= cap) return -1;
+			out[m++] = part[k];
+		}
+	}
+	for (int i = 0; i < m; i++) r[i] = out[i];
+	return m;
+}
+
+/* The solid part of window o (physical pixels): up to 8 rectangles in sol. Their count (0: none counts). Our frame is drawn
+   solid (wm_render_window): the border's box under the whole window (title bar, border and the app's part), or, maximised,
+   the title bar and the body behind the picture; only its round corners let what is under it show. So, without the app's
+   own top row, the whole frame less the corner squares (2026-12-06: counted from the app's picture alone, two windows
+   snapped side by side left a 2-pixel seam of their borders, and a window under both of them was not hidden). A window
+   that draws its own top row ("titlebar = app") has no frame from us: its picture counts where it is solid. */
+static int window_solid(struct srv *s, const struct window *o, struct rect sol[8])
+{
+	if (!o->mapped || !o->surf || o->minimized || !surface_has_picture(o->surf) || o->an.active || !o->xs) return 0;
+	const struct surface *sf = o->surf;
+	int sc = s->out.scale, n = 1;
+	struct rect c = window_content_rect(o);
+	c = (struct rect){ c.x * sc, c.y * sc, c.w * sc, c.h * sc };
+	if (!o->own_top) {
+		int b, t, rad;
+		window_metrics(o, &b, &t, &rad);
+		struct rect F = window_frame_phys(s, o);
+		if (rect_empty(F)) return 0;
+		sol[0] = F;
+		int R = rad * sc, rb = window_corner_phys(s, o);
+		if (R > 0) {
+			struct rect sq[4] = { { F.x, F.y, R, R }, { F.x + F.w - R, F.y, R, R },
+			                      { F.x, F.y + F.h - R, R, R }, { F.x + F.w - R, F.y + F.h - R, R, R } };
+			for (int k = 0; k < 4 && n > 0; k++) n = rects_less(sol, n, 8, sq[k]);
+		} else if (b == 0 && rb > 0) {                         /* no border's box: the body's round bottom corners */
+			n = rects_less(sol, n, 8, (struct rect){ c.x, c.y + c.h - rb, rb, rb });
+			if (n > 0) n = rects_less(sol, n, 8, (struct rect){ c.x + c.w - rb, c.y + c.h - rb, rb, rb });
+		}
+		return n > 0 ? n : 0;
+	}
+	struct rect pr = surface_phys_rect(s, sf), in = rect_intersect(c, pr);
+	if (rect_empty(in)) return 0;
+	if (sf->has_alpha) {
+		int lx0 = (in.x - pr.x) / sc, ly0 = (in.y - pr.y) / sc;
+		int lx1 = (in.x + in.w - pr.x + sc - 1) / sc, ly1 = (in.y + in.h - pr.y + sc - 1) / sc;
+		if (!rgn_covers(sf->opaque, (struct rect){ lx0, ly0, lx1 - lx0, ly1 - ly0 })) return 0;
+	}
+	sol[0] = in;
+	int rb = window_corner_phys(s, o);
+	if (rb > 0) {
+		n = rects_less(sol, n, 8, (struct rect){ c.x, c.y + c.h - rb, rb, rb });
+		if (n > 0) n = rects_less(sol, n, 8, (struct rect){ c.x + c.w - rb, c.y + c.h - rb, rb, rb });
+	}
+	return n > 0 ? n : 0;
+}
+
+static int panels_show(const struct srv *s, const struct window *w)
+{
+	const struct panel *p;
+	wl_list_for_each(p, &s->shell.panels, link) {
+		if (!p->visible) continue;
+		for (int i = 0; i < 8; i++)
+			if (p->win_slot[i].w && p->win_slot[i].id == w->id) return 1;
+	}
+	return 0;
+}
+
+static int window_hidden(struct srv *s, struct window *w)
+{
+	if (!w->mapped || w->minimized || !w->surf || !surface_has_picture(w->surf) || srv_client_ours(w->surf->client)) return 0;
+	int sc = s->out.scale;
+	struct rect c = window_content_rect(w);
+	struct rect left[32] = { { c.x * sc, c.y * sc, c.w * sc, c.h * sc } };
+	if (rect_empty(left[0]) || panels_show(s, w)) return 0;
+	int n = 1;
+	struct window *o;
+	wl_list_for_each(o, &s->windows, link) {                  /* top first, down to w */
+		if (o == w) break;
+		struct rect sol[8];
+		int ns = window_solid(s, o, sol);
+		for (int k = 0; k < ns && n > 0; k++) n = rects_less(left, n, 32, sol[k]);
+		if (n <= 0) return n == 0;
+	}
+	return 0;
+}
+
+/* Hidden this long, the app is told so: "suspended" in its configure (xdg-shell 6, as when minimised); then, once it has
+   acknowledged that configure, it gets no frame callbacks until a part of it shows. Chromium stops drawing (its
+   requestAnimationFrame stands still, as when minimised) only so: it takes a configure in with its next picture, and that
+   needs a frame callback; tested in hh, 2026-12-06: with the callbacks held back from the moment it was hidden, it never
+   took "suspended" in and its pages went on 60 times a second, only its pictures stopped coming. An app without "suspended"
+   (older xdg-shell, X11) only gets no callbacks, from the same moment. Told after a while, so that windows dragged over each
+   other do not send it back and forth; taken back as soon as a part shows. */
+#define COVER_SUSPEND_MS 400
+
+static int serial_pending(const struct xdgs *xs, uint32_t serial)
+{
+	for (int i = 0; i < xs->nserials; i++) if (xs->serials[i] == serial) return 1;
+	return 0;
+}
+
+void srv_covered_tick(struct srv *s)
+{
+	uint32_t now = seat_now();
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		int h = window_hidden(s, w);
+		if (h && !w->covered) w->covered_at = now;
+		w->covered = h;
+		int tell = h && (uint32_t)(now - w->covered_at) >= COVER_SUSPEND_MS;
+		int v6 = w->res && w->xs && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION;
+		if (tell != w->cover_suspended) {
+			w->cover_suspended = tell;
+			w->cover_serial = 0;
+			if (v6) {
+				window_configure(w, w->cfg_w, w->cfg_h);
+				if (tell && w->xs->nserials) w->cover_serial = w->xs->serials[w->xs->nserials - 1];
+			}
+		}
+		int quiet = tell && (!v6 || !w->cover_serial || !serial_pending(w->xs, w->cover_serial));
+		if (w->cover_quiet && !quiet) w->uncovered_at = now ? now : 1;
+		w->cover_quiet = quiet;
+	}
+}
+
+/* Milliseconds until a covered window is to be told (-1: none). */
+long srv_covered_next_ms(struct srv *s, uint32_t now)
+{
+	long best = -1;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->covered || w->cover_suspended) continue;
+		long d = (long)COVER_SUSPEND_MS - (long)(uint32_t)(now - w->covered_at);
+		if (d < 0) d = 0;
+		if (best < 0 || d < best) best = d;
+	}
+	return best;
+}
+
+/* The surface is (in) a window that is hidden and quiet (its callbacks wait). */
+int surface_covered(const struct surface *sf)
+{
+	for (int i = 0; i < 64 && sf->sub && sf->sub->parent; i++) sf = sf->sub->parent;
+	return !sf->sub && sf->win && sf->win->cover_quiet;
+}
+
 void srv_render_below(struct srv *s, struct window *upto)
 {
 	if (!s->gpu) return;
@@ -529,6 +697,7 @@ void srv_frame_done(struct srv *s, uint32_t time_ms)
 	struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link) {
 		if (!surface_visible(sf) || apps_client_frozen(sf->client)) continue;   /* a frozen app gets its callbacks when it thaws */
+		if (surface_covered(sf)) continue;                                     /* and a hidden window when it shows again */
 		struct frame_cb *cb, *tmp;
 		wl_list_for_each_safe(cb, tmp, &sf->frames, link) {
 			wl_callback_send_done(cb->res, time_ms);
@@ -549,7 +718,7 @@ static int frames_owed(const struct surface *sf)
 	while (top->sub && top->sub->parent) top = top->sub->parent;
 	if (top->sub) return 0;                                     /* a subsurface without a parent is not shown */
 	int shown = top->win ? top->win->mapped && !top->win->minimized : top->pop ? top->pop->mapped : top->panel ? top->panel->visible : 0;
-	return shown && !apps_client_frozen(sf->client);
+	return shown && !apps_client_frozen(sf->client) && !surface_covered(sf);
 }
 
 /* When the wait began: the oldest request, or the app's thaw if that is later (2026-11-20: a minimised, frozen app owes
@@ -558,7 +727,11 @@ static int frames_owed(const struct surface *sf)
 static uint32_t wait_start(const struct surface *sf)
 {
 	uint32_t t = sf->frames_since, th = apps_client_thawed_at(sf->client);
-	return th && (int32_t)(th - t) > 0 ? th : t;
+	if (th && (int32_t)(th - t) > 0) t = th;
+	const struct surface *top = sf;                            /* (and from when its window came out from under others) */
+	for (int i = 0; i < 64 && top->sub && top->sub->parent; i++) top = top->sub->parent;
+	uint32_t un = top->win ? top->win->uncovered_at : 0;
+	return un && (int32_t)(un - t) > 0 ? un : t;
 }
 
 long srv_frame_watch_next_ms(struct srv *s, uint32_t now)
@@ -622,7 +795,7 @@ int srv_wants_frame(const struct srv *s)
 {
 	const struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link)
-		if (surface_visible(sf) && !wl_list_empty(&sf->frames) && !apps_client_frozen(sf->client)) return 1;
+		if (surface_visible(sf) && !wl_list_empty(&sf->frames) && !apps_client_frozen(sf->client) && !surface_covered(sf)) return 1;
 	return 0;
 }
 

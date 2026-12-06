@@ -10,7 +10,7 @@
  *   remembered across restarts. Microphone key: turns the microphones on
  *   or off (they are off at every start). Airplane key: Wi-Fi off or on
  *   (on again at every start).
- * - Sets the battery charge limit to 100% at start.
+ * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
  * - Tells vterm what to show: the lock screen, and a small level bar.
  * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
  *   and take it back when asked, and vpower waits for their answers (with a time limit: a desktop that does not answer is
@@ -774,6 +774,55 @@ static void cpu_energy(void)
 		say("processor top speed: %s %%", NORMAL_MAX_PERF);
 	else
 		say("processor top speed: could not be set (no intel_pstate max_perf_pct)");
+}
+
+/* USB devices that no driver serves may sleep (battery look, 2026-12-06; maintainer: "Yes, in m35"). The kernel keeps every USB
+   device that is not a hub awake unless told otherwise (other systems tell it with udev rules); on the laptop the fingerprint
+   reader and the Bluetooth chip have no driver in Voidix, and while they were awake the USB controller never slept. A device
+   is let sleep (power/control "auto") when it is not a hub and none of its interfaces has a driver; one with a driver is
+   left to it. At start only (the laptop's own devices). */
+static void usb_sleep_unused(void)
+{
+	char dir[400];
+	snprintf(dir, sizeof dir, "%s/bus/usb/devices", p_sys);
+	DIR *d = opendir(dir);
+	if (!d) return;
+	struct dirent *e;
+	char done[256] = "";
+	int n = 0;
+	while ((e = readdir(d))) {
+		const char *name = e->d_name;
+		if (name[0] == '.' || strchr(name, ':') || !strncmp(name, "usb", 3) || strlen(name) > 32) continue;   /* (interfaces, root hubs) */
+		char p[800], b[16] = "";
+		snprintf(p, sizeof p, "%s/%s/bDeviceClass", dir, name);
+		FILE *f = fopen(p, "r");
+		if (!f) continue;
+		if (!fgets(b, sizeof b, f)) b[0] = 0;
+		fclose(f);
+		if (!strncmp(b, "09", 2)) continue;                                    /* a hub */
+		int iface = 0, driven = 0;
+		size_t len = strlen(name);
+		DIR *d2 = opendir(dir);
+		struct dirent *i;
+		while (d2 && (i = readdir(d2))) {
+			if (strncmp(i->d_name, name, len) || i->d_name[len] != ':') continue;
+			iface++;
+			snprintf(p, sizeof p, "%s/%s/driver", dir, i->d_name);
+			if (!access(p, F_OK)) driven = 1;
+		}
+		if (d2) closedir(d2);
+		if (!iface || driven) continue;
+		snprintf(p, sizeof p, "%s/%s/power/control", dir, name);
+		f = fopen(p, "r");
+		if (!f) continue;
+		if (!fgets(b, sizeof b, f)) b[0] = 0;
+		fclose(f);
+		if (strncmp(b, "on", 2) || write_file(p, "auto")) continue;
+		n++;
+		if (strlen(done) + len + 2 < sizeof done) { if (done[0]) strcat(done, " "); strcat(done, name); }
+	}
+	closedir(d);
+	if (n) say("USB devices without a driver may sleep: %s", done);
 }
 
 /* ---- Power Saver ----------------------------------------------------------------------------------------------- */
@@ -1847,6 +1896,7 @@ int main(int argc, char **argv)
 
 	battery_limit();
 	cpu_energy();
+	usb_sleep_unused();
 	if (saver) saver_enter();
 	/* Brightness, volume: saved values, or what the machine has now. */
 	bl_apply();

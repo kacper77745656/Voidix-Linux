@@ -179,6 +179,8 @@ long srv_next_ms(struct srv *s)
 	if (d >= 0 && (best < 0 || d < best)) best = d;
 	d = srv_frame_watch_next_ms(s, seat_now());
 	if (d >= 0 && (best < 0 || d < best)) best = d;
+	d = srv_covered_next_ms(s, seat_now());
+	if (d >= 0 && (best < 0 || d < best)) best = d;
 	return best;
 }
 
@@ -222,6 +224,7 @@ void srv_tick(struct srv *s)
 		g->shown = (struct rect){ g->r.x + dx * s->out.scale, g->r.y + dy * s->out.scale, g->r.w, g->r.h };
 		srv_damage_phys(s, g->shown);
 	}
+	srv_covered_tick(s);                              /* (after the animations: a window that has just stopped moving counts) */
 }
 
 /* ---- the flash that shows a screenshot was taken (maintainer, 2026-10-17: a brief flash on the captured area) ----------------- */

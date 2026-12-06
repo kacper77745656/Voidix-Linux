@@ -260,6 +260,12 @@ struct window {
 	                                           active window, not in the shell's list or Alt+Tab, always on top */
 	unsigned thumb; int thumb_w, thumb_h;   /* minimised (one of our own apps): a small copy of its picture for the shell's
 	                                           previews, while the full one is let go (wm_wake_tick, wm.c) */
+	int covered;                            /* other windows hide all of it (srv_covered_tick, srv.c) */
+	uint32_t covered_at;                    /* since when (seat_now) */
+	int cover_suspended;                    /* hidden COVER_SUSPEND_MS or longer: told so ("suspended" in its configure) */
+	uint32_t cover_serial;                  /* the serial of that configure */
+	int cover_quiet;                        /* and the app has taken it in: no frame callbacks until a part of it shows */
+	uint32_t uncovered_at;                  /* when they started again (seat_now; the frame watch counts from it) */
 	uint32_t wake_at;                       /* being brought back after its picture was let go: shown when the app's new
 	                                           picture has come, or at this time (0: not) */
 	struct {                                /* the title as last laid out (wm.c, draw_title): laid out again only when the
@@ -549,6 +555,9 @@ unsigned surface_texture(struct srv *s, struct surface *sf);
 void surface_let_go_texture(struct surface *sf);             /* the GPU's copy freed (taken whole again at the next commit) */
 void srv_client_set_ours(struct wl_client *c);               /* one of our own apps (it uses voidix_scroll_v1: vwin.c) */
 int srv_client_ours(struct wl_client *c);
+void srv_covered_tick(struct srv *s);   /* which windows other windows hide (srv.c; once a round, from srv_tick) */
+long srv_covered_next_ms(struct srv *s, uint32_t now);
+int surface_covered(const struct surface *sf);
 void surface_release_picture(struct surface *sf);
 void surface_drop_cache(struct surface *s);                                            /* forget what a synchronized subsurface kept */
 struct surface *surface_root(struct surface *sf);                                      /* the window's (or popup's, panel's) own surface above a subsurface */
