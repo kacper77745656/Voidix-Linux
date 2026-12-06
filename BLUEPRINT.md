@@ -1,3 +1,3 @@
 # Development notes
 
-vlog keeps the last 10 startup logs (voidix-core 0.35); kit m32: core 0.35, desktop 0.68, voidix-release
+Hover and caret blink redraw only their rows (review item 5): vkit row clip, vwin_redraw_rows, vui rows_ok in Writer, Files, Settings, Database, Spreadsheet; Database no longer redraws on every move; Spreadsheet caret stays lit

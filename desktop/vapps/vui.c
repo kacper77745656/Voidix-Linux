@@ -34,19 +34,36 @@ static int hit_at(struct vui *ui, int x, int y)
 	return -1;
 }
 
+/* The rows of the widget `id` in the last picture, for a picture of only those rows (a hover; with some room for what a
+   widget draws around itself, such as a slider's knob). */
+static void redraw_hit(struct vui *ui, int id)
+{
+	if (id < 0) return;
+	for (int i = 0; i < ui->nhits; i++)
+		if (ui->hits[i].id == id) {
+			int pad = S(ui, 10);
+			vwin_redraw_rows(ui->win, ui->hits[i].r.y - pad, ui->hits[i].r.y + ui->hits[i].r.h + pad);
+			return;
+		}
+}
+
 void vui_pointer(struct vui *ui, int what, int x, int y, int button)
 {
 	switch (what) {
 	case VW_PTR_LEAVE:
+		if (ui->rows_ok && !ui->down && ui->active < 0) redraw_hit(ui, ui->hover_id);
+		else vwin_redraw(ui->win);
 		ui->mx = ui->my = -1;
 		ui->down = 0;
 		ui->active = -1;
-		vwin_redraw(ui->win);
 		return;
-	case VW_PTR_MOVE:
+	case VW_PTR_MOVE: {
 		ui->mx = x; ui->my = y;
-		if (ui->down || hit_at(ui, x, y) != ui->hover_id) vwin_redraw(ui->win);
+		int id = hit_at(ui, x, y);
+		if (ui->down || (id != ui->hover_id && !ui->rows_ok)) vwin_redraw(ui->win);
+		else if (id != ui->hover_id) { redraw_hit(ui, ui->hover_id); redraw_hit(ui, id); }   /* (review 2026-12-06) */
 		return;
+	}
 	case VW_PTR_DOWN:
 		ui->mx = x; ui->my = y;
 		if (button == BTN_LEFT) { ui->down = 1; ui->press = 1; ui->click_x = x; ui->click_y = y; }
@@ -85,6 +102,7 @@ void vui_begin(struct vui *ui, struct vk_canvas *c)
 	ui->nid = 0;
 	ui->nhits = 0;
 	ui->clip_on = 0;
+	ui->caret_y0 = ui->caret_y1 = 0;
 	ui->had_input = ui->click || ui->rclick || ui->press || ui->nkeys;
 }
 
@@ -98,8 +116,10 @@ void vui_end(struct vui *ui)
 	ui->nkeys = 0;
 	if (!ui->down) ui->active = -1;
 	/* A text field with the focus blinks its caret: ask for a picture at the next change (if the app has not asked for an
-	   earlier time already). */
-	vwin_wake_sooner(ui->win, vui_caret_due(ui));
+	   earlier time already); with rows_ok a picture of only the field's rows, made by vwin without the app's timer. */
+	long long due = vui_caret_due(ui);
+	if (!ui->rows_ok) vwin_wake_sooner(ui->win, due);
+	else if (due && ui->caret_y1 > ui->caret_y0) vwin_redraw_rows_at(ui->win, due, ui->caret_y0, ui->caret_y1);
 }
 
 #define BLINK_MS 500
@@ -120,7 +140,7 @@ long long vui_caret_next(long long since)
 
 long long vui_caret_due(struct vui *ui)
 {
-	return ui->focus >= 0 && ui->win->kbd ? vui_caret_next(ui->blink0) : 0;
+	return ui->focus >= 0 && ui->win->kbd && !ui->caret_still ? vui_caret_next(ui->blink0) : 0;
 }
 
 /* The widget's place in the window, shifted for a scrolled area. */
@@ -177,7 +197,7 @@ int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint
 	/* Wholly above or below the picture being drawn (a long scrolled list): nothing would land, so the text is not even
 	   shaped (2026-11-22: Activity shaped every row of its list for every picture). A letter stays within its size of its box. */
 	int top = VY(ui, y);
-	if (top + h + px <= 0 || top - px >= ui->cv->h) return 0;
+	if (top + h + px <= vk_top(ui->cv) || top - px >= vk_bottom(ui->cv)) return 0;
 	return vk_text(ui->cv, ui->font, weight, px, VX(ui, x), top, h, text, col, maxw);
 }
 
@@ -465,7 +485,14 @@ int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int pass
 		}
 		vui_text(ui, tx - scroll_x, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw + scroll_x);
 	}
-	if (focused && ui->win->kbd && vui_caret_on(ui->blink0))
+	if (focused) {                                 /* the rows a blink of the caret changes (vui_end) */
+		struct vui_rect sr = screen_rect(ui, r);
+		int y0 = sr.y, y1 = sr.y + r.h;
+		if (ui->clip_on && y0 < ui->clip.y) y0 = ui->clip.y;
+		if (ui->clip_on && y1 > ui->clip.y + ui->clip.h) y1 = ui->clip.y + ui->clip.h;
+		if (y1 > y0) { ui->caret_y0 = y0; ui->caret_y1 = y1; }
+	}
+	if (focused && ui->win->kbd && (ui->caret_still || vui_caret_on(ui->blink0)))
 		vk_rrect(ui->cv, (float)VX(ui, tx + caret_x - scroll_x), (float)VY(ui, r.y + S(ui, 7)), (float)(S(ui, 1) < 1 ? 1 : S(ui, 1)),
 		         (float)(r.h - S(ui, 14)), 0, C_TEXT);
 	return result;
@@ -488,7 +515,8 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	int x1 = sx + r.w < x0 ? x0 : sx + r.w > w->w ? w->w : sx + r.w, y1 = sy + r.h < y0 ? y0 : sy + r.h > w->h ? w->h : sy + r.h;
 	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	ui->area = (struct vk_canvas){ x1 - x0, y1 - y0, vk_row(w, y0) + x0, w->stride ? w->stride : w->w };
+	ui->area = (struct vk_canvas){ x1 - x0, y1 - y0, vk_row(w, y0) + x0, w->stride ? w->stride : w->w,
+	                               w->clip_on, w->clip_y0 - y0, w->clip_y1 - y0 };
 	ui->cv = &ui->area;
 	ui->ox += x0;
 	ui->oy += y0 - ui->shy;
@@ -508,7 +536,8 @@ void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offs
 	if (bot < top) bot = top;
 	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	ui->area = (struct vk_canvas){ x1 - x0, bot - top, vk_row(w, top) + x0, w->stride ? w->stride : w->w };
+	ui->area = (struct vk_canvas){ x1 - x0, bot - top, vk_row(w, top) + x0, w->stride ? w->stride : w->w,
+	                               w->clip_on, w->clip_y0 - top, w->clip_y1 - top };
 	ui->cv = &ui->area;
 	ui->ox += x0;
 	ui->oy += top - ui->shy;

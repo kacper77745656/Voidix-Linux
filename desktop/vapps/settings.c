@@ -1599,7 +1599,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 {
 	(void)w;
 	vui_begin(&ui, c);
-	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
+	vk_fill(c, C_BG);
 	int sw = S(&ui, SIDEBAR);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
@@ -1683,6 +1683,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Settings", "settings", 960, 640, 640, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	load_apps();
 	power_connect();
 	wifi_connect();

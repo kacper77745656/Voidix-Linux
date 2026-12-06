@@ -75,7 +75,13 @@ struct priv {
 	                                     kept or made until it can (review 2026-12-06: 19 MB for a hidden full-screen one) */
 	int touch[16][2], ntouch;         /* rows the app says it changed in this draw call (vwin_touched); ntouch < 0: any */
 	int mv_set, mv_y, mv_h, mv_dy;    /* vwin_moved in this draw call */
+	int part, part_y0, part_y1;       /* a picture is asked for in which only these rows change (vwin_redraw_rows); `dirty`
+	                                     (a whole picture) wins */
+	long long part_at;                /* the same at a time (vwin_redraw_rows_at: a caret's next blink), these rows: */
+	int part_at_y0, part_at_y1;
 };
+
+static int wants_picture(struct priv *p) { return p->dirty || p->part; }
 
 static int (*prepare_cb)(struct wl_display *, void *);
 static void *prepare_ud;
@@ -207,14 +213,30 @@ static void do_draw(struct priv *p)
 	if (b->b && (b->w != w->w || b->h != w->h)) buf_free(b);
 	if (!b->b && buf_make(p, b, w->w, w->h)) return;
 	struct vk_canvas cv = { w->w, w->h, b->map };
+	/* Only some rows (vwin_redraw_rows; review 2026-12-06: a caret blink in Writer drew and checked all 5 million pixels of a
+	   full-screen window twice a second): the buffer still holds the last picture, so the app's drawing is kept to those rows
+	   (the canvas's clip) and only they are looked at and sent. */
+	int part = !p->dirty && p->part && b->rows && b->rows_known;
+	int py0 = p->part_y0 < 0 ? 0 : p->part_y0, py1 = p->part_y1 > w->h ? w->h : p->part_y1;
+	if (part && py1 <= py0) { p->part = 0; return; }
+	if (part) { cv.clip_on = 1; cv.clip_y0 = py0; cv.clip_y1 = py1; }
 	/* Cleared before the app draws, so that a click handled while drawing (the app changes what it shows after the widgets
-	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. */
+	   were drawn) can ask for the next picture; cleared after, that request was lost until the next event came. A timed
+	   request for rows (the caret) is made again by each picture that still wants it. */
 	p->dirty = 0;
+	p->part = 0;
+	p->part_at = 0;
 	w->fresh = !b->rows || !b->rows_known;
 	w->touched_sure = 0;
 	p->ntouch = -1;
 	p->mv_set = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
+	if (part) {                                     /* only those rows can have changed */
+		if (p->mv_set) { p->mv_set = 0; p->dirty = 1; }  /* (moving rows needs a whole picture: the next one) */
+		p->ntouch = 0;
+		vwin_touched(w, py0, py1);
+		w->touched_sure = 0;
+	}
 	int mv = p->mv_set && !w->fresh && p->mv_y >= 0 && p->mv_y + p->mv_h <= w->h;
 	if (p->mv_set && !mv) vwin_touched(w, p->mv_y, p->mv_y + p->mv_h);
 	if (mv && !p->scroll) { vwin_touched(w, p->mv_y, p->mv_y + p->mv_h); mv = 0; }      /* (no scrolling on the GPU: send the rows) */
@@ -240,6 +262,26 @@ static void do_draw(struct priv *p)
 }
 
 void vwin_redraw(struct vwin *w) { struct priv *p = w->priv; p->dirty = 1; p->draw_tried = 0; }
+
+static void band_join(int *y0, int *y1, int a, int b) { if (a < *y0) *y0 = a; if (b > *y1) *y1 = b; }
+
+void vwin_redraw_rows(struct vwin *w, int y0, int y1)
+{
+	struct priv *p = w->priv;
+	if (y1 <= y0) return;
+	if (p->part) band_join(&p->part_y0, &p->part_y1, y0, y1);
+	else { p->part = 1; p->part_y0 = y0; p->part_y1 = y1; }
+	p->draw_tried = 0;
+}
+
+void vwin_redraw_rows_at(struct vwin *w, long long ms, int y0, int y1)
+{
+	struct priv *p = w->priv;
+	if (!ms || y1 <= y0) return;
+	if (!p->part_at) { p->part_at = ms; p->part_at_y0 = y0; p->part_at_y1 = y1; return; }
+	if (ms < p->part_at) p->part_at = ms;
+	band_join(&p->part_at_y0, &p->part_at_y1, y0, y1);
+}
 
 /* ---- xdg-shell --------------------------------------------------------------------------------------------------------- */
 
@@ -719,11 +761,12 @@ static int vwin_loop_prepare(struct vwin *w, int *timeout)
 	struct priv *p = w->priv;
 	*timeout = 0;
 	if (p->quit || p->broken) return 0;
-	if (p->dirty && !p->draw_tried) return 0;
+	if (wants_picture(p) && !p->draw_tried) return 0;
 	if (wl_display_prepare_read(p->dpy) != 0) return 0;      /* events are waiting to be handled */
 	if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) { p->broken = 1; wl_display_cancel_read(p->dpy); return 0; }
 	long long now = vwin_now_ms(), due = -1;
 	if (p->wake_at && (due < 0 || p->wake_at < due)) due = p->wake_at;
+	if (p->part_at && (due < 0 || p->part_at < due)) due = p->part_at;
 	if (p->rep_code && p->rep_rate && (due < 0 || p->rep_next < due)) due = p->rep_next;
 	*timeout = due < 0 ? -1 : due <= now ? 0 : (int)(due - now);
 	return 1;
@@ -746,13 +789,17 @@ static int vwin_loop_dispatch(struct vwin *w)
 		p->wake_at = 0;
 		if (w->ops->timer) w->ops->timer(w);
 	}
+	if (p->part_at && now >= p->part_at) {
+		p->part_at = 0;
+		vwin_redraw_rows(w, p->part_at_y0, p->part_at_y1);
+	}
 	if (p->rep_code && p->rep_rate && now >= p->rep_next) {
 		p->rep_next = now + 1000 / p->rep_rate;
 		deliver_key(p, p->rep_code);
 	}
 	/* The picture, once per turn. A picture we could not make because the buffer was busy is retried when its release
 	   arrives (that is an event); one asked for while drawing is made at the next event, as it always was. */
-	if (p->dirty && !p->quit && !p->broken) { do_draw(p); p->draw_tried = p->dirty; }
+	if (wants_picture(p) && !p->quit && !p->broken) { do_draw(p); p->draw_tried = wants_picture(p); }
 	if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) p->broken = 1;
 	return !p->quit && !p->broken;
 }
@@ -777,7 +824,7 @@ void vwin_run(struct vwin *w)
 			memcpy(copy, p->watches, sizeof copy);
 			for (int i = 0; i < nwatch; i++)
 				if (pf[1 + i].revents & (POLLIN | POLLHUP | POLLERR)) copy[i].cb(w, copy[i].fd, copy[i].ud);
-			if (p->dirty) p->draw_tried = 0;
+			if (wants_picture(p)) p->draw_tried = 0;
 		}
 	}
 }

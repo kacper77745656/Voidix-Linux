@@ -20,9 +20,15 @@ struct vk_canvas {
 	int stride;                    /* pixels from one row to the next; 0 means w (a picture of its own). A canvas with a
 	                                  bigger stride is a part of another picture: what is drawn into it lands there, cut off
 	                                  at its edges (vui's scroll areas, review 2026-11) */
+	int clip_on, clip_y0, clip_y1; /* clip_on: only rows clip_y0 .. clip_y1 - 1 are drawn into, the others are left as they
+	                                  are (a caret blink or a hover changes a few rows: vwin_redraw_rows, review 2026-12-06).
+	                                  0 (as a canvas made with { w, h, pix } has it): all rows */
 };
 /* Where row y of the canvas starts. */
 static inline uint32_t *vk_row(const struct vk_canvas *c, int y) { return c->pix + (size_t)y * (size_t)(c->stride ? c->stride : c->w); }
+/* The rows that may be drawn into: vk_top(c) .. vk_bottom(c) - 1 (code that writes pixels itself keeps to them). */
+static inline int vk_top(const struct vk_canvas *c) { return c->clip_on && c->clip_y0 > 0 ? c->clip_y0 : 0; }
+static inline int vk_bottom(const struct vk_canvas *c) { return c->clip_on && c->clip_y1 < c->h ? c->clip_y1 : c->h; }
 
 #define VK_RGB(rgb) (0xff000000u | (uint32_t)(rgb))
 #define VK_RGBA(rgb, a) (((uint32_t)(a) << 24) | ((uint32_t)(rgb) & 0xffffffu))
@@ -31,6 +37,8 @@ static inline uint32_t *vk_row(const struct vk_canvas *c, int y) { return c->pix
 
 /* Make every pixel fully transparent. */
 void vk_clear(struct vk_canvas *c);
+/* Every pixel the colour `col` (opaque, 0xffRRGGBB): the background of an app's picture. */
+void vk_fill(struct vk_canvas *c, uint32_t col);
 /* A rectangle with rounded corners (radius r, 0 for square corners). The rectangle may be at fractions of a pixel. */
 void vk_rrect(struct vk_canvas *c, float x, float y, float w, float h, float r, uint32_t col);
 /* The same with a border `bw` wide inside the shape: the border colour first, then the fill inside it. */

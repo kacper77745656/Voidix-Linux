@@ -45,6 +45,10 @@ struct vui {
 	int had_input;                        /* this picture follows a click, a press or a key */
 	int nid, active, focus;               /* widget numbers in call order; the one being held; the text field with the keys */
 	int hover_id;                         /* the hit under the pointer in the last picture (for deciding redraws) */
+	int rows_ok;                          /* set by the app: a hover or a caret blink redraws only its own rows
+	                                         (vwin_redraw_rows; the app clears its picture with vk_fill or vk_clear) */
+	int caret_y0, caret_y1;               /* the window's rows of the text field with the focus in this picture (none: equal) */
+	int caret_still;                      /* set by the app: the text fields' caret stays lit and does not blink */
 	struct { struct vui_rect r; int id; } hits[VUI_MAX_HITS];
 	int nhits;
 	struct { unsigned code; uint32_t ch; int mods, after_press; } keys[VUI_MAX_KEYS];

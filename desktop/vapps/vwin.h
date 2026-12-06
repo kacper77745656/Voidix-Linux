@@ -59,6 +59,15 @@ struct vwin *vwin_create(const char *title, const char *app_id, int logical_w, i
 void vwin_run(struct vwin *w);
 void vwin_quit(struct vwin *w);
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */
+/* Ask for a picture in which only rows y0 .. y1 - 1 (physical px) can look different (a hover, a caret blink): the draw
+   call runs as always, but its canvas lets only those rows be drawn into (vk_canvas's clip; the rest still shows the last
+   picture), and only they are looked at and sent. Several requests before the picture: the rows from the first to the last
+   of them. A whole picture asked for too (vwin_redraw, any input) wins. Only for apps that draw their whole picture every
+   time, starting with vk_fill or vk_clear, and do not use vwin_moved. */
+void vwin_redraw_rows(struct vwin *w, int y0, int y1);
+/* The same at a time (vwin_now_ms), without calling ops->timer; for the draw call only: each picture forgets the time, and
+   a draw call that still wants it asks again. Several in one draw call: the earliest time, all of their rows. */
+void vwin_redraw_rows_at(struct vwin *w, long long ms, int y0, int y1);
 /* In the draw call (see `fresh` above): rows y0 .. y1 - 1 (physical px) may have changed; vwin_touched(w, 0, 0): nothing
    changed. Without a call, any row may have. */
 void vwin_touched(struct vwin *w, int y0, int y1);

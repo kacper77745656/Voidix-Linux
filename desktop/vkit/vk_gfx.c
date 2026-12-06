@@ -25,7 +25,15 @@ uint32_t vk_blend(uint32_t dst, uint32_t col, unsigned cov)
 
 void vk_clear(struct vk_canvas *c)
 {
-	for (int y = 0; y < c->h; y++) memset(vk_row(c, y), 0, (size_t)c->w * 4);
+	for (int y = vk_top(c); y < vk_bottom(c); y++) memset(vk_row(c, y), 0, (size_t)c->w * 4);
+}
+
+void vk_fill(struct vk_canvas *c, uint32_t col)
+{
+	for (int y = vk_top(c); y < vk_bottom(c); y++) {
+		uint32_t *row = vk_row(c, y);
+		for (int x = 0; x < c->w; x++) row[x] = col;
+	}
 }
 
 /* A rounded rectangle's coverage at the pixel (px, py). */
@@ -45,7 +53,7 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 	r = clampf(r, 0, fminf(hx, hy));
 	float ihx = hx - ring, ihy = hy - ring, ir = fmaxf(r - ring, 0);
 	int x0 = imax(0, (int)floorf(x)), x1 = imin(c->w, (int)ceilf(x + w));
-	int y0 = imax(0, (int)floorf(y)), y1 = imin(c->h, (int)ceilf(y + h));
+	int y0 = imax(vk_top(c), (int)floorf(y)), y1 = imin(vk_bottom(c), (int)ceilf(y + h));
 	for (int py = y0; py < y1; py++) {
 		uint32_t *row = vk_row(c, py);
 		float dy = fabsf((float)py + 0.5f - cy);
@@ -85,7 +93,7 @@ void vk_rrect_border(struct vk_canvas *c, float x, float y, float w, float h, fl
 void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col)
 {
 	int x0 = imax(0, (int)floorf(cx - r - 1)), x1 = imin(c->w, (int)ceilf(cx + r + 1));
-	int y0 = imax(0, (int)floorf(cy - r - 1)), y1 = imin(c->h, (int)ceilf(cy + r + 1));
+	int y0 = imax(vk_top(c), (int)floorf(cy - r - 1)), y1 = imin(vk_bottom(c), (int)ceilf(cy + r + 1));
 	for (int py = y0; py < y1; py++) {
 		uint32_t *row = vk_row(c, py);
 		for (int px = x0; px < x1; px++) {
@@ -100,7 +108,7 @@ void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float 
 {
 	float hw = thick / 2;
 	int bx0 = imax(0, (int)floorf(fminf(x0, x1) - hw - 1)), bx1 = imin(c->w, (int)ceilf(fmaxf(x0, x1) + hw + 1));
-	int by0 = imax(0, (int)floorf(fminf(y0, y1) - hw - 1)), by1 = imin(c->h, (int)ceilf(fmaxf(y0, y1) + hw + 1));
+	int by0 = imax(vk_top(c), (int)floorf(fminf(y0, y1) - hw - 1)), by1 = imin(vk_bottom(c), (int)ceilf(fmaxf(y0, y1) + hw + 1));
 	float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
 	for (int py = by0; py < by1; py++) {
 		uint32_t *row = vk_row(c, py);
@@ -116,9 +124,10 @@ void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float 
 
 void vk_mask(struct vk_canvas *c, const uint8_t *cov, int w, int h, int x, int y, uint32_t col)
 {
+	int top = vk_top(c), bot = vk_bottom(c);
 	for (int j = 0; j < h; j++) {
 		int py = y + j;
-		if (py < 0 || py >= c->h) continue;
+		if (py < top || py >= bot) continue;
 		uint32_t *row = vk_row(c, py);
 		for (int i = 0; i < w; i++) {
 			int px = x + i;
@@ -130,9 +139,10 @@ void vk_mask(struct vk_canvas *c, const uint8_t *cov, int w, int h, int x, int y
 
 void vk_blit(struct vk_canvas *dst, const struct vk_canvas *src, int x, int y)
 {
+	int top = vk_top(dst), bot = vk_bottom(dst);
 	for (int j = 0; j < src->h; j++) {
 		int py = y + j;
-		if (py < 0 || py >= dst->h) continue;
+		if (py < top || py >= bot) continue;
 		const uint32_t *s = vk_row(src, j);
 		uint32_t *row = vk_row(dst, py);
 		for (int i = 0; i < src->w; i++) {

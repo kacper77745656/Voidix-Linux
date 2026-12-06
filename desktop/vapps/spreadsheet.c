@@ -474,7 +474,7 @@ static double cell_num(int r, int c, int *ok)
 static void pie_slice(struct vk_canvas *c, float cx, float cy, float rad, double a0, double a1, uint32_t col)
 {
 	int x0 = (int)(cx - rad - 1), x1 = (int)(cx + rad + 1), y0 = (int)(cy - rad - 1), y1 = (int)(cy + rad + 1);
-	for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < c->h; y++) {
+	for (int y = y0 < vk_top(c) ? vk_top(c) : y0; y <= y1 && y < vk_bottom(c); y++) {
 		uint32_t *row = vk_row(c, y);
 		for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < c->w; x++) {
 			int cov = 0;
@@ -1036,7 +1036,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	(void)w;
 	relayout();
 	vui_begin(&ui, c);
-	for (int y = 0; y < c->h; y++) { uint32_t *row = vk_row(c, y); for (int x = 0; x < c->w; x++) row[x] = C_BG; }
+	vk_fill(c, C_BG);
 	int smx = ui.mx, smy = ui.my;
 	int blocked = da_modal() || popup != P_NONE;
 	if (blocked) ui.mx = ui.my = -1;
@@ -1057,8 +1057,6 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vui_end(&ui);
 	da_update_title();
 	if (da.status_until) vwin_wake_sooner(win, da.status_until);
-	long long cd = vui_caret_due(&ui);
-	if (cd) vwin_wake_sooner(win, cd);
 }
 
 /* ---- input -------------------------------------------------------------------------------------------------------------- */
@@ -1241,8 +1239,6 @@ static void on_timer(struct vwin *w)
 	if (da.status_until && now >= da.status_until) { da.status[0] = 0; da.status_until = 0; vwin_redraw(win); }
 	long long next = da.status_until;
 	if (quit_at && (!next || quit_at < next)) next = quit_at;
-	long long cd = vui_caret_due(&ui);
-	if (cd && (!next || cd < next)) next = cd;
 	if (next) vwin_wake_at(win, next);
 }
 
@@ -1300,6 +1296,8 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Spreadsheet", "spreadsheet", lw, lh, 640, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
+	ui.caret_still = 1;                /* the text fields' caret stays lit, as in the cells (maintainer, 2026-12-06) */
 	da_start(win, &ui);
 	if (file) da_open_path(file);
 	if (secs) { quit_at = vwin_now_ms() + secs * 1000L; vwin_wake_at(win, quit_at); }

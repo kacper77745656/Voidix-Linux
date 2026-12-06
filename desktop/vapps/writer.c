@@ -1538,13 +1538,13 @@ static void draw_doc(struct vk_canvas *c, int focused)
 	}
 	/* the caret */
 	if (focused && !has_sel() && modal == M_NONE) {
-		if (vui_caret_on(blink0)) {
-			int x, y, h;
-			caret_point(caret, caret_eol, &x, &y, &h);
-			if (y + h > top && y < bot) {
-				int y0 = y < top ? top : y, y1 = y + h > bot ? bot : y + h;
+		int x, y, h;
+		caret_point(caret, caret_eol, &x, &y, &h);
+		if (y + h > top && y < bot) {
+			int y0 = y < top ? top : y, y1 = y + h > bot ? bot : y + h;
+			if (vui_caret_on(blink0))
 				vk_rrect(c, (float)x, (float)y0, (float)(s + s / 2 + 1), (float)(y1 - y0), 0, VK_RGB(dark ? 0xeef0f4 : 0x111318));
-			}
+			vwin_redraw_rows_at(win, vui_caret_next(blink0), y0, y1);   /* its next blink: only these rows (review 2026-12-06) */
 		}
 	}
 	/* a thin scroll bar */
@@ -1793,7 +1793,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vui_begin(&ui, c);
 	name_fid = -1;
 	relayout();
-	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
+	vk_fill(c, C_BG);
 	int smx = ui.mx, smy = ui.my;
 	int blocked = modal != M_NONE || popup != P_NONE;
 	if (blocked) ui.mx = ui.my = -1;
@@ -1827,9 +1827,8 @@ static void rearm(void)
 #define NEXT(t) do { long long t_ = (t); if (t_ && (!next || t_ < next)) next = t_; } while (0)
 	NEXT(status_until);
 	NEXT(quit_at);
-	if (win->kbd && modal == M_NONE && !has_sel()) NEXT(vui_caret_next(blink0));     /* the document's caret (see vui.h) */
 	if (dragging && drag_scroll) NEXT(now + 30);
-	NEXT(vui_caret_due(&ui));
+	/* (the carets' blinks are not here: draw_doc and vui_end ask vwin for a picture of their rows) */
 #undef NEXT
 	if (next) vwin_wake_at(win, next);
 }
@@ -2034,6 +2033,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Writer", "writer", lw, lh, 600, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	theme_load();
 	blink0 = vwin_now_ms();
 	if (file) open_path(file);

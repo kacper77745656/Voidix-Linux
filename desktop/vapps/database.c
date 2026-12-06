@@ -1387,7 +1387,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 {
 	(void)w;
 	vui_begin(&ui, c);
-	for (int y = 0; y < c->h; y++) { uint32_t *row = vk_row(c, y); for (int x = 0; x < c->w; x++) row[x] = C_BG; }
+	vk_fill(c, C_BG);
 	if (cur.table >= db->nt) tabs_settle();
 	int smx = ui.mx, smy = ui.my, blocked = da_modal() || popup != P_NONE;
 	if (blocked) ui.mx = ui.my = -1;
@@ -1415,8 +1415,6 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vui_end(&ui);
 	da_update_title();
 	if (da.status_until) vwin_wake_sooner(win, da.status_until);
-	long long cd = vui_caret_due(&ui);
-	if (cd) vwin_wake_sooner(win, cd);
 }
 
 /* ---- input -------------------------------------------------------------------------------------------------------------- */
@@ -1425,6 +1423,8 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 {
 	(void)w;
 	vui_pointer(&ui, what, x, y, button);
+	/* (a move or the pointer leaving: vui asks for what changed; until 2026-12-06 every move redrew the whole window) */
+	if (what == VW_PTR_MOVE || what == VW_PTR_LEAVE) return;
 	if (da_modal() || popup != P_NONE || what != VW_PTR_DOWN || button != BTN_LEFT) { vwin_redraw(win); return; }
 	if (editing && !(x >= edit_rect.x && x < edit_rect.x + edit_rect.w && y >= edit_rect.y && y < edit_rect.y + edit_rect.h)) {
 		if (!commit_edit()) { vwin_redraw(win); return; }
@@ -1621,6 +1621,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Database", "database", lw, lh, 880, 520, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	da_start(win, &ui);
 	if (file) da_open_path(file);
 	if (secs) { quit_at = vwin_now_ms() + secs * 1000L; vwin_wake_at(win, quit_at); }

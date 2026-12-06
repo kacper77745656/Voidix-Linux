@@ -1478,7 +1478,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	(void)w;
 	vui_begin(&ui, c);
 	search_fid = modal_fid = -1;
-	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
+	vk_fill(c, C_BG);
 	int smx = ui.mx, smy = ui.my;
 	int blocked = modal != M_NONE || menu_open || job_visible();
 	/* dragging: starts once the held button has moved 8 px from where it went down; ends when it is let go */
@@ -1779,7 +1779,6 @@ static void rearm(void)
 	NEXT(status_until);
 	if (job.active && !job_visible()) NEXT(job.start + 400);
 	if (job_visible() && job.total == 0) NEXT(now + 60);
-	NEXT(vui_caret_due(&ui));
 	NEXT(quit_at);
 	if (drag_scroll) NEXT(now + 16);
 #undef NEXT
@@ -1929,6 +1928,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Files", "files", 1000, 680, 700, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	load_apps();
 	snprintf(cwd, sizeof cwd, "%s", home);
 	if (start && enter_folder(start, 0)) snprintf(cwd, sizeof cwd, "%s", home);
