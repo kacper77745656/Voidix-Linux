@@ -3,7 +3,7 @@
 # are built from tests/ with `make test-progs`, for the tests in the workspace only.
 # Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
 # libffi; wayland-scanner and expat at build time) and Mesa (EGL, OpenGL ES, GBM; milestone 8) from the Voidix packages.
-# Text, PNG and zip use our own code (vcomp/ttf.c, vkit/vk_z.c; FreeType, HarfBuzz and zlib until 2026-12-07). The Inter font files are the package inter-font.
+# Text, PNG and zip use our own code (vcomp/ttf.c, vkit/vk_z.c; FreeType, HarfBuzz and zlib until 2026-12-06). The Inter font files are the package inter-font.
 #   make                      build with the system compiler
 #   make DESTDIR=... install
 #   make dist                 reproducible source archive for recipes/voidix-desktop

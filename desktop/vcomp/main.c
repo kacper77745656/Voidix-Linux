@@ -480,7 +480,7 @@ static void bg_make(struct vcomp *v, int force)
 		int pw, ph, w, h;
 		uint32_t *pix = look_picture_read(path, &pw, &ph), *fit = NULL;
 		/* Settings cut it for this screen already: then it goes up as it is, without a second copy of 20 MB (review
-		   2026-12-07); a picture made for another screen is cut and made smaller here */
+		   2026-12-06); a picture made for another screen is cut and made smaller here */
 		if (pix && draw_fill_is_same(pw, ph, v->kms.width, v->kms.height)) {
 			for (size_t i = 0; i < (size_t)pw * ph; i++) pix[i] &= 0xFFFFFF;   /* as draw_fill_picture gives it */
 			fit = pix; pix = NULL; w = pw; h = ph;

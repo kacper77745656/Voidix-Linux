@@ -1,6 +1,6 @@
 /* A small PNG reader for app icons (decision of 2026-10-18): plain 8-bit PNGs only, no interlacing, no palette; grey, grey
    with alpha, RGB and RGBA. Everything else is refused with a reason. The compressed data is inflated (our own vk_z.c,
-   zlib before 2026-12-07) into a buffer
+   zlib before 2026-12-06) into a buffer
    whose size is worked out from the header first, so a file can never make this code use more memory than that size
    (at most 2048 x 2048 pixels). Chunk checksums are checked. See vk.h. */
 #include "vk.h"

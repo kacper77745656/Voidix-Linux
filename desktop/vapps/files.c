@@ -449,7 +449,7 @@ static void refresh(void)
 /* ---- going places ------------------------------------------------------------------------------------------------------- */
 
 #define HIST 32
-static char *hist[HIST];                /* "\1" is the Trash; each as long as its path (review 2026-12-07: was 32 x 4 KB) */
+static char *hist[HIST];                /* "\1" is the Trash; each as long as its path (review 2026-12-06: was 32 x 4 KB) */
 static int nhist;
 
 static void hist_push(void)
@@ -1110,7 +1110,7 @@ static char **drag_list;
 static int drag_n;
 static struct { struct vui_rect r; int trash; size_t at; } drops[MAX_DROPS];   /* at: its folder in dpool */
 static int ndrops, drop_hot = -1;
-static char *dpool;                             /* the drop folders' paths, one after another (review 2026-12-07: was */
+static char *dpool;                             /* the drop folders' paths, one after another (review 2026-12-06: was */
 static size_t dpool_n, dpool_cap;               /* 96 x 4 KB); kept only while dragging */
 #define DROP_PATH(i) (dpool + drops[i].at)
 

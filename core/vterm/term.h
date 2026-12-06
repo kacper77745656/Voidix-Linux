@@ -46,7 +46,7 @@ struct term {
 	uint8_t *dirty;                  /* per row: needs redrawing */
 	uint32_t last_ch;
 
-	/* scroll-back (main screen only): a ring of sb_max lines, each kept without its blank end (review 2026-12-07, item 9:
+	/* scroll-back (main screen only): a ring of sb_max lines, each kept without its blank end (review 2026-12-06, item 9:
 	   whole rows were kept, 5000 x the width x 16 bytes, 14 MB for a full one in Terminal; most lines are short) */
 	struct sbline **sb;              /* NULL: an empty line */
 	struct cell *sb_row;             /* term_row's copy of a scroll-back line, as wide as the screen */

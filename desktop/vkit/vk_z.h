@@ -1,5 +1,5 @@
 /* vk_z: our own deflate, the compression of PNG and zip files (RFC 1950 and 1951), in place of zlib (desktop review,
-   2026-12-07; maintainer: "as light as possible"). Inflating reads PNG icons, pictures and wallpapers (vk_png.c); deflating
+   2026-12-06; maintainer: "as light as possible"). Inflating reads PNG icons, pictures and wallpapers (vk_png.c); deflating
    writes screenshots (Snipping) and .docx / .xlsx files (vzip.c). The compressor is greedy LZ77 with hash chains of 32,
    as zlib's level 3, and a Huffman table of its own for each block (or the fixed one, or no compression, whichever is
    smallest). */

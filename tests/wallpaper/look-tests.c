@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 	ok(fit && rw == 2880 && rh == 1800, "4000x3000 on 2880x1800: exactly the screen");
 	free(fit);
 	free(big);
-	/* (review 2026-12-07) a picture already cut for the screen goes up as it is (vcomp main.c): draw_fill_is_same says so
+	/* (review 2026-12-06) a picture already cut for the screen goes up as it is (vcomp main.c): draw_fill_is_same says so
 	   only when draw_fill_picture would give the same pixels */
 	uint32_t *same = malloc((size_t)288 * 180 * 4);
 	for (int i = 0; i < 288 * 180; i++) same[i] = (uint32_t)i * 2654435761u | 0xff000000u;

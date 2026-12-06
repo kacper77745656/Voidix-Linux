@@ -1,5 +1,5 @@
 /* Text for the compositor's own drawing (title bars and the Alt+Tab list), the shell and our apps: our own font code
-   (ttf.c, since 2026-12-07; before, HarfBuzz and FreeType) places the letters and draws them, the font is Inter
+   (ttf.c, since 2026-12-06; before, HarfBuzz and FreeType) places the letters and draws them, the font is Inter
    (Regular, SemiBold and their italics) from /usr/share/fonts/inter. Only these font
    files are ever loaded, so no app-supplied font data reaches this code;
    an app only supplies the words, which are shaped with our font. */

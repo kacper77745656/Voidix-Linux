@@ -1,7 +1,7 @@
 /* Text drawing: see text.h. Our own font code (ttf.c) reads the font files, places the letters and draws them: no hinting
    (the screen is 2880 x 1800, letters are 26 pixels tall and smooth), grey-scale smoothing, letter positions rounded to
    whole pixels. Each of the four files is mapped once (shared with every program that maps it); each size keeps the
-   pictures of the glyphs it drew in a table that grows as glyphs come (desktop review, 2026-12-07: FreeType opened the
+   pictures of the glyphs it drew in a table that grows as glyphs come (desktop review, 2026-12-06: FreeType opened the
    file again and made a 32 KB table for every size). */
 #define _GNU_SOURCE
 #include "text.h"

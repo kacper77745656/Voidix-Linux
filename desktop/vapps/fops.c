@@ -280,7 +280,7 @@ int fops_remove(const char *path, fops_progress progress, void *ud)
 /* ---- copying and moving ------------------------------------------------------------------------------------------------------ */
 
 /* The kernel copies (copy_file_range: no buffer of ours, and on one disk often no copying at all); where it cannot (another
-   filesystem, a kernel without it) a buffer of 256 KB for this copy only (review 2026-12-07: it was a static buffer, kept
+   filesystem, a kernel without it) a buffer of 256 KB for this copy only (review 2026-12-06: it was a static buffer, kept
    by Files, Writer, Spreadsheet and Database after their first copy). */
 static int copy_data(int in, int out, struct run *run)
 {

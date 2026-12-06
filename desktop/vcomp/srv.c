@@ -914,7 +914,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	uint8_t *nm = NULL;
 	int alpha = fmt == WL_SHM_FORMAT_ARGB8888;
 	/* the see-through map only for the shell's panels, the one place it is asked (panel_hit); an outside app's window with
-	   alpha made one of up to 648 KB and looked at every changed pixel for nothing (review 2026-12-07) */
+	   alpha made one of up to 648 KB and looked at every changed pixel for nothing (review 2026-12-06) */
 	int want_mask = gpu && alpha && s->panel;
 	if (resized && !gpu) {
 		np = malloc((size_t)w * h * 4);

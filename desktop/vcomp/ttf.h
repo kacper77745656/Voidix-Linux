@@ -1,4 +1,4 @@
-/* ttf: our own reader for the Inter font files, in place of FreeType and HarfBuzz (desktop review, 2026-12-07; maintainer:
+/* ttf: our own reader for the Inter font files, in place of FreeType and HarfBuzz (desktop review, 2026-12-06; maintainer:
    "replace HarfBuzz, FreeType and zlib with our own code that's as light as possible"). It does what the desktop's text
    needs and nothing more:
    - characters to glyphs (cmap formats 4 and 12), advances (hmtx), the line's height (hhea);

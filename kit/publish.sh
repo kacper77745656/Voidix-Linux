@@ -7,6 +7,7 @@
 # BRANCH (default artifacts) can be another branch for a test. Prints the download link.
 set -e
 TAR=$1; MSG=$2; OLD=$3
+case $TAR in /*) ;; *) TAR=$PWD/$TAR ;; esac      # (the copy below runs in $ART)
 [ -f "$TAR" ] && [ -n "$MSG" ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 git lfs version >/dev/null 2>&1 || { echo "git-lfs is not installed"; exit 1; }
 BRANCH=${BRANCH:-artifacts}

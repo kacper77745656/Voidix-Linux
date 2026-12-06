@@ -1,3 +1,3 @@
 # Development notes
 
-desktop: memory fixes from the review (scroll-back, wallpaper, mask, Files)
+Publish kits m31 and m32 (artifacts 8582534); ledger; correct today's dates
