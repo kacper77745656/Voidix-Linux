@@ -66,14 +66,35 @@ run() {   # run MODE ENV...
 run cpu &
 run gpu HH_GPU_TEX=1 &
 wait
-python3 - $R > $R/same.txt <<'PY'
+python3 -I - $R > $R/same.txt <<'PY'
 import sys
-from PIL import Image, ImageChops, ImageDraw
 r = sys.argv[1]
+def ppm(path):   # (no PIL on Voidix, 2026-12-06): binary P6, 8 bits
+    d = open(path, 'rb').read()
+    f, i = [], 0
+    while len(f) < 4:
+        while d[i:i + 1].isspace(): i += 1
+        if d[i:i + 1] == b'#':
+            while d[i:i + 1] != b'\n': i += 1
+            continue
+        j = i
+        while not d[j:j + 1].isspace(): j += 1
+        f.append(d[i:j]); i = j
+    w, h = int(f[1]), int(f[2])
+    return w, h, d[i + 1:i + 1 + w * h * 3]
 for i in range(9):
-    a, b = (Image.open('%s/%s/%d.ppm' % (r, m, i)).convert('RGB') for m in ('cpu', 'gpu'))
-    for im in (a, b): ImageDraw.Draw(im).rectangle((1330, 830, 1439, 899), fill=(0, 0, 0))   # the clock and date
-    print(i, ImageChops.difference(a, b).getbbox())
+    try: (w, h, a), (w2, h2, b) = (ppm('%s/%s/%d.ppm' % (r, m, i)) for m in ('cpu', 'gpu'))
+    except OSError as e: print(i, 'missing', e); continue
+    if (w, h) != (w2, h2): print(i, 'sizes', w, h, w2, h2); continue
+    box = None                                     # the box of pixels that differ, the clock and date left out
+    for y in range(h):
+        ra, rb = a[y * w * 3:(y + 1) * w * 3], b[y * w * 3:(y + 1) * w * 3]
+        if ra == rb: continue
+        for x in range(w):
+            if 1330 <= x <= 1439 and 830 <= y <= 899: continue
+            if ra[x * 3:x * 3 + 3] != rb[x * 3:x * 3 + 3]:
+                box = (x, y, x + 1, y + 1) if box is None else (min(box[0], x), min(box[1], y), max(box[2], x + 1), max(box[3], y + 1))
+    print(i, box)
 PY
 for i in 0 1 2 3 4 5 6 7 8; do
 	if grep -q "^$i None" $R/same.txt; then ok "screenshot $i is the same on both paths"

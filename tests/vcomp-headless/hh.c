@@ -352,6 +352,11 @@ static void run_step(struct step *st)
 		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);
 		fflush(stdout);
 		hh_tex_rows = 0;
+	} else if (!strcmp(st->cmd, "texpix")) {              /* pixels sent to textures since the last "texpix" (HH_GPU_TEX) */
+		extern unsigned long long hh_tex_px;
+		printf("hh: texpix %s %llu\n", st->arg, hh_tex_px);
+		fflush(stdout);
+		hh_tex_px = 0;
 	} else if (!strcmp(st->cmd, "scenecheck")) {          /* "scenecheck X Y W H": srv_render_frame for that part, against everything */
 		int cx, cy, cw, ch;                                 /* drawn whole (HH_GPU_TEX; only pictures are drawn by the stub) */
 		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {

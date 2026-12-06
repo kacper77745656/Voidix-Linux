@@ -422,6 +422,46 @@ void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32
 	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, pix);
 }
 
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
+/* Rows further apart than the box is wide are read in place when the GPU can be told how far apart they are (OpenGL ES 3, or
+   ES 2 with GL_EXT_unpack_subimage; the laptop has ES 3.2); otherwise they go through a small buffer, CHUNK_PX pixels at a
+   time. -1: not looked at yet. */
+static int unpack_rows = -1;
+
+void gpu_texture_update_rect(unsigned tex, int x, int y, int w, int h, const void *pix, int stride)
+{
+	if (w < 1 || h < 1) return;
+	glBindTexture(GL_TEXTURE_2D, tex);
+	if (stride == w * 4 || h == 1) { glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix); return; }
+	if (unpack_rows < 0) {
+		const char *v = (const char *)glGetString(GL_VERSION), *e = (const char *)glGetString(GL_EXTENSIONS);
+		unpack_rows = (v && !strncmp(v, "OpenGL ES ", 10) && v[10] >= '3' && v[10] <= '9') || has_word(e, "GL_EXT_unpack_subimage");
+		gpu_log("gpu: boxes of pictures sent %s", unpack_rows ? "in place" : "through a buffer (no GL_UNPACK_ROW_LENGTH)");
+	}
+	if (unpack_rows && stride % 4 == 0) {
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		return;
+	}
+	enum { CHUNK_PX = 32768 };                       /* (128 KB) */
+	int rows = CHUNK_PX / w > 0 ? CHUNK_PX / w : 1;
+	if (rows > h) rows = h;
+	uint32_t *tmp = malloc((size_t)w * 4 * (size_t)rows);
+	const uint8_t *src = pix;
+	for (int r = 0; r < h;) {
+		int m = tmp ? (h - r < rows ? h - r : rows) : 1;
+		if (tmp) {
+			for (int k = 0; k < m; k++) memcpy(tmp + (size_t)k * w, src + (size_t)(r + k) * stride, (size_t)w * 4);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, x, y + r, w, m, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+		} else glTexSubImage2D(GL_TEXTURE_2D, 0, x, y + r, w, 1, GL_RGBA, GL_UNSIGNED_BYTE, src + (size_t)r * stride);   /* (no memory: a row at a time) */
+		r += m;
+	}
+	free(tmp);
+}
+
 void gpu_texture_free(unsigned tex)
 {
 	GLuint t = tex;

@@ -78,6 +78,9 @@ unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix);
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
 /* Replace `rows` rows of the picture, from row `y0` on (`pix` points at the first of them; the rows are `w` pixels wide). */
 void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);
+/* Replace the box x, y, w x h of the picture: `pix` points at its first pixel, its rows `stride` bytes apart (an app's picture:
+   only the box that changed is sent, not whole rows; desktop review item 6, 2026-12-06). */
+void gpu_texture_update_rect(unsigned tex, int x, int y, int w, int h, const void *pix, int stride);
 void gpu_texture_free(unsigned tex);
 /* Read back the picture the GPU is drawing into now (after gpu_target_picture, not the screen): w * h pixels, each as the bytes
    B, G, R, X (the word 0xXXRRGGBB, X = 0xff), top row first, into `out`. 0 on success. (The screenshots of the Snipping app.) */

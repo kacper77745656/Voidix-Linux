@@ -1,6 +1,7 @@
 /* vwin: see vwin.h. */
 #define _GNU_SOURCE
 #include "vwin.h"
+#include "../vkit/vk_dmg.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -24,8 +25,7 @@ struct buf {
 	size_t size;
 	int w, h;
 	int busy;
-	uint64_t *rows;                 /* one number per row of the picture last given to the compositor (see changed_rows) */
-	int rows_known;
+	struct vk_dmg dmg;              /* numbers for the rows and tiles of the picture last given to the compositor (vkit/vk_dmg.c) */
 };
 
 struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; };
@@ -99,7 +99,7 @@ long long vwin_now_ms(void)
 static void buf_free(struct buf *b)
 {
 	if (b->b) { wl_buffer_destroy(b->b); munmap(b->map, b->size); }
-	free(b->rows);
+	vk_dmg_free(&b->dmg);
 	memset(b, 0, sizeof *b);
 }
 
@@ -128,53 +128,9 @@ static int buf_make(struct priv *p, struct buf *b, int w, int h)
 	return 0;
 }
 
-/* Which rows of the picture changed since the last one given to the compositor (maintainer, 2026-11-15: the GPU went to 28 %
-   while the pointer moved over Activity: every change, even one line's highlight, was reported as "the whole window", so
-   the compositor sent the whole picture to the GPU and drew all of it again). The apps draw their whole picture each time;
-   here a number is worked out for every row and compared with the row's number from last time. The runs of changed rows are
-   returned in run[] (y, height pairs; at most max of them, the rest joined into the last one). Returns the number of runs:
-   0 = nothing changed; -1 = not known (the first picture, or no memory): everything. */
-static uint64_t row_number(const uint32_t *px, int w)
-{
-	uint64_t h = 0x9e3779b97f4a7c15ull;
-	int i = 0;
-	for (; i + 1 < w; i += 2) {
-		uint64_t v = (uint64_t)px[i] | (uint64_t)px[i + 1] << 32;
-		h = (h ^ v) * 0xff51afd7ed558ccdull;
-		h ^= h >> 29;
-	}
-	if (i < w) { h = (h ^ px[i]) * 0xff51afd7ed558ccdull; h ^= h >> 29; }
-	return h;
-}
-
-/* The rows to look at: the app's list (vwin_touched; ntouch < 0: all rows). sure: the app knows they changed, so they are
-   sent without looking, and their numbers become "not known" (0; row_number never gives 0 for a row it looked at). */
-static int changed_rows(struct buf *b, int run[][2], int max, const int (*touch)[2], int ntouch, int sure)
-{
-	if (!b->rows) { b->rows = malloc(sizeof *b->rows * (size_t)b->h); b->rows_known = 0; }
-	if (!b->rows) return -1;
-	int n = 0, known = b->rows_known;
-	int last = b->h;
-	int all[1][2] = { { 0, last } };
-	if (!known || ntouch < 0) { touch = (const int (*)[2])all; ntouch = 1; sure = 0; }
-	for (int k = 0; k < ntouch; k++) {
-		int y0 = touch[k][0] < 0 ? 0 : touch[k][0], y1 = touch[k][1] > last ? last : touch[k][1];
-		for (int y = y0; y < y1; y++) {
-			uint64_t v = 0;
-			if (!sure) {
-				v = row_number((const uint32_t *)b->map + (size_t)y * b->w, b->w);
-				if (!v) v = 1;
-				if (known && v == b->rows[y]) continue;
-			}
-			b->rows[y] = v;
-			if (n && run[n - 1][0] + run[n - 1][1] == y) run[n - 1][1]++;            /* the run goes on */
-			else if (n < max) { run[n][0] = y; run[n][1] = 1; n++; }
-			else run[n - 1][1] = y + 1 - run[n - 1][0];                              /* too many runs: the last one takes the rest */
-		}
-	}
-	b->rows_known = 1;
-	return known ? n : -1;
-}
+/* Which parts of the picture changed since the last one given to the compositor: vkit/vk_dmg.c (maintainer, 2026-11-15: the GPU
+   went to 28 % while the pointer moved over Activity: every change, even one line's highlight, was reported as "the whole
+   window"; rows then, since 2026-12-06 boxes of whole tiles in the changed rows). */
 
 void vwin_touched(struct vwin *w, int y0, int y1)
 {
@@ -216,7 +172,7 @@ static void do_draw(struct priv *p)
 	/* Only some rows (vwin_redraw_rows; review 2026-12-06: a caret blink in Writer drew and checked all 5 million pixels of a
 	   full-screen window twice a second): the buffer still holds the last picture, so the app's drawing is kept to those rows
 	   (the canvas's clip) and only they are looked at and sent. */
-	int part = !p->dirty && p->part && b->rows && b->rows_known;
+	int part = !p->dirty && p->part && b->dmg.known;
 	int py0 = p->part_y0 < 0 ? 0 : p->part_y0, py1 = p->part_y1 > w->h ? w->h : p->part_y1;
 	if (part && py1 <= py0) { p->part = 0; return; }
 	if (part) { cv.clip_on = 1; cv.clip_y0 = py0; cv.clip_y1 = py1; }
@@ -226,7 +182,7 @@ static void do_draw(struct priv *p)
 	p->dirty = 0;
 	p->part = 0;
 	p->part_at = 0;
-	w->fresh = !b->rows || !b->rows_known;
+	w->fresh = !b->dmg.known;
 	w->touched_sure = 0;
 	p->ntouch = -1;
 	p->mv_set = 0;
@@ -240,23 +196,19 @@ static void do_draw(struct priv *p)
 	int mv = p->mv_set && !w->fresh && p->mv_y >= 0 && p->mv_y + p->mv_h <= w->h;
 	if (p->mv_set && !mv) vwin_touched(w, p->mv_y, p->mv_y + p->mv_h);
 	if (mv && !p->scroll) { vwin_touched(w, p->mv_y, p->mv_y + p->mv_h); mv = 0; }      /* (no scrolling on the GPU: send the rows) */
-	if (mv && b->rows && b->rows_known) {                          /* the row numbers move with the rows */
-		int y = p->mv_y, h = p->mv_h, d = p->mv_dy, k = d > 0 ? d : -d;
-		uint64_t *r = b->rows + y;
-		if (d > 0) memmove(r, r + d, sizeof *r * (size_t)(h - d)); else memmove(r + k, r, sizeof *r * (size_t)(h - k));
-		memset(d > 0 ? r + h - d : r, 0, sizeof *r * (size_t)k);  /* the rows that came in: not known */
-	}
+	if (mv) vk_dmg_moved(&b->dmg, p->mv_y, p->mv_h, p->mv_dy);      /* the row numbers move with the rows */
 	if (mv && p->ntouch >= 0) {                                    /* the rows that came in are always sent */
 		int y = p->mv_y, h = p->mv_h, d = p->mv_dy;
 		if (d > 0) vwin_touched(w, y + h - d, y + h); else vwin_touched(w, y, y - d);
 	}
-	int run[16][2], n = changed_rows(b, run, 16, (const int (*)[2])p->touch, p->ntouch, w->touched_sure);
+	struct vk_box box[16];                          /* (vcomp takes 16 boxes a picture; more: all of it, srv_priv.h) */
+	int n = vk_dmg_find(&b->dmg, b->map, w->w, w->h, (const int (*)[2])p->touch, p->ntouch, w->touched_sure, box, 16);
 	if (n == 0 && !mv) return;                       /* the same picture as last time: nothing to tell the compositor */
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
 	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
 	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
-	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, 0, run[i][0], w->w, run[i][1]);
+	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
 	wl_surface_commit(p->surf);
 	b->busy = 1;
 }
@@ -332,7 +284,7 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	   shows the window when it comes (vcomp/wm.c, wm_wake_tick). If the buffer was still the compositor's when the
 	   suspend came, it may still be here: its rows are then forgotten, which has the same effect as a new one. */
 	if (susp && !p->suspended && !p->buf.busy) buf_free(&p->buf);
-	if (!susp && p->suspended) { p->buf.rows_known = 0; p->dirty = 1; }
+	if (!susp && p->suspended) { vk_dmg_forget(&p->buf.dmg); p->dirty = 1; }
 	p->suspended = susp;
 	if (w > 0 && h > 0) set_size(p, w, h);
 }

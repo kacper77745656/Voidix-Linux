@@ -32,6 +32,7 @@ static void free_buffer(struct panel *p)
 {
 	if (p->b.buf) wl_buffer_destroy(p->b.buf);
 	p->b = (struct pbuf){ 0 };
+	vk_dmg_free(&p->dmg);
 	if (p->map) munmap(p->map, p->map_size);
 	p->map = NULL;
 	p->bw = p->bh = 0;
@@ -125,6 +126,7 @@ void panel_flush(struct panel *p)
 	int s = p->sh->scale;
 	if ((!p->map || p->bw != p->w * s || p->bh != p->h * s) && make_buffer(p, p->w * s, p->h * s)) return;
 	struct pbuf *b = &p->b;
+	int moved = p->pend_move;
 	if (p->pend_move) {
 		voidix_panel_set_position(p->vp, p->pend_x, p->pend_y, (uint32_t)p->pend_animate);
 		p->x = p->pend_x;
@@ -134,11 +136,18 @@ void panel_flush(struct panel *p)
 	struct vk_canvas c = { p->bw, p->bh, b->pix, 0 };
 	vk_clear(&c);
 	if (p->ops->draw) p->ops->draw(p, &c);
+	p->dirty = 0;
+	/* Only what changed goes to the compositor (2026-12-06, desktop review item 6: the whole panel was sent each time, for the
+	   bar's clock once a minute and for every hover): boxes of whole tiles in the rows that changed (vkit/vk_dmg.c). Nothing
+	   changed: no picture (a new place still needs a commit to take effect). */
+	struct vk_box box[16];                     /* (vcomp takes 16 boxes a picture; more: all of it) */
+	int n = vk_dmg_find(&p->dmg, b->pix, p->bw, p->bh, NULL, -1, 0, box, 16);
+	if (n == 0) { if (moved) wl_surface_commit(p->surf); return; }
 	wl_surface_attach(p->surf, b->buf, 0, 0);
-	wl_surface_damage_buffer(p->surf, 0, 0, p->bw, p->bh);
+	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, p->bw, p->bh);
+	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
 	wl_surface_commit(p->surf);
 	b->busy = 1;
-	p->dirty = 0;
 }
 
 void panel_flush_all(struct shell *sh)

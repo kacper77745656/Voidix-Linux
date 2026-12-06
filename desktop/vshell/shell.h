@@ -14,6 +14,7 @@
 #include <wayland-client.h>
 #include "voidix-shell-v1-client-protocol.h"
 #include "vk.h"
+#include "vk_dmg.h"
 #include "look.h"
 
 /* ---- the mock-up's colours --------------------------------------------------------------------------------------------- */
@@ -72,6 +73,7 @@ struct panel {
 	void *map;
 	size_t map_size;
 	struct pbuf b;
+	struct vk_dmg dmg;                 /* what changed since the last picture given (vkit/vk_dmg.c) */
 	const struct panel_ops *ops;
 	void *data;
 	int grabbed;

@@ -471,36 +471,44 @@ int surface_clear_at(const struct surface *sf, long bx, long by)
 	return 0;
 }
 
-/* Rows y0..y1 of an app's shared-memory picture (rows `stride` bytes apart) into the surface's texture and, for a picture
-   with alpha, into its see-through map. Rows that are not packed (stride > 4 x width) go through a small buffer, as
-   OpenGL ES 2 cannot skip bytes between rows. */
-static void send_rows(struct surface *s, const uint8_t *data, int stride, int y0, int y1)
+/* The box r of an app's shared-memory picture (rows `stride` bytes apart) into the surface's texture and, for a picture with
+   a see-through map, into the map. Only the box: a caret blink in a window 2880 px wide sent about 400 KB of whole rows before
+   (desktop review item 6, 2026-12-06). The texture's rows may lie elsewhere (the ring of scroll.c). */
+static void send_rect(struct surface *s, const uint8_t *data, int stride, struct rect r)
 {
-	int w = s->bw, run[4][3], nr = surface_tex_runs(s, y0, y1, run);   /* (the ring of scroll.c: rows may lie elsewhere) */
-	for (int k = 0; k < nr; k++) {
-		int a = run[k][0], n = run[k][1], t = run[k][2];
-		if (stride == w * 4) gpu_texture_update_rows(s->tex, w, t, n, (const uint32_t *)(data + (size_t)a * stride));
-		else {
-			enum { CHUNK = 32 };
-			uint32_t *tmp = malloc((size_t)w * 4 * CHUNK);
-			if (tmp)
-				for (int y = 0; y < n; y += CHUNK) {
-					int m = n - y < CHUNK ? n - y : CHUNK;
-					for (int r = 0; r < m; r++) memcpy(tmp + (size_t)r * w, data + (size_t)(a + y + r) * stride, (size_t)w * 4);
-					gpu_texture_update_rows(s->tex, w, t + y, m, tmp);
-				}
-			free(tmp);
-		}
-	}
+	int run[4][3], nr = surface_tex_runs(s, r.y, r.y + r.h, run);
+	for (int k = 0; k < nr; k++)
+		gpu_texture_update_rect(s->tex, r.x, run[k][2], r.w, run[k][1], data + (size_t)run[k][0] * stride + (size_t)r.x * 4, stride);
 	if (s->amask) {
-		size_t rb = (size_t)(w + 7) / 8;
-		for (int y = y0; y < y1; y++) {
+		size_t rb = (size_t)(s->bw + 7) / 8;
+		for (int y = r.y; y < r.y + r.h; y++) {
 			const uint32_t *row = (const uint32_t *)(data + (size_t)y * stride);
 			uint8_t *m = s->amask + (size_t)y * rb;
-			memset(m, 0, rb);
-			for (int x = 0; x < w; x++) if (row[x] >> 24) m[x >> 3] |= (uint8_t)(1u << (x & 7));
+			for (int x = r.x; x < r.x + r.w; x++) {
+				uint8_t bit = (uint8_t)(1u << (x & 7));
+				if (row[x] >> 24) m[x >> 3] |= bit; else m[x >> 3] &= (uint8_t)~bit;
+			}
 		}
 	}
+}
+
+/* The damage an app gives may overlap: boxes are joined while that sends no more pixels than sending both, so no pixel goes
+   twice where it costs nothing to avoid. */
+static int join_overlaps(struct rect *l, int n)
+{
+	for (int again = 1; again;) {
+		again = 0;
+		for (int i = 0; i < n && !again; i++)
+			for (int j = i + 1; j < n; j++) {
+				struct rect u = rect_union(l[i], l[j]);
+				if ((long)u.w * u.h > (long)l[i].w * l[i].h + (long)l[j].w * l[j].h) continue;
+				l[i] = u;
+				l[j] = l[--n];
+				again = 1;
+				break;
+			}
+	}
+	return n;
 }
 
 /* ---- frame callbacks ------------------------------------------------------ */
@@ -960,28 +968,17 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		}
 	}
 	if (all && gpu && s->ring_h) { s->ring_y = s->ring_h = s->ring_off = 0; }   /* everything is taken again: in order */
-	/* The rows that changed: runs of rows, in order, joined where they touch. */
-	int runs[SRV_MAX_DMG][2], nruns = 0;
-	if (all) { runs[0][0] = 0; runs[0][1] = h; nruns = 1; }
-	else {
-		for (int i = 0; i < n; i++) {
-			int a = list[i].y, b = list[i].y + list[i].h, j = nruns;
-			while (j > 0 && runs[j - 1][0] > a) { runs[j][0] = runs[j - 1][0]; runs[j][1] = runs[j - 1][1]; j--; }
-			runs[j][0] = a; runs[j][1] = b; nruns++;
-		}
-		int m = 0;
-		for (int i = 0; i < nruns; i++) {
-			if (m && runs[i][0] <= runs[m - 1][1]) { if (runs[i][1] > runs[m - 1][1]) runs[m - 1][1] = runs[i][1]; }
-			else { runs[m][0] = runs[i][0]; runs[m][1] = runs[i][1]; m++; }
-		}
-		nruns = m;
+	/* The rows that changed, first to last (the rows a picture kept on the CPU must still send to the GPU). */
+	int ry0 = all ? 0 : h, ry1 = all ? h : 0;
+	for (int i = 0; i < n && !all; i++) {
+		if (list[i].y < ry0) ry0 = list[i].y;
+		if (list[i].y + list[i].h > ry1) ry1 = list[i].y + list[i].h;
 	}
-	int ry0 = nruns ? runs[0][0] : h, ry1 = nruns ? runs[nruns - 1][1] : 0;
 	wl_shm_buffer_begin_access(sb);
 	const uint8_t *data = wl_shm_buffer_get_data(sb);
 	if (gpu) {
-		/* Straight into the GPU's copy: the attached picture is always the whole picture, the damage only says which rows
-		   changed, so whole rows are sent from it. No copy of our own is kept. */
+		/* Straight into the GPU's copy: the attached picture is always the whole picture, the damage says which parts
+		   changed, and only those boxes are sent from it. No copy of our own is kept. */
 		if (resized || !s->tex) {
 			surface_free_texture(s);
 			s->tex = gpu_texture_new(w, h, NULL);
@@ -990,7 +987,13 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 		if (nm) { free(s->amask); s->amask = nm; }
 		if (!want_mask) { free(s->amask); s->amask = NULL; }
 		s->bw = w; s->bh = h;
-		if (s->tex) for (int i = 0; i < nruns; i++) send_rows(s, data, stride, runs[i][0], runs[i][1]);   /* (each run: not all rows between) */
+		if (s->tex && all) send_rect(s, data, stride, (struct rect){ 0, 0, w, h });
+		else if (s->tex) {
+			struct rect up[SRV_MAX_DMG];
+			memcpy(up, list, (size_t)n * sizeof *up);
+			int nu = join_overlaps(up, n);
+			for (int i = 0; i < nu; i++) send_rect(s, data, stride, up[i]);
+		}
 	} else if (all) {
 		for (int y = 0; y < h; y++) memcpy(np + (size_t)y * w, data + (size_t)y * stride, (size_t)w * 4);
 	} else {

@@ -46,12 +46,25 @@ unsigned gpu_texture_new(int w, int h, const uint32_t *p)
 	return 0;
 }
 unsigned long long hh_tex_rows;               /* rows sent to textures (hh "texrows": scrolling on the GPU sends fewer) */
+unsigned long long hh_tex_px;                 /* pixels sent to textures (hh "texpix": only the boxes that changed) */
 void gpu_texture_update_rows(unsigned t, int w, int y, int r, const uint32_t *p)
 {
 	if (!t || t >= MAXTEX || !tex_pix[t]) return;
 	hh_tex_rows += (unsigned long long)r;
+	hh_tex_px += (unsigned long long)w * r;
 	if (w != tex_w[t] || y < 0 || r < 0 || y + r > tex_h[t]) { fprintf(stderr, "hh: texture %u: bad row update %d+%d (w %d)\n", t, y, r, w); abort(); }
 	memcpy(tex_pix[t] + (size_t)y * w, p, (size_t)w * r * 4);
+}
+void gpu_texture_update_rect(unsigned t, int x, int y, int w, int h, const void *p, int stride)
+{
+	if (!t || t >= MAXTEX || !tex_pix[t]) return;
+	if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > tex_w[t] || y + h > tex_h[t] || stride < w * 4) {
+		fprintf(stderr, "hh: texture %u: bad box update %d,%d %dx%d (texture %dx%d, stride %d)\n", t, x, y, w, h, tex_w[t], tex_h[t], stride);
+		abort();
+	}
+	hh_tex_rows += (unsigned long long)h;
+	hh_tex_px += (unsigned long long)w * h;
+	for (int r = 0; r < h; r++) memcpy(tex_pix[t] + (size_t)(y + r) * tex_w[t] + x, (const char *)p + (size_t)r * stride, (size_t)w * 4);
 }
 void gpu_texture_free(unsigned t) { if (t && t < MAXTEX) { free(tex_pix[t]); tex_pix[t] = NULL; } }
 const uint32_t *hh_tex(unsigned t, int *w, int *h)
