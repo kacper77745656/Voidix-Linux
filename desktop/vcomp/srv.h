@@ -14,6 +14,7 @@
    keymap_gb.c). Not supported yet: client-drawn cursors, drag and drop, fractional scale, viewporter. */
 #ifndef VCOMP_SRV_H
 #define VCOMP_SRV_H
+#include <stddef.h>
 #include <stdint.h>
 #include "draw.h"
 #include "region.h"
@@ -100,10 +101,11 @@ long srv_next_ms(struct srv *s);
 void srv_frame_done(struct srv *s, uint32_t time_ms);
 int srv_wants_frame(const struct srv *s);   /* apps are waiting for a frame callback */
 /* The frame watch (2026-11-14): a window that has waited FRAME_WATCH_MS for its frame callbacks although it is on screen and
-   its app is not frozen gets them now, and why it had to wait is written to the log (once per wait). `state` describes the
-   compositor's side (damage, page flip). Returns how many surfaces were answered. */
+   its app is not frozen gets them now, and why it had to wait is written to the log (once per wait). `state` writes a line
+   on the compositor's side (damage, page flip) into out; it is called only when a line is written (review 2026-12-06: it
+   was made on every turn of the loop). Returns how many surfaces were answered. */
 #define FRAME_WATCH_MS 2000
-int srv_frame_watch(struct srv *s, uint32_t now, const char *state);
+int srv_frame_watch(struct srv *s, uint32_t now, void (*state)(void *ud, char *out, size_t n), void *ud);
 long srv_frame_watch_next_ms(struct srv *s, uint32_t now);
 
 /* Input, as libinput reports it. The pointer position is in logical pixels.

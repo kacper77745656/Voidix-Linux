@@ -74,7 +74,7 @@ struct frame_cb { struct wl_resource *res; struct wl_list link; };
 
 /* A set of rectangles an app made with wl_region (add and subtract, in the order it asked). */
 #define RGN_MAX_OPS 256
-struct rgn { int n; struct { int add; struct rect r; } op[]; };
+struct rgn { int n, cap; struct { int add; struct rect r; } op[]; };   /* cap: room for this many (RGN_MAX_OPS at most) */
 struct rgn *rgn_new(void);
 struct rgn *rgn_copy(const struct rgn *r);
 int rgn_contains(const struct rgn *r, int x, int y);                   /* r == NULL: everything */

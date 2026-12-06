@@ -12,9 +12,8 @@ struct sprite { int w, h; uint32_t *argb; int hot_x, hot_y; };
 #define RGB(r, g, b) (((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 
 void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
-/* The desktop background (the mock-up's dark blue-to-black slant) inside r. */
-void draw_background(struct canvas *c, struct rect r);
-/* The background sampled coarsely into a small picture, for the GPU to stretch over a screen of full_w x full_h. */
+/* The desktop background (the mock-up's dark blue-to-black slant), sampled coarsely into a small picture, for the GPU to
+   stretch over a screen of full_w x full_h. */
 void draw_background_small(struct canvas *c, int full_w, int full_h);
 /* The wallpapers (maintainer, 2026-11-22): the slant above (the default), Smoke (one wide band) and Night (navy with an
    accent-blue glow), his choices after seven dark minimal ones made that day, redrawn sharp (the four "waves" of the morning

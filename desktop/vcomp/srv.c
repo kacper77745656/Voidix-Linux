@@ -563,8 +563,10 @@ long srv_frame_watch_next_ms(struct srv *s, uint32_t now)
 	return best;
 }
 
-int srv_frame_watch(struct srv *s, uint32_t now, const char *state)
+int srv_frame_watch(struct srv *s, uint32_t now, void (*state_fn)(void *ud, char *out, size_t n), void *ud)
 {
+	char state[256];
+	state[0] = 0;
 	int n = 0;
 	struct surface *sf;
 	wl_list_for_each(sf, &s->surfaces, link) {
@@ -582,6 +584,7 @@ int srv_frame_watch(struct srv *s, uint32_t now, const char *state)
 			while (top->sub && top->sub->parent) top = top->sub->parent;
 			char app[64];
 			apps_client_id(sf->client, app, sizeof app);
+			if (!state[0] && state_fn) state_fn(ud, state, sizeof state);
 			fprintf(stderr, "vcomp: frame watch: a %s of %s waited %u ms for its frame signal (visible %d, picture %d%s); %s; answered now\n",
 				sf->sub ? "subsurface" : top->win ? "window" : top->pop ? "menu" : "panel", app[0] ? app : "(no app)", (unsigned)waited,
 				surface_visible(sf), surface_has_picture(sf), sf->xw ? ", X11" : "", state);
@@ -613,15 +616,23 @@ int srv_wants_frame(const struct srv *s)
 
 /* ---- wl_region ------------------------------------------------------------- */
 
+/* (review 2026-12-06: every region and every copy of one had room for RGN_MAX_OPS steps, 5 KB, though nearly all have one
+   rectangle. A region the app builds grows as it needs; a copy has room for just its steps.) */
+static struct rgn *rgn_alloc(int cap)
+{
+	struct rgn *r = calloc(1, sizeof *r + (size_t)cap * sizeof r->op[0]);
+	if (r) r->cap = cap;
+	return r;
+}
+
 struct rgn *rgn_new(void)
 {
-	struct rgn *r = calloc(1, sizeof *r + RGN_MAX_OPS * sizeof r->op[0]);
-	return r;
+	return rgn_alloc(4);
 }
 
 struct rgn *rgn_copy(const struct rgn *r)
 {
-	struct rgn *c = rgn_new();
+	struct rgn *c = rgn_alloc(r && r->n > 0 ? r->n : 1);
 	if (c && r) { c->n = r->n; memcpy(c->op, r->op, (size_t)r->n * sizeof r->op[0]); }
 	return c;
 }
@@ -672,6 +683,14 @@ static void region_op(struct wl_resource *r, int add, int32_t x, int32_t y, int3
 {
 	struct rgn *g = wl_resource_get_user_data(r);
 	if (!g || w <= 0 || h <= 0 || g->n >= RGN_MAX_OPS) return;
+	if (g->n >= g->cap) {                            /* more room: twice as much */
+		int cap = g->cap * 2 > RGN_MAX_OPS ? RGN_MAX_OPS : g->cap * 2;
+		struct rgn *b = realloc(g, sizeof *g + (size_t)cap * sizeof g->op[0]);
+		if (!b) { wl_client_post_no_memory(wl_resource_get_client(r)); return; }
+		b->cap = cap;
+		g = b;
+		wl_resource_set_user_data(r, g);
+	}
 	g->op[g->n].add = add;
 	g->op[g->n].r = (struct rect){ x, y, w, h };
 	g->n++;

@@ -473,6 +473,13 @@ static void hh_bg(void *ctx)
 				hh_rcanvas[(size_t)y * hh_rw + x] = 0xff000000u | (uint32_t)((x * 7 + y * 13) & 0xffffff);
 }
 
+/* The compositor's side of a frame-watch line (srv_frame_watch). */
+static void watch_state(void *ud, char *out, size_t n)
+{
+	(void)ud;
+	snprintf(out, n, "%s", noframes ? "hh: frames stopped by the script" : "hh");
+}
+
 static int on_tick(void *data)
 {
 	(void)data;
@@ -480,7 +487,7 @@ static int on_tick(void *data)
 	srv_tick(srv);
 	dmg_tick(t);
 	if (!noframes) srv_frame_done(srv, (uint32_t)t);
-	srv_frame_watch(srv, seat_now(), noframes ? "hh: frames stopped by the script" : "hh");
+	srv_frame_watch(srv, seat_now(), watch_state, NULL);
 	while (next_step < nsteps && steps[next_step].ms <= t) run_step(&steps[next_step++]);
 	wl_event_source_timer_update(tick_src, 16);
 	return 0;

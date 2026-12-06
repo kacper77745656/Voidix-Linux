@@ -102,58 +102,21 @@ void draw_line_aa(struct canvas *c, float x0, float y0, float x1, float y1, floa
 
 /* ---- background: CSS "linear-gradient(160deg, #0b1220 0%, #05070c 55%, #000000 100%)" ---- */
 
+/* The slant's colour at t (0 to 1). t is first rounded to one of 4096 steps: the colours are the same as those of the table
+   of 4096 colours this used to keep (16 KB; review 2026-12-06). */
 #define LUT 4096
-static uint32_t bg_lut[LUT];
-static int bg_ready, bg_w, bg_h;
-static float bg_dx, bg_dy, bg_len;
-
-static void bg_init(int w, int h)
+static uint32_t slant_rgb(float t)
 {
 	static const struct { float at; int r, g, b; } stop[3] = {
 		{ 0.00f, 0x0b, 0x12, 0x20 }, { 0.55f, 0x05, 0x07, 0x0c }, { 1.00f, 0x00, 0x00, 0x00 } };
-	for (int i = 0; i < LUT; i++) {
-		float t = (float)i / (LUT - 1);
-		int s = t < stop[1].at ? 0 : 1;
-		float f = (t - stop[s].at) / (stop[s + 1].at - stop[s].at);
-		int r = (int)(stop[s].r + (stop[s + 1].r - stop[s].r) * f + 0.5f);
-		int g = (int)(stop[s].g + (stop[s + 1].g - stop[s].g) * f + 0.5f);
-		int b = (int)(stop[s].b + (stop[s + 1].b - stop[s].b) * f + 0.5f);
-		bg_lut[i] = RGB(r, g, b);
-	}
-	const float a = 160.0f * 3.14159265f / 180.0f;
-	bg_dx = sinf(a);
-	bg_dy = -cosf(a);
-	bg_len = fabsf(w * bg_dx) + fabsf(h * bg_dy);
-	bg_w = w; bg_h = h;
-	bg_ready = 1;
-}
-
-/* The slant is worked out once, for the whole screen, and kept (the same
-   as a wallpaper picture will be later): painting is then a plain copy. */
-static uint32_t *bg_pix;
-
-static void bg_build(int w, int h)
-{
-	bg_init(w, h);
-	free(bg_pix);
-	bg_pix = malloc((size_t)w * h * 4);
-	for (int y = 0; y < h; y++) {
-		uint32_t *row = bg_pix + (size_t)y * w;
-		for (int x = 0; x < w; x++) {
-			float t = ((x + 0.5f - w / 2.0f) * bg_dx + (y + 0.5f - h / 2.0f) * bg_dy) / bg_len + 0.5f;
-			if (t < 0) t = 0;
-			if (t > 1) t = 1;
-			row[x] = bg_lut[(int)(t * (LUT - 1) + 0.5f)];
-		}
-	}
-}
-
-void draw_background(struct canvas *c, struct rect r)
-{
-	if (!bg_ready || !bg_pix || bg_w != c->w || bg_h != c->h) bg_build(c->w, c->h);
-	r = rect_clip(r, c->w, c->h);
-	for (int y = r.y; y < r.y + r.h; y++)
-		memcpy(c->pix + (size_t)y * c->w + r.x, bg_pix + (size_t)y * c->w + r.x, (size_t)r.w * 4);
+	int i = (int)(t * (LUT - 1) + 0.5f);
+	t = (float)i / (LUT - 1);
+	int s = t < stop[1].at ? 0 : 1;
+	float f = (t - stop[s].at) / (stop[s + 1].at - stop[s].at);
+	int r = (int)(stop[s].r + (stop[s + 1].r - stop[s].r) * f + 0.5f);
+	int g = (int)(stop[s].g + (stop[s + 1].g - stop[s].g) * f + 0.5f);
+	int b = (int)(stop[s].b + (stop[s + 1].b - stop[s].b) * f + 0.5f);
+	return RGB(r, g, b);
 }
 
 /* The same slant, sampled coarsely for a screen of full_w x full_h: c is a small picture whose pixel centres stand for points
@@ -162,7 +125,8 @@ void draw_background(struct canvas *c, struct rect r)
    anything we can lower any more?"). Nothing is kept. */
 void draw_background_small(struct canvas *c, int full_w, int full_h)
 {
-	bg_init(full_w, full_h);
+	const float a = 160.0f * 3.14159265f / 180.0f;
+	float bg_dx = sinf(a), bg_dy = -cosf(a), bg_len = fabsf(full_w * bg_dx) + fabsf(full_h * bg_dy);
 	for (int y = 0; y < c->h; y++) {
 		uint32_t *row = c->pix + (size_t)y * c->w;
 		float fy = (y + 0.5f) * full_h / c->h;
@@ -171,7 +135,7 @@ void draw_background_small(struct canvas *c, int full_w, int full_h)
 			float t = ((fx - full_w / 2.0f) * bg_dx + (fy - full_h / 2.0f) * bg_dy) / bg_len + 0.5f;
 			if (t < 0) t = 0;
 			if (t > 1) t = 1;
-			row[x] = bg_lut[(int)(t * (LUT - 1) + 0.5f)];
+			row[x] = slant_rgb(t);
 		}
 	}
 }

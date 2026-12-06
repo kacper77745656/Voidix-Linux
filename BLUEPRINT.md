@@ -1,3 +1,3 @@
 # Development notes
 
-Desktop review fix 1, vcomp side: minimised windows keep only a small copy
+Desktop review quick batch: smaller glyph atlas, lazy frame-watch line, growing regions, dead background code

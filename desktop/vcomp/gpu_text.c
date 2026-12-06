@@ -13,10 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ATLAS 2048                  /* the atlas is ATLAS x ATLAS pixels (4 MB) */
-#define SLOTS 8192                  /* glyphs it can hold at most (hash table size) */
+/* (review 2026-12-06: was 2048 x 2048, 4 MB, and a table of 8192 entries of 40 bytes, 320 KB. vcomp draws only titles, the
+   Alt+Tab list and the test box: 1024 x 1024 holds well over a thousand glyphs at scale 2, and when it is full it is only
+   emptied and filled again.) */
+#define ATLAS 1024                  /* the atlas is ATLAS x ATLAS pixels (1 MB) */
+#define SLOTS 4096                  /* hash table size: emptied at 3/4 of it, 3072 glyphs (24 bytes each, 96 KB) */
 
-struct aent { uint64_t key; int used, ax, ay, w, h, left, top; };
+struct aent { uint64_t key; uint16_t ax, ay, w, h; int16_t left, top; uint8_t used; };
 
 struct gpu_atlas {
 	unsigned tex;
@@ -97,9 +100,10 @@ static struct aent *glyph_entry(struct gpu *g, struct text *t, int weight, int p
 	}
 	e->used = 1;
 	e->key = key;
-	e->ax = ax; e->ay = ay;
-	e->w = cov ? w : 0; e->h = cov ? h : 0;
-	e->left = left; e->top = top;
+	e->ax = (uint16_t)ax; e->ay = (uint16_t)ay;
+	e->w = (uint16_t)(cov ? w : 0); e->h = (uint16_t)(cov ? h : 0);
+	e->left = (int16_t)(left < -32768 ? -32768 : left > 32767 ? 32767 : left);
+	e->top = (int16_t)(top < -32768 ? -32768 : top > 32767 ? 32767 : top);
 	a->count++;
 	return e;
 }

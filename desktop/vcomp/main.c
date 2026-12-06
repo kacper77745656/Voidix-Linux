@@ -566,6 +566,16 @@ static long pace_wait(struct vcomp *v, long now)
 }
 
 /* The pace for frame callbacks to apps with nothing new to show: one refresh, or two in Power Saver. */
+/* The compositor's side of a frame-watch line (srv_frame_watch): made only when one is written. */
+static void watch_state(void *ud, char *out, size_t n)
+{
+	struct vcomp *v = ud;
+	long now = mono_ms();
+	snprintf(out, n, "compositor: damage %d, page flip pending %d, last frame shown %ld ms ago, last callbacks %ld ms ago%s",
+		 v->dmg.n, v->kms.flip_pending, v->last_shown_ms ? now - v->last_shown_ms : -1, now - v->last_cb_ms,
+		 v->present_busy ? ", present busy" : "");
+}
+
 static int frame_period_ms(struct vcomp *v)
 {
 	int hz = v->kms.mode.vrefresh ? (int)v->kms.mode.vrefresh : 60;
@@ -785,13 +795,7 @@ int main(int argc, char **argv)
 			srv_frame_done(v->srv, (uint32_t)now);          /* apps waiting for a frame that has nothing to show */
 			v->last_cb_ms = now;
 		}
-		if (v->active) {                        /* the frame watch (srv.c): windows that wait too long for their frame callbacks */
-			char st[200];
-			snprintf(st, sizeof st, "compositor: damage %d, page flip pending %d, last frame shown %ld ms ago, last callbacks %ld ms ago%s",
-				 v->dmg.n, v->kms.flip_pending, v->last_shown_ms ? now - v->last_shown_ms : -1, now - v->last_cb_ms,
-				 v->present_busy ? ", present busy" : "");
-			srv_frame_watch(v->srv, (uint32_t)now, st);
-		}
+		if (v->active) srv_frame_watch(v->srv, (uint32_t)now, watch_state, v);   /* (srv.c): windows that wait too long for their frame callbacks */
 		if (v->trace && v->changed && now - v->last_trace_ms >= 100 && !v->dmg.n && !v->kms.flip_pending) {
 			state_line(v, "change");
 			v->changed = 0;
