@@ -150,8 +150,8 @@ struct surface {
 	uint32_t *pix;                          /* our copy of it, 0xAARRGGBB: only without a GPU (the headless tests). With a GPU
 	                                           the app's picture goes straight into `tex` at the commit and no copy is kept
 	                                           (maintainer, 2026-11-14: a full-screen copy was 21 MB for nothing) */
-	uint8_t *amask;                         /* with a GPU and a picture with alpha: one bit per pixel, 1 = not see-through
-	                                           (for clicks through clear parts of the shell's panels), rows of (bw+7)/8 bytes */
+	uint8_t *amask;                         /* a shell panel's picture with alpha, with a GPU: one bit per pixel, 1 = not
+	                                           see-through (for clicks through its clear parts), rows of (bw+7)/8 bytes */
 	struct dbuf *dbuf;                      /* or the last committed picture in GPU memory (then shm is 0) */
 	int bw, bh;                             /* its size in buffer pixels */
 	unsigned tex;                           /* the same picture in GPU memory (made when it is first drawn), tex_w x tex_h */

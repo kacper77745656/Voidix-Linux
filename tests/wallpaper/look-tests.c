@@ -120,6 +120,18 @@ int main(int argc, char **argv)
 	ok(fit && rw == 2880 && rh == 1800, "4000x3000 on 2880x1800: exactly the screen");
 	free(fit);
 	free(big);
+	/* (review 2026-12-07) a picture already cut for the screen goes up as it is (vcomp main.c): draw_fill_is_same says so
+	   only when draw_fill_picture would give the same pixels */
+	uint32_t *same = malloc((size_t)288 * 180 * 4);
+	for (int i = 0; i < 288 * 180; i++) same[i] = (uint32_t)i * 2654435761u | 0xff000000u;
+	fit = draw_fill_picture(same, 288, 180, 2880, 1800, &rw, &rh);
+	int eq = fit && rw == 288 && rh == 180;
+	for (int i = 0; eq && i < 288 * 180; i++) eq = fit[i] == (same[i] & 0xffffff);
+	ok(draw_fill_is_same(288, 180, 2880, 1800) && eq, "288x180 on 2880x1800: the same pixels (the shortcut is right)");
+	free(fit);
+	free(same);
+	ok(draw_fill_is_same(2880, 1800, 2880, 1800) && !draw_fill_is_same(300, 200, 2880, 1800) && !draw_fill_is_same(4000, 2500, 2880, 1800)
+	   && !draw_fill_is_same(2880, 1800, 1920, 1080), "no shortcut for another shape or a bigger picture");
 	free(pix);
 	printf("look: %d passed, %d failed\n", pass, failn);
 	return failn != 0;

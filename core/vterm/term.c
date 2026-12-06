@@ -75,8 +75,9 @@ int term_init(struct term *t, int cols, int rows, int scrollback)
 	t->tabs = calloc(cols, 1);
 	t->dirty = calloc(rows, 1);
 	t->sb_max = scrollback;
-	t->sb = scrollback ? calloc((size_t)scrollback * cols, sizeof(struct cell)) : NULL;
-	if (!t->main || !t->alt || !t->tabs || !t->dirty || (scrollback && !t->sb)) return -1;
+	t->sb = scrollback ? calloc((size_t)scrollback, sizeof *t->sb) : NULL;
+	t->sb_row = scrollback ? malloc((size_t)cols * sizeof(struct cell)) : NULL;
+	if (!t->main || !t->alt || !t->tabs || !t->dirty || (scrollback && (!t->sb || !t->sb_row))) return -1;
 	t->grid = t->alt;
 	t->pen = (struct cell){ ' ', COL_DEFAULT, COL_DEFAULT, 0 };
 	for (int y = 0; y < rows; y++) clear_cells(t, 0, y, cols);
@@ -84,20 +85,39 @@ int term_init(struct term *t, int cols, int rows, int scrollback)
 	return 0;
 }
 
+static void sb_clear(struct term *t)
+{
+	for (int i = 0; t->sb && i < t->sb_max; i++) { free(t->sb[i]); t->sb[i] = NULL; }
+	t->sb_head = t->sb_count = 0;
+}
+
 void term_free(struct term *t)
 {
-	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb);
+	sb_clear(t);
+	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb); free(t->sb_row);
 	memset(t, 0, sizeof *t);
 }
 
 /* ---- scrolling ---------------------------------------------------------- */
 
+static int sb_blank(const struct cell *c) { return c->ch == ' ' && c->fg == COL_DEFAULT && c->bg == COL_DEFAULT && !c->attr; }
+
+/* A row of `w` cells onto the scroll-back, its blank end left off (out of memory: kept as an empty line). */
+static void sb_put(struct term *t, const struct cell *row, int w)
+{
+	while (w > 0 && sb_blank(&row[w - 1])) w--;
+	struct sbline *l = w > 0 ? malloc(sizeof *l + (size_t)w * sizeof *row) : NULL;
+	if (l) { l->n = w; memcpy(l->c, row, (size_t)w * sizeof *row); }
+	free(t->sb[t->sb_head]);                         /* (the oldest line, when the ring is full) */
+	t->sb[t->sb_head] = l;
+	t->sb_head = (t->sb_head + 1) % t->sb_max;
+	if (t->sb_count < t->sb_max) t->sb_count++;
+}
+
 static void push_scrollback(struct term *t, int y)
 {
 	if (!t->sb_max || t->using_alt) return;
-	memcpy(&t->sb[(size_t)t->sb_head * t->cols], at(t, 0, y), sizeof(struct cell) * t->cols);
-	t->sb_head = (t->sb_head + 1) % t->sb_max;
-	if (t->sb_count < t->sb_max) t->sb_count++;
+	sb_put(t, at(t, 0, y), t->cols);
 	if (t->view && t->view < t->sb_count) t->view++;     /* keep the view still */
 }
 
@@ -336,7 +356,7 @@ static void csi(struct term *t, char f)
 		if (m == 0) { clear_cells(t, t->x, t->y, t->cols); for (int y = t->y + 1; y < t->rows; y++) clear_cells(t, 0, y, t->cols); }
 		else if (m == 1) { for (int y = 0; y < t->y; y++) clear_cells(t, 0, y, t->cols); clear_cells(t, 0, t->y, t->x + 1); }
 		else if (m == 2) for (int y = 0; y < t->rows; y++) clear_cells(t, 0, y, t->cols);
-		else if (m == 3 && !t->using_alt) { t->sb_count = 0; t->view = 0; }
+		else if (m == 3 && !t->using_alt) { sb_clear(t); t->view = 0; }
 		break;
 	}
 	case 'K': {
@@ -397,7 +417,7 @@ static void esc(struct term *t, char c)
 	case '8': restore_cursor(t); break;
 	case '=': t->app_keypad = 1; break;
 	case '>': t->app_keypad = 0; break;
-	case 'c': reset(t); t->sb_count = 0; break;
+	case 'c': reset(t); sb_clear(t); t->view = 0; break;      /* (the view too: it was left past the end of an empty scroll-back) */
 	}
 }
 
@@ -497,8 +517,11 @@ const struct cell *term_row(const struct term *t, int y)
 	if (t->view && !t->using_alt) {
 		int back = t->view - y;                 /* lines above the live screen */
 		if (back > 0) {
-			int idx = (t->sb_head - back + t->sb_max) % t->sb_max;
-			return &t->sb[(size_t)idx * t->cols];
+			const struct sbline *l = t->sb[(t->sb_head - back + t->sb_max) % t->sb_max];
+			int n = l ? (l->n < t->cols ? l->n : t->cols) : 0;
+			if (n) memcpy(t->sb_row, l->c, (size_t)n * sizeof *t->sb_row);
+			for (int x = n; x < t->cols; x++) t->sb_row[x] = (struct cell){ ' ', COL_DEFAULT, COL_DEFAULT, 0 };
+			return t->sb_row;
 		}
 		y -= t->view;
 	}
@@ -507,8 +530,8 @@ const struct cell *term_row(const struct term *t, int y)
 
 /* A new size (the terminal app's window was resized, 2026-11-14). The text stays at the top left; when the screen gets lower
    than the cursor, the lines above it move up (on the main screen into the scroll-back), so the cursor's line stays in
-   view, as in xterm. The scroll-back keeps its lines (cut or padded to the new width). -1 (and nothing changed) when out of
-   memory. */
+   view, as in xterm. The scroll-back keeps its lines as they are (shown cut or padded to the width). -1 (and nothing
+   changed) when out of memory. */
 int term_resize(struct term *t, int cols, int rows)
 {
 	if (cols < 1 || rows < 1) return -1;
@@ -516,8 +539,8 @@ int term_resize(struct term *t, int cols, int rows)
 	struct cell b = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
 	struct cell *nm = malloc((size_t)cols * rows * sizeof *nm), *na = malloc((size_t)cols * rows * sizeof *na);
 	uint8_t *ntabs = calloc((size_t)cols, 1), *ndirty = calloc((size_t)rows, 1);
-	struct cell *nsb = t->sb_max ? malloc((size_t)t->sb_max * cols * sizeof *nsb) : NULL;
-	if (!nm || !na || !ntabs || !ndirty || (t->sb_max && !nsb)) { free(nm); free(na); free(ntabs); free(ndirty); free(nsb); return -1; }
+	struct cell *nrow = t->sb_max ? malloc((size_t)cols * sizeof *nrow) : NULL;
+	if (!nm || !na || !ntabs || !ndirty || (t->sb_max && !nrow)) { free(nm); free(na); free(ntabs); free(ndirty); free(nrow); return -1; }
 	for (size_t i = 0; i < (size_t)cols * rows; i++) nm[i] = na[i] = b;
 	int w = cols < t->cols ? cols : t->cols;
 	/* lines that leave the top of the main screen: those above the cursor's line when it would fall off (only on the main
@@ -526,28 +549,15 @@ int term_resize(struct term *t, int cols, int rows)
 	int shift = cy_main - (rows - 1);
 	if (shift < 0) shift = 0;
 	if (shift > t->rows) shift = t->rows;
-	/* the scroll-back, oldest first, into the new width; then the lines that move up */
-	int count = t->sb_count, head = 0;
-	for (int i = 0; i < count; i++) {
-		int src = (t->sb_head - count + i + t->sb_max) % t->sb_max;
-		struct cell *d = &nsb[(size_t)i * cols];
-		for (int x = 0; x < cols; x++) d[x] = x < w ? t->sb[(size_t)src * t->cols + x] : b;
-	}
-	head = count % (t->sb_max ? t->sb_max : 1);
-	for (int y = 0; y < shift && t->sb_max; y++) {
-		struct cell *d = &nsb[(size_t)head * cols];
-		for (int x = 0; x < cols; x++) d[x] = x < w ? t->main[(size_t)y * t->cols + x] : b;
-		head = (head + 1) % t->sb_max;
-		if (count < t->sb_max) count++;
-	}
+	/* the lines that move up go onto the scroll-back */
+	for (int y = 0; y < shift && t->sb_max; y++) sb_put(t, &t->main[(size_t)y * t->cols], t->cols);
 	for (int y = 0; y < rows; y++) {
 		int sy = y + shift;
 		if (sy < t->rows) for (int x = 0; x < w; x++) nm[(size_t)y * cols + x] = t->main[(size_t)sy * t->cols + x];
 		if (y < t->rows) for (int x = 0; x < w; x++) na[(size_t)y * cols + x] = t->alt[(size_t)y * t->cols + x];
 	}
-	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb);
-	t->main = nm; t->alt = na; t->tabs = ntabs; t->dirty = ndirty; t->sb = nsb;
-	t->sb_count = count; t->sb_head = head;
+	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb_row);
+	t->main = nm; t->alt = na; t->tabs = ntabs; t->dirty = ndirty; t->sb_row = nrow;
 	t->grid = t->using_alt ? t->alt : t->main;
 	t->cols = cols; t->rows = rows;
 	if (!t->using_alt) t->y -= shift; else t->saved[0].y -= shift;

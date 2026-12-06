@@ -449,15 +449,17 @@ static void refresh(void)
 /* ---- going places ------------------------------------------------------------------------------------------------------- */
 
 #define HIST 32
-static char hist[HIST][PATH_MAX];       /* "\1" is the Trash */
+static char *hist[HIST];                /* "\1" is the Trash; each as long as its path (review 2026-12-07: was 32 x 4 KB) */
 static int nhist;
 
 static void hist_push(void)
 {
 	const char *cur = view == V_TRASH ? "\1" : cwd;
 	if (nhist && !strcmp(hist[nhist - 1], cur)) return;
-	if (nhist == HIST) { memmove(hist[0], hist[1], sizeof hist[0] * (HIST - 1)); nhist--; }
-	snprintf(hist[nhist++], sizeof hist[0], "%s", cur);
+	char *p = strdup(cur);
+	if (!p) return;
+	if (nhist == HIST) { free(hist[0]); memmove(hist, hist + 1, sizeof hist[0] * (HIST - 1)); nhist--; }
+	hist[nhist++] = p;
 }
 
 static void reset_view(void)
@@ -512,6 +514,7 @@ static void go_back(void)
 	if (!nhist) return;
 	char t[PATH_MAX];
 	snprintf(t, sizeof t, "%s", hist[--nhist]);
+	free(hist[nhist]);
 	if (t[0] == '\1') enter_trash(0);
 	else if (enter_folder(t, 0)) { /* gone: stay */ }
 }
@@ -1105,8 +1108,11 @@ static int drag_row = -1;                       /* the row the left button went 
 static int drag_on, drag_swallow, drag_scroll;  /* dragging; eat the next release; the list scrolls by itself (-1/+1) */
 static char **drag_list;
 static int drag_n;
-static struct { struct vui_rect r; int trash; char path[PATH_MAX]; } drops[MAX_DROPS];
+static struct { struct vui_rect r; int trash; size_t at; } drops[MAX_DROPS];   /* at: its folder in dpool */
 static int ndrops, drop_hot = -1;
+static char *dpool;                             /* the drop folders' paths, one after another (review 2026-12-07: was */
+static size_t dpool_n, dpool_cap;               /* 96 x 4 KB); kept only while dragging */
+#define DROP_PATH(i) (dpool + drops[i].at)
 
 static int drag_allowed(void) { return can_edit() && !pick_sock[0] && modal == M_NONE && !menu_open; }
 
@@ -1114,8 +1120,11 @@ static void drag_end(void)
 {
 	if (drag_list) free_list(drag_list, drag_n);
 	drag_list = NULL;
-	drag_n = drag_on = drag_scroll = 0;
+	drag_n = drag_on = drag_scroll = ndrops = 0;
 	drag_row = drop_hot = -1;
+	free(dpool);
+	dpool = NULL;
+	dpool_n = dpool_cap = 0;
 }
 
 static void drag_begin(void)
@@ -1157,9 +1166,19 @@ static void drop_zone(struct vui_rect r, const char *dir, int trash, float radiu
 		if (x1 <= x0 || y1 <= y0) return;
 		w = (struct vui_rect){ x0, y0, x1 - x0, y1 - y0 };
 	}
+	size_t l = strlen(dir ? dir : "") + 1;
+	if (dpool_n + l > dpool_cap) {
+		size_t cap = 2 * (dpool_n + l) > 4096 ? 2 * (dpool_n + l) : 4096;
+		char *p = realloc(dpool, cap);
+		if (!p) return;
+		dpool = p;
+		dpool_cap = cap;
+	}
+	memcpy(dpool + dpool_n, dir ? dir : "", l);
+	drops[ndrops].at = dpool_n;
+	dpool_n += l;
 	drops[ndrops].r = w;
 	drops[ndrops].trash = trash;
-	snprintf(drops[ndrops].path, sizeof drops[0].path, "%s", dir ? dir : "");
 	if (ui.mx >= w.x && ui.mx < w.x + w.w && ui.my >= w.y && ui.my < w.y + w.h) {
 		drop_hot = ndrops;
 		vk_rrect_border(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, radius, (float)S(&ui, 2), C_HOVER, C_ACCENT);
@@ -1179,7 +1198,7 @@ static int drop_at(int x, int y)
 static void drop_on(int z, int copy)
 {
 	int trash = drops[z].trash;
-	const char *dir = drops[z].path;
+	const char *dir = DROP_PATH(z);
 	if (!drop_ok(dir, trash, copy)) return;
 	if (trash || !copy)
 		for (int i = 0; i < drag_n; i++)
@@ -1201,7 +1220,7 @@ static void draw_drag_label(struct vk_canvas *c, int x, int y)
 	else snprintf(what, sizeof what, "%d items", drag_n);
 	if (drop_hot >= 0) {
 		int trash = drops[drop_hot].trash, copy = (win->mods & VW_CTRL) && !trash;
-		const char *p = drops[drop_hot].path;
+		const char *p = DROP_PATH(drop_hot);
 		snprintf(t, sizeof t, "%s %s to %s", copy ? "Copy" : "Move", what, trash ? "the Trash" : !strcmp(p, home) ? "Home" : base_of(p));
 	} else snprintf(t, sizeof t, "%s", what);
 	int px = S(&ui, 13), pad = S(&ui, 10), h = S(&ui, 28);
@@ -1488,6 +1507,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		else if (abs(smx - ui.click_x) > S(&ui, 8) || abs(smy - ui.click_y) > S(&ui, 8)) drag_begin();
 	}
 	ndrops = 0;
+	dpool_n = 0;
 	drop_hot = -1;
 	if (blocked) ui.mx = ui.my = -1;
 

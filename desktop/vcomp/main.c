@@ -46,6 +46,7 @@
 #include "link.h"
 #include "srv.h"
 #include <errno.h>
+#include <malloc.h>
 #include <linux/capability.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
@@ -477,13 +478,20 @@ static void bg_make(struct vcomp *v, int force)
 	const char *what = key;
 	if (!strncmp(key, "picture", 7)) {
 		int pw, ph, w, h;
-		uint32_t *pix = look_picture_read(path, &pw, &ph);
-		uint32_t *fit = pix ? draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h) : NULL;
+		uint32_t *pix = look_picture_read(path, &pw, &ph), *fit = NULL;
+		/* Settings cut it for this screen already: then it goes up as it is, without a second copy of 20 MB (review
+		   2026-12-07); a picture made for another screen is cut and made smaller here */
+		if (pix && draw_fill_is_same(pw, ph, v->kms.width, v->kms.height)) {
+			for (size_t i = 0; i < (size_t)pw * ph; i++) pix[i] &= 0xFFFFFF;   /* as draw_fill_picture gives it */
+			fit = pix; pix = NULL; w = pw; h = ph;
+		}
+		else if (pix) fit = draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
 		free(pix);
 		if (fit) { tex = gpu_texture_new_smooth(w, h, fit); what = "the user's picture"; }
 		else fprintf(stderr, "vcomp: the wallpaper picture cannot be read (%s): the slant instead\n", strerror(errno));
 		free(fit);
 		if (fit) gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
+		malloc_trim(0);                                /* the 20 MB back to the system at once */
 	}
 	if (!tex) {
 		int kind = look_wallpaper_kind(strncmp(key, "picture", 7) ? key : "slant");

@@ -20,6 +20,12 @@ struct cell {
 	uint16_t attr;
 };
 
+/* A line of the scroll-back: its cells up to the last one that is not blank (an erased cell in the default colours). */
+struct sbline {
+	int n;
+	struct cell c[];
+};
+
 struct saved_cursor {
 	int x, y;
 	struct cell pen;
@@ -40,8 +46,10 @@ struct term {
 	uint8_t *dirty;                  /* per row: needs redrawing */
 	uint32_t last_ch;
 
-	/* scroll-back (main screen only) */
-	struct cell *sb;
+	/* scroll-back (main screen only): a ring of sb_max lines, each kept without its blank end (review 2026-12-07, item 9:
+	   whole rows were kept, 5000 x the width x 16 bytes, 14 MB for a full one in Terminal; most lines are short) */
+	struct sbline **sb;              /* NULL: an empty line */
+	struct cell *sb_row;             /* term_row's copy of a scroll-back line, as wide as the screen */
 	int sb_max, sb_head, sb_count;
 	int view;                        /* lines scrolled back (0 = live) */
 
@@ -60,7 +68,8 @@ struct term {
 int term_init(struct term *t, int cols, int rows, int scrollback);
 void term_free(struct term *t);
 void term_write(struct term *t, const char *buf, size_t n);
-/* Row y of what should be shown (taking scroll-back view into account). */
+/* Row y of what should be shown (taking scroll-back view into account). A scroll-back line comes in a copy that the next
+   call overwrites. */
 const struct cell *term_row(const struct term *t, int y);
 void term_scroll_view(struct term *t, int lines);    /* + = back in history */
 void term_mark_all(struct term *t);

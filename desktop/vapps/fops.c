@@ -279,20 +279,38 @@ int fops_remove(const char *path, fops_progress progress, void *ud)
 
 /* ---- copying and moving ------------------------------------------------------------------------------------------------------ */
 
+/* The kernel copies (copy_file_range: no buffer of ours, and on one disk often no copying at all); where it cannot (another
+   filesystem, a kernel without it) a buffer of 256 KB for this copy only (review 2026-12-07: it was a static buffer, kept
+   by Files, Writer, Spreadsheet and Database after their first copy). */
 static int copy_data(int in, int out, struct run *run)
 {
-	static char buf[256 * 1024];
 	for (;;) {
-		ssize_t n = read(in, buf, sizeof buf);
-		if (n < 0) { if (errno == EINTR) continue; return -1; }
+		ssize_t n = copy_file_range(in, NULL, out, NULL, 1 << 20, 0);
+		if (n < 0 && errno == EINTR) continue;
+		if (n < 0 && (errno == EXDEV || errno == ENOSYS || errno == EOPNOTSUPP || errno == EINVAL)) break;
+		if (n < 0) return -1;
 		if (n == 0) return 0;
-		for (ssize_t off = 0; off < n;) {
-			ssize_t w = write(out, buf + off, (size_t)(n - off));
-			if (w < 0) { if (errno == EINTR) continue; return -1; }
-			off += w;
-		}
 		if (report(run, (uint64_t)n, 0)) return -1;
 	}
+	enum { BUF = 256 * 1024 };
+	char *buf = malloc(BUF);
+	if (!buf) return -1;
+	int r = 0;
+	for (;;) {
+		ssize_t n = read(in, buf, BUF);
+		if (n < 0) { if (errno == EINTR) continue; r = -1; break; }
+		if (n == 0) break;
+		for (ssize_t off = 0; off < n && !r;) {
+			ssize_t w = write(out, buf + off, (size_t)(n - off));
+			if (w < 0) { if (errno != EINTR) r = -1; continue; }
+			off += w;
+		}
+		if (r || report(run, (uint64_t)n, 0)) { r = -1; break; }
+	}
+	int e = errno;
+	free(buf);
+	errno = e;
+	return r;
 }
 
 static int copy_rec(const char *src, const char *dst, struct run *run, int depth)

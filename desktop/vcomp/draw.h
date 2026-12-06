@@ -27,6 +27,8 @@ int draw_wallpaper_div(int kind);                 /* how much smaller than the s
    ("Fill", maintainer choice), then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
    NULL if out of memory. *ow, *oh: its size. */
 uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh);
+/* draw_fill_picture would give the picture as it is (it already has the screen's shape and is not larger). */
+int draw_fill_is_same(int pw, int ph, int sw, int sh);
 /* Put a sprite with its hot spot at (x, y), only inside `clip`. */
 void draw_sprite(struct canvas *c, const struct sprite *s, int x, int y, struct rect clip);
 /* Put `rgb` over what is there with `alpha` (0 to 255). */

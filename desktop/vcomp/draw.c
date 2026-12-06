@@ -308,21 +308,36 @@ static float wp_noise(int x, int y)
 	return (float)((h >> 16) & 255) / 255.0f - 0.5f;
 }
 
-uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh)
+/* The part used (cw x ch from the middle) and the size made (w x h); 0 if a size is not positive. */
+static int fill_size(int pw, int ph, int sw, int sh, int *cw_, int *ch_, int *w_, int *h_)
 {
-	if (pw < 1 || ph < 1 || sw < 1 || sh < 1) return NULL;
+	if (pw < 1 || ph < 1 || sw < 1 || sh < 1) return 0;
 	/* the largest part with the screen's shape, from the middle */
 	int cw = pw, ch = (int)((long long)pw * sh / sw);
 	if (ch > ph) { ch = ph; cw = (int)((long long)ph * sw / sh); }
 	if (cw < 1) cw = 1;
 	if (ch < 1) ch = 1;
-	int cx = (pw - cw) / 2, cy = (ph - ch) / 2;
 	int w = cw > sw ? sw : cw, h = ch > sh ? sh : ch;
 	if (w * ch != h * cw) {                            /* keep the shape exact when it is made smaller */
 		if ((long long)w * ch > (long long)h * cw) w = (int)((long long)h * cw / ch); else h = (int)((long long)w * ch / cw);
 		if (w < 1) w = 1;
 		if (h < 1) h = 1;
 	}
+	*cw_ = cw; *ch_ = ch; *w_ = w; *h_ = h;
+	return 1;
+}
+
+int draw_fill_is_same(int pw, int ph, int sw, int sh)
+{
+	int cw, ch, w, h;
+	return fill_size(pw, ph, sw, sh, &cw, &ch, &w, &h) && w == pw && h == ph;
+}
+
+uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh)
+{
+	int cw, ch, w, h;
+	if (!fill_size(pw, ph, sw, sh, &cw, &ch, &w, &h)) return NULL;
+	int cx = (pw - cw) / 2, cy = (ph - ch) / 2;
 	uint32_t *out = malloc((size_t)w * h * 4);
 	if (!out) return NULL;
 	for (int y = 0; y < h; y++) {

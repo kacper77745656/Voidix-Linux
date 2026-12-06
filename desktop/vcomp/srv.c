@@ -913,18 +913,21 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	uint32_t *np = s->pix;
 	uint8_t *nm = NULL;
 	int alpha = fmt == WL_SHM_FORMAT_ARGB8888;
+	/* the see-through map only for the shell's panels, the one place it is asked (panel_hit); an outside app's window with
+	   alpha made one of up to 648 KB and looked at every changed pixel for nothing (review 2026-12-07) */
+	int want_mask = gpu && alpha && s->panel;
 	if (resized && !gpu) {
 		np = malloc((size_t)w * h * 4);
 		if (!np) { wl_client_post_no_memory(s->client); return -1; }
 	}
-	if (gpu && alpha && (resized || !s->amask)) {
+	if (want_mask && (resized || !s->amask)) {
 		nm = calloc((size_t)(w + 7) / 8, (size_t)h);
 		if (!nm) { wl_client_post_no_memory(s->client); return -1; }
 	}
 	/* The damage, in buffer pixels. */
 	struct rect list[SRV_MAX_DMG];
 	/* (no texture: let go while minimised (wm.c), or it could not be made: the whole picture is taken) */
-	int n = 0, all = resized || ps->dmg_full || (gpu && alpha && !s->amask) || (gpu && !s->tex);
+	int n = 0, all = resized || ps->dmg_full || (want_mask && !s->amask) || (gpu && !s->tex);
 	for (int i = 0; i < ps->ndmg && !all; i++) {
 		struct rect r = ps->dmg[i].r;
 		long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
@@ -985,7 +988,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 			s->tex_w = w; s->tex_h = h;
 		}
 		if (nm) { free(s->amask); s->amask = nm; }
-		if (!alpha) { free(s->amask); s->amask = NULL; }
+		if (!want_mask) { free(s->amask); s->amask = NULL; }
 		s->bw = w; s->bh = h;
 		if (s->tex) for (int i = 0; i < nruns; i++) send_rows(s, data, stride, runs[i][0], runs[i][1]);   /* (each run: not all rows between) */
 	} else if (all) {
