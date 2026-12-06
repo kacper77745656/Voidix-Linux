@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include "gpu_text.h"
+#include "../vkit/vk_grow.h"
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -212,12 +213,42 @@ static void paint_buttons(struct srv *s, const struct window *w, int ri)
 	}
 }
 
-void wm_render_window(struct srv *s, const struct window *w)
+void window_title_free(struct window *w)
+{
+	free(w->tl.pos);
+	free(w->tl.str);
+	memset(&w->tl, 0, sizeof w->tl);
+}
+
+/* The title, laid out again only when it changed (desktop review item 7, 2026-12-06: it was shaped again every frame the
+   window was drawn, for every window). */
+static void draw_title(struct srv *s, struct window *w, const char *title, int px, int x, int base, uint32_t rgb, struct rect clip, int maxw)
+{
+	if (!w->tl.str || w->tl.px != px || w->tl.maxw != maxw || strcmp(w->tl.str, title)) {
+		size_t len = strlen(title);
+		int room = len + 1 < TEXT_MAX_GLYPHS ? (int)len + 1 : TEXT_MAX_GLYPHS, width;
+		struct text_pos *p = vk_grow(w->tl.pos, &w->tl.cap, room, sizeof *p);
+		char *str = strdup(title);
+		if (p) w->tl.pos = p;
+		if (!p || !str) { free(str); window_title_free(w); return; }
+		free(w->tl.str);
+		w->tl.str = str;
+		w->tl.px = px;
+		w->tl.maxw = maxw;
+		w->tl.n = (int)text_layout(s->wm.text, TEXT_SEMIBOLD, px, 0, 0, title, maxw, w->tl.pos, (unsigned)room, &width);
+	}
+	gpu_text_pos(s->gpu, s->wm.text, TEXT_SEMIBOLD, px, x, base, w->tl.pos, (unsigned)w->tl.n, rgb, 1.0f, clip);
+}
+
+void wm_render_window(struct srv *s, struct window *w)
 {
 	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return;
 	int b, t, rad, sc = s->out.scale;
 	window_metrics(w, &b, &t, &rad);
-	struct rect F = window_frame_phys(s, w);
+	struct rect F = window_frame_phys(s, w), area = gpu_draw_area(s->gpu);
+	/* Nothing of it is drawn where this frame does not draw (desktop review item 7: the title bar was drawn, its title laid
+	   out, for a caret blink at the other end of the screen; the GPU's clip then threw it all away). */
+	if (rect_empty(rect_intersect(F, area))) return;
 	int B = b * sc, T = t * sc, R = rad * sc;
 	/* The border: a box in the border's colour under everything else (the title bar and the picture cover its inside;
 	   what is left is the border and the smooth round corners). */
@@ -231,6 +262,7 @@ void wm_render_window(struct srv *s, const struct window *w)
 	}
 	if (T <= 0) return;
 	struct rect tr = { F.x + B, F.y + B, F.w - 2 * B, T };
+	if (rect_empty(rect_intersect(tr, area))) return;
 	int ri = R > B ? R - B : 0;
 	int focused = s->active == w;
 	gpu_rrect(s->gpu, tr, focused ? COL_TITLE_FOCUS : COL_TITLE_IDLE, 1.0f, ri, ri, 0, 0);
@@ -246,7 +278,7 @@ void wm_render_window(struct srv *s, const struct window *w)
 		int tx = tr.x + 10 * sc;
 		int avail = tr.w - 3 * FR_BTN_W * sc - 10 * sc - 8 * sc;
 		int base = tr.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, px, tr.h);
-		gpu_text(s->gpu, s->wm.text, TEXT_SEMIBOLD, px, tx, base, title, focused ? COL_TEXT : COL_TEXT_IDLE, 1.0f, tr, avail);
+		draw_title(s, w, title, px, tx, base, focused ? COL_TEXT : COL_TEXT_IDLE, tr, avail);
 	}
 }
 

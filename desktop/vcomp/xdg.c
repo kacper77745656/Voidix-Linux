@@ -148,6 +148,7 @@ void window_unmap(struct window *w)
 	w->minimized = 0;
 	w->wake_at = 0;
 	window_thumb_free(w);
+	window_title_free(w);
 	wm_window_gone(s, w);
 	if (w->linked) { wl_list_remove(&w->link); w->linked = 0; }
 	srv_damage_window(s, w);
@@ -359,6 +360,7 @@ static void toplevel_resource_destroy(struct wl_resource *res)
 		w->xs->nserials = 0;
 	}
 	if (w->surf) w->surf->win = NULL;
+	window_title_free(w);
 	free(w);
 }
 

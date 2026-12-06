@@ -352,6 +352,11 @@ static void run_step(struct step *st)
 		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);
 		fflush(stdout);
 		hh_tex_rows = 0;
+	} else if (!strcmp(st->cmd, "titles")) {              /* "titles LABEL": titles drawn and layouts made since the last "titles" */
+		extern unsigned long long hh_text_pos_draws, hh_layouts;
+		printf("hh: titles %s drawn %llu laid-out %llu\n", st->arg, hh_text_pos_draws, hh_layouts);
+		fflush(stdout);
+		hh_text_pos_draws = hh_layouts = 0;
 	} else if (!strcmp(st->cmd, "texpix")) {              /* pixels sent to textures since the last "texpix" (HH_GPU_TEX) */
 		extern unsigned long long hh_tex_px;
 		printf("hh: texpix %s %llu\n", st->arg, hh_tex_px);

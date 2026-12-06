@@ -186,6 +186,7 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 	int x1 = pr.x + pr.w < only.x + only.w ? pr.x + pr.w : only.x + only.w;
 	int y1 = pr.y + pr.h < only.y + only.h ? pr.y + pr.h : only.y + only.h;
 	if (x1 <= x0 || y1 <= y0) return;
+	if (rect_empty(rect_intersect((struct rect){ x0, y0, x1 - x0, y1 - y0 }, gpu_draw_area(s->gpu)))) return;   /* (not drawn now) */
 	unsigned tex = surface_texture(s, sf);
 	if (!tex) {
 		if (sf->win && sf->win->thumb && !sf->win->minimized) draw_thumb_stretched(s, sf->win, only, alpha);

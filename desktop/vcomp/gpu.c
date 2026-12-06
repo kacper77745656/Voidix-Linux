@@ -568,6 +568,13 @@ void gpu_set_clip(struct gpu *g, int x, int y, int w, int h)
 	g->clip_x = x; g->clip_y = y; g->clip_w = w; g->clip_h = h;
 }
 
+struct rect gpu_draw_area(const struct gpu *g)
+{
+	if (!g->on_screen) return (struct rect){ (int)g->ox, (int)g->oy, (int)g->tw, (int)g->th };
+	if (g->clip_on) return (struct rect){ g->clip_x, g->clip_y, g->clip_w, g->clip_h };
+	return (struct rect){ 0, 0, g->w, g->h };
+}
+
 /* ---- drawing calls ---- */
 
 /* Four corners of a rectangle as a strip of two triangles: x, y, u, v. */

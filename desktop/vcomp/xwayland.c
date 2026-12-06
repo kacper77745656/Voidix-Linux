@@ -377,6 +377,7 @@ static void window_drop(struct xwl *x, struct xwin *xw)
 	xw->win = NULL;
 	xw->xs.win = NULL;
 	xw->sent_valid = 0;
+	window_title_free(w);
 	free(w);
 	srv_changed(s);
 }

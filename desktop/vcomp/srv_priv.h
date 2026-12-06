@@ -262,6 +262,12 @@ struct window {
 	                                           previews, while the full one is let go (wm_wake_tick, wm.c) */
 	uint32_t wake_at;                       /* being brought back after its picture was let go: shown when the app's new
 	                                           picture has come, or at this time (0: not) */
+	struct {                                /* the title as last laid out (wm.c, draw_title): laid out again only when the
+	                                           text, its size or the room for it changes, not every frame */
+		struct text_pos *pos;
+		int cap, n, px, maxw;
+		char *str;
+	} tl;
 };
 
 /* A surface of the desktop shell: a pill, a menu, the level bar or a card (panel.c). */
@@ -602,6 +608,7 @@ void window_restore(struct window *w);                      /* back from maximis
 void window_minimize(struct window *w);
 void window_activate(struct window *w);                     /* un-minimise, raise, give the keyboard */
 void window_thumb_free(struct window *w);
+void window_title_free(struct window *w);                     /* w->tl */
 void wm_wake_tick(struct srv *s, uint32_t now);              /* minimised windows' pictures let go, and brought back */
 long wm_wake_next_ms(struct srv *s, uint32_t now);           /* when wm_wake_tick must run again (-1: never) */
 void window_close(struct window *w);
@@ -618,7 +625,7 @@ void wm_hover(struct srv *s, const struct hit *h);
 void wm_start_move(struct srv *s, struct window *w);
 void wm_start_resize(struct srv *s, struct window *w, uint32_t edges);
 int wm_key(struct srv *s, unsigned code, int pressed);
-void wm_render_window(struct srv *s, const struct window *w);    /* border, title bar and the body behind the picture */
+void wm_render_window(struct srv *s, struct window *w);    /* border, title bar and the body behind the picture */
 void wm_render_overlays(struct srv *s);
 
 /* xwayland.c: X11 apps (maintainer, 2026-11-12). Xwayland is started by vinit on the first X11 connection and recognised here by

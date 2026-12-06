@@ -115,8 +115,7 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 	/* Sized to the longest line drawn so far (before 2026-12-06: 55 KB for 513 glyphs; titles have far fewer): a letter
 	   makes at most one glyph, and a cut line one more for its "…". */
 	static struct text_pos *pos;
-	static float *v;
-	static int pos_cap, v_cap;
+	static int pos_cap;
 	int width = 0;
 	if (!g->atlas || !t) return 0;
 	size_t len = strlen(utf8);
@@ -124,9 +123,19 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 	struct text_pos *gp = vk_grow(pos, &pos_cap, room, sizeof *pos);
 	if (!gp) return 0;
 	pos = gp;
-	unsigned n = text_layout(t, weight, px, x, baseline, utf8, maxw, pos, (unsigned)room, &width);
-	float *gv = n ? vk_grow(v, &v_cap, (int)n * 6 * 4, sizeof *v) : v;
-	if (!gv) return width;
+	unsigned n = text_layout(t, weight, px, 0, 0, utf8, maxw, pos, (unsigned)room, &width);
+	gpu_text_pos(g, t, weight, px, x, baseline, pos, n, rgb, alpha, clip);
+	return width;
+}
+
+void gpu_text_pos(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const struct text_pos *pos, unsigned n,
+                  uint32_t rgb, float alpha, struct rect clip)
+{
+	static float *v;
+	static int v_cap;
+	if (!g->atlas || !t || !n) return;
+	float *gv = vk_grow(v, &v_cap, (int)n * 6 * 4, sizeof *v);
+	if (!gv) return;
 	v = gv;
 	unsigned nv = 0;
 	const float inv = 1.0f / ATLAS;
@@ -136,7 +145,7 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 		for (unsigned i = 0; i < n; i++) {
 			struct aent *e = glyph_entry(g, t, weight, px, pos[i].id);
 			if (!e || !e->w) continue;
-			float x0 = (float)(pos[i].x + e->left), y0 = (float)(pos[i].y - e->top);
+			float x0 = (float)(x + pos[i].x + e->left), y0 = (float)(baseline + pos[i].y - e->top);
 			float x1 = x0 + e->w, y1 = y0 + e->h;
 			float u0 = e->ax * inv, v0 = e->ay * inv, u1 = (e->ax + e->w) * inv, v1 = (e->ay + e->h) * inv;
 			const float q[24] = { x0, y0, u0, v0,   x1, y0, u1, v0,   x0, y1, u0, v1,
@@ -146,7 +155,7 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 		}
 		if (g->atlas->resets == r0) break;              /* the atlas was emptied meanwhile: do the line again */
 	}
-	if (!nv) return width;
+	if (!nv) return;
 	const struct gprog *p = &g->p_text;
 	gpu_use(g, p);
 	glUniform4f(p->color, ((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
@@ -159,5 +168,4 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, v);
 	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, v + 2);
 	glDrawArrays(GL_TRIANGLES, 0, (GLsizei)nv);
-	return width;
 }

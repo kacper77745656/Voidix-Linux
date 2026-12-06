@@ -25,6 +25,9 @@ void gpu_line(struct gpu *g, float a, float b, float c, float d, float e, uint32
 /* The GPU's clip (gpu_set_clip; "scenecheck" in hh): drawing outside it does nothing. */
 struct rect hh_clip = { -100000, -100000, 200000, 200000 };
 void gpu_set_clip(struct gpu *g, int x, int y, int w, int h) { (void)g; hh_clip = (struct rect){ x, y, w, h }; }
+static int pic_on, pic_ox, pic_oy;
+extern int hh_rw, hh_rh;
+struct rect gpu_draw_area(const struct gpu *g) { (void)g; return pic_on ? (struct rect){ pic_ox, pic_oy, hh_rw, hh_rh } : hh_clip; }
 unsigned gpu_scratch(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
 void gpu_scratch_free(struct gpu *g) { (void)g; }
 /* HH_GPU_TEX=1: textures are kept here in plain memory, so the server's GPU path for shared-memory pictures (sent straight to
@@ -85,7 +88,7 @@ unsigned long long hh_tex_bytes(void)         /* hh "texmem": what all textures 
 uint32_t *hh_rcanvas;
 int hh_rw, hh_rh;
 static uint32_t *pic_save;
-static int pic_on, pic_rw, pic_rh, pic_ox, pic_oy;
+static int pic_rw, pic_rh;
 unsigned gpu_picture_new(struct gpu *g, int w, int h) { (void)g; return getenv("HH_GPU_PIC") ? gpu_texture_new(w, h, NULL) : 0; }
 int gpu_target_picture(struct gpu *g, unsigned t, struct rect a)
 {
@@ -107,6 +110,17 @@ void gpu_target_screen(struct gpu *g)
 }
 int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const char *utf8, uint32_t rgb, float alpha, struct rect clip, int maxw)
 { (void)g; (void)t; (void)weight; (void)px; (void)x; (void)baseline; (void)utf8; (void)rgb; (void)alpha; (void)clip; (void)maxw; return 0; }
+/* hh "titles": lines drawn from glyphs laid out before (window titles, wm.c) and how many times text_layout ran (bhh.sh links
+   hh with --wrap=text_layout), since the last "titles" (desktop review item 7: a title is laid out once, not every frame). */
+unsigned long long hh_text_pos_draws, hh_layouts;
+void gpu_text_pos(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const struct text_pos *pos, unsigned n, uint32_t rgb, float alpha, struct rect clip)
+{ (void)g; (void)t; (void)weight; (void)px; (void)x; (void)baseline; (void)pos; (void)n; (void)rgb; (void)alpha; (void)clip; hh_text_pos_draws++; }
+unsigned __real_text_layout(struct text *t, int weight, int px, int x, int baseline, const char *utf8, int maxw, struct text_pos *out, unsigned max, int *width);
+unsigned __wrap_text_layout(struct text *t, int weight, int px, int x, int baseline, const char *utf8, int maxw, struct text_pos *out, unsigned max, int *width)
+{
+	hh_layouts++;
+	return __real_text_layout(t, weight, px, x, baseline, utf8, maxw, out, max, width);
+}
 
 /* hh "rshot FILE" (HH_GPU_TEX): the windows drawn the way vcomp draws them (srv_render_window_plain -> srv_render_surface ->
    gpu_draw_tex) into a canvas of physical pixels; only pictures are drawn here (nearest pixel, opaque), which is enough to

@@ -119,6 +119,9 @@ int gpu_buffer_age(struct gpu *g);
 /* Only this rectangle (physical pixels) of the screen is drawn in this frame (the rest of the buffer still holds the right
    picture); w <= 0 draws the whole screen. Call before gpu_begin. */
 void gpu_set_clip(struct gpu *g, int x, int y, int w, int h);
+/* Where drawing lands now, in screen pixels: the clip on the screen (all of it without one), or the part of the screen an
+   off-screen picture holds (gpu_target_picture). What lies outside need not be drawn at all (desktop review item 7). */
+struct rect gpu_draw_area(const struct gpu *g);
 
 struct gpu_tex_draw {
 	unsigned tex;
