@@ -103,8 +103,10 @@ void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image);
 unsigned gpu_picture_new(struct gpu *g, int w, int h);
 int gpu_target_picture(struct gpu *g, unsigned tex, struct rect area);
 void gpu_target_screen(struct gpu *g);
-/* The scratch picture, at least w x h pixels (0 if that is too big or off-screen drawing does not work). */
+/* The scratch picture, at least w x h pixels (0 if that is too big or off-screen drawing does not work). gpu_scratch_free
+   gives its memory back (when no window fades any more). */
 unsigned gpu_scratch(struct gpu *g, int w, int h);
+void gpu_scratch_free(struct gpu *g);
 
 /* One frame: gpu_begin, the drawing calls (in order, later ones over earlier ones), then gpu_present. */
 void gpu_begin(struct gpu *g);

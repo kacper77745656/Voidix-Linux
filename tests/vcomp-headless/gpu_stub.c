@@ -29,6 +29,7 @@ void gpu_target_screen(struct gpu *g) { (void)g; }
 struct rect hh_clip = { -100000, -100000, 200000, 200000 };
 void gpu_set_clip(struct gpu *g, int x, int y, int w, int h) { (void)g; hh_clip = (struct rect){ x, y, w, h }; }
 unsigned gpu_scratch(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
+void gpu_scratch_free(struct gpu *g) { (void)g; }
 /* HH_GPU_TEX=1: textures are kept here in plain memory, so the server's GPU path for shared-memory pictures (sent straight to
    the texture at the commit, no copy of vcomp's own) can be drawn by hh and compared with the CPU path (hh_tex). */
 #include <string.h>

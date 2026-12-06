@@ -71,6 +71,8 @@ struct priv {
 	int broken;                       /* the connection to the compositor is gone */
 	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
 	struct voidix_scroll_v1 *scroll;  /* scrolling on the GPU (vwin_moved); NULL: the compositor has none */
+	int suspended;                    /* the compositor says the window cannot be seen (minimised; xdg-shell 6): no picture is
+	                                     kept or made until it can (review 2026-12-06: 19 MB for a hidden full-screen one) */
 	int touch[16][2], ntouch;         /* rows the app says it changed in this draw call (vwin_touched); ntouch < 0: any */
 	int mv_set, mv_y, mv_h, mv_dy;    /* vwin_moved in this draw call */
 };
@@ -88,19 +90,21 @@ long long vwin_now_ms(void)
 
 /* ---- pictures ---------------------------------------------------------------------------------------------------------- */
 
-static void buf_release(void *data, struct wl_buffer *b)
-{
-	struct priv *p = data;
-	if (p->buf.b == b) p->buf.busy = 0;
-}
-static const struct wl_buffer_listener buf_listener = { buf_release };
-
 static void buf_free(struct buf *b)
 {
 	if (b->b) { wl_buffer_destroy(b->b); munmap(b->map, b->size); }
 	free(b->rows);
 	memset(b, 0, sizeof *b);
 }
+
+static void buf_release(void *data, struct wl_buffer *b)
+{
+	struct priv *p = data;
+	if (p->buf.b != b) return;
+	p->buf.busy = 0;
+	if (p->suspended) buf_free(&p->buf);         /* hidden meanwhile: given back now that the compositor is done with it */
+}
+static const struct wl_buffer_listener buf_listener = { buf_release };
 
 static int buf_make(struct priv *p, struct buf *b, int w, int h)
 {
@@ -193,6 +197,7 @@ static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
 	if (!p->configured || !w->w || !w->h) return;
+	if (p->suspended) return;                       /* (still asked for: made when the window can be seen again) */
 	/* One buffer is enough (review 2026-11; there were two, each the size of the window: 21 MB for a full-screen one): the
 	   compositor copies a shared-memory picture when it is committed and gives the buffer back at once, so it is free again
 	   by the time the next picture is due. If it is not (the compositor has not got to the commit yet), the picture is made
@@ -272,10 +277,18 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	(void)t;
 	int act = 0;
 	uint32_t *s;
-	int max = 0;
-	wl_array_for_each(s, states) { if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1; if (*s == XDG_TOPLEVEL_STATE_MAXIMIZED) max = 1; }
+	int max = 0, susp = 0;
+	wl_array_for_each(s, states) {
+		if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1;
+		if (*s == XDG_TOPLEVEL_STATE_MAXIMIZED) max = 1;
+		if (*s == XDG_TOPLEVEL_STATE_SUSPENDED) susp = 1;
+	}
 	p->pub->active = act;
 	p->pub->maximized = max;
+	/* Suspended: the compositor keeps showing (in previews) the last picture it took, so ours is let go. Back again, the
+	   next picture is drawn whole (a new buffer: `fresh`). */
+	if (susp && !p->suspended && !p->buf.busy) buf_free(&p->buf);
+	p->suspended = susp;
 	if (w > 0 && h > 0) set_size(p, w, h);
 }
 static void top_close(void *data, struct xdg_toplevel *t)
@@ -584,7 +597,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 	struct priv *p = data;
 	if (!strcmp(iface, "wl_compositor")) { p->comp_version = (int)(version < 6 ? version : 6); p->comp = wl_registry_bind(reg, name, &wl_compositor_interface, (uint32_t)p->comp_version); }
 	else if (!strcmp(iface, "wl_shm")) p->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
-	else if (!strcmp(iface, "xdg_wm_base")) p->wm = wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 5 ? version : 5);
+	else if (!strcmp(iface, "xdg_wm_base")) p->wm = wl_registry_bind(reg, name, &xdg_wm_base_interface, version < 6 ? version : 6);   /* 6: suspended */
 	else if (!strcmp(iface, "wl_seat")) p->seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 7 ? version : 7);
 	else if (!strcmp(iface, "wl_data_device_manager")) p->ddm = wl_registry_bind(reg, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
 	else if (!strcmp(iface, "zxdg_decoration_manager_v1")) p->dm = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);

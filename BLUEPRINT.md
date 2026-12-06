@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m31 installed as generation 72
+Desktop review fixes 1, 2, 4, 10: suspended minimised windows, fade texture freed, background list watched, fit() removed

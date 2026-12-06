@@ -193,28 +193,12 @@ int text_w(struct shell *sh, int weight, int px_logical, const char *s)
 	return (w + sh->scale - 1) / sh->scale;
 }
 
-/* The text, or the start of it with "..." (an ellipsis) when it is wider than maxw (logical). */
-static const char *fit(struct shell *sh, int weight, int px, const char *s, float maxw, char *tmp, size_t n)
-{
-	int lim = (int)(maxw * (float)sh->scale + 0.5f);
-	if (lim <= 0 || vk_text_width(sh->font, weight, px, s) <= lim) return s;
-	snprintf(tmp, n - 4, "%s", s);
-	size_t len = strlen(tmp);
-	while (len > 0) {
-		len--;
-		while (len > 0 && ((unsigned char)tmp[len] & 0xc0) == 0x80) len--;       /* whole UTF-8 characters */
-		memcpy(tmp + len, "\xe2\x80\xa6", 4);                                    /* the ellipsis and the end of the string */
-		if (vk_text_width(sh->font, weight, px, tmp) <= lim) return tmp;
-	}
-	return "\xe2\x80\xa6";
-}
-
 int draw_text(struct shell *sh, struct vk_canvas *c, int weight, int px_logical, float x, float top, float box_h, const char *s,
               uint32_t col, float maxw)
 {
 	int sc = sh->scale;
-	char tmp[512];
-	s = fit(sh, weight, px_logical * sc, s, maxw, tmp, sizeof tmp);
+	/* vk_text cuts text wider than maxw itself, with "..." (review 2026-12-06: this cut it here first, measuring the whole
+	   text again for every letter taken off) */
 	int w = vk_text(c, sh->font, weight, px_logical * sc, (int)(x * (float)sc + 0.5f), (int)(top * (float)sc + 0.5f),
 	                (int)(box_h * (float)sc + 0.5f), s, col, (int)(maxw * (float)sc + 0.5f));
 	return (w + sc - 1) / sc;

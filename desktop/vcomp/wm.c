@@ -561,11 +561,12 @@ void window_minimize(struct window *w)
 		wl_list_insert(s->windows.prev, &w->link);
 	}
 	wm_window_gone(s, w);
-	if (s->active == w) {
+	int was_active = s->active == w;
+	if (was_active) s->active = NULL;
+	if (was_active || !w->xw) window_configure(w, w->cfg_w, w->cfg_h);   /* no longer the active one; suspended (not X11) */
+	if (was_active) {
 		struct window *next = NULL, *c;
 		wl_list_for_each(c, &s->windows, link) if (c->mapped && c->surf && !c->minimized) { next = c; break; }
-		s->active = NULL;
-		window_configure(w, w->cfg_w, w->cfg_h);            /* no longer the active window */
 		if (next) seat_focus_window(s, next);
 		else seat_set_kb_focus(s, NULL);
 	}
@@ -578,6 +579,7 @@ void window_activate(struct window *w)
 {
 	struct srv *s = w->srv;
 	if (!w->mapped || !w->surf) return;
+	int was_min = w->minimized;
 	if (w->minimized) {
 		w->minimized = 0;
 		if (w->linked) { wl_list_remove(&w->link); wl_list_insert(&s->windows, &w->link); }
@@ -586,6 +588,7 @@ void window_activate(struct window *w)
 		if (!w->surf->entered) surface_send_enter(s, w->surf);
 	}
 	window_raise(w);
+	if (was_min && s->active == w && !w->xw) window_configure(w, w->cfg_w, w->cfg_h);   /* (focus would not configure it): not suspended */
 	seat_focus_window(s, w);
 	seat_repick(s, seat_now());
 	srv_changed(s);

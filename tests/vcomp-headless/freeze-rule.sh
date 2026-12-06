@@ -30,7 +30,12 @@ VCOMP_APPS_CGROUP=$T/cg/apps VCOMP_APPS_UIDS=$T/uids HH_SCALE=2 ASAN_OPTIONS=det
 HP=$!
 chmod a+x /tmp/claude-0
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -S $T/sock/wayland-0 ] && break; sleep 0.1; done; chmod 777 $T/sock/wayland-0
-run() { setpriv --reuid $1 --regid $1 --clear-groups env -i PATH=/usr/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 ASAN_OPTIONS=detect_leaks=0 $TW win test $2 $3 $4 --secs 12 --app-id $5 --title $5 > $T/$5.log 2>&1 & }
+cp $TW $T/vtestwin && chmod 755 $T/vtestwin && TW=$T/vtestwin           # (the apps' users may not reach the build folder)
+asuser() { # UID COMMAND...: setpriv where there is one; Voidix (2026-12-06) has only coreutils' chroot
+	if command -v setpriv > /dev/null 2>&1; then u=$1; shift; setpriv --reuid $u --regid $u --clear-groups "$@"
+	else u=$1; shift; chroot --userspec=$u:$u --groups=$u / "$@"; fi
+}
+run() { asuser $1 env -i PATH=/usr/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 ASAN_OPTIONS=detect_leaks=0 $TW win test $2 $3 $4 --secs 12 --app-id $5 --title $5 > $T/$5.log 2>&1 & }
 run 20001 300 200 2a5a8a small
 sleep 0.5
 run 20002 1440 900 8a5a2a big

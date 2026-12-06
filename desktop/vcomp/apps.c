@@ -14,7 +14,7 @@
        process it started ends with it, helpers included.
    While an app is frozen the compositor sends it nothing it would have to answer (no frame callbacks, no pings), so it is
    neither marked "not responding" nor disconnected for a full message buffer.
-   For tests: VCOMP_APPS_CGROUP (default /sys/fs/cgroup/apps). */
+   For tests: VCOMP_APPS_CGROUP (default /sys/fs/cgroup/apps), VCOMP_BACKGROUND (default /etc/voidix/background). */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <dirent.h>
@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -40,10 +41,11 @@ struct app {
 	int had_windows;
 	long long hidden_since;     /* 0 = not hidden */
 	long long nowin_since;      /* 0 = has windows */
-	int nowin_holder;
+	int nowin_holder;           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
 	int nclients;               /* connections to the compositor it has now */
-	int awake_hidden;
-	long long closing_until;    /* a window of it is being closed: not frozen until then */           /* hidden, but kept running (sound, background list) */           /* the sandbox (its process in /run/vapp/ID.pid) when the last window closed */
+	int awake_hidden;           /* hidden, but kept running (sound, background list) */
+	int sound_watch;            /* ... and its sound is looked at again every second (not when the watched list keeps it) */
+	long long closing_until;    /* a window of it is being closed: not frozen until then */
 };
 
 struct cl { struct wl_client *c; int app; struct wl_listener gone; };
@@ -59,6 +61,11 @@ static long long slow_at;                 /* next look at apps that may have end
 #define VAUDIO_PLAYING "/run/vaudio/playing"
 static long long sound_at;                /* next look at sound and the background list (while an app is hidden) */
 static char background[2048];             /* the list file's contents */
+/* The list is watched (review 2026-12-06): before, an app the list kept running while hidden (Terminal, by default) woke the
+   compositor every second for as long as it was hidden, to read the list and look through the sound cards again. */
+static char bg_file[256] = "/etc/voidix/background";
+static int bg_tried, bg_watch_ok;         /* the watch on bg_file's folder was tried; it works */
+static int bg_changed;                    /* the list changed since the last apps_tick */
 static char sounding[MAX_APPS];           /* per app: playing sound (from the last slow check) */
 
 static long long ms_now(void)
@@ -76,6 +83,8 @@ static void setup(void)
 	if (e && e[0]) snprintf(cg_root, sizeof cg_root, "%s", e);
 	e = getenv("VCOMP_APPS_UIDS");
 	if (e && e[0]) snprintf(uids_file, sizeof uids_file, "%s", e);
+	e = getenv("VCOMP_BACKGROUND");
+	if (e && e[0] == '/') snprintf(bg_file, sizeof bg_file, "%s", e);
 	/* Groups a crashed compositor left frozen are thawed: nobody would ever thaw them otherwise. */
 	DIR *d = opendir(cg_root);
 	if (!d) return;
@@ -376,12 +385,43 @@ static void scan_sound(void)
 static void read_background(void)
 {
 	background[0] = 0;
-	FILE *f = fopen("/etc/voidix/background", "re");
+	FILE *f = fopen(bg_file, "re");
 	if (f) {
 		size_t n = fread(background, 1, sizeof background - 1, f);
 		background[n] = 0;
 		fclose(f);
 	}
+}
+
+static int bg_readable(int fd, uint32_t mask, void *data)
+{
+	(void)mask; (void)data;
+	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof buf)) > 0)
+		for (char *q = buf; q + sizeof(struct inotify_event) <= buf + n; ) {
+			struct inotify_event *e = (struct inotify_event *)q;
+			if (e->mask & (IN_IGNORED | IN_Q_OVERFLOW)) bg_changed = 1;
+			if (e->mask & IN_IGNORED) bg_watch_ok = 0;       /* the folder went away: back to looking every second */
+			if (e->len && !strcmp(e->name, strrchr(bg_file, '/') + 1)) bg_changed = 1;
+			q += sizeof *e + e->len;
+		}
+	return 0;
+}
+
+static void bg_watch_start(struct srv *s)
+{
+	if (bg_tried) return;
+	bg_tried = 1;
+	if (!s->loop) return;
+	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (fd < 0) return;
+	char dir[sizeof bg_file];
+	snprintf(dir, sizeof dir, "%s", bg_file);
+	*strrchr(dir, '/') = 0;                       /* (bg_file starts with '/': "/x" gives "", the root) */
+	if (inotify_add_watch(fd, dir[0] ? dir : "/", IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE) < 0 ||
+	    !wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE, bg_readable, NULL)) { close(fd); return; }
+	bg_watch_ok = 1;
 }
 
 static int app_has_client(int a) { return apps[a].nclients > 0; }   /* (counted, not searched: this is asked after every event) */
@@ -431,6 +471,7 @@ long apps_next_ms(void)
 void apps_tick(struct srv *s)
 {
 	setup();
+	bg_watch_start(s);
 	long long now = ms_now();
 	wake_at = 0;
 	int any_ended = 0;
@@ -456,11 +497,12 @@ void apps_tick(struct srv *s)
 	}
 	/* An app that has just become hidden: look at sound and the background list now, before deciding (once a second after
 	   that while it is kept awake by them). */
-	int look = 0;
+	int look = bg_changed;                                         /* the list changed: at once (it may thaw a frozen app) */
+	bg_changed = 0;
 	for (int a = 0; a < MAX_APPS; a++) {
 		struct app *p = &apps[a];
 		if (!p->used || !windows[a] || visible[a] || p->frozen) continue;
-		if ((!p->hidden_since && !p->awake_hidden) || (p->awake_hidden && now >= sound_at)) look = 1;
+		if ((!p->hidden_since && !p->awake_hidden) || (p->awake_hidden && p->sound_watch && now >= sound_at)) look = 1;
 	}
 	if (look) { scan_sound(); read_background(); sound_at = now + 1000; }
 	for (int a = 0; a < MAX_APPS; a++) {
@@ -484,14 +526,18 @@ void apps_tick(struct srv *s)
 		if (!windows[a]) continue;                                     /* starting up: nothing to judge yet */
 		int closing = now < p->closing_until;
 		if (closing) want_wake(p->closing_until);
-		int keep = visible[a] || closing || sounding[a] || listed_background(p->id);
+		int listed = listed_background(p->id);
+		int keep = visible[a] || closing || sounding[a] || listed;
 		if (keep) {
 			p->hidden_since = 0;
 			p->awake_hidden = !visible[a];
+			/* hidden but awake: look again in a second, unless the list keeps it running and the list is watched */
+			p->sound_watch = !visible[a] && !(listed && bg_watch_ok);
 			freeze(a, 0, visible[a] ? "visible" : closing ? "closing a window" : sounding[a] ? "playing sound" : "may run in background");
-			if (!visible[a]) want_wake(sound_at);                     /* hidden but awake: look again in a second */
+			if (p->sound_watch) want_wake(sound_at);
 		} else {
 			p->awake_hidden = 0;
+			p->sound_watch = 0;
 			if (!p->hidden_since) p->hidden_since = now;
 			if (now - p->hidden_since >= HIDE_MS) freeze(a, 1, s->screen_away ? "screen away" : "minimised");
 			else want_wake(p->hidden_since + HIDE_MS);

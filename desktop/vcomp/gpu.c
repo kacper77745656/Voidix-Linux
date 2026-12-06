@@ -487,15 +487,22 @@ unsigned gpu_scratch(struct gpu *g, int w, int h)
 {
 	if (!g->fbo_ok || w < 1 || h < 1 || w > g->max_tex || h > g->max_tex) return 0;
 	if (g->scratch && w <= g->scratch_w && h <= g->scratch_h) return g->scratch;
+	/* As big as the largest window faded since it was made (review 2026-12-06: it was made at least the screen's size and
+	   kept for good, 20.7 MB of the RAM the GPU uses from the first fade on); gpu_scratch_free gives it back afterwards. */
 	int nw = w > g->scratch_w ? w : g->scratch_w, nh = h > g->scratch_h ? h : g->scratch_h;
-	if (nw < g->w) nw = g->w;                      /* at least the screen's size, so it is made once */
-	if (nh < g->h) nh = g->h;
 	if (nw > g->max_tex) nw = g->max_tex;
 	if (nh > g->max_tex) nh = g->max_tex;
 	if (g->scratch) gpu_texture_free(g->scratch);
 	g->scratch = new_texture(nw, nh, NULL);
 	g->scratch_w = nw; g->scratch_h = nh;
 	return g->scratch;
+}
+
+void gpu_scratch_free(struct gpu *g)
+{
+	if (g->scratch) gpu_texture_free(g->scratch);
+	g->scratch = 0;
+	g->scratch_w = g->scratch_h = 0;
 }
 
 void gpu_begin(struct gpu *g)

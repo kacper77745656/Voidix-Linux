@@ -192,6 +192,7 @@ void srv_tick(struct srv *s)
 	capture_tick(s, now);
 	flash_tick(s, now);
 	struct window *w;
+	int fading = 0;
 	wl_list_for_each(w, &s->windows, link) {
 		if (!w->an.active) continue;
 		int a, dx, dy;
@@ -203,9 +204,11 @@ void srv_tick(struct srv *s)
 			srv_damage_window(s, w);                  /* the last picture is the plain one */
 			continue;
 		}
+		fading = 1;
 		w->an_shown = shifted_frame(s, w, dx, dy);
 		srv_damage_phys(s, w->an_shown);
 	}
+	if (!fading && s->gpu && s->gpu->scratch) gpu_scratch_free(s->gpu);   /* no window fades now: its picture is not needed */
 	for (int i = 0; i < ANIM_GHOSTS; i++) {
 		struct ghost *g = &s->ghosts[i];
 		if (!g->active) continue;
