@@ -1,3 +1,3 @@
 # Development notes
 
-Chromium keeps extensions and settings, no profile error, policies for the trusted Chromium (kit m31)
+BLUEPRINT: kit m31 installed as generation 72
