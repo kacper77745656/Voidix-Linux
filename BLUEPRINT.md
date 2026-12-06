@@ -1,3 +1,3 @@
 # Development notes
 
-Kernel: NTFS read and write with ntfs3 (kit m30, new boot file)
+Chromium keeps extensions and settings, no profile error, policies for the trusted Chromium (kit m31)

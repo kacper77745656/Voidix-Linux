@@ -196,17 +196,26 @@ cat > "$DEST/usr/bin/chromium" <<'SH'
 #!/bin/sh
 # Chromium on the Voidix desktop (recipes/chromium/build).
 # maintainer, 2026-11-25: "get rid of any history, even existing in the first place, any top sites, anything: it needs to never
-# exist". The whole profile is in memory: P is a new folder in /tmp (tmpfs, never the disk), made at every start. Only what
-# must last is a link into K on the disk: cookies (with what sites keep to stay signed in) and saved passwords. History,
-# tabs, sessions (Sessions and Sessions_Encrypted), visited links, top sites, icons, typed addresses are links to /dev/null:
-# Chromium cannot write them at all, not even in memory (it logs an error and goes on without them). The rest of the profile
-# (settings, HSTS, site data that Chromium rewrites by renaming a file over it) is memory only and vanishes with the
-# sandbox or at a reboot. A running copy keeps its profile; a second start only hands its request to it (join = yes): the
-# lock in P is a link to "HOST-PID".
+# exist". The whole profile is in memory: P is a new folder in /tmp (tmpfs, never the disk), made at every start.
+# maintainer, 2026-12-05: "i want extentions, settings, cookies and saved passwords to be kept, nothing else stays". What lasts is
+# in K on the disk:
+#   - cookies (with what sites keep to stay signed in: Local Storage, IndexedDB, Service Worker) and saved passwords: links;
+#   - extensions (their files, their storage and rules): links to folders in K;
+#   - settings (Preferences, Secure Preferences, and from Local State only "browser" (chrome://flags) and the language):
+#     Chromium replaces these files by renaming a new one over them, so a link would not last; they are copied into P at
+#     the start and copied back by keep-settings.py every 30 s while Chromium runs and once when it ends. On the way back
+#     it leaves out what records visits (site engagement, sites' metadata, Google's suggestions, session log).
+# Tabs, sessions, visited links, typed addresses (Shortcuts) are links to /dev/null: Chromium cannot write them at all.
+# History (with its icons and top sites) is a real file in P, in memory only: on /dev/null Chromium could not open it and
+# showed "Profile error occurred" at every start (Profile.ProfileError2 = HISTORY, 2026-12-05). The policy
+# SavingBrowserHistoryDisabled keeps it empty. Everything else (HSTS, the search engine list, ...) is memory only and
+# vanishes when Chromium starts again. A running copy keeps its profile; a second start only hands its request to it
+# (join = yes): the lock in P is a link to "HOST-PID".
 [ "$(stat -f -c %T /tmp)" = tmpfs ] || { echo "chromium: /tmp is not memory, not starting" >&2; exit 1; }
 P=/tmp/chromium-mem/profile
 K="$HOME/.config/chromium-keep"
 O="$HOME/.config/chromium"
+KS=/usr/lib/chromium/keep-settings.py
 running=
 lock=$(readlink "$P/SingletonLock" 2>/dev/null) && pid=${lock##*-} &&
 	[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = /usr/lib/chromium/chromium ] && running=yes
@@ -221,11 +230,23 @@ if [ -z "$running" ]; then
 	fi
 	rm -rf "$P"; mkdir -p -m 700 /tmp/chromium-mem "$P/Default"
 	for f in Cookies "Login Data"; do [ -e "$K/$f" ] || : > "$K/$f"; done
-	for f in "Local Storage" IndexedDB; do mkdir -p "$K/$f"; done
-	for f in Cookies "Login Data" "Local Storage" IndexedDB; do ln -s "$K/$f" "$P/Default/$f"; done
-	for f in Sessions Sessions_Encrypted "Session Storage" History History-journal "Visited Links" "Top Sites" "Top Sites-journal" \
-		Favicons Favicons-journal Shortcuts Shortcuts-journal "Network Action Predictor" "Network Action Predictor-journal" \
-		"Current Session" "Current Tabs" "Last Session" "Last Tabs" "Site Characteristics Database" DIPS DIPS-journal; do
+	for f in "Local Storage" IndexedDB "Service Worker" Extensions "Local Extension Settings" "Sync Extension Settings" \
+		"Managed Extension Settings" "Extension State" "Extension Rules" "Extension Scripts" "DNR Extension Rules"; do
+		mkdir -p "$K/$f"
+	done
+	for f in Cookies "Login Data" "Local Storage" IndexedDB "Service Worker" Extensions "Local Extension Settings" \
+		"Sync Extension Settings" "Managed Extension Settings" "Extension State" "Extension Rules" "Extension Scripts" \
+		"DNR Extension Rules"; do
+		ln -s "$K/$f" "$P/Default/$f"
+	done
+	for f in Preferences "Secure Preferences"; do [ -f "$K/$f" ] && cp "$K/$f" "$P/Default/$f"; done
+	if [ -f "$K/Local State" ]; then
+		cp "$K/Local State" "$P/Local State"
+		: > "$P/First Run"                  # not a first start: Chromium must not apply initial_preferences over the kept settings
+	fi
+	for f in Sessions Sessions_Encrypted "Session Storage" "Visited Links" Shortcuts Shortcuts-journal \
+		"Network Action Predictor" "Network Action Predictor-journal" "Current Session" "Current Tabs" "Last Session" \
+		"Last Tabs" "Site Characteristics Database"; do
 		ln -s /dev/null "$P/Default/$f"
 	done
 fi
@@ -257,7 +278,7 @@ export CHROME_DESKTOP=chromium.desktop            # the window's app id: "chromi
 # --test-type: Chromium shows a bar "You are using an unsupported command-line flag: --gaia-url ... Stability and security will
 # suffer." at the top of every window for a flag it does not list as supported; this switch (made for its own test programs) is
 # the one thing that hides it (maintainer, 2026-11-21: "Hide it with a flag").
-exec /usr/lib/chromium/chromium \
+set -- \
 	--test-type \
 	--user-data-dir=/tmp/chromium-mem/profile \
 	--ozone-platform=wayland \
@@ -272,8 +293,91 @@ exec /usr/lib/chromium/chromium \
 	--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder \
 	--disable-features=AudioServiceOutOfProcess,AutofillServerCommunication,OptimizationHints,OptimizationHintsFetching,OptimizationTargetPrediction,NetworkTimeServiceQuerying,MediaRouter,DialMediaRouteProvider \
 	"$@"
+# A second start only hands its request to the running copy, which saves the settings itself.
+[ -n "$running" ] && exec /usr/lib/chromium/chromium "$@"
+# The first copy: this script stays (one small shell) and copies the settings back to K every 30 s and when Chromium ends.
+# (The desktop ends the app's whole group 5 s after its last window closed: Chromium has written its files by then, and the
+# last save takes well under a second.) Being asked to end (End in Activity), it passes that on to Chromium and saves after.
+save() {
+	python3 -I "$KS" prefs "$P/Default/Preferences" "$K/Preferences"
+	python3 -I "$KS" copy "$P/Default/Secure Preferences" "$K/Secure Preferences"
+	python3 -I "$KS" local-state "$P/Local State" "$K/Local State"
+}
+/usr/lib/chromium/chromium "$@" &
+c=$!
+trap 'kill -TERM $c 2>/dev/null' TERM INT HUP
+(while sleep 30; do save; done) &
+k=$!
+while :; do
+	wait $c; rc=$?                    # (returns early when a signal came: then wait again)
+	kill -0 $c 2>/dev/null || break
+done
+kill $k 2>/dev/null
+save
+exit $rc
 SH
 chmod 755 "$DEST/usr/bin/chromium"
+
+# The settings saver the start script runs (above): it copies Chromium's settings file from the memory profile to the disk,
+# leaving out what records visits. Unreadable or half-written files are skipped (the next run tries again); the copy on the
+# disk is replaced in one step (a new file renamed over it).
+cat > "$L/keep-settings.py" <<'PY'
+# keep-settings.py prefs|local-state|copy SRC DST (Voidix, recipes/chromium/build)
+import json, os, sys
+
+mode, src, dst = sys.argv[1:4]
+try:
+    if os.path.exists(dst) and os.path.getmtime(src) <= os.path.getmtime(dst):
+        sys.exit(0)                                   # not changed since the last copy
+    with open(src) as f:
+        d = json.load(f)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(d, dict):
+    sys.exit(0)
+
+if mode == "prefs":
+    # Records of use, not settings. None of these is protected by Chromium's settings checksums (protection.macs).
+    for k in ("zerosuggest", "sessions", "in_product_help", "NewTabPage", "ntp", "omnibox", "segmentation_platform",
+              "selectfile", "dns_prefetching", "history_clusters"):
+        d.pop(k, None)
+    prof = d.get("profile")
+    if isinstance(prof, dict):
+        prof.pop("last_engagement_time", None)
+        prof["exit_type"] = "Normal"                  # a copy made while running says "Crashed": no "Restore pages?" next time
+        prof["exited_cleanly"] = True
+        cs = prof.get("content_settings")
+        ex = cs.get("exceptions") if isinstance(cs, dict) else None
+        if isinstance(ex, dict):
+            for cat, sites in list(ex.items()):
+                if not isinstance(sites, dict):
+                    continue
+                if cat in ("site_engagement", "media_engagement"):
+                    ex[cat] = {}
+                    continue
+                keep_devices = cat.endswith("_chooser_data") and cat != "file_system_access_chooser_data"
+                for site, e in list(sites.items()):
+                    if not isinstance(e, dict):
+                        continue
+                    temporary = str(e.get("expiration", "0")) not in ("0", "")
+                    choice = isinstance(e.get("setting"), int) and not isinstance(e.get("setting"), bool)
+                    # Kept: what the user chose for a site (allow / block) and devices given to a site; left out: the
+                    # sites' metadata Chromium writes by itself (engagement, banners, certificates seen, ...) and
+                    # temporary grants.
+                    if temporary or not (choice or keep_devices):
+                        del sites[site]
+elif mode == "local-state":
+    d = {k: d[k] for k in ("browser", "intl") if k in d}  # chrome://flags (browser.enabled_labs_experiments), language
+elif mode != "copy":
+    sys.exit("keep-settings.py: unknown mode " + mode)
+
+tmp = "%s.new%d" % (dst, os.getpid())             # (the 30 s saver and the last save may run at the same moment)
+with open(tmp, "w") as f:
+    json.dump(d, f, separators=(",", ":"))
+os.chmod(tmp, 0o600)
+os.replace(tmp, dst)
+PY
+python3 -m py_compile "$L/keep-settings.py" && rm -rf "$L/__pycache__"
 
 cat > "$DEST/usr/share/apps/chromium.app" <<'APP'
 # Chromium, the web browser (package chromium).

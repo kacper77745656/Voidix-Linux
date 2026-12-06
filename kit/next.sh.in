@@ -44,6 +44,15 @@ if [ -n "$rm_list" ]; then
 fi
 # /etc/os-release points at the file of the running generation (the real file is /usr/lib/os-release, from voidix-release).
 [ -e /etc/os-release ] || [ -L /etc/os-release ] || ln -s ../usr/lib/os-release /etc/os-release
+# An app's own /etc files (/usr/share/voidix/app-etc/ID/NAME: Chromium's policies) are copied into its sandbox by vapp, but an
+# app on the trusted list runs without the sandbox and reads the system's /etc: they are linked there too, through /usr, so
+# they follow the generation (2026-12-05: Chromium, trusted, ran without its policies: Google search, history saved).
+ETCDIR=/etc
+for a in /usr/share/voidix/app-etc/*/*; do
+	[ -e "$a" ] || continue
+	n=$ETCDIR/${a##*/}
+	[ -e "$n" ] || [ -L "$n" ] || ln -s "..$a" "$n"
+done
 # Which kit made the new generation, for Settings > About (since m16): "GENERATION KIT DATE" in /var/lib/voidix/kits.
 gen=$(sed -n 's/^current *= *//p' /var/lib/vx/boot 2>/dev/null | head -1)
 if [ -n "$gen" ]; then mkdir -p /var/lib/voidix && echo "$gen @NAME@ $(date +%Y-%m-%d)" >> /var/lib/voidix/kits; fi
