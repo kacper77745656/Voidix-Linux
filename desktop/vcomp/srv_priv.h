@@ -258,6 +258,10 @@ struct window {
 	struct xwin *xw;                        /* an X11 app's window (xwayland.c); then `res` is NULL */
 	int x11_or;                             /* an X11 menu, tip or drop-down ("override-redirect"): no frame, never the
 	                                           active window, not in the shell's list or Alt+Tab, always on top */
+	unsigned thumb; int thumb_w, thumb_h;   /* minimised (one of our own apps): a small copy of its picture for the shell's
+	                                           previews, while the full one is let go (wm_wake_tick, wm.c) */
+	uint32_t wake_at;                       /* being brought back after its picture was let go: shown when the app's new
+	                                           picture has come, or at this time (0: not) */
 };
 
 /* A surface of the desktop shell: a pill, a menu, the level bar or a card (panel.c). */
@@ -534,6 +538,9 @@ void dbuf_unref(struct dbuf *d);
 void surface_cache_commit(struct surface *s);                                          /* a synchronized subsurface's commit: keep it for later */
 void surface_apply_cache(struct surface *s);                                           /* the cached state of a synchronized subsurface goes live */
 unsigned surface_texture(struct srv *s, struct surface *sf);
+void surface_let_go_texture(struct surface *sf);             /* the GPU's copy freed (taken whole again at the next commit) */
+void srv_client_set_ours(struct wl_client *c);               /* one of our own apps (it uses voidix_scroll_v1: vwin.c) */
+int srv_client_ours(struct wl_client *c);
 void surface_release_picture(struct surface *sf);
 void surface_drop_cache(struct surface *s);                                            /* forget what a synchronized subsurface kept */
 struct surface *surface_root(struct surface *sf);                                      /* the window's (or popup's, panel's) own surface above a subsurface */
@@ -549,6 +556,7 @@ int panel_init(struct srv *s);
 void panel_finish(struct srv *s);
 void panel_window_changed(struct srv *s, struct surface *sf);   /* a surface committed: redraw the previews that show its window */
 void panel_render(struct srv *s);                                                     /* all visible panels, bottom first */
+void panel_thumb_make(struct srv *s, struct window *w);       /* w->thumb: the window's picture at the size of a preview card */
 int panel_hit(struct srv *s, double lx, double ly, struct hit *h);                    /* 1: a panel's visible pixel is under the point */
 void panel_postcommit(struct surface *sf);                                            /* a panel surface was committed: apply set_position */
 void panel_surface_gone(struct surface *sf);
@@ -591,6 +599,9 @@ void window_snap(struct window *w, int side);
 void window_restore(struct window *w);                      /* back from maximised, snapped or full screen */
 void window_minimize(struct window *w);
 void window_activate(struct window *w);                     /* un-minimise, raise, give the keyboard */
+void window_thumb_free(struct window *w);
+void wm_wake_tick(struct srv *s, uint32_t now);              /* minimised windows' pictures let go, and brought back */
+long wm_wake_next_ms(struct srv *s, uint32_t now);           /* when wm_wake_tick must run again (-1: never) */
 void window_close(struct window *w);
 void window_title_changed(struct window *w);
 void window_focus_changed(struct window *w);

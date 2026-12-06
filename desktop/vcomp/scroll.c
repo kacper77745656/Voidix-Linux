@@ -28,6 +28,7 @@ static void sc_bind(struct wl_client *client, void *data, uint32_t version, uint
 	struct wl_resource *r = wl_resource_create(client, &voidix_scroll_v1_interface, (int)(version < 1 ? version : 1), id);
 	if (!r) { wl_client_post_no_memory(client); return; }
 	wl_resource_set_implementation(r, &sc_impl, NULL, NULL);
+	srv_client_set_ours(client);                    /* (only our own apps know this protocol: vwin.c) */
 }
 
 int scroll_init(struct srv *s)

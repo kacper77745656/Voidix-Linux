@@ -285,9 +285,12 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	}
 	p->pub->active = act;
 	p->pub->maximized = max;
-	/* Suspended: the compositor keeps showing (in previews) the last picture it took, so ours is let go. Back again, the
-	   next picture is drawn whole (a new buffer: `fresh`). */
+	/* Suspended: the compositor keeps showing (in previews) a copy of the last picture it took, so ours is let go. Back
+	   again, the next picture is drawn and sent whole, even if it looks the same: the compositor let its copy go too and
+	   shows the window when it comes (vcomp/wm.c, wm_wake_tick). If the buffer was still the compositor's when the
+	   suspend came, it may still be here: its rows are then forgotten, which has the same effect as a new one. */
 	if (susp && !p->suspended && !p->buf.busy) buf_free(&p->buf);
+	if (!susp && p->suspended) { p->buf.rows_known = 0; p->dirty = 1; }
 	p->suspended = susp;
 	if (w > 0 && h > 0) set_size(p, w, h);
 }

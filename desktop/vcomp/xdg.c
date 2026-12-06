@@ -87,7 +87,7 @@ void window_configure(struct window *w, int width, int height)
 	if (w->resizing && (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_RESIZING;
 	/* Minimised: nothing of it can be seen, so the app need not draw or keep its picture (review 2026-12-06: Terminal, kept
 	   running while hidden, kept its 19 MB picture and went on drawing into it; our apps let it go, see vwin.c). */
-	if (w->minimized && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION &&
+	if (w->minimized && !w->wake_at && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION &&
 	    (st = wl_array_add(&states, sizeof *st))) *st = XDG_TOPLEVEL_STATE_SUSPENDED;
 	if (w->snap && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION) {
 		if ((st = wl_array_add(&states, sizeof *st))) *st = w->snap == SNAP_LEFT ? XDG_TOPLEVEL_STATE_TILED_LEFT : XDG_TOPLEVEL_STATE_TILED_RIGHT;
@@ -146,6 +146,8 @@ void window_unmap(struct window *w)
 	shell_window_gone(s, w);
 	w->mapped = 0;
 	w->minimized = 0;
+	w->wake_at = 0;
+	window_thumb_free(w);
 	wm_window_gone(s, w);
 	if (w->linked) { wl_list_remove(&w->link); w->linked = 0; }
 	srv_damage_window(s, w);

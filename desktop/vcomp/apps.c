@@ -493,7 +493,7 @@ void apps_tick(struct srv *s)
 		}
 		if (a < 0) continue;
 		windows[a]++;
-		if (!w->minimized && !s->screen_away) visible[a] = 1;
+		if ((!w->minimized || w->wake_at) && !s->screen_away) visible[a] = 1;   /* (being brought back: it must draw) */
 	}
 	/* An app that has just become hidden: look at sound and the background list now, before deciding (once a second after
 	   that while it is kept awake by them). */

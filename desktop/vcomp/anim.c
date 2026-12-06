@@ -171,6 +171,8 @@ long srv_next_ms(struct srv *s)
 	long best = xdg_next_ms(s, seat_now());
 	long d = apps_next_ms();
 	if (d >= 0 && (best < 0 || d < best)) best = d;
+	d = wm_wake_next_ms(s, seat_now());
+	if (d >= 0 && (best < 0 || d < best)) best = d;
 	d = dbg_next_ms();
 	if (d >= 0 && (best < 0 || d < best)) best = d;
 	d = capture_next_ms(s, seat_now());
@@ -186,6 +188,7 @@ void srv_tick(struct srv *s)
 	s->anim_now = now;
 	xdg_ping_tick(s, now);
 	dbg_tick();
+	wm_wake_tick(s, now);                             /* (before apps_tick: a window being brought back thaws its app) */
 	apps_tick(s);
 	shell_sync(s);                                    /* the shell hears what the windows did since the last round */
 	panel_animate(s, now);

@@ -500,9 +500,47 @@ static void render_window_slot(struct srv *s, struct panel *p, int i, float alph
 	s->xf = (struct xform){ .on = 1, .f = f, .ox = cp.x * os, .oy = cp.y * os,
 	                        .tx = slot.x + (slot.w - dw) / 2, .ty = slot.y + (slot.h - dh) / 2, .rad = 6 * os,
 	                        .clip = { slot.x + (slot.w - dw) / 2, slot.y + (slot.h - dh) / 2, dw, dh } };
+	if (w->thumb && !surface_texture(s, w->surf)) {      /* minimised and let go (wm.c): its small copy */
+		struct gpu_tex_draw d = {
+			.tex = w->thumb, .dst = s->xf.clip, .u0 = 0, .v0 = 0, .u1 = 1, .v1 = 1, .mode = GPU_PREMUL, .alpha = alpha, .rgba = 1,
+			.mask = s->xf.clip, .rad_tl = 6 * os, .rad_tr = 6 * os, .rad_br = 6 * os, .rad_bl = 6 * os, .smooth = 1,
+		};
+		s->xf.on = 0;
+		gpu_draw_tex(s->gpu, &d);
+		return;
+	}
 	struct rect only = { cp.x * os, cp.y * os, cp.w * os, cp.h * os };
 	sub_render(s, w->surf, only, 0, alpha);
 	s->xf.on = 0;
+}
+
+/* The small copy kept of a minimised window whose picture is let go (wm_wake_tick, wm.c; review 2026-12-06, maintainer chose a
+   small copy over a title-only card): the window as render_window_slot draws it, at the largest size of vshell's preview
+   cards (vshell/preview.c: CARD_W 232 less 20, THUMB_H 124), about 0.4 MB at scale 2. */
+#define THUMB_MAX_W 212
+#define THUMB_MAX_H 124
+void panel_thumb_make(struct srv *s, struct window *w)
+{
+	if (!s->gpu || !w->surf) return;
+	int os = s->out.scale;
+	struct rect cp = window_content_rect(w);
+	if (cp.w <= 0 || cp.h <= 0) return;
+	float f = (float)THUMB_MAX_W / (float)cp.w;
+	if ((float)THUMB_MAX_H / (float)cp.h < f) f = (float)THUMB_MAX_H / (float)cp.h;
+	if (f > 1.0f) f = 1.0f;
+	int tw = (int)((float)(cp.w * os) * f + 0.5f), th = (int)((float)(cp.h * os) * f + 0.5f);
+	if (tw < 1 || th < 1) return;
+	unsigned tex = gpu_picture_new(s->gpu, tw, th);
+	if (!tex) return;
+	if (gpu_target_picture(s->gpu, tex, (struct rect){ 0, 0, tw, th })) { gpu_texture_free(tex); return; }
+	s->xf = (struct xform){ .on = 1, .f = f, .ox = cp.x * os, .oy = cp.y * os, .tx = 0, .ty = 0, .rad = 0, .clip = { 0, 0, tw, th } };
+	struct rect only = { cp.x * os, cp.y * os, cp.w * os, cp.h * os };
+	sub_render(s, w->surf, only, 0, 1.0f);
+	s->xf.on = 0;
+	gpu_target_screen(s->gpu);
+	if (w->thumb) gpu_texture_free(w->thumb);
+	w->thumb = tex;
+	w->thumb_w = tw; w->thumb_h = th;
 }
 
 /* Each panel is one picture (the shell's own), so a fade needs no off-screen picture: it is drawn with the opacity. */

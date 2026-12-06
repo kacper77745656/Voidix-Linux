@@ -327,6 +327,26 @@ static void run_step(struct step *st)
 		       dmg_maxr.x, dmg_maxr.y, dmg_maxr.w, dmg_maxr.h);
 		fflush(stdout);
 		dmg_frames = dmg_area = dmg_max = 0;
+	} else if (!strcmp(st->cmd, "texmem")) {              /* "texmem LABEL": bytes all textures hold now (HH_GPU_TEX) */
+		extern unsigned long long hh_tex_bytes(void);
+		printf("hh: texmem %s %llu\n", st->arg, hh_tex_bytes());
+		fflush(stdout);
+	} else if (!strcmp(st->cmd, "thumb")) {               /* "thumb RRGGBB": the small copies of minimised windows (wm.c), and how
+	                                                         many of their pixels have that colour (HH_GPU_TEX, HH_GPU_PIC) */
+		unsigned col = (unsigned)strtoul(st->arg, NULL, 16) & 0xffffffu;
+		int any = 0;
+		struct window *w;
+		wl_list_for_each(w, &srv->windows, link) {
+			int tw, th;
+			const uint32_t *px = w->thumb ? hh_tex(w->thumb, &tw, &th) : NULL;
+			if (!px) continue;
+			long n = 0;
+			for (long i = 0; i < (long)tw * th; i++) n += (px[i] & 0xffffffu) == col;
+			printf("hh: thumb '%s' %dx%d colour %ld of %ld\n", w->title, tw, th, n, (long)tw * th);
+			any = 1;
+		}
+		if (!any) printf("hh: thumb none\n");
+		fflush(stdout);
 	} else if (!strcmp(st->cmd, "texrows")) {             /* rows sent to textures since the last "texrows" (HH_GPU_TEX) */
 		extern unsigned long long hh_tex_rows;
 		printf("hh: texrows %s %llu\n", st->arg, hh_tex_rows);

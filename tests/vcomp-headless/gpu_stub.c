@@ -22,9 +22,6 @@ void gpu_dmabuf_free(struct gpu *g, unsigned t, void *im) { (void)g; (void)t; (v
 void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)r; (void)c; (void)a; }
 void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)r; (void)c; (void)a; (void)t; (void)u; (void)b; (void)l; }
 void gpu_line(struct gpu *g, float a, float b, float c, float d, float e, uint32_t f, float h) { (void)g; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)h; }
-unsigned gpu_picture_new(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
-int gpu_target_picture(struct gpu *g, unsigned t, struct rect a) { (void)g; (void)t; (void)a; return 0; }
-void gpu_target_screen(struct gpu *g) { (void)g; }
 /* The GPU's clip (gpu_set_clip; "scenecheck" in hh): drawing outside it does nothing. */
 struct rect hh_clip = { -100000, -100000, 200000, 200000 };
 void gpu_set_clip(struct gpu *g, int x, int y, int w, int h) { (void)g; hh_clip = (struct rect){ x, y, w, h }; }
@@ -63,6 +60,38 @@ const uint32_t *hh_tex(unsigned t, int *w, int *h)
 	*w = tex_w[t]; *h = tex_h[t];
 	return tex_pix[t];
 }
+unsigned long long hh_tex_bytes(void)         /* hh "texmem": what all textures hold now */
+{
+	unsigned long long n = 0;
+	for (unsigned i = 1; i < MAXTEX; i++) if (tex_pix[i]) n += (unsigned long long)tex_w[i] * tex_h[i] * 4;
+	return n;
+}
+/* HH_GPU_PIC=1 (with HH_GPU_TEX): pictures drawn off the screen (gpu_picture_new, gpu_target_picture) are textures here too,
+   drawn into by gpu_draw_tex like the canvas of "rshot" (the small copies of minimised windows, vcomp/wm.c). Without it they
+   cannot be made, as before. */
+uint32_t *hh_rcanvas;
+int hh_rw, hh_rh;
+static uint32_t *pic_save;
+static int pic_on, pic_rw, pic_rh, pic_ox, pic_oy;
+unsigned gpu_picture_new(struct gpu *g, int w, int h) { (void)g; return getenv("HH_GPU_PIC") ? gpu_texture_new(w, h, NULL) : 0; }
+int gpu_target_picture(struct gpu *g, unsigned t, struct rect a)
+{
+	(void)g;
+	if (!getenv("HH_GPU_PIC") || !t || t >= MAXTEX || !tex_pix[t] || a.w < 1 || a.h < 1) return -1;
+	if (!pic_on) { pic_save = hh_rcanvas; pic_rw = hh_rw; pic_rh = hh_rh; }
+	pic_on = 1;
+	hh_rcanvas = tex_pix[t]; hh_rw = tex_w[t]; hh_rh = tex_h[t];
+	pic_ox = a.x; pic_oy = a.y;
+	memset(tex_pix[t], 0, (size_t)tex_w[t] * tex_h[t] * 4);
+	return 0;
+}
+void gpu_target_screen(struct gpu *g)
+{
+	(void)g;
+	if (!pic_on) return;
+	hh_rcanvas = pic_save; hh_rw = pic_rw; hh_rh = pic_rh;
+	pic_on = pic_ox = pic_oy = 0;
+}
 int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int baseline, const char *utf8, uint32_t rgb, float alpha, struct rect clip, int maxw)
 { (void)g; (void)t; (void)weight; (void)px; (void)x; (void)baseline; (void)utf8; (void)rgb; (void)alpha; (void)clip; (void)maxw; return 0; }
 
@@ -70,8 +99,6 @@ int gpu_text(struct gpu *g, struct text *t, int weight, int px, int x, int basel
    gpu_draw_tex) into a canvas of physical pixels; only pictures are drawn here (nearest pixel, opaque), which is enough to
    check where each row of a picture lands (scrolling on the GPU draws a turned-round band in pieces). */
 #include <math.h>
-uint32_t *hh_rcanvas;
-int hh_rw, hh_rh;
 /* The round corners a picture is cut to (u_box, u_rad in the shader): a pixel is drawn when its centre is inside (the GPU
    blends the edge pixels; here they are in or out). */
 static int in_mask(const struct gpu_tex_draw *d, int x, int y)
@@ -98,21 +125,24 @@ void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 	(void)g;
 	if (!hh_rcanvas || !d->tex || d->tex >= MAXTEX || !tex_pix[d->tex] || d->dst.w <= 0 || d->dst.h <= 0) return;
 	int tw = tex_w[d->tex], th = tex_h[d->tex];
+	struct rect clip = pic_on ? (struct rect){ -100000, -100000, 200000, 200000 } : hh_clip;   /* (a picture has no clip: gpu.c) */
 	for (int y = d->dst.y; y < d->dst.y + d->dst.h; y++) {
-		if (y < 0 || y >= hh_rh) continue;
+		int cy = y - pic_oy;                                  /* where it lands in the picture drawn into */
+		if (cy < 0 || cy >= hh_rh) continue;
 		float v = d->v0 + ((float)(y - d->dst.y) + 0.5f) / (float)d->dst.h * (d->v1 - d->v0);
 		int ty = (int)floorf(v * (float)th);
 		if (ty < 0) ty = 0;
 		if (ty >= th) ty = th - 1;
-		if (y < hh_clip.y || y >= hh_clip.y + hh_clip.h) continue;
+		if (y < clip.y || y >= clip.y + clip.h) continue;
 		for (int x = d->dst.x; x < d->dst.x + d->dst.w; x++) {
-			if (x < 0 || x >= hh_rw || x < hh_clip.x || x >= hh_clip.x + hh_clip.w) continue;
+			int cx = x - pic_ox;
+			if (cx < 0 || cx >= hh_rw || x < clip.x || x >= clip.x + clip.w) continue;
 			if (d->mask.w > 0 && !in_mask(d, x, y)) continue;
 			float u = d->u0 + ((float)(x - d->dst.x) + 0.5f) / (float)d->dst.w * (d->u1 - d->u0);
 			int tx = (int)floorf(u * (float)tw);
 			if (tx < 0) tx = 0;
 			if (tx >= tw) tx = tw - 1;
-			hh_rcanvas[(size_t)y * hh_rw + x] = tex_pix[d->tex][(size_t)ty * tw + tx] | 0xff000000u;
+			hh_rcanvas[(size_t)cy * hh_rw + cx] = tex_pix[d->tex][(size_t)ty * tw + tx] | 0xff000000u;
 		}
 	}
 }

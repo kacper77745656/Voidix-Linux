@@ -45,7 +45,7 @@ int surface_visible(const struct surface *sf)
 {
 	if (!surface_has_picture(sf)) return 0;
 	if (sf->sub) return sf->sub->parent && surface_visible(sf->sub->parent);
-	return (sf->win && sf->win->mapped && (!sf->win->minimized || sf->srv->xf.on)) || (sf->pop && sf->pop->mapped) ||
+	return (sf->win && sf->win->mapped && (!sf->win->minimized || sf->win->wake_at || sf->srv->xf.on)) || (sf->pop && sf->pop->mapped) ||
 	       (sf->panel && sf->panel->visible);
 }
 
@@ -138,6 +138,12 @@ static void surface_free_texture(struct surface *sf)
 	sf->ring_y = sf->ring_h = sf->ring_off = 0;
 }
 
+/* A minimised window's picture let go (wm.c): the picture keeps its size; the next commit is taken whole (take_picture). */
+void surface_let_go_texture(struct surface *sf)
+{
+	if (sf->shm && !sf->pix && !sf->dbuf) surface_free_texture(sf);
+}
+
 /* gpu_draw_tex, through the scaling of srv->xf when it is on (the pill's previews): the rectangle moves and shrinks, the part
    of the picture stays. */
 static void draw_tex_xf(struct srv *s, struct gpu_tex_draw *d)
@@ -154,6 +160,25 @@ static void draw_tex_xf(struct srv *s, struct gpu_tex_draw *d)
 	gpu_draw_tex(s->gpu, d);
 }
 
+/* A window being brought back whose app has not sent its new picture yet (wm.c, wake_at): its small copy, stretched over
+   the window, rather than nothing. */
+static void draw_thumb_stretched(struct srv *s, struct window *w, struct rect only, float alpha)
+{
+	int os = s->out.scale;
+	struct rect c = window_content_rect(w);
+	c = (struct rect){ c.x * os, c.y * os, c.w * os, c.h * os };
+	int x0 = c.x > only.x ? c.x : only.x, y0 = c.y > only.y ? c.y : only.y;
+	int x1 = c.x + c.w < only.x + only.w ? c.x + c.w : only.x + only.w, y1 = c.y + c.h < only.y + only.h ? c.y + c.h : only.y + only.h;
+	if (x1 <= x0 || y1 <= y0) return;
+	struct gpu_tex_draw d = {
+		.tex = w->thumb, .dst = { x0, y0, x1 - x0, y1 - y0 },
+		.u0 = (float)(x0 - c.x) / (float)c.w, .u1 = (float)(x1 - c.x) / (float)c.w,
+		.v0 = (float)(y0 - c.y) / (float)c.h, .v1 = (float)(y1 - c.y) / (float)c.h,
+		.mode = GPU_PREMUL, .alpha = alpha, .rgba = 1, .smooth = 1,
+	};
+	draw_tex_xf(s, &d);
+}
+
 void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int corner, float alpha)
 {
 	struct rect pr = surface_phys_rect(s, sf);
@@ -162,7 +187,10 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 	int y1 = pr.y + pr.h < only.y + only.h ? pr.y + pr.h : only.y + only.h;
 	if (x1 <= x0 || y1 <= y0) return;
 	unsigned tex = surface_texture(s, sf);
-	if (!tex) return;
+	if (!tex) {
+		if (sf->win && sf->win->thumb && !sf->win->minimized) draw_thumb_stretched(s, sf->win, only, alpha);
+		return;
+	}
 	if (corner > only.w / 2) corner = only.w / 2;
 	if (corner > only.h) corner = only.h;
 	if (corner > 64) corner = 64;
@@ -345,6 +373,7 @@ struct climit {
 	struct wl_client *client;
 	unsigned since_count;
 	long pix_bytes;
+	int ours;                               /* one of our own apps (srv_client_set_ours) */
 };
 
 static void climit_gone(struct wl_listener *l, void *data)
@@ -395,6 +424,20 @@ static struct climit *climit_of(struct wl_client *client)
 	if (!l) return NULL;
 	struct climit *c = wl_container_of(l, c, gone);
 	return c;
+}
+
+/* Our own apps (vwin.c) use voidix_scroll_v1, and draw their whole picture again when they are shown after being suspended:
+   only theirs is let go while minimised (wm_wake_tick, wm.c). */
+void srv_client_set_ours(struct wl_client *client)
+{
+	struct climit *c = climit_of(client);
+	if (c) c->ours = 1;
+}
+
+int srv_client_ours(struct wl_client *client)
+{
+	struct climit *c = climit_of(client);
+	return c && c->ours;
 }
 
 /* The surface's copy of its picture is to become `bytes` big (0: it is freed). 0, or -1 if that is more than the app may have. */
@@ -861,7 +904,8 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	}
 	/* The damage, in buffer pixels. */
 	struct rect list[SRV_MAX_DMG];
-	int n = 0, all = resized || ps->dmg_full || (gpu && alpha && !s->amask);
+	/* (no texture: let go while minimised (wm.c), or it could not be made: the whole picture is taken) */
+	int n = 0, all = resized || ps->dmg_full || (gpu && alpha && !s->amask) || (gpu && !s->tex);
 	for (int i = 0; i < ps->ndmg && !all; i++) {
 		struct rect r = ps->dmg[i].r;
 		long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
@@ -916,7 +960,7 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	if (gpu) {
 		/* Straight into the GPU's copy: the attached picture is always the whole picture, the damage only says which rows
 		   changed, so whole rows are sent from it. No copy of our own is kept. */
-		if (resized) {
+		if (resized || !s->tex) {
 			surface_free_texture(s);
 			s->tex = gpu_texture_new(w, h, NULL);
 			s->tex_w = w; s->tex_h = h;

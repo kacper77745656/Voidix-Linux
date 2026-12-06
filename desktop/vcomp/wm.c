@@ -575,10 +575,78 @@ void window_minimize(struct window *w)
 	wm_log(w, "minimize");
 }
 
+/* ---- minimised windows let their picture go ----------------------------------------------------------------------------------
+   (review 2026-12-06, maintainer: "lets do 1": a minimised full-screen window kept its picture twice, about 40 MB.) Our own apps let
+   theirs go when they are told they are suspended (vwin.c); vcomp lets its copy go too and keeps a small one for the shell's
+   previews (panel_thumb_make). Brought back, the window comes up when the app's new picture has come (WAKE_MS at most: then
+   with the small copy stretched until it comes). Only our own apps: an app of others need not draw again when it is shown. */
+#define WAKE_MS 400
+
+void window_thumb_free(struct window *w)
+{
+	if (w->thumb && w->srv->gpu) gpu_texture_free(w->thumb);
+	w->thumb = 0;
+	w->thumb_w = w->thumb_h = 0;
+}
+
+static int can_let_go(const struct window *w)
+{
+	const struct surface *sf = w->surf;
+	return w->mapped && w->minimized && !w->wake_at && w->res && !w->xw && sf && sf->shm && !sf->dbuf && !sf->pix && sf->tex &&
+	       w->srv->gpu && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION && srv_client_ours(sf->client);
+}
+
+static void activate_now(struct window *w);
+
+/* Every round (srv_tick): a minimised window's picture is let go (also a picture the app sent before it heard it was
+   minimised); one being brought back comes up; the small copy goes once the full picture is back. */
+void wm_wake_tick(struct srv *s, uint32_t now)
+{
+	struct window *w, *tmp;
+	wl_list_for_each_safe(w, tmp, &s->windows, link) {
+		if (w->wake_at) {
+			if (w->mapped && w->surf && !w->surf->tex && (int32_t)(now - w->wake_at) < 0) continue;   /* its picture is not here yet */
+			w->wake_at = 0;
+			if (w->mapped && w->surf && w->minimized) activate_now(w);
+		} else if (can_let_go(w)) {
+			panel_thumb_make(s, w);
+			if (w->thumb) surface_let_go_texture(w->surf);      /* (no small copy: the full one stays) */
+		} else if (w->thumb && !w->minimized && w->surf && w->surf->tex) window_thumb_free(w);
+	}
+}
+
+long wm_wake_next_ms(struct srv *s, uint32_t now)
+{
+	long best = -1;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->wake_at) continue;
+		long d = (int32_t)(w->wake_at - now);
+		if (d < 0) d = 0;
+		if (best < 0 || d < best) best = d;
+	}
+	return best;
+}
+
 void window_activate(struct window *w)
 {
 	struct srv *s = w->srv;
 	if (!w->mapped || !w->surf) return;
+	if (w->wake_at) return;                          /* already being brought back */
+	if (w->minimized && w->thumb && !w->surf->tex && !w->xw) {
+		/* Its picture was let go: the app is told it is no longer suspended (and thawed, apps.c) and draws it again. */
+		w->wake_at = seat_now() + WAKE_MS;
+		if (!w->wake_at) w->wake_at = 1;
+		window_configure(w, w->cfg_w, w->cfg_h);
+		srv_changed(s);
+		return;
+	}
+	activate_now(w);
+}
+
+static void activate_now(struct window *w)
+{
+	struct srv *s = w->srv;
 	int was_min = w->minimized;
 	if (w->minimized) {
 		w->minimized = 0;
