@@ -1,8 +1,11 @@
-/* vlog: keeps the log of the current and previous startup on disk.
+/* vlog: keeps the logs of the last 10 startups on disk.
    Everything (kernel messages, vinit and service output) goes into the
    kernel's in-memory log; vlog copies it to /var/log/voidix/current.log.
-   At start the old current.log becomes previous.log. Each file is capped
-   at 512 KB (the oldest half is dropped), about 1 MB in total. Writes
+   At start the old current.log becomes previous.log, previous.log becomes
+   previous-2.log and so on up to previous-9.log (2026-12-06: with only two
+   kept, the boots that made generations 70 and 71 roll back could not be
+   looked at). A startup's log is usually about 90 KB; each file is capped
+   at 512 KB (the oldest half is dropped), so 5 MB at most in all. Writes
    happen only when messages arrive, batched for a second. Runs as its own
    user with one capability (reading the kernel log). */
 #define _GNU_SOURCE
@@ -20,6 +23,27 @@
 #define CUR DIR_ "/current.log"
 #define PREV DIR_ "/previous.log"
 #define CAP (512 * 1024)
+#define KEEP 10                          /* startups kept: current, previous, previous-2 ... previous-(KEEP-1) */
+
+static void move(const char *from, const char *to)
+{
+	if (rename(from, to) && errno != ENOENT) fprintf(stderr, "vlog: %s -> %s: %s\n", from, to, strerror(errno));
+}
+
+/* Each kept log one startup older; the oldest goes. */
+static void shift_logs(void)
+{
+	char a[64], b[64];
+	snprintf(a, sizeof a, DIR_ "/previous-%d.log", KEEP - 1);
+	if (unlink(a) && errno != ENOENT) fprintf(stderr, "vlog: %s: %s\n", a, strerror(errno));
+	for (int i = KEEP - 2; i >= 2; i--) {
+		snprintf(a, sizeof a, DIR_ "/previous-%d.log", i);
+		snprintf(b, sizeof b, DIR_ "/previous-%d.log", i + 1);
+		move(a, b);
+	}
+	move(PREV, DIR_ "/previous-2.log");
+	move(CUR, PREV);
+}
 
 static int out = -1;
 static off_t size;
@@ -71,7 +95,7 @@ int main(void)
 {
 	int k = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (k < 0) { perror("vlog: /dev/kmsg"); return 1; }
-	if (access(CUR, F_OK) == 0 && rename(CUR, PREV)) perror("vlog: rename");
+	shift_logs();
 	out = open(CUR, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
 	if (out < 0) { perror("vlog: " CUR); return 1; }
 	time_t t = time(NULL);
