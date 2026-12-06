@@ -1,3 +1,3 @@
 # Release notes
 
-vlog keeps the last 10 startup logs (voidix-core 0.35); kit m32: core 0.35, desktop 0.68, voidix-release
+Kit m33: voidix-core 0.36, voidix-desktop 0.69, voidix-release; installed as generation 74
