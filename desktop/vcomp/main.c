@@ -108,6 +108,7 @@ struct vcomp {
 	long flip_landed_ms;           /* when the last page flip landed (a screen refresh): the 60-a-second pace counts from it */
 	int present_busy;              /* gpu_present said "not now" for the last frame (a page flip still pending) */
 	long last_input_ms;                 /* when the user last moved, clicked, scrolled or typed (vpower asks: "idle?") */
+	int watch_input;                    /* vpower asked to hear of the next input ("watch-input": the screen is dimmed) */
 	unsigned long fps_frames;
 	double fps;
 	int quit;
@@ -225,12 +226,23 @@ static void move_to(struct vcomp *v, double x, double y)
 	v->changed = 1;
 }
 
+/* The user did something. While the screen is dimmed vpower waits for the next input (the mouse and touchpad are read here,
+   not in vpower): it is told once, and puts the brightness back. */
+static void user_input(struct vcomp *v)
+{
+	v->last_input_ms = mono_ms();
+	if (v->watch_input) {
+		v->watch_input = 0;
+		link_send(&v->link, "input");
+	}
+}
+
 static void on_motion(void *ctx, double dx, double dy)
 {
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
-	v->last_input_ms = mono_ms();
+	user_input(v);
 	move_to(v, v->px + dx, v->py + dy);
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
 	sync_cursor(v);
@@ -241,7 +253,7 @@ static void on_motion_abs(void *ctx, double fx, double fy)
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
-	v->last_input_ms = mono_ms();
+	user_input(v);
 	move_to(v, fx * (v->lw - 1), fy * (v->lh - 1));
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
 	sync_cursor(v);
@@ -253,7 +265,7 @@ static void on_button(void *ctx, unsigned code, int pressed)
 	unsigned bit = code == BTN_LEFT ? 1 : code == BTN_RIGHT ? 2 : code == BTN_MIDDLE ? 4 : 0;
 	if (!v->active) return;
 	v->events++;
-	v->last_input_ms = mono_ms();
+	user_input(v);
 	if (pressed) { v->buttons |= bit; v->presses++; } else v->buttons &= ~bit;
 	v->dirty_box = v->test;
 	v->changed = 1;
@@ -267,7 +279,7 @@ static void on_scroll(void *ctx, double h, double vv, int wheel, int stop)
 	(void)wheel;
 	if (!v->active) return;
 	v->events++;
-	v->last_input_ms = mono_ms();
+	user_input(v);
 	v->wheel_h += h; v->wheel_v += vv;
 	v->dirty_box = v->test;
 	v->changed = 1;
@@ -279,7 +291,7 @@ static void on_key(void *ctx, unsigned code, int pressed)
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
-	v->last_input_ms = mono_ms();
+	user_input(v);
 	if (pressed) v->keys++;
 	v->last_key = code; v->last_key_down = pressed;
 	int to_app = srv_has_keyboard_focus(v->srv);       /* an app has the keyboard: the keys are its own */
@@ -404,6 +416,7 @@ static void link_events(struct vcomp *v, long now)
 			snprintf(b, sizeof b, "idle %ld", now > v->last_input_ms ? now - v->last_input_ms : 0L);
 			link_send(&v->link, b);
 		}
+		else if (c == LINK_WATCH_INPUT) v->watch_input = 1;
 		else if (c == LINK_SAVER_ON || c == LINK_SAVER_OFF) {
 			int on = c == LINK_SAVER_ON;
 			if (on != v->saver) fprintf(stderr, "vcomp: Power Saver %s: %s\n", on ? "on" : "off", on ? "at most 60 frames a second" : "every refresh");

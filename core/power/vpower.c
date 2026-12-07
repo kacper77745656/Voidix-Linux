@@ -11,6 +11,8 @@
  *   or off (they are off at every start). Airplane key: Wi-Fi off or on
  *   (on again at every start).
  * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
+ * - Keyboard light: off after 15 s without a key, the mouse or the touchpad; back at its level at the next key press.
+ * - Screen: dims to 30% of the user's level after 2 minutes without input (not while a sound plays); back at the next input.
  * - Tells vterm what to show: the lock screen, and a small level bar.
  * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
  *   and take it back when asked, and vpower waits for their answers (with a time limit: a desktop that does not answer is
@@ -672,6 +674,7 @@ static void airplane_key(void) { set_airplane(!airplane, 1); }
 
 static char bl_path[600];               /* .../brightness of the chosen backlight */
 static long bl_max;
+static int dimmed;                      /* the screen is dimmed for idleness (see "dimming" below); bl_apply ends it */
 
 static void bl_find(void)
 {
@@ -735,6 +738,7 @@ static void bl_apply(void)
 	snprintf(v, sizeof v, "%ld", bl_value(bright_step));
 	int r = write_file(bl_path, v);
 	if (r) say("setting the brightness failed: %s", strerror(-r));
+	dimmed = 0;                             /* the user's level is on the screen (again) */
 }
 
 static void bright_key(int key)
@@ -751,6 +755,105 @@ static void bright_key(int key)
 	shell_osd("Brightness", bright_step, BRIGHT_STEPS);
 	shell_brightness();
 	save_soon();
+}
+
+/* ---- keyboard light ------------------------------------------------------------------------------------------------ */
+
+/* Off after 15 s without a key, the mouse or the touchpad; the next key press puts back the level it had (maintainer,
+   2026-12-07, "Off after 15 s idle"). On the Galaxy Book5 Pro the light at level 2 costs about 1 W, a fifth of the idle
+   draw (measured: 4.9 W with it on, 3.9 W off). A level changed in the meantime (with the light key) stays as it is, and a
+   light that is already off is left alone. The light is the kernel's "*::kbd_backlight" LED, the usual name on laptops. */
+static int kbd_idle_ms = 15000;         /* VPOWER_KBD_IDLE_MS in test mode */
+static char kbd_path[600];              /* .../brightness of the keyboard light, "" = none (yet) */
+static long kbd_level;                  /* the level it had when vpower turned it off; 0 = vpower has not turned it off */
+static int kbd_done;                    /* looked at since the last key press (or waking): nothing more until the next one */
+
+static void kbd_find(void)
+{
+	if (kbd_path[0]) return;
+	char dir[300];
+	snprintf(dir, sizeof dir, "%s/class/leds", p_sys);
+	DIR *d = opendir(dir);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		size_t n = strlen(e->d_name), s = strlen("::kbd_backlight");
+		if (n <= s || strcmp(e->d_name + n - s, "::kbd_backlight")) continue;
+		snprintf(kbd_path, sizeof kbd_path, "%s/%s/brightness", dir, e->d_name);
+		say("keyboard light %s (off after %d s idle)", e->d_name, kbd_idle_ms / 1000);
+		break;
+	}
+	closedir(d);
+}
+
+/* When the light is due to go off (ms, monotonic), 0 if not. */
+static long long kbd_due(void) { return kbd_path[0] && !kbd_done ? last_input + kbd_idle_ms : 0; }
+
+/* The idle time is up (the desktop has been asked about the mouse and touchpad first, like for the lock). */
+static void kbd_idle(void)
+{
+	kbd_done = 1;
+	long v = read_long(kbd_path, 0);
+	if (v <= 0) return;
+	int r = write_file(kbd_path, "0");
+	if (r) { say("keyboard light: %s", strerror(-r)); return; }
+	kbd_level = v;
+}
+
+/* A key press: the light comes back at its level, unless it was changed meanwhile. */
+static void kbd_key(void)
+{
+	kbd_done = 0;
+	if (!kbd_level) return;
+	long v = read_long(kbd_path, -1);
+	if (v == 0) {
+		char t[24];
+		snprintf(t, sizeof t, "%ld", kbd_level);
+		int r = write_file(kbd_path, t);
+		if (r) say("keyboard light: %s", strerror(-r));
+	}
+	kbd_level = 0;
+}
+
+/* ---- dimming ------------------------------------------------------------------------------------------------------ */
+
+/* After 2 minutes without a key, the mouse or the touchpad the screen dims to 30% of the user's level; the next input
+   puts the level back (maintainer, 2026-12-07: "dim after 2 minutes then return after using keyboard/mouse/trackpad", "To 30%
+   of yours"). vpower reads only the keyboards, so the desktop is asked first how long the user has really done nothing
+   (as for the lock), and while dimmed it is asked to say when the next input comes ("watch-input"; it answers "input").
+   Not while a sound plays (a video): looked at again later, like the sleep timer. The saved level is not changed. */
+static int dim_idle_ms = 120000;        /* VPOWER_DIM_IDLE_MS in test mode */
+static int dim_done;                    /* looked at since the last input (or waking): nothing more until the next one */
+static long long dim_wait_until;        /* a sound was playing: not before then */
+static void desk_send(const char *word);
+static int audio_playing(void);
+
+static long long dim_due(void)
+{
+	if (!bl_path[0] || !bright_step || dimmed || dim_done) return 0;
+	long long d = last_input + dim_idle_ms;
+	return d > dim_wait_until ? d : dim_wait_until;
+}
+
+static void dim_now(void)
+{
+	if (audio_playing()) { dim_wait_until = now_ms() + idle_recheck_ms; return; }
+	dim_done = 1;
+	long v = bl_value(bright_step) * 3 / 10;
+	if (v < bl_floor()) v = bl_floor();
+	char t[24];
+	snprintf(t, sizeof t, "%ld", v);
+	int r = write_file(bl_path, t);
+	if (r) { say("dimming the screen failed: %s", strerror(-r)); return; }
+	dimmed = 1;
+	desk_send("watch-input");
+}
+
+/* Any input (a key here, or the desktop's "input"). */
+static void dim_input(void)
+{
+	dim_done = 0;
+	if (dimmed) bl_apply();
 }
 
 /* ---- the processor's energy preference ----------------------------------------------------------------------- */
@@ -1324,6 +1427,10 @@ static void handle_desk_line(char *line)
 	else if (!strcmp(line, "released")) ack_released = 1;
 	else if (!strcmp(line, "bye")) desk_bye = 1;
 	else if (!strncmp(line, "idle ", 5)) idle_answer(atoll(line + 5));
+	else if (!strcmp(line, "input")) {                   /* the next input after "watch-input" (the mouse or touchpad, say) */
+		last_input = now_ms();
+		dim_input();
+	}
 }
 
 static void desk_read(void)
@@ -1487,6 +1594,8 @@ static void sleep_now(int for_lid)
 		int r = freeze();
 		if (r) break;
 		process_pending_input();
+		kbd_done = 0;
+		dim_done = 0;
 		vterm_send("wake");
 		bl_apply();
 		if (saver) saver_enter();                        /* the kernel may have put some settings back while asleep */
@@ -1608,6 +1717,7 @@ static void handle_event(const struct input_event *ev, int dev)
 {
 	if (ev->type == EV_KEY || ev->type == EV_REL || ev->type == EV_ABS) last_input = now_ms();
 	if (ev->type == EV_KEY) {
+		if (ev->value == 1) { kbd_key(); dim_input(); }
 		hotkeys(ev->code, ev->value);
 		if (wanted_key(ev->code)) do_key(ev->code, ev->value, dev);
 	} else if (ev->type == EV_SW && ev->code == SW_LID) do_lid(ev->value);
@@ -1667,6 +1777,12 @@ static void read_fake(void)
 		char a[32], b[32];
 		if (sscanf(buf, "%31s %31s", a, b) == 2) {
 			if (!strcmp(a, "key")) {
+				if (!strcmp(b, "a")) {                   /* an ordinary key, as the keyboard sends it */
+					struct input_event e = { .type = EV_KEY, .code = KEY_A, .value = 1 };
+					handle_event(&e, 0);
+					e.value = 0;
+					handle_event(&e, 0);
+				}
 				for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
 					if (!strcmp(b, names[i].n)) do_key(names[i].k, 1, 0);
 				/* combinations, typed as real key events */
@@ -1773,12 +1889,18 @@ static long long idle_due(void)
 		long long d = last_input + idle_sleep_s * 1000LL;
 		if (!due || d < due) due = d;
 	}
+	long long k = kbd_due();
+	if (k && (!due || k < due)) due = k;
+	k = dim_due();
+	if (k && (!due || k < due)) due = k;
 	return due;
 }
 
 static void idle_tick(void)
 {
 	long long now = now_ms();
+	if (kbd_due() && now >= kbd_due()) kbd_idle();
+	if (dim_due() && now >= dim_due()) dim_now();
 	if (idle_sleep_s && now >= last_input + idle_sleep_s * 1000LL) {
 		if (audio_playing()) last_input = now - idle_sleep_s * 1000LL + idle_recheck_ms;      /* look again later */
 		else {
@@ -1841,6 +1963,8 @@ int main(int argc, char **argv)
 		testing = 1;
 		idle_recheck_ms = 1000;
 		if (getenv("VPOWER_WIFI_SEARCH_S")) wifi_search_s = atoi(getenv("VPOWER_WIFI_SEARCH_S"));
+		if (getenv("VPOWER_KBD_IDLE_MS")) kbd_idle_ms = atoi(getenv("VPOWER_KBD_IDLE_MS"));
+		if (getenv("VPOWER_DIM_IDLE_MS")) dim_idle_ms = atoi(getenv("VPOWER_DIM_IDLE_MS"));
 		set_paths(argv[2]);
 	} else if (argc != 1) {
 		fprintf(stderr, "usage: vpower [--test DIR]\n");
@@ -1902,6 +2026,7 @@ int main(int argc, char **argv)
 	bl_apply();
 	snd_apply_volume();                 /* the saved volume, or 40% (what vsound used to set at every start) */
 	snd_apply_mic();
+	kbd_find();
 	mic_flag();                         /* "0": vaudio lets nothing record */
 	say("volume %d%%, brightness %d%%, microphone off", volume, bright_step ? bright_step : 0);
 	if (!testing) drop_everything();
@@ -1927,7 +2052,7 @@ int main(int argc, char **argv)
 		if (wifi_watch_fd >= 0) { idx_wifi = n; p[n++] = (struct pollfd){ .fd = wifi_watch_fd, .events = POLLIN }; }
 		int wait = -1;
 		if (save_at) { long long d = save_at - now_ms(); wait = d < 0 ? 0 : (int)d; }
-		else if ((!bl_path[0] || snd.fd < 0) && now_ms() < look_until) wait = 5000;   /* look for the screen and sound card (2 minutes) */
+		else if ((!bl_path[0] || snd.fd < 0 || !kbd_path[0]) && now_ms() < look_until) wait = 5000;   /* look for the screen, sound card and keyboard light (2 minutes) */
 		if (wifi_poll_at && shell_connected()) {           /* the shell's Wi-Fi line is due (after a switch, or right after it connected) */
 			long long d = wifi_poll_at - now_ms();
 			if (d < 0) d = 0;
@@ -1996,6 +2121,7 @@ int main(int argc, char **argv)
 		if (want_settle) settle();
 		if (save_at && now_ms() >= save_at) save_state();
 		if (!bl_path[0] && now_ms() < look_until) { bl_find(); if (bl_path[0]) bl_apply(); }
+		if (!kbd_path[0] && now_ms() < look_until) kbd_find();
 		if (snd.fd < 0 && now_ms() < look_until) { snd_find(); if (snd.fd >= 0) { snd_apply_volume(); snd_apply_mic(); } }
 	}
 }

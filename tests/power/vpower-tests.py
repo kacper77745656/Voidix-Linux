@@ -1104,6 +1104,90 @@ proc.terminate()
 proc.wait()
 del os.environ["VPOWER_WIFI_SEARCH_S"]
 
+# --- (2026-12-07) keyboard light: off after the idle time, back at the next key press (VPOWER_KBD_IDLE_MS=800 here; 15 s on
+# the laptop). No desktop is connected, so the keyboards alone count.
+print("--- keyboard light")
+KBD = f"{ROOT}/sys/class/leds/samsung-galaxybook::kbd_backlight"
+w(f"{KBD}/brightness", "2\n")
+w(f"{KBD}/max_brightness", "3\n")
+os.environ["VPOWER_KBD_IDLE_MS"] = "800"
+proc, fifo = start()
+vt = vterm_connect()
+time.sleep(0.4)
+ok("keyboard light: still on before the idle time", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
+time.sleep(0.9)
+ok("keyboard light: off after the idle time", r(f"{KBD}/brightness") == "0", r(f"{KBD}/brightness"))
+ev(fifo, "key a")
+time.sleep(0.2)
+ok("keyboard light: a key press puts back its level", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
+ev(fifo, "key a")
+time.sleep(0.5)
+ev(fifo, "key a")
+time.sleep(0.5)
+ok("keyboard light: typing keeps it on", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
+time.sleep(0.6)
+ok("keyboard light: off again after the idle time", r(f"{KBD}/brightness") == "0", r(f"{KBD}/brightness"))
+w(f"{KBD}/brightness", "1\n")                    # the light key while it was off: the driver set level 1
+ev(fifo, "key a")
+time.sleep(0.2)
+ok("keyboard light: a level changed meanwhile stays", r(f"{KBD}/brightness") == "1", r(f"{KBD}/brightness"))
+time.sleep(1.0)
+w(f"{KBD}/brightness", "0\n")                    # off by the light key: vpower must not turn it on
+ev(fifo, "key a")
+time.sleep(1.2)
+ok("keyboard light: a light switched off by hand stays off after a key press and the idle time", r(f"{KBD}/brightness") == "0",
+   r(f"{KBD}/brightness"))
+vt.close()
+proc.terminate()
+err = proc.communicate()[1]
+ok("keyboard light: found and logged", "keyboard light samsung-galaxybook::kbd_backlight (off after 0 s idle)" in err, err[-300:])
+del os.environ["VPOWER_KBD_IDLE_MS"]
+
+# --- (2026-12-07) dimming: to 30% of the user's level after the idle time (VPOWER_DIM_IDLE_MS=1000 here; 2 minutes on the
+# laptop), back at the next key press or at the desktop's "input" (the mouse or touchpad)
+print("--- dimming")
+BL = f"{ROOT}/sys/class/backlight/intel_backlight/brightness"
+
+
+def blv():
+    """The fake backlight's level (-1 while vpower is rewriting the file: it is empty for a moment)."""
+    v = r(BL)
+    return int(v) if v else -1
+
+
+os.environ["VPOWER_DIM_IDLE_MS"] = "1000"
+ST = f"{ROOT}/var/power/state"
+w(ST, "".join(("brightness-pct 70\n" if l.startswith("brightness-pct") else l + "\n") for l in r(ST).splitlines()))
+new_request()
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+d.idle(None)                          # no answer: vpower goes by the keyboards alone after 500 ms
+until(lambda: blv() == bval(70))
+level = blv()
+ok("dimming: (set up) the saved level is 70%", level == bval(70), (level, bval(70)))
+time.sleep(0.3)
+ok("dimming: the level is kept before the idle time", blv() == level, (r(BL), level))
+ok("dimming: dims to 30% of the level after the idle time", until(lambda: blv() == level * 3 // 10, 2.5), (r(BL), level))
+ok("dimming: the desktop is asked to say when the next input comes", until(lambda: d.got("watch-input")), d.rx[-4:])
+ev(fifo, "key a")
+ok("dimming: a key press puts the level back", until(lambda: blv() == level, 1.0), (r(BL), level))
+ok("dimming: dims again after the idle time", until(lambda: blv() == level * 3 // 10, 2.5), (r(BL), level))
+d.send("input")                       # the touchpad, as the desktop reports it
+ok("dimming: the desktop's \"input\" (touchpad) puts the level back", until(lambda: blv() == level, 1.0), (r(BL), level))
+d.idle(0)                             # the desktop: "the user did something just now"
+time.sleep(2.0)
+ok("dimming: no dimming while the desktop says the touchpad is in use", blv() == level, (r(BL), level))
+d.idle(None)
+w(f"{ROOT}/asound/card0/pcm0p/sub0/status", "state: RUNNING\n")   # a sound plays (a video)
+time.sleep(2.5)
+ok("dimming: not while a sound plays", blv() == level, (r(BL), level))
+os.unlink(f"{ROOT}/asound/card0/pcm0p/sub0/status")
+d.close()
+t.close()
+err = stop()
+del os.environ["VPOWER_DIM_IDLE_MS"]
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"RESULT SUMMARY pass={passed} fail={failed}")
 sys.exit(1 if failed else 0)

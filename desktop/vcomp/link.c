@@ -67,7 +67,8 @@ int link_next(struct link *l)
 		if (nl) {
 			*nl = 0;
 			int what = !strcmp(l->in, "take") ? LINK_TAKE : !strcmp(l->in, "release") ? LINK_RELEASE : !strcmp(l->in, "idle?") ? LINK_IDLE :
-				   !strcmp(l->in, "saver 1") ? LINK_SAVER_ON : !strcmp(l->in, "saver 0") ? LINK_SAVER_OFF : LINK_NONE;
+				   !strcmp(l->in, "saver 1") ? LINK_SAVER_ON : !strcmp(l->in, "saver 0") ? LINK_SAVER_OFF :
+				   !strcmp(l->in, "watch-input") ? LINK_WATCH_INPUT : LINK_NONE;
 			int used = (int)(nl - l->in) + 1;
 			memmove(l->in, l->in + used, (size_t)(l->inlen - used));
 			l->inlen -= used;
