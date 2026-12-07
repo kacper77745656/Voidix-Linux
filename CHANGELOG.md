@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m38: fix openssl recipe (perl build tool, no zlib); m37 did not build
+Kit m39 launcher integration
