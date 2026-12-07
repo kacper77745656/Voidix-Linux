@@ -1,5 +1,5 @@
 [ -n "$VX_HOST" ] && { echo "python is built in normal mode only"; exit 1; }
-./configure --prefix=/usr --enable-shared --without-ensurepip --with-system-expat=no \
+./configure --prefix=/usr --enable-shared --without-ensurepip --with-system-expat=no --with-openssl=/usr \
 	--disable-test-modules
 make
 make DESTDIR="$DEST" install
