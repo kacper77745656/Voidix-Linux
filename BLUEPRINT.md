@@ -1,3 +1,3 @@
 # Development notes
 
-Kit m39 launcher integration
+BLUEPRINT: m39 published and installed (generation 79)
