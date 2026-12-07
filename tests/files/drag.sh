@@ -11,8 +11,9 @@
 #   5 b.txt dragged onto the Trash in the sidebar          -> b.txt in the Trash
 #   6 notes.txt dragged onto Sub, Esc before letting go    -> nothing moves
 #   7 a plain click on a row after all that still selects it (the status bar says "1 of ...")
+# (2026-12-07) Presses are on the names (x 480): since box select, a press on the blank part of a row starts a box.
 # Usage: sh tests/files/drag.sh   (after bd.sh plain and bhh.sh plain, then bd.sh plain again)
-B=${B:-/home/claude/build/work-plain}
+B=${B:-$HOME/vwork/plain}
 HH=$B/hh; VF=$B/desktop/vapps/vfiles
 T=$(mktemp -d /tmp/claude-0/drag.XXXXXX)
 pass=0 fail=0
@@ -26,15 +27,15 @@ drag() { echo "$5 down $1 $2"; echo "$(($5+100)) move $(($1+12)) $(($2+12))"; ec
 	echo "$(($5+300)) move $3 $4"; echo "$(($5+400)) move $3 $(($4+1))"; }
 {
 	echo "1500 click 1400 900"
-	drag 520 437 520 369 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
-	drag 520 403 320 212 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
+	drag 480 437 520 369 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
+	drag 480 403 320 212 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
 	echo "5000 click 320 212"                                  # into Documents: Sub, a.txt, b.txt, notes.txt
 	echo "5600 chord 29 30"
-	drag 520 301 520 267 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
+	drag 480 301 520 267 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
 	echo "7200 click 900 700"                                  # (a click on nothing: nothing selected)
-	drag 520 301 540 150 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
-	drag 520 301 320 356 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
-	drag 520 301 520 267 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
+	drag 480 301 540 150 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
+	drag 480 301 320 356 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
+	drag 480 301 520 267 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
 	echo "12000 click 520 301"
 	echo "12400 shot $T/end.ppm"
 	echo "12600 quit"

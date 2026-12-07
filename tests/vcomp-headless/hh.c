@@ -423,6 +423,8 @@ static void run_step(struct step *st)
 	} else if (!strcmp(st->cmd, "up")) {
 		srv_pointer_button(srv, BTN_LEFT, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "key")) press(atoi(st->arg), 0, t);
+	else if (!strcmp(st->cmd, "keydown")) srv_key(srv, atoi(st->arg), 1, t);       /* hold a key (Ctrl during a drag) ... */
+	else if (!strcmp(st->cmd, "keyup")) srv_key(srv, atoi(st->arg), 0, t);         /* ... and let it go (2026-12-07) */
 	else if (!strcmp(st->cmd, "type")) {
 		for (const char *c = st->arg; *c; c++)
 			for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)

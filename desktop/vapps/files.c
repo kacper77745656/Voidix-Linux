@@ -1262,6 +1262,87 @@ static void draw_drag_label(struct vk_canvas *c, int x, int y)
 	vui_text(&ui, x + pad, y, h, t, px, C_TEXT, VK_REGULAR, tw + S(&ui, 2));
 }
 
+/* ---- box select (2026-12-07; maintainer: "drag and select multable things", chose "Like Windows Explorer") ----------------
+   The left button goes down on the blank part of a row (past its icon and name: the Size and Modified columns, the space
+   after the name) or on empty list space, and the pointer moves 8 px: a see-through box is drawn from there to the
+   pointer, and every row it touches is selected. Ctrl held at the press: the rows in the box flip (added or taken out of
+   what was selected); Shift: added to it; neither: the box is the selection. The list scrolls when the pointer is held
+   near or past its top/bottom edge; the box's start stays on its place in the list (content coordinates). Esc puts back
+   the selection from before the box. Pressing on a row's icon or name still drags the file (see above). */
+static int box_arm, box_on;                     /* pressed where a box may start; a box is being drawn */
+static int box_x0, box_cy0, box_mode;           /* start: window x, list content y; 0 the box is the selection, 1 Ctrl, 2 Shift */
+static unsigned char *box_base;                 /* the selection when the box started (box_base_n rows) */
+static int box_base_n;
+
+static int box_allowed(void) { return modal == M_NONE && !menu_open && !job_visible(); }
+
+static void box_end(void)
+{
+	free(box_base);
+	box_base = NULL;
+	box_base_n = box_arm = box_on = 0;
+}
+
+static void box_begin(void)
+{
+	box_arm = 0;
+	box_base = malloc(nrows ? (size_t)nrows : 1);
+	if (!box_base) return;
+	for (int i = 0; i < nrows; i++) box_base[i] = (unsigned char)rows[i].sel;
+	box_base_n = nrows;
+	box_on = 1;
+	ui.active = -1;                             /* the row the press went down on is not held any more */
+	if (dbg) fprintf(stderr, "box start\n");
+}
+
+/* Esc: the selection from before the box comes back. */
+static void box_cancel(void)
+{
+	for (int i = 0; i < nrows; i++) rows[i].sel = i < box_base_n ? box_base[i] : 0;
+	if (dbg) fprintf(stderr, "box cancelled\n");
+	box_end();
+}
+
+/* Select the rows the box from its start to the pointer (window px, py) touches. area: the list in the window. */
+static void box_update(struct vui_rect area, int px, int py)
+{
+	int rh = S(&ui, ROWH);
+	int cy = py - area.y + scroll_off;
+	if (cy < 0) cy = 0;
+	if (cy > nrows * rh) cy = nrows * rh;
+	int y0 = box_cy0 < cy ? box_cy0 : cy, y1 = box_cy0 < cy ? cy : box_cy0;
+	int x0 = box_x0 < px ? box_x0 : px, x1 = box_x0 < px ? px : box_x0;
+	int rx0 = area.x + S(&ui, 6), rx1 = area.x + area.w - S(&ui, 6);
+	int across = x1 >= rx0 && x0 < rx1, n = 0, end_row = -1;
+	for (int i = 0; i < nrows; i++) {
+		int in = across && i * rh <= y1 && (i + 1) * rh > y0;
+		int base = i < box_base_n ? box_base[i] : 0;
+		rows[i].sel = box_mode == 1 ? base ^ in : box_mode == 2 ? base | in : in;
+		if (in) { n++; if (cy >= i * rh && cy < (i + 1) * rh) end_row = i; }
+	}
+	if (n && end_row < 0) end_row = cy >= box_cy0 ? (y1 / rh < nrows ? y1 / rh : nrows - 1) : y0 / rh;
+	if (end_row >= 0) cursor = anchor_row = end_row;
+	if (dbg) fprintf(stderr, "box %d\n", n);
+}
+
+/* The box, cut to the list. */
+static void draw_box(struct vk_canvas *c, struct vui_rect area, int px, int py)
+{
+	int sy = box_cy0 - scroll_off + area.y;
+	int x0 = box_x0 < px ? box_x0 : px, x1 = box_x0 < px ? px : box_x0;
+	int y0 = sy < py ? sy : py, y1 = sy < py ? py : sy;
+	int cx0 = x0 > area.x ? x0 : area.x, cx1 = x1 < area.x + area.w ? x1 : area.x + area.w;
+	int cy0 = y0 > area.y ? y0 : area.y, cy1 = y1 < area.y + area.h ? y1 : area.y + area.h;
+	if (cx1 <= cx0 || cy1 <= cy0) return;
+	uint32_t a = C_ACCENT & 0xffffffu;
+	int b = S(&ui, 1);
+	vk_rrect(c, (float)cx0, (float)cy0, (float)(cx1 - cx0), (float)(cy1 - cy0), 0, VK_RGBA(a, 56));
+	if (y0 >= area.y) vk_rrect(c, (float)cx0, (float)y0, (float)(cx1 - cx0), (float)b, 0, VK_RGBA(a, 230));
+	if (y1 <= area.y + area.h) vk_rrect(c, (float)cx0, (float)(y1 - b), (float)(cx1 - cx0), (float)b, 0, VK_RGBA(a, 230));
+	if (x0 >= area.x) vk_rrect(c, (float)x0, (float)cy0, (float)b, (float)(cy1 - cy0), 0, VK_RGBA(a, 230));
+	if (x1 <= area.x + area.w) vk_rrect(c, (float)(x1 - b), (float)cy0, (float)b, (float)(cy1 - cy0), 0, VK_RGBA(a, 230));
+}
+
 /* The OK of a confirm or name dialog. */
 static void modal_ok(void)
 {
@@ -1531,6 +1612,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (!ui.down || !drag_allowed()) drag_row = -1;
 		else if (abs(smx - ui.click_x) > S(&ui, 8) || abs(smy - ui.click_y) > S(&ui, 8)) drag_begin();
 	}
+	/* a box: starts the same way, from the blank part of a row or empty list space */
+	if (box_on && !box_allowed()) { box_end(); if (ui.down) drag_swallow = 1; }   /* (let go: the list's last update ends it) */
+	if (box_arm && !box_on) {
+		if (!ui.down || !box_allowed()) box_arm = 0;
+		else if (abs(smx - ui.click_x) > S(&ui, 8) || abs(smy - ui.click_y) > S(&ui, 8)) box_begin();
+	}
 	ndrops = 0;
 	dpool_n = 0;
 	drop_hot = -1;
@@ -1603,8 +1690,20 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (smy < area.y + edge && smy >= area.y - S(&ui, 40)) drag_scroll = -1;
 		else if (smy >= area.y + area.h - edge && smy < area.y + area.h + stat_h) drag_scroll = 1;
 		scroll_off += drag_scroll * S(&ui, 10);
+	} else if (box_on) {                            /* a box: held near or past the top/bottom edge */
+		int edge = S(&ui, 28);
+		if (smy < area.y + edge) drag_scroll = -1;
+		else if (smy >= area.y + area.h - edge) drag_scroll = 1;
+		scroll_off += drag_scroll * S(&ui, 10);
 	}
 	vui_scroll_begin(&ui, area, content_h, &scroll_off);
+	if (box_on) {
+		if (smx != -1 || smy != -1) box_update(area, smx, smy);   /* (-1, -1: the pointer left) */
+		if (!ui.down) box_end();                    /* let go: this was the last update */
+		if (drag_scroll < 0 && scroll_off <= 0) drag_scroll = 0;            /* at the end: no more timer */
+		if (drag_scroll > 0 && scroll_off >= content_h - area.h) drag_scroll = 0;
+	}
+	int box_press = 0;                              /* this press went down on a row (its icon and name or the rest) */
 	int dbl = -1, rclick_row = -2;
 	int first = scroll_off / rh - 1, last = (scroll_off + area.h) / rh + 1;
 	if (first < 0) first = 0;
@@ -1614,7 +1713,14 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		struct vui_rect rr = R(area.x + S(&ui, 6), area.y + i * rh, area.w - S(&ui, 12), rh);
 		int clicked = vui_row(&ui, rr, r->sel, (float)S(&ui, 6));
 		if (ui.rclick && vui_over(&ui, rr)) rclick_row = i;
-		if (ui.press && !drag_on && vui_over(&ui, rr) && drag_allowed()) drag_row = i;
+		if (ui.press && !drag_on && !box_on && vui_over(&ui, rr)) {
+			/* on the icon or the name: the file is dragged; on the rest of the row: a box (like Windows Explorer) */
+			int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 14), row_name(r));
+			int name_end = name_x + (tw < name_w ? tw : name_w) + S(&ui, 10);
+			box_press = 1;
+			if (ui.click_x < name_end) { if (drag_allowed()) drag_row = i; }
+			else if (box_allowed()) { box_arm = 1; box_x0 = ui.click_x; box_cy0 = ui.click_y - area.y + scroll_off; box_mode = (win->mods & VW_CTRL) ? 1 : (win->mods & VW_SHIFT) ? 2 : 0; }
+		}
 		if (r->type == FT_DIR) drop_zone(rr, row_path(r), 0, (float)S(&ui, 6));
 		if (clicked) {
 			int mods = win->mods;
@@ -1648,10 +1754,17 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 	int in_list = vui_over(&ui, area);
 	vui_scroll_end(&ui);
+	if (ui.press && in_list && !box_press && !drag_on && !box_on && box_allowed()) {   /* pressed on empty list space */
+		box_arm = 1;
+		box_x0 = ui.click_x;
+		box_cy0 = ui.click_y - area.y + scroll_off;
+		box_mode = (win->mods & VW_CTRL) ? 1 : (win->mods & VW_SHIFT) ? 2 : 0;
+	}
 	if (content_h > area.h) {
 		int bh = (int)((long long)area.h * area.h / content_h), by = (int)((long long)scroll_off * area.h / content_h);
 		vk_rrect(c, (float)(area.x + area.w - S(&ui, 8)), (float)(area.y + by + S(&ui, 2)), (float)S(&ui, 4), (float)(bh - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
 	}
+	if (box_on && (smx != -1 || smy != -1)) draw_box(c, area, smx, smy);
 	/* clicks on the list: double click opens, right click opens the menu, a click on nothing selects nothing */
 	if (dbl >= 0) { open_row(dbl); }
 	else if (rclick_row >= 0) {
@@ -1861,8 +1974,17 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 		nclicks = 0;
 		return;
 	}
+	if (what == VW_PTR_UP && button == BTN_LEFT && box_on) {
+		/* the end of a box: the next picture selects up to here and ends it; no click */
+		vui_pointer(&ui, what, x, y, button);
+		ui.click = 0;
+		ui.active = -1;
+		nclicks = 0;
+		return;
+	}
 	if (what == VW_PTR_UP && button == BTN_LEFT) {
 		drag_row = -1;
+		box_arm = 0;
 		long long t = vwin_now_ms();
 		if (t - up_ms < 450 && abs(x - up_x) < S(&ui, 6) && abs(y - up_y) < S(&ui, 6)) nclicks++;
 		else nclicks = 1;
@@ -1895,6 +2017,11 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	if (drag_on) {
 		if (code == KEY_ESC) { drag_end(); drag_swallow = 1; }
 		vwin_redraw(win);                       /* Ctrl changes the label between Move and Copy */
+		return;
+	}
+	if (box_on) {
+		if (code == KEY_ESC) { box_cancel(); drag_swallow = 1; }
+		vwin_redraw(win);
 		return;
 	}
 	if (job_visible() && modal == M_NONE) { if (code == KEY_ESC) job_cancel(); return; }

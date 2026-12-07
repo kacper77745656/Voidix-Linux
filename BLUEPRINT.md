@@ -1,3 +1,3 @@
 # Development notes
 
-m36: app backgrounds about 20% darker (voidix-desktop 0.73)
+Files: box select like Windows Explorer (blank part of a row or empty space; Ctrl flips, Shift adds, Esc, edge scrolling); hh keydown/keyup; tests/files/box.sh 9/9, drag.sh 8/8

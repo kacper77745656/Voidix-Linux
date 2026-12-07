@@ -14,3 +14,6 @@ The Files app (`desktop/vapps/files.c`, program `vfiles`) is in two parts: the f
   folder, the right-click menus; `fi7` delete for good and empty the Trash (with their confirmations); `fi8` the progress window and
   Cancel (2 GB file); `fi9` keyboard, standard folders cannot be trashed or renamed, hidden files, search; `fi10` a folder with
   20000 files (`MANY=1`). The check script looks at the fake home and the launcher's log afterwards and prints ok / FAIL.
+- `drag.sh` (hh, 8 checks): dragging rows onto folder rows, sidebar places, the path and the Trash; Esc cancels. `box.sh` (hh, 9
+  checks): box select from a row's blank part or empty space, Ctrl flips, Shift adds, Esc, the list scrolling under a held box,
+  a box then a drag. Both take the build folder from `B` (default `~/vwork/plain`).
