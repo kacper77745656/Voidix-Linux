@@ -3,7 +3,7 @@
  * was clicked since the last picture. There is no widget tree to keep in step with the app's own data.
  *
  * All sizes are physical pixels. `ui->s` is the scale: write `S(ui, 12)` for "12 logical pixels".
- * The colours are the desktop shell's.
+ * The colours are the desktop shell's, with the backgrounds a little darker (2026-12-07).
  */
 #ifndef VAPPS_VUI_H
 #define VAPPS_VUI_H

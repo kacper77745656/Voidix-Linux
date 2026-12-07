@@ -40,13 +40,13 @@
 #define EDGE 5                                /* the edge that resizes the window, logical */
 
 /* The rescue terminal's colours (core/vterm/render.c). */
-#define BG 0x1b1f2a
+#define BG 0x161922                        /* 0x1b1f2a until 2026-12-07 (maintainer: a little darker) */
 #define FG 0xd6dbe6
 static const uint32_t palette[16] = {
 	0x2a2f3d, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0cadc,
 	0x565f89, 0xff899d, 0xb9f27c, 0xffc777, 0x8db0ff, 0xc7a9ff, 0xa4daff, 0xe6eaf5,
 };
-#define C_ROW      0x12141a                   /* the tab row */
+#define C_ROW      0x0e1015                   /* the tab row (0x12141a until 2026-12-07) */
 #define C_TAB      0x22252d                   /* an inactive tab under the pointer */
 #define C_TABTXT   0x8c93a3
 #define C_TXT      0xe8eaf0

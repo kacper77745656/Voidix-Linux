@@ -6,9 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Background, sidebars and text fields about 20% darker than the shell's since 2026-12-07 (maintainer: "a little darker, not
+   very dark"); before: 0x181a20, 0x12141a, 0x0d0e12. */
 uint32_t vui_theme[13] = {
-	VK_RGB(0x181a20), VK_RGB(0x12141a), VK_RGB(0x262a34), VK_RGB(0x323642), VK_RGB(0x1f3a5f), VK_RGB(0x4a7ac4), VK_RGB(0x8fb4ee),
-	VK_RGB(0xe8eaf0), VK_RGB(0x8c93a3), VK_RGB(0x5f6677), VK_RGB(0x22252d), VK_RGB(0x0d0e12), VK_RGB(0xc4524a),
+	VK_RGB(0x13151a), VK_RGB(0x0e1015), VK_RGB(0x262a34), VK_RGB(0x323642), VK_RGB(0x1f3a5f), VK_RGB(0x4a7ac4), VK_RGB(0x8fb4ee),
+	VK_RGB(0xe8eaf0), VK_RGB(0x8c93a3), VK_RGB(0x5f6677), VK_RGB(0x22252d), VK_RGB(0x0a0b0e), VK_RGB(0xc4524a),
 };
 
 void vui_init(struct vui *ui, struct vwin *w)
