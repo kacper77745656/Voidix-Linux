@@ -1,7 +1,7 @@
 [ -n "$VX_HOST" ] && { echo "openssl is built in normal mode only"; exit 1; }
 # Stateless /etc: OpenSSL's folder is /usr/lib/ssl; its cert.pem points at the bundle from ca-certificates.
 ./Configure linux-x86_64 --prefix=/usr --libdir=lib --openssldir=/usr/lib/ssl \
-	shared zlib-dynamic no-tests no-docs
+	shared no-tests no-docs
 make -j "$JOBS"
 make DESTDIR="$DEST" install_sw install_ssldirs
 rm -f "$DEST"/usr/lib/*.a

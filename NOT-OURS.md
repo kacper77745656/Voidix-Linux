@@ -66,7 +66,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | ca-certificates | 2026.09.25 | The list of trusted certificate authorities (Mozilla's list via curl.se) | MPL-2.0 | keep (it is data everyone shares) |
 | tzdata | 2026e | Time zones (Europe/London and the rest) | Public domain | small: ship only Europe/London |
 | Mbed TLS (with TF-PSA-Crypto) | 4.2.0 | All of Voidix's own crypto: disk unlock (vunlock, vterm, vdiskpw), Wi-Fi (vwifi), DNS over TLS (vdns), secure time (vtime), vx's checksums | Apache-2.0 | keep (decided: we don't write our own crypto) |
-| OpenSSL | 3.5.10 (LTS) | Python's `ssl` module only (pip, HTTPS from Python programs such as the local-app app); Voidix's own programs keep Mbed TLS. Folder `/usr/lib/ssl`, its `cert.pem` links to the ca-certificates bundle (added 2026-12-07, kit m37) | Apache-2.0 | keep while Python needs it |
+| OpenSSL | 3.5.10 (LTS) | Python's `ssl` module only (pip, HTTPS from Python programs such as the local-app app); Voidix's own programs keep Mbed TLS. Folder `/usr/lib/ssl`, its `cert.pem` links to the ca-certificates bundle (added 2026-12-07, kit m38) | Apache-2.0 | keep while Python needs it |
 | Argon2 reference code | 20190702 | The disk password hash (LUKS2) in vunlock, vterm, vdiskpw | CC0 / Apache-2.0 | keep (crypto) |
 | alsa-lib, alsa-ucm-conf | 1.2.16.1 | vaudio talks to the sound card through alsa-lib; UCM files say how the laptop's speakers and microphones are routed; apps load our plug-in through alsa-lib | LGPL-2.1+ / BSD-3-Clause | medium for vaudio (raw ALSA calls + our own routing for this one laptop); apps still need alsa-lib |
 | alsa-utils | 1.2.16 | amixer, aplay, alsamixer... (checking sound) | GPL-2.0+ | small (tools only; could be dropped) |
@@ -119,7 +119,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 |---|---|---|---|
 | make, m4, pkgconf, bison, flex, gperf, nasm | see recipes | Build tools other projects' builds need | GPL / ISC / BSD |
 | cmake, meson, ninja | 4.4.4, 1.12.1, 1.13.2 | Build systems of Mesa, LLVM, GTK and others (our own code builds with plain make) | BSD-3-Clause / Apache-2.0 |
-| python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13); since kit m37 also built with OpenSSL so pip works (maintainer local-app app) | PSF / MIT / BSD |
+| python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13); since kit m38 also built with OpenSSL so pip works (maintainer local-app app) | PSF / MIT / BSD |
 | perl | 5.44.0 | Builds of other packages | GPL / Artistic |
 | LLVM + Clang | 22.1.8 | Mesa compiles its GPU shader library with them | Apache-2.0 with LLVM exception |
 | SPIRV-Headers, SPIRV-Tools (release candidate 2026.4~rc2), SPIRV-LLVM-Translator, glslang | see recipes | Mesa's shader tools | Apache-2.0 / MIT |
