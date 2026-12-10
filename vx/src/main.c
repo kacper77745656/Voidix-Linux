@@ -134,7 +134,7 @@ int main(int argc, char **argv)
 		db_list(root, &names);
 		for (size_t k = 0; k < names.n; k++) {
 			struct pkg p;
-			if (db_load(root, names.v[k], &p)) continue;
+			if (db_load_meta(root, names.v[k], &p)) continue;
 			printf("%-24s %s-%s\n", names.v[k], kv_get(&p.meta, "version"), kv_get(&p.meta, "release"));
 			pkg_free(&p);
 		}

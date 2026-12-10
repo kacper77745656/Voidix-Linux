@@ -668,7 +668,23 @@ static void child_run(const struct jobspec *js, int out)
 	out_fd = out;
 	uint64_t total = 0;
 	int bytes_kind = js->kind == J_COPY || js->kind == J_MOVE || js->kind == J_OPENCOPY;
-	if (bytes_kind) for (int i = 0; i < js->n; i++) { uint64_t b = 0, it = 0; if (!fops_measure(js->p[i], &b, &it)) total += b; }
+	/* A same-filesystem move is a rename. Avoid walking directory trees just
+	 * to calculate byte progress for an operation that normally has none. */
+	int rename_only = js->kind == J_MOVE;
+	struct stat destination;
+	if (rename_only && stat(js->dst, &destination)) rename_only = 0;
+	for (int i = 0; rename_only && i < js->n; i++) {
+		struct stat source;
+		if (lstat(js->p[i], &source) || source.st_dev != destination.st_dev) rename_only = 0;
+	}
+	uint64_t *item_sizes = bytes_kind && !rename_only ? calloc((size_t)js->n, sizeof *item_sizes) : NULL;
+	if (bytes_kind && !rename_only) for (int i = 0; i < js->n; i++) {
+		uint64_t bytes = 0, items = 0;
+		if (!fops_measure(js->p[i], &bytes, &items)) {
+			total += bytes;
+			if (item_sizes) item_sizes[i] = bytes;
+		}
+	}
 	else if (js->kind == J_TRASH || js->kind == J_RESTORE) total = (uint64_t)js->n;
 	say_parent("T %llu\n", (unsigned long long)total);
 	int failed = 0;
@@ -680,7 +696,8 @@ static void child_run(const struct jobspec *js, int out)
 		switch (js->kind) {
 		case J_COPY: case J_MOVE: case J_OPENCOPY: {
 			char u[300], dst[PATH_MAX];
-			fops_measure(src, &item_bytes, &items);
+			if (item_sizes) item_bytes = item_sizes[i];
+			else if (!rename_only) fops_measure(src, &item_bytes, &items);
 			struct stat st;
 			if (js->kind == J_MOVE) {
 				char sp[PATH_MAX];
@@ -730,6 +747,7 @@ static void child_run(const struct jobspec *js, int out)
 		child_base += item_bytes;
 		if (js->kind == J_TRASH || js->kind == J_RESTORE) say_parent("P %d\n", i + 1);
 	}
+	free(item_sizes);
 	say_parent("D %d\n", failed);
 }
 

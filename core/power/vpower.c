@@ -92,6 +92,8 @@ static char p_wifi[256] = "/run/vwifi/control";
 static char p_state_dir[256] = "/var/lib/voidix/power";
 static char p_state[256] = "/var/lib/voidix/power/state";
 static char p_asound[256] = "/proc/asound";
+static char p_audio_playing[256] = "/run/vaudio/playing";
+static char p_init_status[256] = "/run/vinit/status";
 static int testing;
 
 static long long now_ms(void)
@@ -175,13 +177,25 @@ static void load_state(void)
 
 static void save_state(void)
 {
+	static int reported;
 	char tmp[300];
 	snprintf(tmp, sizeof tmp, "%s.new", p_state);
 	FILE *f = fopen(tmp, "w");
-	if (!f) { say("cannot save settings: %s", strerror(errno)); return; }
-	fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver);
-	if (kbd_saved >= 0) fprintf(f, "kbd-light %d\n", kbd_saved);     /* only once the slider has been used: no line before */
-	if (fclose(f) || rename(tmp, p_state)) say("cannot save settings: %s", strerror(errno));
+	int error = 0;
+	if (!f) error = errno;
+	else {
+		if (fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver) < 0) error = errno ? errno : EIO;
+		if (kbd_saved >= 0 && fprintf(f, "kbd-light %d\n", kbd_saved) < 0 && !error) error = errno ? errno : EIO;
+		if (fclose(f) && !error) error = errno ? errno : EIO;
+		if (!error && rename(tmp, p_state)) error = errno;
+	}
+	if (error) {
+		if (!reported) say("cannot save settings: %s", strerror(error));
+		reported = 1;
+		save_at = now_ms() + 30000;
+		return;
+	}
+	reported = 0;
 	save_at = 0;
 }
 
@@ -739,10 +753,13 @@ static void bl_apply(void)
 		if (bright_step > BRIGHT_STEPS) bright_step = BRIGHT_STEPS;
 		return;
 	}
-	char v[24];
-	snprintf(v, sizeof v, "%ld", bl_value(bright_step));
-	int r = write_file(bl_path, v);
-	if (r) say("setting the brightness failed: %s", strerror(-r));
+	long target = bl_value(bright_step);
+	if (read_long(bl_path, -1) != target) {
+		char v[24];
+		snprintf(v, sizeof v, "%ld", target);
+		int r = write_file(bl_path, v);
+		if (r) say("setting the brightness failed: %s", strerror(-r));
+	}
 	dimmed = 0;                             /* the user's level is on the screen (again) */
 }
 
@@ -849,10 +866,12 @@ static void dim_now(void)
 	dim_done = 1;
 	long v = bl_value(bright_step) * 3 / 10;
 	if (v < bl_floor()) v = bl_floor();
-	char t[24];
-	snprintf(t, sizeof t, "%ld", v);
-	int r = write_file(bl_path, t);
-	if (r) { say("dimming the screen failed: %s", strerror(-r)); return; }
+	if (read_long(bl_path, -1) != v) {
+		char t[24];
+		snprintf(t, sizeof t, "%ld", v);
+		int r = write_file(bl_path, t);
+		if (r) { say("dimming the screen failed: %s", strerror(-r)); return; }
+	}
 	dimmed = 1;
 	desk_send("watch-input");
 }
@@ -1847,6 +1866,8 @@ static void set_paths(const char *root)
 	snprintf(p_state_dir, sizeof p_state_dir, "%s/var/power", root);
 	snprintf(p_state, sizeof p_state, "%s/var/power/state", root);
 	snprintf(p_asound, sizeof p_asound, "%s/asound", root);
+	snprintf(p_audio_playing, sizeof p_audio_playing, "%s/run/vaudio/playing", root);
+	snprintf(p_init_status, sizeof p_init_status, "%s/run/vinit/status", root);
 }
 
 static void accept_vterm(void)
@@ -1869,27 +1890,70 @@ static volatile sig_atomic_t lock_now;
 static sigset_t waitmask;
 static void on_usr1(int sig) { (void)sig; lock_now = 1; }
 
-/* A sound is playing: a playback stream in the RUNNING state (the status files under /proc/asound). */
+/* Ignore a stale playback file after a crashed or stopped mixer. */
+static int mixer_running(void)
+{
+	FILE *f = fopen(p_init_status, "r");
+	if (!f) return 0;
+	char line[512], name[64], state[32];
+	int pid = 0;
+	while (fgets(line, sizeof line, f)) {
+		if (sscanf(line, "%63s %31s %d", name, state, &pid) == 3 &&
+		    !strcmp(name, "vaudio") && !strcmp(state, "running") && pid > 1) break;
+		pid = 0;
+	}
+	fclose(f);
+	if (!pid) return 0;
+	char path[64], comm[64];
+	snprintf(path, sizeof path, "/proc/%d/comm", pid);
+	f = fopen(path, "r");
+	if (!f) return 0;
+	int valid = fgets(comm, sizeof comm, f) != NULL && !strcmp(comm, "vaudio\n");
+	fclose(f);
+	return valid;
+}
+
+/* The mixer publishes active playback; direct ALSA streams are a fallback. */
 static int audio_playing(void)
 {
-	char path[600];
-	DIR *d = opendir(p_asound);
-	if (!d) return 0;
-	struct dirent *e;
+	FILE *f = fopen(p_audio_playing, "r");
+	if (f) {
+		int playing = fgetc(f) != EOF;
+		fclose(f);
+		if (playing && mixer_running()) return 1;
+	}
+	DIR *cards = opendir(p_asound);
+	if (!cards) return 0;
+	struct dirent *card;
 	int playing = 0;
-	while (!playing && (e = readdir(d))) {
-		if (strncmp(e->d_name, "card", 4)) continue;
-		for (int pcm = 0; pcm < 8 && !playing; pcm++)
-			for (int sub = 0; sub < 8 && !playing; sub++) {
-				snprintf(path, sizeof path, "%s/%s/pcm%dp/sub%d/status", p_asound, e->d_name, pcm, sub);
-				FILE *f = fopen(path, "r");
+	while (!playing && (card = readdir(cards))) {
+		if (strncmp(card->d_name, "card", 4)) continue;
+		char path[1024];
+		snprintf(path, sizeof path, "%s/%s", p_asound, card->d_name);
+		DIR *pcms = opendir(path);
+		if (!pcms) continue;
+		struct dirent *pcm;
+		while (!playing && (pcm = readdir(pcms))) {
+			size_t len = strlen(pcm->d_name);
+			if (len < 5 || strncmp(pcm->d_name, "pcm", 3) || pcm->d_name[len - 1] != 'p') continue;
+			snprintf(path, sizeof path, "%s/%s/%s", p_asound, card->d_name, pcm->d_name);
+			DIR *subs = opendir(path);
+			if (!subs) continue;
+			struct dirent *sub;
+			while (!playing && (sub = readdir(subs))) {
+				if (strncmp(sub->d_name, "sub", 3)) continue;
+				snprintf(path, sizeof path, "%s/%s/%s/%s/status", p_asound, card->d_name, pcm->d_name, sub->d_name);
+				f = fopen(path, "r");
 				if (!f) continue;
 				char line[64];
 				if (fgets(line, sizeof line, f) && !strncmp(line, "state: RUNNING", 14)) playing = 1;
 				fclose(f);
 			}
+			closedir(subs);
+		}
+		closedir(pcms);
 	}
-	closedir(d);
+	closedir(cards);
 	return playing;
 }
 

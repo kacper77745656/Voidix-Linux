@@ -87,7 +87,16 @@ static void refresh(void);
 
 static void push(char **st, size_t *sn, int *n, char *d, size_t len)
 {
-	if (*n == UNDO_MAX) { free(st[0]); memmove(st, st + 1, sizeof *st * (UNDO_MAX - 1)); memmove(sn, sn + 1, sizeof *sn * (UNDO_MAX - 1)); (*n)--; }
+	/* Keep the newest snapshot even if it alone exceeds the history budget. */
+	size_t total = 0;
+	for (int i = 0; i < *n; i++) total += sn[i];
+	while (*n && (*n == UNDO_MAX || total + len > 32u * 1024 * 1024)) {
+		total -= sn[0];
+		free(st[0]);
+		(*n)--;
+		memmove(st, st + 1, sizeof *st * (size_t)*n);
+		memmove(sn, sn + 1, sizeof *sn * (size_t)*n);
+	}
 	st[*n] = d;
 	sn[*n] = len;
 	(*n)++;
@@ -280,7 +289,7 @@ static int u8_next(const char *s, int i) { if (!s[i]) return i; i++; while (s[i]
 /* ---- changing the selection --------------------------------------------------------------------------------------------- */
 
 typedef void (*cellfn)(struct vs_cell *cl, int arg);
-static void each_selected(cellfn fn, int arg)
+static void each_selected(cellfn fn, int arg, int create)
 {
 	int r0, c0, r1, c1, ur, uc;
 	sel_box(&r0, &c0, &r1, &c1);
@@ -292,7 +301,7 @@ static void each_selected(cellfn fn, int arg)
 	for (int r = r0; r <= r1; r++)
 		for (int c = c0; c <= c1; c++) {
 			if (row_hidden(r)) continue;
-			struct vs_cell *cl = vs_cell(sh, r, c);
+			struct vs_cell *cl = create ? vs_cell(sh, r, c) : vs_get(sh, r, c);
 			if (cl) fn(cl, arg);
 		}
 	changed();
@@ -698,7 +707,7 @@ static void toolbar(struct vk_canvas *c)
 		for (int i = 0; i < 2; i++) {
 			struct vui_rect r = R(x, y, bw, bw);
 			int fl = i ? VS_ITALIC : VS_BOLD, on = (f->flags & fl) != 0;
-			if (tool_btn(r, on, 1)) { edit_commit(); each_selected(f_flag, on ? -fl : fl); }
+			if (tool_btn(r, on, 1)) { edit_commit(); each_selected(f_flag, on ? -fl : fl, 1); }
 			int st = i ? VK_ITALIC : VK_SEMIBOLD, tw = vk_text_width(ui.font, st, 16 * s, lab[i]);
 			vk_text(c, ui.font, st, 16 * s, r.x + (r.w - tw) / 2, r.y, r.h, lab[i], C_TEXT, tw + 4);
 			x += bw + 4 * s;
@@ -720,7 +729,7 @@ static void toolbar(struct vk_canvas *c)
 		int x = gx[G_ALIGN], y = GY(G_ALIGN);
 		for (int i = 0; i < 3; i++) {
 			struct vui_rect r = R(x, y, bw, bw);
-			if (tool_btn(r, f->align == i + 1, 1)) { edit_commit(); each_selected(f_align, f->align == i + 1 ? VA_AUTO : i + 1); }
+			if (tool_btn(r, f->align == i + 1, 1)) { edit_commit(); each_selected(f_align, f->align == i + 1 ? VA_AUTO : i + 1, 1); }
 			for (int k = 0; k < 4; k++) {                    /* lines of text: left, centre, right */
 				int l = (k % 2 ? 10 : 16) * s, lx = i == 0 ? r.x + 9 * s : i == 1 ? r.x + (r.w - l) / 2 : r.x + r.w - 9 * s - l;
 				vk_rrect(c, (float)lx, (float)(r.y + 10 * s + k * 4 * s), (float)l, (float)(3 * s) / 2, 0, C_TEXT);
@@ -739,7 +748,7 @@ static void toolbar(struct vk_canvas *c)
 		static const char *const dl[2] = { ".0\xe2\x86\x90", ".00" };
 		for (int i = 0; i < 2; i++) {
 			struct vui_rect d = R(x, y, 38 * s, bw);
-			if (tool_btn(d, 0, 1)) { edit_commit(); each_selected(f_dec, i ? 1 : -1); }
+			if (tool_btn(d, 0, 1)) { edit_commit(); each_selected(f_dec, i ? 1 : -1, 1); }
 			label_btn(c, d, i ? "+.0" : "-.0", 0, 0);
 			(void)dl;
 			x += 40 * s;
@@ -811,7 +820,7 @@ static void draw_popup(struct vk_canvas *c)
 				vk_line(c, (float)(r.x + 8 * s), (float)(r.y + sw - 8 * s), (float)(r.x + sw - 8 * s), (float)(r.y + 8 * s), (float)s, C_TEXT2);
 			} else vk_rrect(c, (float)(r.x + 5 * s), (float)(r.y + 5 * s), (float)(sw - 10 * s), (float)(sw - 10 * s), (float)(6 * s), VK_RGB(fill ? vs_fills[i] : vs_palette[i]));
 		}
-		if (pick >= 0) { popup = P_NONE; edit_commit(); if (fill) each_selected(f_fill, pick < VS_NCOLOURS ? pick + 1 : 0); else each_selected(f_col, pick); }
+		if (pick >= 0) { popup = P_NONE; edit_commit(); if (fill) each_selected(f_fill, pick < VS_NCOLOURS ? pick + 1 : 0, 1); else each_selected(f_col, pick, 1); }
 		return;
 	}
 	if (popup == P_FILTER) {
@@ -858,7 +867,7 @@ static void draw_popup(struct vk_canvas *c)
 		popup = P_NONE;
 		edit_commit();
 		if (which == P_MENU) { if (pick == 0) da_cmd_save(1); else da_cmd_export(); }
-		else if (which == P_NUM) each_selected(f_num, pick);
+		else if (which == P_NUM) each_selected(f_num, pick, 1);
 		else if (which == P_CHART) cmd_chart(pick);
 	}
 }
@@ -1193,8 +1202,8 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		case KEY_C: cmd_copy(0); return;
 		case KEY_X: cmd_copy(1); return;
 		case KEY_V: cmd_paste(); return;
-		case KEY_B: edit_commit(); each_selected(f_flag, (cur_fmt()->flags & VS_BOLD) ? -VS_BOLD : VS_BOLD); return;
-		case KEY_I: edit_commit(); each_selected(f_flag, (cur_fmt()->flags & VS_ITALIC) ? -VS_ITALIC : VS_ITALIC); return;
+		case KEY_B: edit_commit(); each_selected(f_flag, (cur_fmt()->flags & VS_BOLD) ? -VS_BOLD : VS_BOLD, 1); return;
+		case KEY_I: edit_commit(); each_selected(f_flag, (cur_fmt()->flags & VS_ITALIC) ? -VS_ITALIC : VS_ITALIC, 1); return;
 		case KEY_A: { edit_commit(); int rows, cols; vs_used(sh, &rows, &cols); anc_r = anc_c = 0; cur_r = rows ? rows - 1 : 0; cur_c = cols ? cols - 1 : 0; vwin_redraw(win); return; }
 		}
 		if (!editing) key_nav(code, shift, 1);
@@ -1230,7 +1239,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 			changed();
 			return;
 		}
-		each_selected(f_clear, 0);
+		each_selected(f_clear, 0, 0);
 		if (code == KEY_BACKSPACE) edit_start("");
 		return;
 	}

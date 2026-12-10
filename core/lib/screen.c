@@ -111,8 +111,11 @@ static int setup(struct screen *s)
 	if (xioctl(s->fd, DRM_IOCTL_MODE_MAP_DUMB, &md)) goto out;
 	s->map = mmap(NULL, s->map_size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, md.offset);
 	if (s->map == MAP_FAILED) { s->map = NULL; goto out; }
-	s->pix = calloc((size_t)s->width * s->height, 4);
-	if (!s->pix) goto out;
+	/* Keep the large CPU shadow in its own mapping so it is returned as
+	 * soon as the rescue display is hidden, regardless of allocator state. */
+	s->pix = mmap(NULL, (size_t)s->width * s->height * 4, PROT_READ | PROT_WRITE,
+	              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (s->pix == MAP_FAILED) { s->pix = NULL; goto out; }
 	struct drm_mode_crtc sc = { .crtc_id = s->crtc_id, .fb_id = s->fb_id,
 		.set_connectors_ptr = (uintptr_t)&s->conn_id, .count_connectors = 1,
 		.mode = s->mode, .mode_valid = 1 };
@@ -184,9 +187,9 @@ int screen_upgrade_ready(const struct screen *s)
 
 void screen_close(struct screen *s, int keep_image)
 {
-	if (s->fd <= 0 && !s->map) return;
+	if (s->fd <= 0 && !s->map && !s->pix) return;
 	if (s->map) munmap(s->map, s->map_size);
-	free(s->pix);
+	if (s->pix) munmap(s->pix, (size_t)s->width * s->height * 4);
 	if (s->fb_id) {
 		if (keep_image) {
 			struct drm_mode_closefb cf = { .fb_id = s->fb_id };

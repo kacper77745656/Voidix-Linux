@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define VX_VERSION "0.5"
+#define VX_VERSION "0.6"
 
 /* ---- util.c ---- */
 _Noreturn void die(const char *fmt, ...);
@@ -88,7 +88,8 @@ void pkg_free(struct pkg *p);
 /* ---- db.c: installed-package database inside a root ---- */
 char *db_dir(const char *root);
 int db_list(const char *root, struct strlist *names);
-int db_load(const char *root, const char *name, struct pkg *p);  /* meta + entries */
+int db_load(const char *root, const char *name, struct pkg *p);       /* meta + entries */
+int db_load_meta(const char *root, const char *name, struct pkg *p);  /* meta only (for vx list) */
 int db_store(const char *root, const struct pkg *p);
 int db_delete(const char *root, const char *name);
 /* Who owns relative path rel? Returns malloc'd package name or NULL. */

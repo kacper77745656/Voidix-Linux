@@ -322,6 +322,8 @@ static void sample_gpu(struct proc *set, int n)
 	static long long seen[MAX_CLIENTS];
 	int nseen = 0;
 	for (int i = 0; i < n; i++) {
+		/* Kernel threads have no userspace file descriptors or DRM clients. */
+		if (set[i].ppid == 2) continue;
 		char dpath[64];
 		snprintf(dpath, sizeof dpath, "/proc/%d/fd", set[i].pid);
 		DIR *d = opendir(dpath);
@@ -668,7 +670,8 @@ static void sample(void)
 	}
 	long long rows_kb = 0, pss_shmem_kb = 0;
 	for (int i = 0; i < n; i++) {
-		proc_pss(&cur[i]);
+		/* Threads created by kthreadd have no userspace mappings. */
+		if (cur[i].ppid != 2) proc_pss(&cur[i]);
 		long long pss = cur[i].pss;
 		pss_shmem_kb += cur[i].shm;
 		struct proc *o = find_proc(old, nold, cur[i].pid);

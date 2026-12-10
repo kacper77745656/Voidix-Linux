@@ -179,7 +179,16 @@ static int nundo, nredo;
 
 static void push(char **st, size_t *sn, int *n, char *d, size_t len)
 {
-	if (*n == UNDO_MAX) { free(st[0]); memmove(st, st + 1, sizeof *st * (UNDO_MAX - 1)); memmove(sn, sn + 1, sizeof *sn * (UNDO_MAX - 1)); (*n)--; }
+	/* Keep the newest snapshot even if it alone exceeds the history budget. */
+	size_t total = 0;
+	for (int i = 0; i < *n; i++) total += sn[i];
+	while (*n && (*n == UNDO_MAX || total + len > 32u * 1024 * 1024)) {
+		total -= sn[0];
+		free(st[0]);
+		(*n)--;
+		memmove(st, st + 1, sizeof *st * (size_t)*n);
+		memmove(sn, sn + 1, sizeof *sn * (size_t)*n);
+	}
 	st[*n] = d; sn[*n] = len; (*n)++;
 }
 

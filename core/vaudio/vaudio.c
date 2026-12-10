@@ -556,7 +556,7 @@ static void publish_apps(int capture, int force)
 		if (capture) {
 			if (atomic_load(&c->ring->gone) || atomic_load(&c->ring->xrun) || !cap_is_open()) continue;
 			if (!name[0]) name = "-";
-		} else if (!name[0]) continue;
+		} else if (!name[0]) name = "-";
 		char key[80];                                                 /* a name only once */
 		snprintf(key, sizeof key, "%s\n", name);
 		int dup = 0;

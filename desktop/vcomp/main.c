@@ -793,7 +793,7 @@ int main(int argc, char **argv)
 		if (v->link.fd < 0 && v->link.path[0] && link_expected(&v->link) && (timeout < 0 || timeout > 2000)) timeout = 2000;   /* vpower back? */
 		if (v->test && (timeout < 0 || timeout > 500)) timeout = 500;                       /* the test box shows a clock */
 		int frame_ms = frame_period_ms(v);
-		if ((srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
+		if (v->active && (srv_wants_frame(v->srv) || srv_animating(v->srv)) && (timeout < 0 || timeout > frame_ms)) timeout = frame_ms;
 		if (v->kms.ext.flip_pending && (timeout < 0 || timeout > 100)) timeout = 100;   /* (its watchdog) */
 		poll(p, 8, timeout);
 		now = mono_ms();

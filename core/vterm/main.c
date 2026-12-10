@@ -122,7 +122,10 @@ static void render(int all)
 		if (banner[0]) draw_banner();
 	}
 	if (osd_until) draw_osd();
-	if (screen_flush(&scr) < 0) have_screen = 0;
+	if (screen_flush(&scr) < 0) {
+		screen_close(&scr, 0);
+		have_screen = 0;
+	}
 }
 
 /* Redraw the lock screen: all of it, or just the dots as typed (and the shake). */
@@ -131,7 +134,10 @@ static void lock_redraw(int xoff, int full)
 	if (!have_screen) return;
 	lock_draw(&lk, &scr, &kb, xoff, full);
 	if (osd_until) draw_osd();
-	if (screen_flush(&scr) < 0) have_screen = 0;
+	if (screen_flush(&scr) < 0) {
+		screen_close(&scr, 0);
+		have_screen = 0;
+	}
 }
 
 static void pwr_send(const char *s)

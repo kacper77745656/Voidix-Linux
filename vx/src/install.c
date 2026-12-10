@@ -312,7 +312,7 @@ int vx_install(const struct install_opts *o, char **files, int nfiles)
 		for (size_t i = 0; i < inst.n; i++) {
 			if (sl_has(&newnames, inst.v[i])) continue;   /* being replaced */
 			struct pkg p;
-			if (db_load(o->root, inst.v[i], &p) == 0) { add_provides(&p, &names, &libs); pkg_free(&p); }
+			if (db_load_meta(o->root, inst.v[i], &p) == 0) { add_provides(&p, &names, &libs); pkg_free(&p); }
 		}
 		int bad = 0;
 		for (int i = 0; i < nfiles; i++) bad |= check_needs(&ps[i], &names, &libs);
@@ -355,7 +355,7 @@ int vx_remove(const struct install_opts *o, char **names, int nnames)
 		size_t np = 0;
 		for (size_t i = 0; i < inst.n; i++) {
 			struct pkg p;
-			if (db_load(o->root, inst.v[i], &p)) continue;
+			if (db_load_meta(o->root, inst.v[i], &p)) continue;
 			add_provides(&p, &bn, &bl);                 /* before */
 			if (sl_has(&removing, inst.v[i])) { pkg_free(&p); continue; }
 			add_provides(&p, &pn, &pl);                 /* after */

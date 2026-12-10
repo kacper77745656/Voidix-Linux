@@ -1,4 +1,4 @@
-/* vbase: see vbase.h. Every record has room for VB_MAX_FIELDS values, so adding a field never moves records. */
+/* vbase stores each record with one value pointer per field. */
 #define _GNU_SOURCE
 #include "vbase.h"
 #include "vzip.h"
@@ -17,7 +17,7 @@ static void cp(char *d, size_t n, const char *s) { snprintf(d, n, "%s", s ? s : 
 static void table_clear(struct vb_table *t)
 {
 	for (int i = 0; i < t->nrec; i++) {
-		for (int k = 0; k < VB_MAX_FIELDS; k++) free(t->rec[i][k]);
+		for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
 		free(t->rec[i]);
 	}
 	free(t->rec);
@@ -34,12 +34,18 @@ void vb_free(struct vbase *b)
 int vb_add_field(struct vb_table *t, const char *name, int type)
 {
 	if (t->nf >= VB_MAX_FIELDS) return -1;
-	struct vb_field *f = &t->f[t->nf];
-	memset(f, 0, sizeof *f);
-	cp(f->name, sizeof f->name, name);
-	f->type = type >= 0 && type < VT_COUNT ? type : VT_TEXT;
-	for (int i = 0; i < t->nrec; i++) { free(t->rec[i][t->nf]); t->rec[i][t->nf] = strdup(""); }
-	return t->nf++;
+	struct vb_field fields[VB_MAX_FIELDS];
+	int original[VB_MAX_FIELDS];
+	memcpy(fields, t->f, sizeof fields);
+	for (int k = 0; k < t->nf; k++) original[k] = k;
+	original[t->nf] = -1;
+	struct vb_field *field = &fields[t->nf];
+	memset(field, 0, sizeof *field);
+	cp(field->name, sizeof field->name, name);
+	field->type = type >= 0 && type < VT_COUNT ? type : VT_TEXT;
+	int index = t->nf;
+	if (vb_reshape(t, fields, original, index + 1) < 0) return -1;
+	return index;
 }
 
 int vb_add_table(struct vbase *b, const char *name)
@@ -83,7 +89,7 @@ int vb_add_record(struct vb_table *t)
 		t->rec = n;
 		t->cap = nc;
 	}
-	char **r = calloc(VB_MAX_FIELDS, sizeof *r);
+	char **r = calloc(t->nf ? (size_t)t->nf : 1, sizeof *r);
 	if (!r) return -1;
 	for (int k = 0; k < t->nf; k++) if (!(r[k] = strdup(t->f[k].defval))) { for (int j = 0; j < k; j++) free(r[j]); free(r); return -1; }
 	t->rec[t->nrec] = r;
@@ -93,7 +99,7 @@ int vb_add_record(struct vb_table *t)
 void vb_del_record(struct vb_table *t, int i)
 {
 	if (i < 0 || i >= t->nrec) return;
-	for (int k = 0; k < VB_MAX_FIELDS; k++) free(t->rec[i][k]);
+	for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
 	free(t->rec[i]);
 	memmove(&t->rec[i], &t->rec[i + 1], sizeof t->rec[0] * (size_t)(t->nrec - i - 1));
 	t->nrec--;
@@ -207,7 +213,7 @@ int vb_reshape(struct vb_table *t, const struct vb_field *nf, const int *orig, i
 	if (!nr) return -1;
 	int emptied = 0, i;
 	for (i = 0; i < t->nrec; i++) {
-		nr[i] = calloc(VB_MAX_FIELDS, sizeof *nr[i]);
+		nr[i] = calloc(n ? (size_t)n : 1, sizeof *nr[i]);
 		if (!nr[i]) break;
 		for (int k = 0; k < n; k++) {
 			char val[VB_VALUE] = "";
@@ -230,7 +236,7 @@ int vb_reshape(struct vb_table *t, const struct vb_field *nf, const int *orig, i
 		return -1;
 	}
 	for (i = 0; i < t->nrec; i++) {
-		for (int k = 0; k < VB_MAX_FIELDS; k++) free(t->rec[i][k]);
+		for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
 		free(t->rec[i]);
 		t->rec[i] = nr[i];
 	}

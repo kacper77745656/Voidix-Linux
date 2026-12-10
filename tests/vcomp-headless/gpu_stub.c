@@ -17,8 +17,8 @@ int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *o, int m)
 }
 int gpu_device_id(struct gpu *g, unsigned long long *dev) { (void)g; if (!getenv("HH_FAKE_DMABUF")) return -1; *dev = (226ULL << 8) | 128; return 0; }
 unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t f, uint64_t mod, int n, const int *fd, const uint32_t *of, const uint32_t *st, void **im)
-{ (void)g; (void)w; (void)h; (void)f; (void)mod; (void)n; (void)fd; (void)of; (void)st; *im = 0; return 0; }
-void gpu_dmabuf_free(struct gpu *g, unsigned t, void *im) { (void)g; (void)t; (void)im; }
+{ (void)g; (void)f; (void)mod; (void)n; (void)fd; (void)of; (void)st; *im = 0; return getenv("HH_TEST_DMABUF_IMPORT") ? gpu_texture_new(w, h, NULL) : 0; }
+void gpu_dmabuf_free(struct gpu *g, unsigned t, void *im) { (void)g; (void)im; if (getenv("HH_TEST_DMABUF_IMPORT")) gpu_texture_free(t); }
 void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)r; (void)c; (void)a; }
 void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)r; (void)c; (void)a; (void)t; (void)u; (void)b; (void)l; }
 void gpu_line(struct gpu *g, float a, float b, float c, float d, float e, uint32_t f, float h) { (void)g; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)h; }

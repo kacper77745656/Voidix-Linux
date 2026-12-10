@@ -472,7 +472,9 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	/* moved as a whole? the shift d (new row y shows what old row y + d showed) that matches most rows that are not blank,
 	   if it matches clearly more than staying put */
 	int shift = 0;                                /* pixels, as for vwin_moved */
-	if (!full) {
+	int changed_rows = 0;
+	if (!full) for (int y = 0; y < rows; y++) if (now_row[y] != shown_row[y]) changed_rows++;
+	if (!full && changed_rows > 1) {
 		struct look blank;
 		struct cell bc = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
 		int bd = 0, best = 0, here = 0;

@@ -1563,6 +1563,9 @@ static void about_load(void)
 				}
 		}
 		free(f);
+		int missing = 0;
+		for (int i = 0; i < nsvc; i++) if (!svc[i].pkg[0]) missing++;
+		if (!missing) break;
 	}
 	if (db) closedir(db);
 }

@@ -308,6 +308,14 @@ static void run_step(struct step *st)
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
 	else if (!strcmp(st->cmd, "info")) info();
+	else if (!strcmp(st->cmd, "screen")) {
+		int active = atoi(st->arg);
+		srv_set_active(srv, active);
+		fprintf(stderr, "hh: screen %d\n", active);
+	} else if (!strcmp(st->cmd, "deadline")) {
+		fprintf(stderr, "hh: deadlines %ld %ld\n", srv_next_ms(srv),
+		        srv_frame_watch_next_ms(srv, seat_now()));
+	}
 	else if (!strcmp(st->cmd, "rshot")) {               /* the windows and panels as vcomp's drawing code puts them (gpu_stub.c), physical px */
 		extern uint32_t *hh_rcanvas;
 		extern int hh_rw, hh_rh;
@@ -498,8 +506,8 @@ static int on_tick(void *data)
 	long t = now_ms() - t0;
 	srv_tick(srv);
 	dmg_tick(t);
-	if (!noframes) srv_frame_done(srv, (uint32_t)t);
-	srv_frame_watch(srv, seat_now(), watch_state, NULL);
+	if (!noframes && !srv->screen_away) srv_frame_done(srv, (uint32_t)t);
+	if (!srv->screen_away) srv_frame_watch(srv, seat_now(), watch_state, NULL);
 	while (next_step < nsteps && steps[next_step].ms <= t) run_step(&steps[next_step++]);
 	wl_event_source_timer_update(tick_src, 16);
 	return 0;

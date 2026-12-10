@@ -34,6 +34,45 @@ static const char *base(const char *path)
 	return s ? s + 1 : path;
 }
 
+/* Stream local sources to a temporary file and publish only verified bytes. */
+static int cache_local_source(const char *source, const char *dest, const unsigned char expected[SHA256_LEN])
+{
+	int in = open(source, O_RDONLY | O_CLOEXEC);
+	if (in < 0) return -1;
+	char *tmp = xasprintf("%s.XXXXXX", dest);
+	int out = mkstemp(tmp);
+	if (out < 0) { close(in); free(tmp); return -1; }
+	struct sha256 hash;
+	sha256_init(&hash);
+	unsigned char buf[65536], actual[SHA256_LEN];
+	int error = 0;
+	for (;;) {
+		ssize_t n = read(in, buf, sizeof buf);
+		if (n < 0 && errno == EINTR) continue;
+		if (n < 0) { error = errno; break; }
+		if (!n) break;
+		sha256_update(&hash, buf, (size_t)n);
+		for (ssize_t pos = 0; pos < n;) {
+			ssize_t written = write(out, buf + pos, (size_t)(n - pos));
+			if (written < 0 && errno == EINTR) continue;
+			if (written <= 0) { error = written < 0 ? errno : EIO; break; }
+			pos += written;
+		}
+		if (error) break;
+	}
+	sha256_final(&hash, actual);
+	if (!error && memcmp(actual, expected, SHA256_LEN)) error = EINVAL;
+	if (!error && fchmod(out, 0644)) error = errno;
+	if (!error && fsync(out)) error = errno;
+	if (close(out) && !error) error = errno;
+	close(in);
+	if (!error && rename(tmp, dest)) error = errno;
+	if (error) unlink(tmp);
+	free(tmp);
+	if (error) { errno = error; return -1; }
+	return 0;
+}
+
 /* Download (with the build machine's curl, for now) and check sources. */
 static void fetch_sources(const struct build_opts *o, struct strlist *src, struct strlist *sum)
 {
@@ -51,12 +90,12 @@ static void fetch_sources(const struct build_opts *o, struct strlist *src, struc
 				if (rename(tmp, dst)) die("rename %s: %s", tmp, strerror(errno));
 				free(tmp);
 			} else {
-				/* Local file next to the recipe (patches etc.). */
+				/* Local files may be large, so copy and verify without loading them into RAM. */
 				char *local = xasprintf("%s/%s", o->recipe_dir, src->v[i]);
-				size_t len;
-				char *data = read_file(local, &len);
-				if (!data || write_file(dst, data, len, 0644)) die("cannot copy %s", local);
-				free(data); free(local);
+				if (cache_local_source(local, dst, want)) die("cannot copy or verify %s: %s", local, strerror(errno));
+				free(local);
+				free(dst);
+				continue;
 			}
 			if (sha256_file(dst, got) || memcmp(got, want, SHA256_LEN)) {
 				char hex[65];
@@ -488,8 +527,9 @@ int vx_build(const struct build_opts *o)
 	const char *strip = kv_get(&rmeta, "strip");
 	if (!strip || strcmp(strip, "no")) {
 		ADD("cd /dest\nfind . -type f | while read -r f; do\n"
-		    "  if [ \"$(head -c 4 \"$f\" | od -An -c | tr -d ' ')\" = '177ELF' ]; then\n"
-		    "    case \"$f\" in *.o|*.ko) continue;; esac\n"
+		    "  case \"$f\" in *.o|*.ko) continue;; esac\n"
+		    "  set -- $(od -An -tx1 -N4 \"$f\")\n"
+		    "  if [ \"${1-}\" = 7f ] && [ \"${2-}\" = 45 ] && [ \"${3-}\" = 4c ] && [ \"${4-}\" = 46 ]; then\n"
 		    "    \"$STRIP\" --strip-unneeded \"$f\" 2>/dev/null || true\n"
 		    "  fi\ndone\n");
 	}

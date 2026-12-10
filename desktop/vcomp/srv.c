@@ -96,6 +96,24 @@ void srv_damage_surface_all(struct srv *s, const struct surface *sf)
 static struct rect buf_to_phys(const struct srv *s, const struct surface *sf, struct rect b, struct rect origin_phys)
 {
 	long os = s->out.scale, bs = sf->scale;
+	if (sf->vp.has_src || sf->vp.has_dst) {
+		double sx = sf->vp.has_src ? sf->vp.sx * bs : 0;
+		double sy = sf->vp.has_src ? sf->vp.sy * bs : 0;
+		double sw = sf->vp.has_src ? sf->vp.sw * bs : sf->bw;
+		double sh = sf->vp.has_src ? sf->vp.sh * bs : sf->bh;
+		if (sw <= 0 || sh <= 0) return (struct rect){ 0, 0, 0, 0 };
+		/* Linear filtering can affect output pixels up to one source pixel away. */
+		double ax = floor((b.x - 1.0 - sx) * origin_phys.w / sw) - 1;
+		double ay = floor((b.y - 1.0 - sy) * origin_phys.h / sh) - 1;
+		double bx = ceil((b.x + (double)b.w + 1.0 - sx) * origin_phys.w / sw) + 1;
+		double by = ceil((b.y + (double)b.h + 1.0 - sy) * origin_phys.h / sh) + 1;
+		int x0 = ax <= 0 ? 0 : ax >= origin_phys.w ? origin_phys.w : (int)ax;
+		int y0 = ay <= 0 ? 0 : ay >= origin_phys.h ? origin_phys.h : (int)ay;
+		int x1 = bx <= 0 ? 0 : bx >= origin_phys.w ? origin_phys.w : (int)bx;
+		int y1 = by <= 0 ? 0 : by >= origin_phys.h ? origin_phys.h : (int)by;
+		if (x1 <= x0 || y1 <= y0) return (struct rect){ 0, 0, 0, 0 };
+		return (struct rect){ origin_phys.x + x0, origin_phys.y + y0, x1 - x0, y1 - y0 };
+	}
 	long x0 = b.x * os / bs, y0 = b.y * os / bs;
 	long x1 = ((long)(b.x + b.w) * os + bs - 1) / bs, y1 = ((long)(b.y + b.h) * os + bs - 1) / bs;
 	return (struct rect){ origin_phys.x + (int)x0, origin_phys.y + (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
@@ -1224,7 +1242,7 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 	struct srv *srv = s->srv;
 	struct rect old = surface_phys_rect(srv, s);
 	struct rect dmg[SRV_MAX_DMG];
-	int ndmg = 0, full = 0, changed = 0;
+	int ndmg = 0, full = 0, changed = 0, scaled_dmabuf_damage = 0;
 
 	if (ps->has_buffer) {
 		if (!ps->buffer) {
@@ -1233,8 +1251,29 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 			struct wl_resource *buf = ps->buffer;
 			struct dbuf *d = dbuf_of(buf);
 			if (d) {
+				scaled_dmabuf_damage = 1;
+				for (int i = 0; i < ps->ndmg; i++)
+					if (!ps->dmg[i].in_buffer) scaled_dmabuf_damage = 0;
+				/* The damage describes changes from the previous surface state,
+				 * including when clients rotate between different buffers. */
+				full = !s->dbuf || s->bw != d->w || s->bh != d->h ||
+				       s->dbuf->fourcc != d->fourcc || s->dbuf->modifier != d->modifier ||
+				       ps->scale != s->scale || ps->dmg_full || !ps->ndmg;
+				if (!full) for (int i = 0; i < ps->ndmg; i++) {
+					struct rect r = ps->dmg[i].r;
+					long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
+					if (!ps->dmg[i].in_buffer) {
+						x0 *= ps->scale; y0 *= ps->scale;
+						x1 *= ps->scale; y1 *= ps->scale;
+					}
+					if (x0 < 0) x0 = 0;
+					if (y0 < 0) y0 = 0;
+					if (x1 > d->w) x1 = d->w;
+					if (y1 > d->h) y1 = d->h;
+					if (x1 > x0 && y1 > y0)
+						dmg[ndmg++] = (struct rect){ (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
+				}
 				if (take_dmabuf(s, ps, d)) { ps_drop_buffer(ps); ps->has_buffer = 0; return; }
-				full = 1;
 			} else {
 				if (take_picture(s, ps, dmg, &ndmg, &full)) { ps_drop_buffer(ps); ps->has_buffer = 0; return; }
 				if (s->dbuf) { dbuf_unref(s->dbuf); s->dbuf = NULL; }
@@ -1265,7 +1304,8 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 			s->vp = *v;
 			changed = full = 1;
 		}
-		if (s->vp.has_src || s->vp.has_dst) full = 1;           /* damage is in buffer pixels: a scaled picture is redrawn whole */
+		/* SHM uploads and surface-coordinate damage still need the conservative path. */
+		if ((s->vp.has_src || s->vp.has_dst) && !scaled_dmabuf_damage) full = 1;
 	}
 	ps->ndmg = 0; ps->dmg_full = 0;
 	ps->mv_set = 0;                                         /* (a move without a new picture means nothing) */

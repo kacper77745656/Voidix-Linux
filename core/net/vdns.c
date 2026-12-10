@@ -223,6 +223,7 @@ static uint8_t *cache_find(const uint8_t *key, size_t keylen, size_t *len)
 
 struct pending {
 	int used;
+	uint64_t serial;
 	uint16_t up_id, client_id;
 	int udp_fd;                             /* >= 0: UDP client */
 	struct sockaddr_storage from; socklen_t fromlen;
@@ -294,6 +295,12 @@ static int strip_cb(const uint8_t *m, struct rr *r, int sec, void *ctx)
 
 enum { UP_DOWN, UP_CONNECTING, UP_HANDSHAKE, UP_READY };
 static int up_state = UP_DOWN, up_fd = -1;
+static short handshake_events = POLLIN | POLLOUT;
+static short write_events;
+static uint8_t up_out[2 + 512 + 11 + 4 + PAD_BLOCK];
+static size_t up_outlen;
+static int up_out_slot = -1;
+static uint64_t up_out_serial, next_pending_serial;
 static long long up_deadline, up_idle_at, up_retry_at;
 static int up_failures;
 static long long up_last_rx;            /* when the server last sent anything on this connection */
@@ -337,6 +344,9 @@ static void up_close(void)
 	up_fd = -1;
 	up_state = UP_DOWN;
 	up_inlen = 0;
+	up_outlen = 0;
+	up_out_slot = -1;
+	write_events = 0;
 	for (int i = 0; i < MAX_PENDING; i++) pend[i].sent = 0;   /* resend on the next connection */
 }
 
@@ -383,7 +393,10 @@ static void up_connect(void)
 static void up_handshake(void)
 {
 	int r = mbedtls_ssl_handshake(&ssl);
-	if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return;
+	if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
+		handshake_events = r == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT;
+		return;
+	}
 	if (r) {
 		char m[96];
 		uint32_t flags = mbedtls_ssl_get_verify_result(&ssl);
@@ -403,12 +416,31 @@ static void up_handshake(void)
 /* Write every pending question not yet sent on this connection. */
 static void up_send_pending(void)
 {
-	if (up_state != UP_READY) return;
-	for (int i = 0; i < MAX_PENDING; i++) {
-		struct pending *p = &pend[i];
-		if (!p->used || p->sent) continue;
+	if (up_state != UP_READY || write_events) return;
+	for (;;) {
+		if (up_outlen) {
+			/* Mbed TLS requires the same buffer and length on every retry. */
+			int r = mbedtls_ssl_write(&ssl, up_out, up_outlen);
+			if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) {
+				write_events = r == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT;
+				return;
+			}
+			if (r != (int)up_outlen) { up_failed("write failed"); return; }
+			struct pending *p = &pend[up_out_slot];
+			if (p->used && !p->sent && p->serial == up_out_serial) {
+				p->sent = 1;
+				p->sent_at = now_ms();
+			}
+			up_outlen = 0;
+			up_out_slot = -1;
+		}
+		int slot = -1;
+		for (int i = 0; i < MAX_PENDING; i++)
+			if (pend[i].used && !pend[i].sent) { slot = i; break; }
+		if (slot < 0) break;
+		struct pending *p = &pend[slot];
 		/* Question + an OPT record with padding to a 128-byte block. */
-		uint8_t m[2 + 512 + 11 + 4 + PAD_BLOCK];
+		uint8_t *m = up_out;
 		uint8_t *q = m + 2;
 		memcpy(q, p->q, p->qend);
 		put16(q, p->up_id);
@@ -427,11 +459,9 @@ static void up_send_pending(void)
 		memset(o + 15, 0, pad);
 		size_t len = base + pad;
 		put16(m, len);
-		int r = mbedtls_ssl_write(&ssl, m, len + 2);
-		if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) return;
-		if (r != (int)len + 2) { up_failed("write failed"); return; }
-		p->sent = 1;
-		p->sent_at = now_ms();
+		up_outlen = len + 2;
+		up_out_slot = slot;
+		up_out_serial = p->serial;
 	}
 	up_idle_at = now_ms() + IDLE_MS;
 }
@@ -512,6 +542,7 @@ static void up_writable(void)
 		if (mbedtls_ssl_setup(&ssl, &conf) || mbedtls_ssl_set_hostname(&ssl, server_name)) { up_failed("TLS setup failed"); return; }
 		mbedtls_ssl_set_bio(&ssl, &up_fd, bio_send, bio_recv, NULL);
 		up_state = UP_HANDSHAKE;
+		handshake_events = POLLIN | POLLOUT;
 	}
 	if (up_state == UP_HANDSHAKE) up_handshake();
 	if (up_state == UP_READY) up_send_pending();
@@ -564,6 +595,7 @@ static void question(const uint8_t *m, size_t len, int udp_fd, struct sockaddr_s
 	for (int i = 0; i < MAX_PENDING; i++) if (!pend[i].used) { slot = i; break; }
 	if (slot < 0) { answer_error(&tmp, 2); return; }
 	tmp.used = 1;
+	tmp.serial = ++next_pending_serial;
 	tmp.up_id = next_id++;
 	tmp.deadline = now_ms() + QUERY_MS;
 	pend[slot] = tmp;
@@ -669,7 +701,8 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 4; i++) p[n++] = (struct pollfd){ .fd = fds[i], .events = POLLIN };
 		short ue = 0;
 		if (up_state == UP_CONNECTING) ue = POLLOUT;
-		else if (up_state >= UP_HANDSHAKE) ue = POLLIN | (up_state == UP_HANDSHAKE ? POLLOUT : 0);
+		else if (up_state == UP_HANDSHAKE) ue = handshake_events;
+		else if (up_state == UP_READY) ue = write_events ? write_events : POLLIN;
 		p[n++] = (struct pollfd){ .fd = up_state == UP_DOWN ? -1 : up_fd, .events = ue };
 		for (int i = 0; i < MAX_TCP; i++) p[n++] = (struct pollfd){ .fd = tcps[i].fd, .events = POLLIN };
 		/* Sleep until something is due; with nothing asked and no connection open that is for ever (no idle wake-ups). */
@@ -680,11 +713,12 @@ int main(int argc, char **argv)
 		if (up_state == UP_READY && up_idle_at < next) next = up_idle_at;
 		if (up_state == UP_READY)
 			for (int i = 0; i < MAX_PENDING; i++)
-				if (pend[i].used && pend[i].sent && pend[i].sent_at + STALL_MS < next) next = pend[i].sent_at + STALL_MS;
+				if (pend[i].used && pend[i].sent && up_last_rx <= pend[i].sent_at &&
+				    pend[i].sent_at + STALL_MS < next) next = pend[i].sent_at + STALL_MS;
 		if (up_retry_at > t && up_retry_at < next) next = up_retry_at;
 		for (int i = 0; i < MAX_TCP; i++) if (tcps[i].fd >= 0 && tcps[i].idle_at < next) next = tcps[i].idle_at;
 		int wait = next == never ? -1 : next > t ? (next - t > 3600000 ? 3600000 : (int)(next - t)) : 0;
-		if (up_state == UP_READY && mbedtls_ssl_get_bytes_avail(&ssl)) wait = 0;
+		if (up_state == UP_READY && !write_events && mbedtls_ssl_get_bytes_avail(&ssl)) wait = 0;
 		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		static uint8_t buf[65536];
 		for (int i = 0; i < 2; i++)
@@ -710,10 +744,13 @@ int main(int argc, char **argv)
 				tcps[slot].idle_at = now_ms() + 10000;
 			}
 		if (up_state != UP_DOWN && (p[4].revents & (POLLIN | POLLOUT | POLLERR | POLLHUP))) {
-			if (up_state == UP_READY) up_read();
+			if (up_state == UP_READY && write_events) {
+				write_events = 0;
+				up_send_pending();
+			} else if (up_state == UP_READY) up_read();
 			if (up_state != UP_DOWN && up_state != UP_READY) up_writable();
-			else if (up_state == UP_READY) up_send_pending();
-		} else if (up_state == UP_READY && mbedtls_ssl_get_bytes_avail(&ssl)) {
+			else if (up_state == UP_READY && !write_events) up_send_pending();
+		} else if (up_state == UP_READY && !write_events && mbedtls_ssl_get_bytes_avail(&ssl)) {
 			up_read();
 		}
 		for (int i = 0; i < MAX_TCP; i++) {

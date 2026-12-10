@@ -7,6 +7,8 @@
 #include "vx.h"
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +28,29 @@ int db_list(const char *root, struct strlist *names)
 		if (e->d_name[0] != '.') sl_add(names, e->d_name);
 	closedir(dir);
 	sl_sort(names);
+	return 0;
+}
+
+/* Load package metadata without parsing its file list. */
+int db_load_meta(const char *root, const char *name, struct pkg *p)
+{
+	memset(p, 0, sizeof *p);
+	char *dir = db_dir(root);
+	char *mp = xasprintf("%s/%s/meta", dir, name);
+	char *fp = xasprintf("%s/%s/files", dir, name);
+	free(dir);
+	char *meta = read_file(mp, NULL);
+	int fd = open(fp, O_RDONLY | O_CLOEXEC);
+	free(mp);
+	free(fp);
+	if (!meta || fd < 0) {
+		free(meta);
+		if (fd >= 0) close(fd);
+		return -1;
+	}
+	close(fd);
+	kv_parse(&p->meta, meta, name);
+	free(meta);
 	return 0;
 }
 

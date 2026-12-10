@@ -385,10 +385,11 @@ static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){
 static void fill(struct vk_canvas *c, int x, int y, int w, int h, uint32_t col)
 {
 	if (x < 0) { w += x; x = 0; }
-	if (y < 0) { h += y; y = 0; }
+	int top = vk_top(c), bottom = vk_bottom(c);
+	if (y < top) { h -= top - y; y = top; }
 	if (x + w > c->w) w = c->w - x;
-	if (y + h > c->h) h = c->h - y;
-	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) c->pix[(size_t)(y + j) * c->w + x + i] = col;
+	if (y + h > bottom) h = bottom - y;
+	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) vk_row(c, y + j)[x + i] = col;
 }
 
 static void sel_rect(int *x, int *y, int *w, int *h)
@@ -410,15 +411,17 @@ static void draw_area(struct vk_canvas *c)
 {
 	int W = c->w, H = c->h;
 	if (ensure_views(W, H)) { for (int i = 0; i < W * H; i++) c->pix[i] = 0xff000000u; return; }
-	memcpy(c->pix, view_dim, (size_t)W * H * 4);
+	int top = vk_top(c), bottom = vk_bottom(c);
+	for (int y = top; y < bottom; y++)
+		memcpy(vk_row(c, y), view_dim + (size_t)y * W, (size_t)W * 4);
 	int sx, sy, sw, sh;
 	sel_rect(&sx, &sy, &sw, &sh);
 	if (have_sel && sw > 0 && sh > 0) {
 		for (int y = sy; y < sy + sh && y < H; y++) {
-			if (y < 0) continue;
+			if (y < top || y >= bottom) continue;
 			int x0 = sx < 0 ? 0 : sx, x1 = sx + sw > W ? W : sx + sw;
 			const uint32_t *src = view_base + (size_t)y * W;
-			uint32_t *dst = c->pix + (size_t)y * W;
+			uint32_t *dst = vk_row(c, y);
 			for (int x = x0; x < x1; x++) dst[x] = src[x] | 0xff000000u;
 		}
 		int t = S_(1);
@@ -573,7 +576,19 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 		ptr_x = x < win->w ? x : win->w - 1;
 		ptr_y = y < win->h ? y : win->h - 1;
 		if (what == VW_PTR_DOWN && button == BTN_LEFT) { sel_a_x = sel_b_x = x; sel_a_y = sel_b_y = y; dragging = 1; have_sel = 1; }
-		else if (what == VW_PTR_MOVE && dragging) { sel_b_x = x; sel_b_y = y; }
+		else if (what == VW_PTR_MOVE && dragging) {
+			int full = x == sel_a_x || y == sel_a_y ||
+			           sel_b_x == sel_a_x || sel_b_y == sel_a_y;
+			int low = sel_a_y < sel_b_y ? sel_a_y : sel_b_y;
+			int high = sel_a_y > sel_b_y ? sel_a_y : sel_b_y;
+			if (y < low) low = y;
+			if (y > high) high = y;
+			sel_b_x = x; sel_b_y = y;
+			/* Include the selection frame and its size label on either side. */
+			if (full) vwin_redraw(win);
+			else vwin_redraw_rows(win, low - S_(48), high + S_(48));
+			return;
+		}
 		else if (what == VW_PTR_UP && button == BTN_LEFT && dragging) { sel_b_x = x; sel_b_y = y; dragging = 0; commit_area(); return; }
 		vwin_redraw(win);
 		return;

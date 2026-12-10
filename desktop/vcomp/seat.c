@@ -160,6 +160,15 @@ void srv_set_active(struct srv *s, int active)
 		seat_set_kb_focus(s, NULL);
 		seat_pointer_leave(s);
 	} else {
+		/* Callbacks waiting while the screen was away have not missed a frame. */
+		struct surface *sf;
+		uint32_t now = seat_now();
+		wl_list_for_each(sf, &s->surfaces, link) {
+			if (!wl_list_empty(&sf->frames)) {
+				sf->frames_since = now;
+				sf->frames_warned = 0;
+			}
+		}
 		seat_set_kb_focus(s, s->active ? s->active->surf : NULL);
 		seat_repick(s, 0);
 	}

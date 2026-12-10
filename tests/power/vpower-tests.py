@@ -1211,6 +1211,28 @@ os.unlink(f"{ROOT}/asound/card0/pcm0p/sub0/status")
 d.close()
 t.close()
 err = stop()
+# At the backlight floor dimming has no visible effect. It must still watch
+# for input, but neither the idle transition nor input should write the same
+# brightness value back to the device.
+w(ST, "".join(("brightness-pct 1\n" if l.startswith("brightness-pct") else l + "\n") for l in r(ST).splitlines()))
+w(f"{ROOT}/sys/class/backlight/intel_backlight/max_brightness", "400\n")
+w(BL, "4\n")
+new_request()
+t = fresh()
+d = Desk("starting")
+until(lambda: d.got("take"))
+d.idle(None)
+until(lambda: blv() == 4)
+time.sleep(0.1)
+before = os.stat(BL).st_mtime_ns
+ok("floor dimming: next-input watch starts", until(lambda: d.got("watch-input"), 2.5))
+ok("floor dimming: idle does not rewrite the same level", os.stat(BL).st_mtime_ns == before)
+d.send("input")
+time.sleep(0.2)
+ok("floor dimming: input does not rewrite the same level", os.stat(BL).st_mtime_ns == before)
+d.close()
+t.close()
+stop()
 del os.environ["VPOWER_DIM_IDLE_MS"]
 
 shutil.rmtree(ROOT, ignore_errors=True)

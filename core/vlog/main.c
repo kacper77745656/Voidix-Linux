@@ -96,7 +96,7 @@ int main(void)
 	int k = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (k < 0) { perror("vlog: /dev/kmsg"); return 1; }
 	shift_logs();
-	out = open(CUR, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+	out = open(CUR, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
 	if (out < 0) { perror("vlog: " CUR); return 1; }
 	time_t t = time(NULL);
 	struct tm tm;
