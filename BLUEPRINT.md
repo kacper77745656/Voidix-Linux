@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m41 published
+BLUEPRINT: m41 installed (generation 81)
