@@ -11,8 +11,8 @@
  *   or off (they are off at every start). Airplane key: Wi-Fi off or on
  *   (on again at every start).
  * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
- * - Keyboard light: off after 15 s without a key, the mouse or the touchpad; back at its level at the next key press.
- *   The shell's quick panel has a slider for its level ("kbdlight N"), kept across restarts (2026-12-10).
+ * - Keyboard light: the shell's quick panel has a slider for its level ("kbdlight N"), kept across restarts (2026-12-10).
+ *   It stays at its level: the 15 s idle timer was removed (maintainer, 2026-12-10).
  * - Screen: dims to 30% of the user's level after 2 minutes without input (not while a sound plays); back at the next input.
  * - Tells vterm what to show: the lock screen, and a small level bar.
  * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
@@ -764,15 +764,11 @@ static void bright_key(int key)
 
 /* ---- keyboard light ------------------------------------------------------------------------------------------------ */
 
-/* Off after 15 s without a key, the mouse or the touchpad; the next key press puts back the level it had (maintainer,
-   2026-12-07, "Off after 15 s idle"). On the Galaxy Book5 Pro the light at level 2 costs about 1 W, a fifth of the idle
-   draw (measured: 4.9 W with it on, 3.9 W off). A level changed in the meantime (with the light key) stays as it is, and a
-   light that is already off is left alone. The light is the kernel's "*::kbd_backlight" LED, the usual name on laptops. */
-static int kbd_idle_ms = 15000;         /* VPOWER_KBD_IDLE_MS in test mode */
+/* The light is the kernel's "*::kbd_backlight" LED, the usual name on laptops. vpower sets it only from the quick panel's
+   slider and the saved level at start; it no longer turns it off when idle (maintainer, 2026-12-10, "remove the feature that
+   automatically turns off the keyboard after a certain amount of time"; it was added 2026-12-07 to save about 1 W). */
 static char kbd_path[600];              /* .../brightness of the keyboard light, "" = none (yet) */
 static long kbd_max;                    /* its max_brightness (3 on the Galaxy Book5 Pro: off, 1, 2, 3) */
-static long kbd_level;                  /* the level it had when vpower turned it off; 0 = vpower has not turned it off */
-static int kbd_done;                    /* looked at since the last key press (or waking): nothing more until the next one */
 
 static void kbd_find(void)
 {
@@ -789,7 +785,7 @@ static void kbd_find(void)
 		char p[700];
 		snprintf(p, sizeof p, "%s/%s/max_brightness", dir, e->d_name);
 		kbd_max = read_long(p, 0);
-		say("keyboard light %s (0-%ld, off after %d s idle)", e->d_name, kbd_max, kbd_idle_ms / 1000);
+		say("keyboard light %s (0-%ld)", e->d_name, kbd_max);
 		break;
 	}
 	closedir(d);
@@ -803,8 +799,7 @@ static void kbd_find(void)
 }
 
 /* The quick panel's slider (maintainer, 2026-12-10): "kbdlight N" sets the level now (0 = off), it is saved and comes back at
-   the next start; the idle time starts again. "kbdlight get" (the panel opening) only asks: the light key may have changed
-   it. While the light is off for idle, the level it comes back at is the one shown. */
+   the next start. "kbdlight get" (the panel opening) only asks: the light key may have changed it. */
 static void kbd_set(long v)
 {
 	kbd_find();
@@ -814,8 +809,6 @@ static void kbd_set(long v)
 	snprintf(t, sizeof t, "%ld", v);
 	int r = write_file(kbd_path, t);
 	if (r) { say("keyboard light: %s", strerror(-r)); shell_kbd(); return; }
-	kbd_level = 0;                          /* not off for idle any more: a key press has nothing to put back */
-	kbd_done = 0;
 	last_input = now_ms();                  /* moving the slider is the user doing something */
 	kbd_saved = (int)v;
 	save_soon();
@@ -826,37 +819,8 @@ static void kbd_set(long v)
 static void shell_kbd(void)
 {
 	if (!kbd_path[0] || kbd_max <= 0) return;
-	long v = kbd_level ? kbd_level : read_long(kbd_path, 0);
-	shell_send("kbdlight %ld %ld", v < 0 ? 0 : v > kbd_max ? kbd_max : v, kbd_max);
-}
-
-/* When the light is due to go off (ms, monotonic), 0 if not. */
-static long long kbd_due(void) { return kbd_path[0] && !kbd_done ? last_input + kbd_idle_ms : 0; }
-
-/* The idle time is up (the desktop has been asked about the mouse and touchpad first, like for the lock). */
-static void kbd_idle(void)
-{
-	kbd_done = 1;
 	long v = read_long(kbd_path, 0);
-	if (v <= 0) return;
-	int r = write_file(kbd_path, "0");
-	if (r) { say("keyboard light: %s", strerror(-r)); return; }
-	kbd_level = v;
-}
-
-/* A key press: the light comes back at its level, unless it was changed meanwhile. */
-static void kbd_key(void)
-{
-	kbd_done = 0;
-	if (!kbd_level) return;
-	long v = read_long(kbd_path, -1);
-	if (v == 0) {
-		char t[24];
-		snprintf(t, sizeof t, "%ld", kbd_level);
-		int r = write_file(kbd_path, t);
-		if (r) say("keyboard light: %s", strerror(-r));
-	}
-	kbd_level = 0;
+	shell_send("kbdlight %ld %ld", v < 0 ? 0 : v > kbd_max ? kbd_max : v, kbd_max);
 }
 
 /* ---- dimming ------------------------------------------------------------------------------------------------------ */
@@ -1644,7 +1608,6 @@ static void sleep_now(int for_lid)
 		int r = freeze();
 		if (r) break;
 		process_pending_input();
-		kbd_done = 0;
 		dim_done = 0;
 		vterm_send("wake");
 		bl_apply();
@@ -1767,7 +1730,7 @@ static void handle_event(const struct input_event *ev, int dev)
 {
 	if (ev->type == EV_KEY || ev->type == EV_REL || ev->type == EV_ABS) last_input = now_ms();
 	if (ev->type == EV_KEY) {
-		if (ev->value == 1) { kbd_key(); dim_input(); }
+		if (ev->value == 1) dim_input();
 		hotkeys(ev->code, ev->value);
 		if (wanted_key(ev->code)) do_key(ev->code, ev->value, dev);
 	} else if (ev->type == EV_SW && ev->code == SW_LID) do_lid(ev->value);
@@ -1939,9 +1902,7 @@ static long long idle_due(void)
 		long long d = last_input + idle_sleep_s * 1000LL;
 		if (!due || d < due) due = d;
 	}
-	long long k = kbd_due();
-	if (k && (!due || k < due)) due = k;
-	k = dim_due();
+	long long k = dim_due();
 	if (k && (!due || k < due)) due = k;
 	return due;
 }
@@ -1949,7 +1910,6 @@ static long long idle_due(void)
 static void idle_tick(void)
 {
 	long long now = now_ms();
-	if (kbd_due() && now >= kbd_due()) kbd_idle();
 	if (dim_due() && now >= dim_due()) dim_now();
 	if (idle_sleep_s && now >= last_input + idle_sleep_s * 1000LL) {
 		if (audio_playing()) last_input = now - idle_sleep_s * 1000LL + idle_recheck_ms;      /* look again later */
@@ -2013,7 +1973,6 @@ int main(int argc, char **argv)
 		testing = 1;
 		idle_recheck_ms = 1000;
 		if (getenv("VPOWER_WIFI_SEARCH_S")) wifi_search_s = atoi(getenv("VPOWER_WIFI_SEARCH_S"));
-		if (getenv("VPOWER_KBD_IDLE_MS")) kbd_idle_ms = atoi(getenv("VPOWER_KBD_IDLE_MS"));
 		if (getenv("VPOWER_DIM_IDLE_MS")) dim_idle_ms = atoi(getenv("VPOWER_DIM_IDLE_MS"));
 		set_paths(argv[2]);
 	} else if (argc != 1) {

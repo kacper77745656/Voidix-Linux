@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m40 published
+vpower: remove the keyboard light's 15 s idle timer

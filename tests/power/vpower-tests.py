@@ -1104,50 +1104,32 @@ proc.terminate()
 proc.wait()
 del os.environ["VPOWER_WIFI_SEARCH_S"]
 
-# --- (2026-12-07) keyboard light: off after the idle time, back at the next key press (VPOWER_KBD_IDLE_MS=800 here; 15 s on
-# the laptop). No desktop is connected, so the keyboards alone count.
+# --- (2026-12-10) keyboard light: no idle timer any more (maintainer: "remove the feature that automatically turns off the
+# keyboard"); it stays at its level with no input and after key presses.
 print("--- keyboard light")
 KBD = f"{ROOT}/sys/class/leds/samsung-galaxybook::kbd_backlight"
 w(f"{KBD}/brightness", "2\n")
 w(f"{KBD}/max_brightness", "3\n")
-os.environ["VPOWER_KBD_IDLE_MS"] = "800"
 proc, fifo = start()
 vt = vterm_connect()
-time.sleep(0.4)
-ok("keyboard light: still on before the idle time", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
-time.sleep(0.9)
-ok("keyboard light: off after the idle time", r(f"{KBD}/brightness") == "0", r(f"{KBD}/brightness"))
+time.sleep(1.5)
+ok("keyboard light: stays on with no input", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
 ev(fifo, "key a")
-time.sleep(0.2)
-ok("keyboard light: a key press puts back its level", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
-ev(fifo, "key a")
-time.sleep(0.5)
-ev(fifo, "key a")
-time.sleep(0.5)
-ok("keyboard light: typing keeps it on", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
-time.sleep(0.6)
-ok("keyboard light: off again after the idle time", r(f"{KBD}/brightness") == "0", r(f"{KBD}/brightness"))
-w(f"{KBD}/brightness", "1\n")                    # the light key while it was off: the driver set level 1
-ev(fifo, "key a")
-time.sleep(0.2)
-ok("keyboard light: a level changed meanwhile stays", r(f"{KBD}/brightness") == "1", r(f"{KBD}/brightness"))
-time.sleep(1.0)
+time.sleep(0.3)
+ok("keyboard light: a key press leaves it as it is", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
 w(f"{KBD}/brightness", "0\n")                    # off by the light key: vpower must not turn it on
 ev(fifo, "key a")
-time.sleep(1.2)
-ok("keyboard light: a light switched off by hand stays off after a key press and the idle time", r(f"{KBD}/brightness") == "0",
-   r(f"{KBD}/brightness"))
+time.sleep(0.3)
+ok("keyboard light: a light switched off by hand stays off after a key press", r(f"{KBD}/brightness") == "0", r(f"{KBD}/brightness"))
 vt.close()
 proc.terminate()
 err = proc.communicate()[1]
-ok("keyboard light: found and logged", "keyboard light samsung-galaxybook::kbd_backlight (0-3, off after 0 s idle)" in err, err[-300:])
-del os.environ["VPOWER_KBD_IDLE_MS"]
+ok("keyboard light: found and logged", "keyboard light samsung-galaxybook::kbd_backlight (0-3)" in err, err[-300:])
 
 # --- (2026-12-10) keyboard light slider in the shell's quick panel: "kbdlight N" sets it, "kbdlight get" asks, the level is
-# saved and put back at the next start; while it is off for idle the shell is shown the level it comes back at.
+# saved and put back at the next start.
 print("--- keyboard light slider")
 w(f"{KBD}/brightness", "2\n")
-os.environ["VPOWER_KBD_IDLE_MS"] = "60000"
 proc, fifo = start()
 vt = vterm_connect()
 sh = shell_connect()
@@ -1171,28 +1153,20 @@ vt.close()
 proc.terminate()
 proc.wait()
 w(f"{KBD}/brightness", "3\n")
-os.environ["VPOWER_KBD_IDLE_MS"] = "800"
 proc, fifo = start()
 vt = vterm_connect()
 sh = shell_connect()
 o = lines(sh, 0.5)
 ok("kbd slider: after a restart the saved level is put back", r(f"{KBD}/brightness") == "1" and "kbdlight 1 3" in o, (r(f"{KBD}/brightness"), o))
-time.sleep(1.2)
-sh.sendall(b"kbdlight get\n")
-o = lines(sh, 0.3)
-ok("kbd slider: off for idle, the shell is shown the level it comes back at", r(f"{KBD}/brightness") == "0" and o == ["kbdlight 1 3"],
-   (r(f"{KBD}/brightness"), o))
 sh.sendall(b"kbdlight 2\n")
 o = lines(sh, 0.2)
-ok("kbd slider: set while off for idle, it comes on at once", r(f"{KBD}/brightness") == "2" and o == ["kbdlight 2 3"], (r(f"{KBD}/brightness"), o))
-ok("kbd slider: and goes off again after the idle time", until(lambda: r(f"{KBD}/brightness") == "0", 2.0), r(f"{KBD}/brightness"))
-ev(fifo, "key a")
-ok("kbd slider: a key press puts back the slider's level", until(lambda: r(f"{KBD}/brightness") == "2", 1.0), r(f"{KBD}/brightness"))
+ok("kbd slider: \"kbdlight 2\" sets it", r(f"{KBD}/brightness") == "2" and o == ["kbdlight 2 3"], (r(f"{KBD}/brightness"), o))
+time.sleep(1.5)
+ok("kbd slider: and it stays on", r(f"{KBD}/brightness") == "2", r(f"{KBD}/brightness"))
 sh.close()
 vt.close()
 proc.terminate()
 proc.wait()
-del os.environ["VPOWER_KBD_IDLE_MS"]
 
 # --- (2026-12-07) dimming: to 30% of the user's level after the idle time (VPOWER_DIM_IDLE_MS=1000 here; 2 minutes on the
 # laptop), back at the next key press or at the desktop's "input" (the mouse or touchpad)
