@@ -1,3 +1,3 @@
 # Development notes
 
-vpower: remove the keyboard light's 15 s idle timer
+BLUEPRINT: kit m41 published
