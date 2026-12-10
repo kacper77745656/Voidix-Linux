@@ -508,6 +508,9 @@ static void power_line(struct shell *sh, char *line)
 	} else if (sscanf(line, "brightness %d %d", &a, &b) == 2 && b > 0) {
 		sh->bright_steps = b;
 		sh->bright = a < 0 ? 0 : a > b ? b : a;
+	} else if (sscanf(line, "kbdlight %d %d", &a, &b) == 2 && b > 0) {
+		sh->kbd_max = b;
+		sh->kbd_light = a < 0 ? 0 : a > b ? b : a;
 	} else if (sscanf(line, "airplane %d", &a) == 1) {
 		sh->airplane = a != 0;
 	} else if (sscanf(line, "powersaver %d", &a) == 1) {

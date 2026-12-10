@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m39 published and installed (generation 79)
+Quick panel: keyboard light slider (under brightness, levels 0-3, saved by vpower)

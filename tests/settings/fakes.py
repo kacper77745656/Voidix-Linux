@@ -25,7 +25,8 @@ def serve(path, handler):
     threading.Thread(target=loop, daemon=True).start()
 
 
-state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "saver": 0, "mic": 0}
+state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "saver": 0, "mic": 0, "kbd": 2}
+KBD_MAX = int(os.environ.get("FAKES_KBD_MAX", "3"))   # (2026-12-10) the keyboard light; 0 = none
 clients = []
 
 
@@ -44,6 +45,8 @@ def power(c):
     send(f"powersaver {state['saver']}")
     send(f"mic {state['mic']}")
     send("wifi connected Home-5G")
+    if KBD_MAX:
+        send(f"kbdlight {state['kbd']} {KBD_MAX}")
     buf = b""
     while True:
         d = c.recv(200)
@@ -67,6 +70,10 @@ def power(c):
                 state["saver"] = int(w[1])
             elif w[0] == "mic":
                 state["mic"] = int(w[1])
+            elif w[0] == "kbdlight" and KBD_MAX:
+                if w[1] != "get":
+                    state["kbd"] = max(0, min(KBD_MAX, int(w[1])))
+                send(f"kbdlight {state['kbd']} {KBD_MAX}")
             send(f"powersaver {state['saver']}")
             send(f"mic {state['mic']}")
             send(f"volume {state['volume']} {state['muted']}")

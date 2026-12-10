@@ -531,8 +531,8 @@ result(d.get('quick_open') == 1, 'the status group opens the quick panel on pres
 hold(False)
 time.sleep(0.5)
 result(dump().get('quick_open') == 1, 'and letting go does nothing more (the panel stays open)')
-QX, QY = LW - 12 - 360, LH - 80 - 306
-result(d.get('quickrect') == (QX, QY, 360, 306), 'clicking the status group opens the quick panel: 360x306, right 12, bottom 80 above the edge: %s' % (d.get('quickrect'),))
+QX, QY = LW - 12 - 360, LH - 80 - 346             # (2026-12-10) 40 taller: the keyboard light row under the brightness
+result(d.get('quickrect') == (QX, QY, 360, 346), 'clicking the status group opens the quick panel: 360x346, right 12, bottom 80 above the edge: %s' % (d.get('quickrect'),))
 goto(200, 200)
 time.sleep(1.2)
 img = shot('quick-open')
@@ -540,8 +540,9 @@ result(has(img, QX + 100, QY + 8, C_MENU, 3) and has(img, QX, QY + 100, COL_BORD
 result(has(img, QX + 27, QY + 95, 0x1f3a5f, 4) and has(img, QX + 140, QY + 95, C_TILE, 4) and has(img, QX + 250, QY + 95, C_TILE_OFF, 4),
        'Wi-Fi is lit (connected), Flight mode is off, Bluetooth is dimmed (#1f3a5f, #22252d, #1a1c21)')
 result(has(img, QX + 47 + 60, QY + 229, 0x4a7ac4, 8) and has(img, QX + 47 + 200, QY + 229, COL_BORDER, 8), 'the brightness slider is half full (8 of 16 steps)')
-result(has(img, QX + 47 + 60, QY + 269, 0x4a7ac4, 8) and has(img, QX + 47 + 200, QY + 269, COL_BORDER, 8), 'the volume slider is at 40')
-result(ink(img, QX + 17 + 298, QY + 209, QX + 17 + 326, QY + 249, C_MENU) >= 5 * S and ink(img, QX + 17 + 298, QY + 249, QX + 17 + 326, QY + 289, C_MENU) >= 5 * S, 'the values (50 and 40) are written at the right')
+result(has(img, QX + 47 + 60, QY + 269, COL_BORDER, 8), 'the keyboard light slider has no fill (the fake vpower has no keyboard light)')
+result(has(img, QX + 47 + 60, QY + 309, 0x4a7ac4, 8) and has(img, QX + 47 + 200, QY + 309, COL_BORDER, 8), 'the volume slider is at 40')
+result(ink(img, QX + 17 + 298, QY + 209, QX + 17 + 326, QY + 249, C_MENU) >= 5 * S and ink(img, QX + 17 + 298, QY + 289, QX + 17 + 326, QY + 329, C_MENU) >= 5 * S, 'the values (50 and 40) are written at the right')
 result(ink(img, QX + 29, QY + 55, QX + 100, QY + 87, 0x1f3a5f) >= 30 * S, 'the Wi-Fi tile says Wi-Fi and the network name')
 result(has(img, rx + 9 + 60, ry + 10, 0x1f3a5f, 6), 'the status group is lit while the panel is open')
 
@@ -610,11 +611,11 @@ time.sleep(1)
 steps = [int(v) for v in re.findall(r'FAKE power: brightness (\d+)', serial()[p6:])]
 result(len(steps) >= 2 and steps[-1] == 16 and steps[0] <= 6, 'dragging the knob sends the steps on the way and ends at the maximum 16: %s' % (steps[:3] + ['...'] + steps[-2:],))
 p6 = mark()
-click(QX + 47 + 64, QY + 249 + 20)
+click(QX + 47 + 64, QY + 289 + 20)
 mt = fakes_said(r'power: volume (\d+)$', p6, 10)
 result(mt is not None and abs(int(mt.group(1)) - 25) <= 1, 'a click on the volume slider at 25%% sends "volume N": %s' % (mt.group(0) if mt else None))
 p6 = mark()
-click(QX + 17 + 9, QY + 249 + 20)
+click(QX + 17 + 9, QY + 289 + 20)
 result(fakes_said(r'power: mute 1$', p6, 10) is not None, 'a click on the speaker icon sends "mute 1"')
 fake('push volume 80 1')
 d = until(lambda d: d.get('volume') == 80 and d.get('muted') == 1)

@@ -1,5 +1,5 @@
 /* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row (maintainer, 2026-11-09), the Power Saver and Mic
-   tiles above the brightness and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
+   tiles above the brightness, keyboard light (maintainer, 2026-12-10) and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>
@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define QW 360
-#define QH 306                /* 1 + 16 + 84 + 8 + 84 + 16 + 40 + 40 + 16 + 1 */
+#define QH 346                /* 1 + 16 + 84 + 8 + 84 + 16 + 40 + 40 + 40 + 16 + 1 */
 #define INNER_X 17
 #define INNER_W 326
 #define TILE_H 84
@@ -17,8 +17,10 @@
 #define TRACK_W 256           /* up to 12 before the value box (28 wide) */
 #define SLIDER_Y0 209         /* 17 + 84 + 8 + 84 + 16 */
 #define TILE_ROW_STEP (TILE_H + 8)
-#define SL_BRIGHT 6           /* hover/press ids: the tiles are 0..5 (row * 3 + column), the sliders 6 and 7 */
-#define SL_VOLUME 7
+#define SL_BRIGHT 6           /* hover/press ids: the tiles are 0..5 (row * 3 + column), the sliders 6, 7 and 8 */
+#define SL_KBD 7              /* the keyboard light: under the screen's brightness (maintainer, 2026-12-10) */
+#define SL_VOLUME 8
+#define SLIDERS 3
 #define ROW_H 40
 
 static struct quick *Q(struct shell *sh) { return &sh->quick; }
@@ -58,22 +60,38 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 	draw_text(sh, c, VK_REGULAR, 12, x + 12, y + 12 + 18 + 8 + 17, 15, status, disabled ? C_DISABLED : on ? C_ON_TEXT2 : C_TEXT2, maxw);
 }
 
-static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int pct)
+/* A slider row: the knob at pct (0..100) and the number shown at the right (the keyboard light shows its level 0-3, not a
+   percentage). A disabled row (no keyboard light) has a grey track, no knob and "-". */
+static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int pct, int shown, int disabled)
 {
 	int sc = sh->scale;
 	float y = (float)(SLIDER_Y0 + row * ROW_H);
-	vk_icon(c, icon, INNER_X * sc, (int)((y + 11) * (float)sc), 18 * sc, C_TEXT2);
+	vk_icon(c, icon, INNER_X * sc, (int)((y + 11) * (float)sc), 18 * sc, disabled ? C_DISABLED : C_TEXT2);
 	float ty = y + 18;                                   /* the track is 4 high, in the middle of the row */
 	vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, (float)(TRACK_W * sc), (float)(4 * sc), (float)(2 * sc), C_BORDER);
-	float fw = (float)TRACK_W * (float)pct / 100.0f;
-	if (fw > 0) vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, fw * (float)sc, (float)(4 * sc), (float)(2 * sc), C_ACCENT);
-	float kx = (float)TRACK_X + fw, ky = ty + 2;
-	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(8 * sc), C_ACCENT);
-	vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(5 * sc), C_TEXT);
 	char v[16];
-	snprintf(v, sizeof v, "%d", pct);
+	if (disabled) snprintf(v, sizeof v, "-");
+	else {
+		float fw = (float)TRACK_W * (float)pct / 100.0f;
+		if (fw > 0) vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, fw * (float)sc, (float)(4 * sc), (float)(2 * sc), C_ACCENT);
+		float kx = (float)TRACK_X + fw, ky = ty + 2;
+		vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(8 * sc), C_ACCENT);
+		vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(5 * sc), C_TEXT);
+		snprintf(v, sizeof v, "%d", shown);
+	}
 	int w = text_w(sh, VK_REGULAR, 12, v);
-	draw_text(sh, c, VK_REGULAR, 12, (float)(INNER_X + INNER_W) - (float)w, y, ROW_H, v, C_TEXT2, 28);
+	draw_text(sh, c, VK_REGULAR, 12, (float)(INNER_X + INNER_W) - (float)w, y, ROW_H, v, disabled ? C_DISABLED : C_TEXT2, 28);
+}
+
+static int kbd_pct(struct shell *sh) { return sh->kbd_max > 0 ? sh->kbd_light * 100 / sh->kbd_max : 0; }
+
+/* The keyboard light's level: the knob snaps to the nearest of its levels (4 on the laptop: off, 1, 2, 3). */
+static void set_kbd(struct shell *sh, int level)
+{
+	if (sh->kbd_max <= 0) return;
+	if (level < 0) level = 0;
+	if (level > sh->kbd_max) level = sh->kbd_max;
+	if (level != sh->kbd_light) { sh->kbd_light = level; power_send(sh, "kbdlight %d", level); }
 }
 
 static void quick_draw(struct panel *p, struct vk_canvas *c)
@@ -87,8 +105,10 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
 	tile(sh, c, 3, VK_ICON_BATTERY, "Saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
 	tile(sh, c, 4, VK_ICON_MIC, "Mic", sh->mic ? "On" : "Off", sh->mic, 0);             /* off at every start: only the user switches it on */
-	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh));
-	slider(sh, c, 1, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, sh->muted ? 0 : sh->volume);
+	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh), bright_pct(sh), 0);
+	slider(sh, c, 1, VK_ICON_KEYBOARD, kbd_pct(sh), sh->kbd_light, sh->kbd_max <= 0);
+	int vol = sh->muted ? 0 : sh->volume;
+	slider(sh, c, 2, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, vol, vol, 0);
 }
 
 /* ---- the pointer ------------------------------------------------------------------------------------------------------------- */
@@ -111,7 +131,7 @@ static int tile_at(int x, int y)
 static int slider_at(int x, int y)
 {
 	if (x < INNER_X || x >= INNER_X + INNER_W) return -1;
-	for (int r = 0; r < 2; r++)
+	for (int r = 0; r < SLIDERS; r++)
 		if (y >= SLIDER_Y0 + r * ROW_H && y < SLIDER_Y0 + (r + 1) * ROW_H) return SL_BRIGHT + r;
 	return -1;
 }
@@ -126,6 +146,8 @@ static void set_slider(struct shell *sh, int which, int x)
 		int step = (pct * steps + 50) / 100;
 		if (step < 1) step = 1;
 		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }
+	} else if (which == SL_KBD) {
+		set_kbd(sh, (pct * sh->kbd_max + 50) / 100);
 	} else {
 		if (pct != sh->volume || sh->muted) { sh->volume = pct; sh->muted = 0; power_send(sh, "volume %d", pct); }
 	}
@@ -157,6 +179,7 @@ static void quick_button(struct panel *p, int x, int y, unsigned button, int dow
 	struct quick *q = Q(sh);
 	if (button != BTN_LEFT) return;
 	int t = tile_at(x, y), s = slider_at(x, y);
+	if (s == SL_KBD && sh->kbd_max <= 0) s = -1;          /* no keyboard light: the row does nothing */
 	if (down) {
 		if (s >= 0 && x >= INNER_X + 18 + 12 - 8 && x < TRACK_X + TRACK_W + 8) {
 			q->dragging = s;
@@ -195,6 +218,8 @@ static void quick_axis(struct panel *p, int x, int y, double v)
 		if (step < 1) step = 1;
 		if (step > steps) step = steps;
 		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }
+	} else if (s == SL_KBD) {
+		set_kbd(sh, sh->kbd_light + dir);
 	} else {
 		int vol = sh->volume + dir * 5;
 		if (vol < 0) vol = 0;
@@ -250,6 +275,7 @@ void quick_open(struct shell *sh)
 	q->hover = q->down = -1;
 	q->dragging = 0;
 	battery_update(sh);
+	power_send(sh, "kbdlight get");                       /* the light key may have changed the level since */
 	panel_damage(q->p);
 	panel_show(q->p, VOIDIX_PANEL_EFFECT_RISE);
 	panel_grab(q->p);

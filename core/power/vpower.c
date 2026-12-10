@@ -12,6 +12,7 @@
  *   (on again at every start).
  * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
  * - Keyboard light: off after 15 s without a key, the mouse or the touchpad; back at its level at the next key press.
+ *   The shell's quick panel has a slider for its level ("kbdlight N"), kept across restarts (2026-12-10).
  * - Screen: dims to 30% of the user's level after 2 minutes without input (not while a sound plays); back at the next input.
  * - Tells vterm what to show: the lock screen, and a small level bar.
  * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
@@ -140,6 +141,7 @@ static int airplane;                    /* off at every start */
 static int saver;                       /* Power Saver: kept across restarts */
 static int bright_step;                 /* 1..BRIGHT_STEPS, 0 = not known yet */
 static int have_saved_volume, have_saved_bright;
+static int kbd_saved = -1;              /* the keyboard light level picked with the quick panel's slider, -1 = none yet */
 static long long save_at;               /* when to write the state file (0 = nothing to write) */
 /* Idle timers (Settings, milestone 9b): lock the screen / go to sleep after this many seconds without a key, the mouse or
    the touchpad (0 = never). Saved with the other settings. Sleep waits while a sound is playing. */
@@ -164,6 +166,7 @@ static void load_state(void)
 			have_saved_bright = 1;
 		}
 		else if (sscanf(line, "powersaver %d", &v) == 1) saver = v != 0;
+		else if (sscanf(line, "kbd-light %d", &v) == 1 && v >= 0 && v <= 255) kbd_saved = v;
 		else if (sscanf(line, "idle-lock %d", &v) == 1 && v >= 0 && v <= 86400) idle_lock_s = v;
 		else if (sscanf(line, "idle-sleep %d", &v) == 1 && v >= 0 && v <= 86400) idle_sleep_s = v;
 	}
@@ -177,6 +180,7 @@ static void save_state(void)
 	FILE *f = fopen(tmp, "w");
 	if (!f) { say("cannot save settings: %s", strerror(errno)); return; }
 	fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver);
+	if (kbd_saved >= 0) fprintf(f, "kbd-light %d\n", kbd_saved);     /* only once the slider has been used: no line before */
 	if (fclose(f) || rename(tmp, p_state)) say("cannot save settings: %s", strerror(errno));
 	save_at = 0;
 }
@@ -274,6 +278,7 @@ static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_
 static void shell_saver(void) { shell_send("powersaver %d", saver); }
 static void desk_saver(void);            /* Power Saver to the compositor (below, with the other messages to the desktop) */
 static void shell_mic(void) { shell_send("mic %d", mic_on); }
+static void shell_kbd(void);             /* the keyboard light's level (below, with the light) */
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
 
@@ -765,6 +770,7 @@ static void bright_key(int key)
    light that is already off is left alone. The light is the kernel's "*::kbd_backlight" LED, the usual name on laptops. */
 static int kbd_idle_ms = 15000;         /* VPOWER_KBD_IDLE_MS in test mode */
 static char kbd_path[600];              /* .../brightness of the keyboard light, "" = none (yet) */
+static long kbd_max;                    /* its max_brightness (3 on the Galaxy Book5 Pro: off, 1, 2, 3) */
 static long kbd_level;                  /* the level it had when vpower turned it off; 0 = vpower has not turned it off */
 static int kbd_done;                    /* looked at since the last key press (or waking): nothing more until the next one */
 
@@ -780,10 +786,48 @@ static void kbd_find(void)
 		size_t n = strlen(e->d_name), s = strlen("::kbd_backlight");
 		if (n <= s || strcmp(e->d_name + n - s, "::kbd_backlight")) continue;
 		snprintf(kbd_path, sizeof kbd_path, "%s/%s/brightness", dir, e->d_name);
-		say("keyboard light %s (off after %d s idle)", e->d_name, kbd_idle_ms / 1000);
+		char p[700];
+		snprintf(p, sizeof p, "%s/%s/max_brightness", dir, e->d_name);
+		kbd_max = read_long(p, 0);
+		say("keyboard light %s (0-%ld, off after %d s idle)", e->d_name, kbd_max, kbd_idle_ms / 1000);
 		break;
 	}
 	closedir(d);
+	if (kbd_path[0] && kbd_saved >= 0 && kbd_max > 0) {      /* the level picked with the slider, kept across restarts */
+		char t[24];
+		snprintf(t, sizeof t, "%ld", kbd_saved > kbd_max ? kbd_max : (long)kbd_saved);
+		int r = write_file(kbd_path, t);
+		if (r) say("keyboard light: %s", strerror(-r));
+	}
+	if (kbd_path[0]) shell_kbd();
+}
+
+/* The quick panel's slider (maintainer, 2026-12-10): "kbdlight N" sets the level now (0 = off), it is saved and comes back at
+   the next start; the idle time starts again. "kbdlight get" (the panel opening) only asks: the light key may have changed
+   it. While the light is off for idle, the level it comes back at is the one shown. */
+static void kbd_set(long v)
+{
+	kbd_find();
+	if (!kbd_path[0] || kbd_max <= 0) return;
+	v = v < 0 ? 0 : v > kbd_max ? kbd_max : v;
+	char t[24];
+	snprintf(t, sizeof t, "%ld", v);
+	int r = write_file(kbd_path, t);
+	if (r) { say("keyboard light: %s", strerror(-r)); shell_kbd(); return; }
+	kbd_level = 0;                          /* not off for idle any more: a key press has nothing to put back */
+	kbd_done = 0;
+	last_input = now_ms();                  /* moving the slider is the user doing something */
+	kbd_saved = (int)v;
+	save_soon();
+	shell_kbd();
+}
+
+/* The level for the quick panel's slider and the most it can be ("kbdlight LEVEL MAX"); nothing while there is no light. */
+static void shell_kbd(void)
+{
+	if (!kbd_path[0] || kbd_max <= 0) return;
+	long v = kbd_level ? kbd_level : read_long(kbd_path, 0);
+	shell_send("kbdlight %ld %ld", v < 0 ? 0 : v > kbd_max ? kbd_max : v, kbd_max);
 }
 
 /* When the light is due to go off (ms, monotonic), 0 if not. */
@@ -1189,6 +1233,11 @@ static void handle_shell_line(char *line)
 		bl_apply();
 		shell_brightness();
 		save_soon();
+	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "kbdlight")) {
+		kbd_set(v);
+	} else if (!strcmp(line, "kbdlight get")) {
+		kbd_find();
+		shell_kbd();
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "airplane")) {
 		if ((v != 0) != airplane) set_airplane(v != 0, 0);
 	} else if (sscanf(line, "%15s %d", word, &v) == 2 && !strcmp(word, "mic")) {
@@ -1262,6 +1311,7 @@ static void accept_shell(void)
 	shell_idle();
 	shell_saver();
 	shell_mic();
+	shell_kbd();
 	wifi_publish(1);
 	wifi_poll_at = 0;
 	if (announce_restart) { shell_send("notice restarted"); announce_restart = 0; }

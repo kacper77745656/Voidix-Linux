@@ -44,6 +44,8 @@ static const struct def defs[VK_ICON_COUNT] = {
 	/* Claude's own (2026-11-24): a grid, for the Spreadsheet; a stack of discs, for the Database. */
 	[VK_ICON_SHEET]       = { "sheet", 1.7f, "R4 4.5 16 15 2|PM4 9.5h16M4 14.5h16M9.5 4.5v15" },
 	[VK_ICON_DATABASE]    = { "database", 1.7f, "PM5 6.5c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 6.5v11c0 1.7 3.1 3 7 3s7-1.3 7-3v-11M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" },
+	/* Claude's own (2026-12-10): a keyboard (a row of keys and a space bar), for the quick panel's keyboard light slider. */
+	[VK_ICON_KEYBOARD]    = { "keyboard", 1.7f, "R2.5 6 19 12 2.5|D6.75 10 1|D10.25 10 1|D13.75 10 1|D17.25 10 1|PM8 14.5h8" },
 	[VK_ICON_BRIGHTNESS]  = { "brightness", 1.7f, "C12 12 3.8|PM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" },
 	[VK_ICON_FLIGHT]      = { "flight", 1.7f, "PM12 3.5c.8 0 1.4.7 1.4 1.5v5l7.1 4.3v2l-7.1-2v4.4l1.8 1.4v1.4L12 20l-3.2.9v-1.4l1.8-1.4v-4.4l-7.1 2v-2L10.6 10V5c0-.8.6-1.5 1.4-1.5z" },
 	[VK_ICON_BLUETOOTH]   = { "bluetooth", 1.7f, "PM7 7.5l10 9-5 4.5V3l5 4.5-10 9" },

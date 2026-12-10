@@ -1140,7 +1140,58 @@ ok("keyboard light: a light switched off by hand stays off after a key press and
 vt.close()
 proc.terminate()
 err = proc.communicate()[1]
-ok("keyboard light: found and logged", "keyboard light samsung-galaxybook::kbd_backlight (off after 0 s idle)" in err, err[-300:])
+ok("keyboard light: found and logged", "keyboard light samsung-galaxybook::kbd_backlight (0-3, off after 0 s idle)" in err, err[-300:])
+del os.environ["VPOWER_KBD_IDLE_MS"]
+
+# --- (2026-12-10) keyboard light slider in the shell's quick panel: "kbdlight N" sets it, "kbdlight get" asks, the level is
+# saved and put back at the next start; while it is off for idle the shell is shown the level it comes back at.
+print("--- keyboard light slider")
+w(f"{KBD}/brightness", "2\n")
+os.environ["VPOWER_KBD_IDLE_MS"] = "60000"
+proc, fifo = start()
+vt = vterm_connect()
+sh = shell_connect()
+o = lines(sh, 0.8)
+ok("kbd slider: the shell is sent the level and the most at once", "kbdlight 2 3" in o, o)
+sh.sendall(b"kbdlight 1\n")
+o = lines(sh)
+ok("kbd slider: \"kbdlight 1\" sets level 1 and is confirmed", r(f"{KBD}/brightness") == "1" and o == ["kbdlight 1 3"], (r(f"{KBD}/brightness"), o))
+sh.sendall(b"kbdlight 9\nkbdlight -4\n")
+o = lines(sh)
+ok("kbd slider: kept between 0 and the most", o == ["kbdlight 3 3", "kbdlight 0 3"] and r(f"{KBD}/brightness") == "0", (o, r(f"{KBD}/brightness")))
+w(f"{KBD}/brightness", "2\n")                    # the light key changed it
+sh.sendall(b"kbdlight get\n")
+o = lines(sh)
+ok("kbd slider: \"kbdlight get\" reads the level again (the light key may have changed it)", o == ["kbdlight 2 3"], o)
+sh.sendall(b"kbdlight 1\n")
+time.sleep(2.6)
+ok("kbd slider: the level is saved", "kbd-light 1" in r(f"{ROOT}/var/power/state").splitlines(), r(f"{ROOT}/var/power/state"))
+sh.close()
+vt.close()
+proc.terminate()
+proc.wait()
+w(f"{KBD}/brightness", "3\n")
+os.environ["VPOWER_KBD_IDLE_MS"] = "800"
+proc, fifo = start()
+vt = vterm_connect()
+sh = shell_connect()
+o = lines(sh, 0.5)
+ok("kbd slider: after a restart the saved level is put back", r(f"{KBD}/brightness") == "1" and "kbdlight 1 3" in o, (r(f"{KBD}/brightness"), o))
+time.sleep(1.2)
+sh.sendall(b"kbdlight get\n")
+o = lines(sh, 0.3)
+ok("kbd slider: off for idle, the shell is shown the level it comes back at", r(f"{KBD}/brightness") == "0" and o == ["kbdlight 1 3"],
+   (r(f"{KBD}/brightness"), o))
+sh.sendall(b"kbdlight 2\n")
+o = lines(sh, 0.2)
+ok("kbd slider: set while off for idle, it comes on at once", r(f"{KBD}/brightness") == "2" and o == ["kbdlight 2 3"], (r(f"{KBD}/brightness"), o))
+ok("kbd slider: and goes off again after the idle time", until(lambda: r(f"{KBD}/brightness") == "0", 2.0), r(f"{KBD}/brightness"))
+ev(fifo, "key a")
+ok("kbd slider: a key press puts back the slider's level", until(lambda: r(f"{KBD}/brightness") == "2", 1.0), r(f"{KBD}/brightness"))
+sh.close()
+vt.close()
+proc.terminate()
+proc.wait()
 del os.environ["VPOWER_KBD_IDLE_MS"]
 
 # --- (2026-12-07) dimming: to 30% of the user's level after the idle time (VPOWER_DIM_IDLE_MS=1000 here; 2 minutes on the

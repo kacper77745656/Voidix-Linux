@@ -170,8 +170,8 @@ struct home {
 struct quick {
 	struct panel *p;
 	int open;
-	int hover, down;                   /* 0..2 tiles, 3 brightness slider, 4 volume slider, -1 */
-	int dragging;                      /* 3 or 4 while a slider is dragged */
+	int hover, down;                   /* 0..5 tiles, 6 brightness slider, 7 keyboard light slider, 8 volume slider, -1 */
+	int dragging;                      /* 6, 7 or 8 while a slider is dragged (0 = none) */
 };
 
 struct card { int used; unsigned id; char icon[32]; char title[96]; char detail[256]; struct panel *p; int h, line_n; char lines[3][128]; long long expire_at; int hover_close, down_close;
@@ -250,6 +250,7 @@ struct shell {
 	char power_in[512];
 	size_t power_inlen;
 	int volume, muted, bright, bright_steps, airplane, saver, mic;
+	int kbd_light, kbd_max;                  /* the keyboard light's level, 0..kbd_max (0 max = no light, or vpower has not said) */
 	char wifi_state[24], wifi_ssid[80];
 	int have_battery, battery_pct, battery_charging;
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
