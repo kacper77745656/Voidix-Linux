@@ -1,3 +1,3 @@
 # Development notes
 
-Settings: dim time on Display and sound (Never, 30 s ... 15 min); vpower saves idle-dim
+Kit m43: lcms2, openjpeg, poppler, voidix-core 0.41, voidix-desktop 0.77, voidix-release
