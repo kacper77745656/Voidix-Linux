@@ -13,7 +13,8 @@
  * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
  * - Keyboard light: the shell's quick panel has a slider for its level ("kbdlight N"), kept across restarts (2026-12-10).
  *   It stays at its level: the 15 s idle timer was removed (maintainer, 2026-12-10).
- * - Screen: dims to 30% of the user's level after 2 minutes without input (not while a sound plays); back at the next input.
+ * - Screen: dims to 30% of the user's level after the dim time without input (Settings; 2 minutes at first, 0 = never;
+ *   not while a sound plays); back at the next input.
  * - Tells vterm what to show: the lock screen, and a small level bar.
  * - Decides who has the screen: the desktop (vcomp, over /run/vpower/desktop) or the terminal (vterm). They give it up
  *   and take it back when asked, and vpower waits for their answers (with a time limit: a desktop that does not answer is
@@ -148,6 +149,7 @@ static long long save_at;               /* when to write the state file (0 = not
 /* Idle timers (Settings, milestone 9b): lock the screen / go to sleep after this many seconds without a key, the mouse or
    the touchpad (0 = never). Saved with the other settings. Sleep waits while a sound is playing. */
 static int idle_lock_s, idle_sleep_s;
+static int idle_dim_s = 120;              /* dim the screen after this long (see "dimming"); 0 = never (maintainer, 2026-12-11) */
 static long long last_input;
 static long long idle_asked_at;           /* the desktop was asked "idle?" then and has not answered yet (0: not waiting) */
 static int idle_answered;                /* its answer has come (and is in last_input): the main loop decides */
@@ -171,6 +173,7 @@ static void load_state(void)
 		else if (sscanf(line, "kbd-light %d", &v) == 1 && v >= 0 && v <= 255) kbd_saved = v;
 		else if (sscanf(line, "idle-lock %d", &v) == 1 && v >= 0 && v <= 86400) idle_lock_s = v;
 		else if (sscanf(line, "idle-sleep %d", &v) == 1 && v >= 0 && v <= 86400) idle_sleep_s = v;
+		else if (sscanf(line, "idle-dim %d", &v) == 1 && v >= 0 && v <= 86400) idle_dim_s = v;
 	}
 	fclose(f);
 }
@@ -184,7 +187,7 @@ static void save_state(void)
 	int error = 0;
 	if (!f) error = errno;
 	else {
-		if (fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, saver) < 0) error = errno ? errno : EIO;
+		if (fprintf(f, "volume %d\nbrightness-pct %d\nidle-lock %d\nidle-sleep %d\nidle-dim %d\npowersaver %d\n", volume, bright_step ? bright_step : BRIGHT_STEPS, idle_lock_s, idle_sleep_s, idle_dim_s, saver) < 0) error = errno ? errno : EIO;
 		if (kbd_saved >= 0 && fprintf(f, "kbd-light %d\n", kbd_saved) < 0 && !error) error = errno ? errno : EIO;
 		if (fclose(f) && !error) error = errno ? errno : EIO;
 		if (!error && rename(tmp, p_state)) error = errno;
@@ -288,7 +291,7 @@ static void shell_osd(const char *label, int value, int max) { if (max > 0) shel
 static void shell_volume(void) { shell_send("volume %d %d", volume, muted); }
 static void shell_brightness(void) { if (bright_step) shell_send("brightness %d %d", bright_step, BRIGHT_STEPS); }
 static void shell_airplane(void) { shell_send("airplane %d", airplane); }
-static void shell_idle(void) { shell_send("idle %d %d", idle_lock_s, idle_sleep_s); }
+static void shell_idle(void) { shell_send("idle %d %d %d", idle_lock_s, idle_sleep_s, idle_dim_s); }
 static void shell_saver(void) { shell_send("powersaver %d", saver); }
 static void desk_saver(void);            /* Power Saver to the compositor (below, with the other messages to the desktop) */
 static void shell_mic(void) { shell_send("mic %d", mic_on); }
@@ -842,12 +845,13 @@ static void shell_kbd(void)
 
 /* ---- dimming ------------------------------------------------------------------------------------------------------ */
 
-/* After 2 minutes without a key, the mouse or the touchpad the screen dims to 30% of the user's level; the next input
+/* After idle_dim_s without a key, the mouse or the touchpad the screen dims to 30% of the user's level; the next input
    puts the level back (maintainer, 2026-12-07: "dim after 2 minutes then return after using keyboard/mouse/trackpad", "To 30%
    of yours"). vpower reads only the keyboards, so the desktop is asked first how long the user has really done nothing
    (as for the lock), and while dimmed it is asked to say when the next input comes ("watch-input"; it answers "input").
-   Not while a sound plays (a video): looked at again later, like the sleep timer. The saved level is not changed. */
-static int dim_idle_ms = 120000;        /* VPOWER_DIM_IDLE_MS in test mode */
+   Not while a sound plays (a video): looked at again later, like the sleep timer. The saved level is not changed.
+   The time is picked in Settings (Display and sound), "Never" turns it off (maintainer, 2026-12-11). */
+static int dim_test_ms;                 /* VPOWER_DIM_IDLE_MS in test mode: used in place of a dim time that is not 0 */
 static int dim_done;                    /* looked at since the last input (or waking): nothing more until the next one */
 static long long dim_wait_until;        /* a sound was playing: not before then */
 static void desk_send(const char *word);
@@ -855,8 +859,8 @@ static int audio_playing(void);
 
 static long long dim_due(void)
 {
-	if (!bl_path[0] || !bright_step || dimmed || dim_done) return 0;
-	long long d = last_input + dim_idle_ms;
+	if (!idle_dim_s || !bl_path[0] || !bright_step || dimmed || dim_done) return 0;
+	long long d = last_input + (dim_test_ms > 0 ? dim_test_ms : idle_dim_s * 1000LL);
 	return d > dim_wait_until ? d : dim_wait_until;
 }
 
@@ -1233,9 +1237,16 @@ static void handle_shell_line(char *line)
 			desk_saver();
 			save_soon();
 		}
-	} else if (sscanf(line, "idle lock %d", &v) == 1 || sscanf(line, "idle sleep %d", &v) == 1) {
+	} else if (sscanf(line, "idle lock %d", &v) == 1 || sscanf(line, "idle sleep %d", &v) == 1 || sscanf(line, "idle dim %d", &v) == 1) {
 		v = v < 0 ? 0 : v > 86400 ? 86400 : v;
-		if (!strncmp(line, "idle lock", 9)) idle_lock_s = v; else idle_sleep_s = v;
+		if (!strncmp(line, "idle lock", 9)) idle_lock_s = v;
+		else if (!strncmp(line, "idle dim", 8)) {
+			idle_dim_s = v;
+			dim_wait_until = 0;
+			dim_done = 0;                            /* counts again from now (last_input, below) */
+			if (!v && dimmed) bl_apply();            /* turned off while dimmed: the user's level at once */
+		}
+		else idle_sleep_s = v;
 		last_input = now_ms();                           /* the new time counts from now */
 		shell_idle();
 		save_soon();
@@ -2037,7 +2048,7 @@ int main(int argc, char **argv)
 		testing = 1;
 		idle_recheck_ms = 1000;
 		if (getenv("VPOWER_WIFI_SEARCH_S")) wifi_search_s = atoi(getenv("VPOWER_WIFI_SEARCH_S"));
-		if (getenv("VPOWER_DIM_IDLE_MS")) dim_idle_ms = atoi(getenv("VPOWER_DIM_IDLE_MS"));
+		if (getenv("VPOWER_DIM_IDLE_MS")) dim_test_ms = atoi(getenv("VPOWER_DIM_IDLE_MS"));
 		set_paths(argv[2]);
 	} else if (argc != 1) {
 		fprintf(stderr, "usage: vpower [--test DIR]\n");

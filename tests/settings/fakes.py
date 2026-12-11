@@ -25,7 +25,7 @@ def serve(path, handler):
     threading.Thread(target=loop, daemon=True).start()
 
 
-state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "saver": 0, "mic": 0, "kbd": 2}
+state = {"volume": 40, "muted": 0, "bright": 7, "airplane": 0, "wifi": 1, "idle_lock": 0, "idle_sleep": 0, "idle_dim": 120, "saver": 0, "mic": 0, "kbd": 2}
 KBD_MAX = int(os.environ.get("FAKES_KBD_MAX", "3"))   # (2026-12-10) the keyboard light; 0 = none
 clients = []
 
@@ -41,7 +41,7 @@ def power(c):
     send(f"volume {state['volume']} {state['muted']}")
     send("brightness 7 16")
     send(f"airplane {state['airplane']}")
-    send(f"idle {state['idle_lock']} {state['idle_sleep']}")
+    send(f"idle {state['idle_lock']} {state['idle_sleep']} {state['idle_dim']}")
     send(f"powersaver {state['saver']}")
     send(f"mic {state['mic']}")
     send("wifi connected Home-5G")
@@ -77,7 +77,7 @@ def power(c):
             send(f"powersaver {state['saver']}")
             send(f"mic {state['mic']}")
             send(f"volume {state['volume']} {state['muted']}")
-            send(f"idle {state['idle_lock']} {state['idle_sleep']}")
+            send(f"idle {state['idle_lock']} {state['idle_sleep']} {state['idle_dim']}")
             send(f"airplane {state['airplane']}")
 
 

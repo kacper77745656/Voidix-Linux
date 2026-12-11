@@ -4,7 +4,7 @@
  *                        vapp, vcomp and vshell read: network, background, trusted)
  *   Wi-Fi                the switch, flight mode, saved networks (forget), nearby networks (join with a password), over
  *                        vwifi's control socket and vpower
- *   Display and sound    brightness, volume, mute, microphone (vpower)
+ *   Display and sound    brightness, when the screen dims (2026-12-11), volume, mute, microphone (vpower)
  *   Personalisation      (2026-11-22) the pill or a bar at the bottom, the apps centred or on the left, the size, how solid the
  *                        background is, and the wallpaper: built-in ones or one of the user's pictures (LOOK_DIR, vcomp/look.h)
  *   Power and security   battery, Power Saver, lock / sleep / restart / power off, the idle lock and sleep times (vpower), and the disk
@@ -317,7 +317,7 @@ static void load_apps(void)
 static int power_fd = -1;
 static char power_in[512];
 static size_t power_inlen;
-static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, saver, mic, idle_lock = 0, idle_sleep = 0;
+static int volume = 40, muted, bright = 0, bright_steps = 0, airplane, saver, mic, idle_lock = 0, idle_sleep = 0, idle_dim = 120;
 static char wifi_state[32] = "", wifi_ssid[96] = "";
 static long long power_retry;
 
@@ -348,13 +348,13 @@ static void power_send(const char *fmt, ...)
 
 static void power_line(char *line)
 {
-	int a, b;
+	int a, b, c = -1;
 	if (sscanf(line, "volume %d %d", &a, &b) == 2) { volume = a < 0 ? 0 : a > 100 ? 100 : a; muted = b != 0; }
 	else if (sscanf(line, "brightness %d %d", &a, &b) == 2 && b > 0) { bright_steps = b; bright = a < 1 ? 1 : a > b ? b : a; }
 	else if (sscanf(line, "airplane %d", &a) == 1) airplane = a != 0;
 	else if (sscanf(line, "powersaver %d", &a) == 1) saver = a != 0;
 	else if (sscanf(line, "mic %d", &a) == 1) mic = a != 0;
-	else if (sscanf(line, "idle %d %d", &a, &b) == 2) { idle_lock = a; idle_sleep = b; }
+	else if (sscanf(line, "idle %d %d %d", &a, &b, &c) >= 2) { idle_lock = a; idle_sleep = b; if (c >= 0) idle_dim = c; }
 	else if (!strncmp(line, "wifi ", 5)) {
 		char st[32];
 		if (sscanf(line + 5, "%31s", st) == 1) {
@@ -933,11 +933,38 @@ static void draw_wifi(int x, int y, int w)
 	page_h[PG_WIFI] = y + S(&ui, 24);
 }
 
+/* The times for the idle rows (Power and security) and for dimming (Display and sound; maintainer, 2026-12-11: short ones,
+   "Never" turns dimming off). Seconds, 0 = never. */
+static const int idle_choices[] = { 0, 60, 120, 300, 600, 900, 1800, 3600 };
+static const char *const idle_names[] = { "Never", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "1 hour" };
+static const int dim_choices[] = { 0, 30, 60, 120, 300, 600, 900 };
+static const char *const dim_names[] = { "Never", "30 s", "1 min", "2 min", "5 min", "10 min", "15 min" };
+#define NCHOICES(a) ((int)(sizeof a / sizeof a[0]))
+
+/* A row of n chips: returns the choice clicked (index) or -1. */
+static int chips(int x, int y, int w, int current, const int *choices, const char *const *names, int n)
+{
+	int gap = S(&ui, 6), cw = (w - (n - 1) * gap) / n, hit = -1;
+	for (int i = 0; i < n; i++) {
+		struct vui_rect r = R(x + i * (cw + gap), y, cw, S(&ui, 32));
+		int sel = choices[i] == current;
+		int clicked = 0;
+		if (sel) vk_rrect(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, (float)S(&ui, 8), C_ACCENT);
+		else clicked = vui_button(&ui, r, names[i], 0, 1);
+		if (sel) {
+			int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), names[i]);
+			vui_text(&ui, r.x + (r.w - tw) / 2, r.y, r.h, names[i], S(&ui, 12), C_TEXT, VK_SEMIBOLD, r.w);
+		}
+		if (clicked) hit = i;
+	}
+	return hit;
+}
+
 static void draw_display(int x, int y, int w)
 {
 	y = heading(x, y, w, "Display and sound", NULL);
 	int rowh = S(&ui, 72);
-	card(x, y, w, 4 * rowh);
+	card(x, y, w, rowh);
 	/* brightness */
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Brightness", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
 	if (bright_steps > 0) {
@@ -948,9 +975,20 @@ static void draw_display(int x, int y, int w)
 			power_send("brightness %d", v);
 		}
 	} else vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "This screen's brightness cannot be changed.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
-	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
+	y += rowh + S(&ui, 16);
+	/* dimming when idle (maintainer, 2026-12-11: its own card under the brightness; vpower dims to 30% of the level) */
+	int dh = S(&ui, 84);
+	card(x, y, w, dh);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Dim the screen after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
+	int c = chips(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_dim, dim_choices, dim_names, NCHOICES(dim_choices));
+	if (c >= 0) { idle_dim = dim_choices[c]; power_send("idle dim %d", idle_dim); }
+	y += dh + S(&ui, 8);
+	vui_text(&ui, x, y, S(&ui, 20), "Dims to 30% of your brightness, and not while a sound is playing. Any input brings it back.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
+	y += S(&ui, 36);
+	/* sound */
+	card(x, y, w, 3 * rowh);
 	/* volume */
-	int vy = y + rowh;
+	int vy = y;
 	char vl[40];
 	snprintf(vl, sizeof vl, "Volume  %d%%", muted ? 0 : volume);
 	vui_text(&ui, x + S(&ui, 16), vy + S(&ui, 10), S(&ui, 24), vl, S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
@@ -958,18 +996,18 @@ static void draw_display(int x, int y, int w)
 		int v = volume;
 		if (vui_slider(&ui, R(x + S(&ui, 8), vy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, 100)) { volume = v; muted = 0; power_send("volume %d", v); }
 	}
-	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
-	int my = y + 2 * rowh;
+	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
+	int my = y + rowh;
 	vui_text(&ui, x + S(&ui, 16), my + S(&ui, 14), S(&ui, 24), "Mute", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
 	vui_text(&ui, x + S(&ui, 16), my + S(&ui, 38), S(&ui, 20), "Silences the speakers", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
 	if (vui_toggle(&ui, x + w - S(&ui, 60), my + (rowh - S(&ui, 24)) / 2, muted, 1)) { muted = !muted; power_send("mute %d", muted); }
-	vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, w - S(&ui, 32));
+	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
 	/* microphone (maintainer, 2026-11-09: switched on only by him, off at every start; only trusted apps can record, and a card says so) */
-	int my2 = y + 3 * rowh;
+	int my2 = y + 2 * rowh;
 	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 14), S(&ui, 24), "Microphone", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
 	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 38), S(&ui, 20), "Only apps you trust can record, and only while this is on. Off at every start.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
 	if (vui_toggle(&ui, x + w - S(&ui, 60), my2 + (rowh - S(&ui, 24)) / 2, mic, power_fd >= 0)) power_send("mic %d", !mic);
-	page_h[PG_DISPLAY] = y + 4 * rowh + S(&ui, 24);
+	page_h[PG_DISPLAY] = y + 3 * rowh + S(&ui, 24);
 }
 
 static int read_int(const char *p, int def)
@@ -1374,28 +1412,6 @@ static void draw_look(int x, int y, int w)
 	page_h[PG_LOOK] = y;
 }
 
-static const int idle_choices[] = { 0, 60, 120, 300, 600, 900, 1800, 3600 };
-static const char *const idle_names[] = { "Never", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "1 hour" };
-
-/* A row of chips: returns the choice clicked (index) or -1. */
-static int chips(int x, int y, int w, int current)
-{
-	int n = (int)(sizeof idle_choices / sizeof idle_choices[0]), gap = S(&ui, 6), cw = (w - (n - 1) * gap) / n, hit = -1;
-	for (int i = 0; i < n; i++) {
-		struct vui_rect r = R(x + i * (cw + gap), y, cw, S(&ui, 32));
-		int sel = idle_choices[i] == current;
-		int clicked = 0;
-		if (sel) vk_rrect(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, (float)S(&ui, 8), C_ACCENT);
-		else clicked = vui_button(&ui, r, idle_names[i], 0, 1);
-		if (sel) {
-			int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), idle_names[i]);
-			vui_text(&ui, r.x + (r.w - tw) / 2, r.y, r.h, idle_names[i], S(&ui, 12), C_TEXT, VK_SEMIBOLD, r.w);
-		}
-		if (clicked) hit = i;
-	}
-	return hit;
-}
-
 static void draw_power(int x, int y, int w)
 {
 	y = heading(x, y, w, "Power and security", NULL);
@@ -1443,11 +1459,11 @@ static void draw_power(int x, int y, int w)
 	y = section(x, y, w, "WHEN YOU ARE AWAY");
 	card(x, y, w, 2 * S(&ui, 84));
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Lock the screen after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	int c = chips(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_lock);
+	int c = chips(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_lock, idle_choices, idle_names, NCHOICES(idle_choices));
 	if (c >= 0) { idle_lock = idle_choices[c]; power_send("idle lock %d", idle_lock); }
 	vui_divider(&ui, x + S(&ui, 16), y + S(&ui, 84), w - S(&ui, 32));
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 94), S(&ui, 24), "Go to sleep after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	c = chips(x + S(&ui, 16), y + S(&ui, 122), w - S(&ui, 32), idle_sleep);
+	c = chips(x + S(&ui, 16), y + S(&ui, 122), w - S(&ui, 32), idle_sleep, idle_choices, idle_names, NCHOICES(idle_choices));
 	if (c >= 0) { idle_sleep = idle_choices[c]; power_send("idle sleep %d", idle_sleep); }
 	y += 2 * S(&ui, 84) + S(&ui, 8);
 	vui_text(&ui, x, y, S(&ui, 20), "Sleep waits while a sound is playing.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
