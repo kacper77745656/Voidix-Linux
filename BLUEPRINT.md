@@ -1,3 +1,3 @@
 # Development notes
 
-Kit m43: lcms2, openjpeg, poppler, voidix-core 0.41, voidix-desktop 0.77, voidix-release
+Kit m44: m43 plus libjpeg-turbo (m43 stopped: libjpeg.so.62 not installed); installed as system version 87
