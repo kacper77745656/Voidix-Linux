@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m41 installed (generation 81)
+BLUEPRINT: kit m42 published and installed (system version 84)
