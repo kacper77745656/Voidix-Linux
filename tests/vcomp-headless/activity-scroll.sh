@@ -95,7 +95,7 @@ def ppm(p):
 win = None
 for l in open(d + "/hh.log"):
     if "window 'Activity'" in l and " at " in l:
-        x, y = l.rsplit(" at ", 1)[1].split(",")
+        x, y = l.rsplit(" at ", 1)[1].split()[0].split(",")
         win = (int(x) * 2, int(y) * 2)
 good = 0
 bad = []

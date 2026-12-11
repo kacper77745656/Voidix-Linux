@@ -211,7 +211,8 @@ static void close_tab(int i)
 	ntabs--;
 	if (cur > i || cur >= ntabs) cur = cur > 0 ? cur - 1 : 0;
 	sel = 0;
-	if (!ntabs) vwin_quit(win);
+	if (ntabs) term_mark_all(&tabs[cur]->t);
+	else vwin_quit(win);
 	vwin_redraw(win);
 }
 
@@ -271,12 +272,18 @@ static void fill(struct vk_canvas *c, int x, int y, int w, int h, uint32_t col)
 	for (int j = 0; j < h; j++) { uint32_t *p = vk_row(c, y + j) + x; for (int i = 0; i < w; i++) p[i] = rgb(col); }
 }
 
-static int selected(int x, int y)
+struct selection { int first, last; };
+
+static struct selection selection_range(void)
 {
-	if (!sel) return 0;
-	int a0 = sy0 * cols + sx0, a1 = sy1 * cols + sx1, k = y * cols + x;
-	if (a0 > a1) { int t = a0; a0 = a1; a1 = t; }
-	return k >= a0 && k <= a1;
+	if (!sel) return (struct selection){ 0, -1 };
+	int a = sy0 * cols + sx0, b = sy1 * cols + sx1;
+	return a <= b ? (struct selection){ a, b } : (struct selection){ b, a };
+}
+
+static int selection_covers_row(struct selection s, int y)
+{
+	return s.last >= s.first && s.first < (y + 1) * cols && s.last >= y * cols;
 }
 
 /* A cell as it looks: the character, its final colours (reverse, dim, hidden, selection and the cursor worked in), bold,
@@ -386,7 +393,7 @@ static void chrome_key(char *k, size_t n, int focused)
 
 /* Drawing only what changed (2026-11-22, maintainer: scrolling in Terminal cost over 10 % of the processor and the GPU). The
    picture keeps what was drawn last (vwin's `fresh` says when it does not), and `shown` keeps how every cell of it looks. A
-   new picture: the looks of all cells now; if the text moved up or down as a whole (scrolling back, or new lines at the
+   new picture updates the looks of changed rows; if the text moved up or down as a whole (scrolling back, or new lines at the
    bottom), the pixels are moved with one memmove and the compositor is told (vwin_moved: it moves its own copy on the GPU
    instead of taking the whole picture again); then only the cells that look different are drawn, and only their rows are
    sent. Before, every picture drew all ~9000 cells and the background (about 9 ms at 2880 x 1800 here) and vwin looked at
@@ -396,6 +403,8 @@ static uint64_t *shown_row, *now_row;          /* a number for each row's looks;
 static int shown_cols, shown_rows, shown_w, shown_h, shown_scale, shown_empty;
 static int shown_bar_y = -1, shown_bar_h;      /* the scroll-back bar as drawn (-1: none) */
 static char shown_chrome[200];
+static int looked_x = -1, looked_y = -1, looked_focus, looked_view;
+static struct selection looked_sel = { 0, -1 };
 
 static uint64_t row_key(const struct look *l, int n)
 {
@@ -460,15 +469,31 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		return;
 	}
 	shown_empty = 0;
-	struct tab *tb = tabs[cur];
+	struct term *t = &tabs[cur]->t;
+	/* Live-screen dirty rows come from the parser. Scrollback can change which source row is visible. Cursor and
+	   selection are drawn over the text, so they can change a row even when its underlying cells stay the same. */
+	int cursor_y = t->cursor_visible && !t->view ? t->y : -1;
+	int cursor_changed = cursor_y != looked_y || t->x != looked_x || focused != looked_focus;
+	struct selection pick = selection_range();
+	int selection_changed = pick.first != looked_sel.first || pick.last != looked_sel.last;
 	for (int y = 0; y < rows; y++) {
-		const struct cell *row = term_row(&tb->t, y);
+		if (!full && !t->dirty[y] && !t->view && !looked_view &&
+		    !(cursor_changed && (y == cursor_y || y == looked_y)) &&
+		    !(selection_changed && (selection_covers_row(pick, y) || selection_covers_row(looked_sel, y)))) continue;
+		const struct cell *row = term_row(t, y);
+		struct look *look = now_look + (size_t)y * cols;
 		for (int x = 0; x < cols; x++) {
-			int cursor = tb->t.cursor_visible && !tb->t.view && x == tb->t.x && y == tb->t.y;
-			cell_look(&row[x], cursor, focused, selected(x, y), &now_look[(size_t)y * cols + x]);
+			int cell = y * cols + x;
+			cell_look(&row[x], y == cursor_y && x == t->x, focused, cell >= pick.first && cell <= pick.last, &look[x]);
 		}
-		now_row[y] = row_key(now_look + (size_t)y * cols, cols);
+		now_row[y] = row_key(look, cols);
+		t->dirty[y] = 0;
 	}
+	looked_x = t->x;
+	looked_y = cursor_y;
+	looked_focus = focused;
+	looked_view = t->view;
+	looked_sel = pick;
 	/* moved as a whole? the shift d (new row y shows what old row y + d showed) that matches most rows that are not blank,
 	   if it matches clearly more than staying put */
 	int shift = 0;                                /* pixels, as for vwin_moved */
@@ -517,10 +542,10 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	/* how far back: a thin bar on the right, in the margin beside the text (it moved with the band: where it is now, and
 	   where it is to be, are drawn again) */
 	int bar_y = -1, bar_h = 0;
-	if (tb->t.view) {
-		int total = tb->t.sb_count + rows;
+	if (t->view) {
+		int total = t->sb_count + rows;
 		bar_h = r.h * rows / total;
-		bar_y = r.y + (r.h - bar_h) * (tb->t.sb_count - tb->t.view) / (tb->t.sb_count ? tb->t.sb_count : 1);
+		bar_y = r.y + (r.h - bar_h) * (t->sb_count - t->view) / (t->sb_count ? t->sb_count : 1);
 	}
 	int band1 = r.y + rows * FONT_H;              /* the moved band ends here (the strip below it did not move) */
 	if (full) {
@@ -742,7 +767,11 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 		hit(x, y, &k, &a);
 		pjob = P_NONE;
 		if (k == P_BTN || k == P_CLOSE || k == P_PLUS) { pjob = k; pjob_arg = a; vwin_redraw(win); return; }
-		if (k == P_TAB) { if (cur != a) { cur = a; sel = 0; } vwin_redraw(win); return; }
+		if (k == P_TAB) {
+			if (cur != a) { cur = a; sel = 0; term_mark_all(&tabs[cur]->t); }
+			vwin_redraw(win);
+			return;
+		}
 		if (y < S(ROW_H)) {                       /* the free part of the tab row: move; a double click maximises */
 			long long now = vwin_now_ms();
 			if (now - last_row_click < 400) { last_row_click = 0; vwin_toggle_maximize(win); return; }

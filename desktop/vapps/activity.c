@@ -51,6 +51,9 @@
 #include <unistd.h>
 
 #define INTERVAL_MS 2000
+#define BACKGROUND_INTERVAL_MS 6000
+/* PF_KTHREAD in the Linux /proc/PID/stat flags field. */
+#define PROC_KTHREAD 0x00200000u
 
 static const char *apps_cg = "/sys/fs/cgroup/apps", *status_file = "/run/vinit/status", *app_dir = "/usr/share/apps";
 static const char *meminfo_file = "/proc/meminfo";
@@ -277,29 +280,36 @@ static int read_proc(int pid, struct proc *p)
 	/* after ") ": state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice
 	   threads itrealvalue starttime */
 	char st;
-	unsigned long long f[20] = { 0 };
+	unsigned flags;
+	unsigned long long utime, stime, start;
 	int ppid;
-	if (sscanf(e + 2, "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu", &st, &ppid, &f[0], &f[1], &f[2]) != 5) return -1;
-	if (st == 'Z' || st == 'X') return -1;                         /* ended, only not collected yet: no longer anybody's */
+	if (sscanf(e + 2, "%c %d %*d %*d %*d %*d %u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
+	           &st, &ppid, &flags, &utime, &stime, &start) != 6) return -1;
+	/* Kernel threads have no app, userspace memory or DRM clients. System totals account for their CPU time. */
+	if (st == 'Z' || st == 'X' || (flags & PROC_KTHREAD)) return -1;
 	memset(p, 0, sizeof *p);
 	p->pid = pid;
 	p->ppid = ppid;
-	p->ticks = f[0] + f[1];
-	p->start = f[2];
+	p->ticks = utime + stime;
+	p->start = start;
 	p->app = -1;
 	p->row = -1;
+	const char *comm = strchr(text, '(');
+	if (comm && comm < e) {
+		size_t len = (size_t)(e - comm - 1);
+		if (len >= sizeof p->comm) len = sizeof p->comm - 1;
+		memcpy(p->comm, comm + 1, len);
+	}
 	snprintf(path, sizeof path, "/proc/%d/io", pid);
 	if (read_file(path, text, sizeof text) > 0) {
 		p->rd = field_ull(text, "read_bytes");
 		p->wr = field_ull(text, "write_bytes");
 	}
-	snprintf(path, sizeof path, "/proc/%d/comm", pid);
-	if (read_file(path, text, sizeof text) > 0) { text[strcspn(text, "\n")] = 0; snprintf(p->comm, sizeof p->comm, "%.15s", text); }
 	return 0;
 }
 
 /* Pss of a process (kB) and its parts: own memory (Pss_Anon), program files (Pss_File), shared memory (Pss_Shmem: memfd, tmpfs
-   files mapped in). All 0 for kernel threads. */
+   files mapped in). */
 static void proc_pss(struct proc *p)
 {
 	char path[64], text[2048];
@@ -322,8 +332,6 @@ static void sample_gpu(struct proc *set, int n)
 	static long long seen[MAX_CLIENTS];
 	int nseen = 0;
 	for (int i = 0; i < n; i++) {
-		/* Kernel threads have no userspace file descriptors or DRM clients. */
-		if (set[i].ppid == 2) continue;
 		char dpath[64];
 		snprintf(dpath, sizeof dpath, "/proc/%d/fd", set[i].pid);
 		DIR *d = opendir(dpath);
@@ -670,8 +678,7 @@ static void sample(void)
 	}
 	long long rows_kb = 0, pss_shmem_kb = 0;
 	for (int i = 0; i < n; i++) {
-		/* Threads created by kthreadd have no userspace mappings. */
-		if (cur[i].ppid != 2) proc_pss(&cur[i]);
+		proc_pss(&cur[i]);
 		long long pss = cur[i].pss;
 		pss_shmem_kb += cur[i].shm;
 		struct proc *o = find_proc(old, nold, cur[i].pid);
@@ -778,6 +785,14 @@ static struct vwin *win;
 static long long next_at, quit_at;                            /* the next sample; the end of a timed test run (--secs) */
 static long long note_until;              /* a note that is not a question goes away by itself */
 
+static void schedule_timer(struct vwin *w)
+{
+	long long due = next_at;
+	if (quit_at && quit_at < due) due = quit_at;
+	if (!confirm_key[0] && note[0] && note_until && note_until < due) due = note_until;
+	vwin_wake_at(w, due);
+}
+
 static void end_app(const char *id)
 {
 	char p[400];
@@ -789,7 +804,7 @@ static void end_app(const char *id)
 	snprintf(note, sizeof note, ok ? "%s was ended." : "%s could not be ended.", a ? a->name : id);
 	note_until = vwin_now_ms() + 6000;
 	next_at = vwin_now_ms() + 300;                                 /* look again at once: the ended app leaves the list */
-	vwin_wake_at(win, next_at);
+	schedule_timer(win);
 }
 
 /* ---- the window ----------------------------------------------------------------------------------------------------------------- */
@@ -1231,19 +1246,35 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 static void on_resized(struct vwin *w) { ui.s = w->scale; full_due = 1; }
 static void on_timer(struct vwin *w)
 {
-	(void)w;
 	long long now = vwin_now_ms();
-	if (quit_at && now >= quit_at) { vwin_quit(win); return; }
+	if (quit_at && now >= quit_at) { vwin_quit(w); return; }
+	if (!confirm_key[0] && note[0] && note_until && now >= note_until) {
+		note[0] = 0;
+		note_until = 0;
+		full_due = 1;
+		vwin_redraw(w);
+	}
 	if (now >= next_at) {
 		sample();
-		if (!confirm_key[0] && note[0] && note_until && now >= note_until) { note[0] = 0; note_until = 0; }
-		next_at = now + interval_ms;
+		int period = !w->kbd && interval_ms < BACKGROUND_INTERVAL_MS ? BACKGROUND_INTERVAL_MS : interval_ms;
+		next_at = now + period;
 		full_due = 1;                                              /* new numbers everywhere */
-		vwin_redraw(win);
+		vwin_redraw(w);
 	}
-	vwin_wake_at(win, quit_at && quit_at < next_at ? quit_at : next_at);
+	schedule_timer(w);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; (void)has; full_due = 1; vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has)
+{
+	/* Refresh promptly on return from background polling, with enough time between samples to measure rates. */
+	long long now = vwin_now_ms();
+	if (has && next_at > now + interval_ms) {
+		long long earliest = (long long)(last_t * 1000) + 500;
+		next_at = earliest > now ? earliest : now;
+		schedule_timer(w);
+	}
+	full_due = 1;
+	vwin_redraw(w);
+}
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };
@@ -1328,7 +1359,7 @@ int main(int argc, char **argv)
 	sample();
 	next_at = vwin_now_ms() + 500;                     /* the first rates after half a second, then every 2 s */
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;
-	vwin_wake_at(win, next_at);
+	schedule_timer(win);
 	vwin_redraw(win);
 	vwin_run(win);
 	vwin_destroy(win);

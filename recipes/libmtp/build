@@ -1,0 +1,5 @@
+# Voidix has no udev daemon. Keep the probe and rules out of the package.
+CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-static --with-udev=/usr/lib/udev
+make
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/lib/udev"
