@@ -1,3 +1,0 @@
-CONFIG_SITE= ./configure --prefix=/usr $VX_HOST --disable-udev --disable-static
-make
-make DESTDIR="$DEST" install

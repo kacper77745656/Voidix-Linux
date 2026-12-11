@@ -1,7 +1,0 @@
-name        = libusb
-version     = 1.0.30
-release     = 1
-description = Userspace USB device access
-license     = LGPL-2.1-or-later
-source      = https://deb.debian.org/debian/pool/main/libu/libusb-1.0/libusb-1.0_1.0.30.orig.tar.bz2
-sha256      = fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
