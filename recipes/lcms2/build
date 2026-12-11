@@ -1,0 +1,6 @@
+[ -n "$VX_HOST" ] && { echo "lcms2 is built in normal mode only"; exit 1; }
+./configure --prefix=/usr --libdir=/usr/lib --disable-static --without-jpeg --without-tiff
+make -j"$JOBS"
+make DESTDIR="$DEST" install
+rm -rf "$DEST/usr/bin" "$DEST/usr/share/doc" "$DEST/usr/share/man"
+install -Dm644 LICENSE "$DEST/usr/share/licenses/lcms2/LICENSE"

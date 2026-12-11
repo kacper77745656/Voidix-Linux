@@ -12,7 +12,8 @@ mkdir -p "$W/core/lib" "$W/core/vterm" "$W/desktop" "$W/tests"
 cp_tree() { # SRC DST: copy the tree, keep modification times (so make rebuilds only what changed), skip build products
 	tar -C "$1" --exclude='*.o' --exclude='*-protocol.[ch]' --exclude=vcomp/vcomp --exclude=vshell/vshell --exclude=vtestwin/vtestwin \
 	    --exclude=vglwin/vglwin --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter \
-	    --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase -cf - . | tar -C "$2" -xf -
+	    --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase \
+	    --exclude=vapps/vimage --exclude=vapps/vpdf -cf - . | tar -C "$2" -xf -
 }
 cp_tree "$R/desktop" "$W/desktop" || exit 1
 tar -C "$R/core/lib" -cf - . | tar -C "$W/core/lib" -xf -

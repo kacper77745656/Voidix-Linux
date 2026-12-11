@@ -74,6 +74,19 @@ static const char gpu_fs_tex_src[] =
 	"	gl_FragColor = o * u_alpha;\n"
 	"}\n";
 
+/* Full-resolution built-in wallpaper: look up the exact RGB value of the two-byte index. */
+static const char gpu_fs_wallpaper_src[] =
+	"precision highp float;\n"
+	"varying vec2 v_uv;\n"
+	"uniform highp sampler2D u_tex;\n"
+	"uniform highp sampler2D u_palette;\n"
+	"uniform float u_h;\n"
+	"void main() {\n"
+	"	vec2 i = floor(texture2D(u_tex, v_uv).rg * 255.0 + 0.5);\n"
+	"	vec2 uv = (i + 0.5) / vec2(256.0, u_h);\n"
+	"	gl_FragColor = vec4(texture2D(u_palette, uv).bgr, 1.0);\n"
+	"}\n";
+
 /* A rectangle of one colour with rounded corners (all radii 0: a plain rectangle). u_color is straight (not premultiplied). */
 static const char gpu_fs_rrect_src[] =
 	GPU_FS_COMMON

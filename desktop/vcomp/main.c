@@ -69,7 +69,8 @@ struct vcomp {
 	int uev_fd;                    /* the kernel's device messages (a screen plugged in or out), -1 if not available */
 	struct sprite ext_cursors[CUR_COUNT];   /* the pointer shapes at the external screen's size (made with it) */
 	int ext_hwcur;                 /* the external screen shows its own hardware pointer */
-	unsigned bg_tex, box_tex, cur_tex[CUR_COUNT];
+	struct gpu_wallpaper background;
+	unsigned box_tex, cur_tex[CUR_COUNT];
 	int box_tex_dirty;
 	struct input input;
 	struct link link;              /* the connection to vpower */
@@ -460,7 +461,7 @@ static int grab_screen(void *ctx, struct wl_client *skip, uint32_t *out, int w, 
 	if (!tex) return -1;
 	int r = -1;
 	if (gpu_target_picture(g, tex, (struct rect){ 0, 0, w, h }) == 0) {
-		gpu_draw_texture(g, v->bg_tex, (struct rect){ 0, 0, w, h }, GPU_OPAQUE, 1.0f);
+		gpu_wallpaper_draw(g, &v->background, (struct rect){ 0, 0, w, h });
 		srv_render_capture(v->srv, skip);
 		r = gpu_read_picture(g, w, h, out);
 	}
@@ -469,12 +470,8 @@ static int grab_screen(void *ctx, struct wl_client *skip, uint32_t *out, int w, 
 	return r;
 }
 
-/* The whole picture again, every frame (the GPU does not care about small damage, and a frame's buffer is not the last one). */
-/* The background texture for the wallpaper LOOK_DIR/look names (maintainer, 2026-11-22): the slant (the default) or an abstract one,
-   worked out as a small picture that the GPU stretches smoothly (a quarter of the screen each way; the slant an eighth, as
-   before), or the user's picture, which Settings decoded into LOOK_DIR/wallpaper: cut to the screen's shape ("Fill") and
-   made no bigger than the screen, so it takes at most a screen's worth of GPU memory (about 20 MB at 2880 x 1800). A
-   picture that cannot be read gives the slant. Made again only when the wallpaper changed; the whole screen is drawn again. */
+/* Slant is sampled at low resolution. Smoke and Night keep every pixel in a lossless palette texture.
+   Custom pictures keep the original RGBA path, including smooth scaling when needed. */
 static void bg_make(struct vcomp *v, int force)
 {
 	struct look l;
@@ -485,9 +482,9 @@ static void bg_make(struct vcomp *v, int force)
 	if (!strcmp(l.wallpaper, "picture") && stat(path, &st) == 0)
 		snprintf(key, sizeof key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
 	else snprintf(key, sizeof key, "%s", strcmp(l.wallpaper, "picture") ? l.wallpaper : "slant");
-	if (!force && v->bg_tex && !strcmp(key, v->wp_key)) return;
+	if (!force && v->background.texture && !strcmp(key, v->wp_key)) return;
 	double t0 = mono_us();
-	unsigned tex = 0;
+	struct gpu_wallpaper bg = { 0 };
 	const char *what = key;
 	if (!strncmp(key, "picture", 7)) {
 		int pw, ph, w, h;
@@ -500,24 +497,25 @@ static void bg_make(struct vcomp *v, int force)
 		}
 		else if (pix) fit = draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
 		free(pix);
-		if (fit) { tex = gpu_texture_new_smooth(w, h, fit); what = "the user's picture"; }
+		if (fit) { bg = gpu_wallpaper_new(&v->gpu, w, h, fit, 0); what = "the user's picture"; }
 		else fprintf(stderr, "vcomp: the wallpaper picture cannot be read (%s): the slant instead\n", strerror(errno));
 		free(fit);
 		if (fit) gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
 		malloc_trim(0);                                /* the 20 MB back to the system at once */
 	}
-	if (!tex) {
+	if (!bg.texture) {
 		int kind = look_wallpaper_kind(strncmp(key, "picture", 7) ? key : "slant");
 		int div = draw_wallpaper_div(kind);
 		struct canvas bc = { (v->kms.width + div - 1) / div, (v->kms.height + div - 1) / div, NULL };
 		bc.pix = calloc((size_t)bc.w * bc.h, 4);
 		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory for the wallpaper\n"); return; }
 		draw_wallpaper(&bc, kind, v->kms.width, v->kms.height);
-		tex = gpu_texture_new_smooth(bc.w, bc.h, bc.pix);
+		bg = gpu_wallpaper_new(&v->gpu, bc.w, bc.h, bc.pix, kind == WP_SMOKE || kind == WP_NIGHT);
 		free(bc.pix);
 	}
-	if (v->bg_tex) gpu_texture_free(v->bg_tex);
-	v->bg_tex = tex;
+	if (!bg.texture) { fprintf(stderr, "vcomp: could not upload wallpaper\n"); return; }
+	gpu_wallpaper_free(&v->background);
+	v->background = bg;
 	snprintf(v->wp_key, sizeof v->wp_key, "%s", key);
 	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 	v->nhist = 0;                                  /* every buffer must be drawn whole again */
@@ -536,7 +534,7 @@ static void look_event(struct vcomp *v)
 static void draw_bg(void *ctx)
 {
 	struct vcomp *v = ctx;
-	gpu_draw_texture(&v->gpu, v->bg_tex, (struct rect){ 0, 0, v->kms.width, v->kms.height }, GPU_OPAQUE, 1.0f);
+	gpu_wallpaper_draw(&v->gpu, &v->background, (struct rect){ 0, 0, v->kms.width, v->kms.height });
 }
 
 /* Each part of the frame (frame_clip) is drawn on its own, everything in it from the wallpaper up, cut to that part. */
@@ -840,6 +838,7 @@ int main(int argc, char **argv)
 	input_close(&v->input);
 	ext_stop(v);                                     /* the TV goes dark (the laptop keeps its last picture) */
 	if (v->uev_fd >= 0) close(v->uev_fd);
+	gpu_wallpaper_free(&v->background);
 	gpu_close(&v->gpu, &v->kms, v->active);          /* the picture stays on screen for the next program (only if we had the screen) */
 	kms_close(&v->kms);
 	return v->failed ? 1 : 0;

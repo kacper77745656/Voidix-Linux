@@ -19,7 +19,7 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet vapps/vdatabase
+PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet vapps/vdatabase vapps/vimage vapps/vpdf
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
 all: $(PROGS)
@@ -100,7 +100,7 @@ $(VSHELL_OBJS) $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
-vcomp/vcomp: vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/ttf.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
+vcomp/vcomp: vcomp/wp_palette.o vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/ttf.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
 		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lEGL -lGLESv2 -lgbm -lxcb -lxcb-composite -lxcb-xfixes -lxcb-res -lpthread -lm
 
@@ -165,7 +165,8 @@ vapps/voidix-capture-v1-protocol.o: vapps/voidix-capture-v1-protocol.c $(VAPPS_G
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 vapps/voidix-scroll-v1-protocol.o: vapps/voidix-scroll-v1-protocol.c $(VAPPS_GEN)
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-VAPPS_LIB = vapps/vwin.o vapps/vui.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
+VWIN_LIB = vapps/vwin.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o
+VAPPS_LIB = $(VWIN_LIB) vapps/vui.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
 $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
@@ -173,7 +174,8 @@ vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
-vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+vapps/vsformula.o: vapps/vsformula.def
+vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vsformula.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
@@ -181,6 +183,23 @@ vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
+
+CAIRO_CFLAGS ?= -I$(DEPS)/include/cairo
+JPEG_CFLAGS ?=
+JPEG_LIBS ?= -ljpeg
+VIEWER_LCMS ?= 1
+ifeq ($(VIEWER_LCMS),1)
+vapps/viewimage.o: CPPFLAGS += -DVIEWER_LCMS
+IMAGE_COLOR_LIB = -llcms2
+endif
+vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: vapps/viewer.h
+vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: CPPFLAGS += $(CAIRO_CFLAGS)
+vapps/viewimage.o: CPPFLAGS += $(JPEG_CFLAGS)
+VIEWER_LIB = vapps/viewer.o $(VWIN_LIB) vkit/vk_gfx.o vkit/vk_text.o vkit/vk_key.o vkit/vk_dmg.o vcomp/text.o vcomp/ttf.o
+vapps/vimage: vapps/viewimage.o $(VIEWER_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lcairo -lpng $(JPEG_LIBS) -lwebpdemux -lwebp $(IMAGE_COLOR_LIB) -lm
+vapps/vpdf: vapps/viewpdf.o $(VIEWER_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lcairo -ldl -lm
 vapps/terminal.o: vapps/terminal.c $(VAPPS_GEN) $(wildcard vapps/*.h vkit/*.h) $(TERMDIR)/term.h
 	$(CC) $(CPPFLAGS) -Ivapps -I$(TERMDIR) $(CFLAGS) $(WARN) -c -o $@ $<
 vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
@@ -207,6 +226,10 @@ install: all
 	install -Dm644 apps/activity.app $(DESTDIR)/usr/share/apps/activity.app
 	install -Dm755 vapps/vterminal $(DESTDIR)/usr/bin/vterminal
 	install -Dm644 apps/terminal.app $(DESTDIR)/usr/share/apps/terminal.app
+	install -Dm755 vapps/vimage $(DESTDIR)/usr/bin/vimage
+	install -Dm644 apps/image.app $(DESTDIR)/usr/share/apps/image.app
+	install -Dm755 vapps/vpdf $(DESTDIR)/usr/bin/vpdf
+	install -Dm644 apps/pdf.app $(DESTDIR)/usr/share/apps/pdf.app
 	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
 	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
 	install -Dm644 services/xwayland $(DESTDIR)/usr/lib/voidix/services/xwayland
@@ -222,10 +245,11 @@ clean:
 
 # 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
 # Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
-VERSION = 0.76
+VERSION = 0.77
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vapps/voidix-scroll-v1-*' \
+		--exclude=vapps/vimage --exclude=vapps/vpdf \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz

@@ -11,9 +11,9 @@ const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0 };
 struct wsnap {
 	char *buf;
 	struct wd_style *sty;
-	size_t len;
+	size_t len, cap;
 	struct wd_para *para;
-	int npara;
+	int npara, cap_para;
 	size_t caret, anchor, bytes;
 };
 
@@ -412,8 +412,8 @@ static struct wsnap *snap_take(const struct wdoc *d, size_t caret, size_t anchor
 	memcpy(s->buf, d->buf, d->len);
 	memcpy(s->sty, d->sty, d->len * sizeof *s->sty);
 	memcpy(s->para, d->para, (size_t)d->npara * sizeof *s->para);
-	s->len = d->len;
-	s->npara = d->npara;
+	s->len = s->cap = d->len;
+	s->npara = s->cap_para = d->npara;
 	s->caret = caret;
 	s->anchor = anchor;
 	s->bytes = d->len * (1 + sizeof *s->sty) + (size_t)d->npara * sizeof *s->para + sizeof *s;
@@ -423,8 +423,8 @@ static struct wsnap *snap_take(const struct wdoc *d, size_t caret, size_t anchor
 static void snap_restore(struct wdoc *d, struct wsnap *s)
 {
 	free(d->buf); free(d->sty); free(d->para);
-	d->buf = s->buf; d->sty = s->sty; d->len = d->cap = s->len;
-	d->para = s->para; d->npara = d->cap_para = s->npara;
+	d->buf = s->buf; d->sty = s->sty; d->len = s->len; d->cap = s->cap;
+	d->para = s->para; d->npara = s->npara; d->cap_para = s->cap_para;
 	free(s);
 }
 
@@ -444,16 +444,20 @@ static void clear_redo(struct wdoc *d)
 	d->nredo = 0;
 }
 
-void wd_checkpoint(struct wdoc *d, size_t caret, size_t anchor, int key)
+static void remember_undo(struct wdoc *d, struct wsnap *s, int key)
 {
-	if (key && key == d->undo_key && d->nundo) return;
-	struct wsnap *s = snap_take(d, caret, anchor);
-	if (!s) return;
 	clear_redo(d);
 	d->undo_bytes += s->bytes;
 	trim_undo(d);
 	d->undo[d->nundo++] = s;
 	d->undo_key = key;
+}
+
+void wd_checkpoint(struct wdoc *d, size_t caret, size_t anchor, int key)
+{
+	if (key && key == d->undo_key && d->nundo) return;
+	struct wsnap *s = snap_take(d, caret, anchor);
+	if (s) remember_undo(d, s, key);
 }
 
 void wd_undo_break(struct wdoc *d) { d->undo_key = 0; }
@@ -496,6 +500,111 @@ int wd_redo(struct wdoc *d, size_t *caret, size_t *anchor)
 	d->modified = 1;
 	d->undo_key = 0;
 	return 1;
+}
+
+/* ---- find and replace ------------------------------------------------------------------------------------------------ */
+
+static int inline_text(const char *text, size_t n)
+{
+	for (size_t i = 0; i < n;) {
+		const unsigned char *p = (const unsigned char *)text + i;
+		int len = wd_u8len(p, n - i);
+		if (!len) return 0;
+		uint32_t cp = decode(p, len);
+		if ((cp < 32 && cp != '\t') || (cp >= 127 && cp <= 159) || cp == 0x2028 || cp == 0x2029 || cp == 0xfeff) return 0;
+		i += (size_t)len;
+	}
+	return 1;
+}
+
+static unsigned char lower_ascii(unsigned char c)
+{
+	return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+static int matches(const char *p, const char *find, size_t n, int match_case)
+{
+	if (match_case) return !memcmp(p, find, n);
+	for (size_t i = 0; i < n; i++) if (lower_ascii(p[i]) != lower_ascii(find[i])) return 0;
+	return 1;
+}
+
+static size_t find_forward(const char *buf, size_t start, size_t end, const char *find, size_t n, int match_case)
+{
+	if (n > end || start > end - n) return SIZE_MAX;
+	if (match_case) {
+		const char *p = memmem(buf + start, end - start, find, n);
+		return p ? (size_t)(p - buf) : SIZE_MAX;
+	}
+	for (size_t i = start; i <= end - n; i++) if (matches(buf + i, find, n, 0)) return i;
+	return SIZE_MAX;
+}
+
+size_t wd_find(const struct wdoc *d, const char *text, size_t start, int match_case, int backward)
+{
+	size_t n = strlen(text), end = d->len - 1;
+	if (!n || n > end || !inline_text(text, n)) return SIZE_MAX;
+	if (!backward) return find_forward(d->buf, start, end, text, n, match_case);
+	if (start > end - n + 1) start = end - n + 1;
+	while (start) {
+		start--;
+		if (matches(d->buf + start, text, n, match_case)) return start;
+	}
+	return SIZE_MAX;
+}
+
+int wd_replace(struct wdoc *d, const char *find, const char *replace, int match_case, int all,
+               size_t *caret, size_t *anchor)
+{
+	size_t qn = strlen(find), rn = strlen(replace), end = d->len - 1;
+	if (!qn || qn > end) return 0;
+	if (rn > WD_MAX_TEXT || !inline_text(find, qn) || !inline_text(replace, rn)) return -1;
+	size_t lo = *caret < *anchor ? *caret : *anchor, hi = *caret > *anchor ? *caret : *anchor;
+	int count = 0;
+	if (all) {
+		for (size_t at = 0; (at = find_forward(d->buf, at, end, find, qn, match_case)) != SIZE_MAX; at += qn)
+			count++;
+	} else if (hi <= end && hi - lo == qn && matches(d->buf + lo, find, qn, match_case)) count = 1;
+	if (!count) return 0;
+	if (rn > qn && (rn - qn) > (WD_MAX_TEXT - d->len) / (size_t)count) return -1;
+	size_t len = d->len - (size_t)count * qn + (size_t)count * rn;
+	char *buf = malloc(len);
+	struct wd_style *style = malloc(len * sizeof *style);
+	struct wd_para *para = malloc((size_t)d->npara * sizeof *para);
+	struct wsnap *before = malloc(sizeof *before);
+	if (!buf || !style || !para || !before) { free(buf); free(style); free(para); free(before); return -1; }
+	size_t out = 0, first = SIZE_MAX;
+	for (int p = 0; p < d->npara; p++) {
+		para[p] = d->para[p];
+		para[p].start = (int)out;
+		size_t pos = (size_t)d->para[p].start, pe = wd_para_end(d, p);
+		while (pos <= pe) {
+			size_t at = all ? find_forward(d->buf, pos, pe, find, qn, match_case) :
+			            pos <= lo && lo < pe ? lo : SIZE_MAX;
+			size_t copy = (at == SIZE_MAX ? pe + 1 : at) - pos;
+			memcpy(buf + out, d->buf + pos, copy);
+			memcpy(style + out, d->sty + pos, copy * sizeof *style);
+			out += copy;
+			if (at == SIZE_MAX) break;
+			memcpy(buf + out, replace, rn);
+			for (size_t j = 0; j < rn; j++) style[out + j] = d->sty[at];
+			out += rn;
+			if (first == SIZE_MAX) first = out;
+			pos = at + qn;
+		}
+	}
+	*before = (struct wsnap){
+		.buf = d->buf, .sty = d->sty, .len = d->len, .cap = d->cap,
+		.para = d->para, .npara = d->npara, .cap_para = d->cap_para, .caret = *caret, .anchor = *anchor,
+		.bytes = d->cap * (1 + sizeof *style) + (size_t)d->cap_para * sizeof *para + sizeof *before,
+	};
+	remember_undo(d, before, 0);
+	d->buf = buf; d->sty = style; d->len = d->cap = len;
+	d->para = para; d->cap_para = d->npara;
+	d->modified = 1;
+	d->version++;
+	*caret = *anchor = first;
+	return count;
 }
 
 /* ---- files ------------------------------------------------------------------------------------------------------------ */

@@ -47,6 +47,10 @@ static long long quit_at;
 static char *file_path = vk_nothing;        /* "" for a document that has not been saved */
 static int file_kind = WF_VXD;
 static int txt_ok;                          /* the person agreed to lose the formatting in this .txt file */
+enum { FIND_CLOSED, FIND_TEXT, FIND_REPLACE };
+static int find_mode, find_case, find_fid, replace_fid;
+static char find_text[256], replace_text[256];
+static int dragging, drag_scroll, last_px, last_py;
 
 static void rearm(void);
 static int R_(int n) { return n * win->scale; }
@@ -413,8 +417,8 @@ static void geom(void)
 	int rows = tb_rows(W, NULL, NULL);
 	G.tb_h = rows * 46 * s + 4 * s;
 	G.status_h = 28 * s;
-	G.dr_y = G.tb_h;
-	G.dr_h = H - G.tb_h - G.status_h;
+	G.dr_y = G.tb_h + (find_mode == FIND_REPLACE ? 80 : find_mode == FIND_TEXT ? 40 : 0) * s;
+	G.dr_h = H - G.dr_y - G.status_h;
 	if (G.dr_h < 40 * s) G.dr_h = 40 * s;
 	G.paper_w = 816 * s;
 	if (G.paper_w > W - 32 * s) G.paper_w = W - 32 * s;
@@ -750,6 +754,64 @@ static void paste(void)
 }
 
 static void select_all(void) { anchor_ = 0; caret = doc->len - 1; caret_eol = 0; pend_on = 0; wd_undo_break(doc); touch(); }
+
+static int find_step(int backward, int include_selection)
+{
+	if (!*find_text) return 0;
+	size_t start = backward || include_selection ? sel_lo() : sel_hi();
+	size_t found = wd_find(doc, find_text, start, find_case, backward);
+	if (found == SIZE_MAX)
+		found = wd_find(doc, find_text, backward ? doc->len : 0, find_case, backward);
+	if (found == SIZE_MAX) { say("No matches for “%s”.", find_text); return 0; }
+	anchor_ = found;
+	set_caret(found + strlen(find_text), 1, 0);
+	want_x = -1;
+	ensure_visible();
+	say("Match selected.");
+	return 1;
+}
+
+static void find_open(int mode)
+{
+	if (find_mode == FIND_CLOSED && has_sel() && sel_hi() - sel_lo() < sizeof find_text) {
+		size_t n = sel_hi() - sel_lo();
+		if (!memchr(doc->buf + sel_lo(), '\n', n)) {
+			memcpy(find_text, doc->buf + sel_lo(), n);
+			find_text[n] = 0;
+		}
+	}
+	find_mode = mode;
+	dragging = drag_scroll = 0;
+	vui_focus_next(&ui);
+	ensure_visible();
+	vwin_redraw(win);
+}
+
+static void find_close(void)
+{
+	find_mode = FIND_CLOSED;
+	vui_focus(&ui, -1);
+	ensure_visible();
+	vwin_redraw(win);
+}
+
+static void replace_match(int all)
+{
+	if (!*find_text) return;
+	int count = wd_replace(doc, find_text, replace_text, find_case, all, &caret, &anchor_);
+	if (count < 0) { say("Could not replace the text. Check the text and document size."); return; }
+	if (count == 0) {
+		if (all) say("No matches for “%s”.", find_text);
+		else find_step(0, 1);
+		return;
+	}
+	caret_eol = pend_on = 0;
+	want_x = -1;
+	touch();
+	ensure_visible();
+	if (!all) find_step(0, 0);
+	say("Replaced %d occurrence%s.", count, count == 1 ? "" : "s");
+}
 
 /* ---- formatting -------------------------------------------------------------------------------------------------------- */
 
@@ -1288,8 +1350,8 @@ static void cmd_open(void)
 
 /* ---- the toolbar ------------------------------------------------------------------------------------------------------- */
 
-enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_COUNT };
-static const int gw[G_COUNT] = { 180, 110, 122, 40, 148, 56, 72, 120 };      /* logical pixels */
+enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_FIND, G_COUNT };
+static const int gw[G_COUNT] = { 180, 110, 122, 40, 148, 56, 72, 120, 60 };  /* logical pixels */
 #define BTN 34
 
 /* Where the groups go: as many in a row as fit. Returns the rows used. */
@@ -1362,6 +1424,10 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	{
 		struct vui_rect r = R(c->w - (BTN + 10) * s, 7 * s, bw, bw);
 		if (vui_kebab(&ui, r, popup == P_MENU)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = r; }
+	}
+	if (vui_button(&ui, R(gx[G_FIND], GROUP_Y(G_FIND), gw[G_FIND] * s, bw), "Find", find_mode != FIND_CLOSED, 1)) {
+		if (find_mode == FIND_CLOSED) find_open(FIND_TEXT);
+		else find_close();
 	}
 	/* B I U */
 	{
@@ -1587,7 +1653,7 @@ static void status_bar(struct vk_canvas *c)
 static void pop_size(int *pw, int *ph, int *n)
 {
 	int s = win->scale;
-	*n = popup == P_MENU ? 3 : 4;
+	*n = popup == P_MENU ? 5 : 4;
 	*pw = (popup == P_SPACE ? 90 : popup == P_MENU ? 220 : 170) * s;
 	*ph = *n * 36 * s + 8 * s;
 }
@@ -1622,7 +1688,8 @@ static void draw_popup(struct vk_canvas *c)
 			int cur = popup == P_SPACE ? (i == 0 ? 100 : i == 1 ? 115 : i == 2 ? 150 : 200) == in.spacing : popup == P_MENU ? 0 : in.head == i;
 			if (vui_row(&ui, r, cur, (float)(6 * s))) pick = i;
 			if (popup == P_MENU) {
-				const char *l[3] = { "Save as...", "Export to Word (.docx)...", dark ? "Light mode" : "Dark mode" };
+				const char *l[] = { "Save as...", "Export to Word (.docx)...", dark ? "Light mode" : "Dark mode",
+				                    "Find…   Ctrl+F", "Replace…   Ctrl+H" };
 				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
 			} else if (popup == P_SPACE) {
 				static const char *const l[4] = { "1.0", "1.15", "1.5", "2.0" };
@@ -1635,11 +1702,42 @@ static void draw_popup(struct vk_canvas *c)
 		if (pick >= 0) {
 			int which = popup;
 			popup = P_NONE;
-			if (which == P_MENU) { if (pick == 0) open_saveas(); else if (pick == 1) open_export(); else theme_toggle(); }
+			if (which == P_MENU) {
+				if (pick == 0) open_saveas();
+				else if (pick == 1) open_export();
+				else if (pick == 2) theme_toggle();
+				else find_open(pick == 3 ? FIND_TEXT : FIND_REPLACE);
+			}
 			else if (which == P_SPACE) para_set(WP_SPACING, pick == 0 ? 100 : pick == 1 ? 115 : pick == 2 ? 150 : 200);
 			else para_set(WP_HEAD, pick);
 		}
 	}
+}
+
+static void draw_find(struct vk_canvas *c)
+{
+	if (find_mode == FIND_CLOSED) return;
+	int s = win->scale, y = G.tb_h, x = c->w - 264 * s, h = 30 * s;
+	vk_rrect(c, 0, (float)y, (float)c->w, (float)(G.dr_y - y), 0, C_PANEL);
+	char previous[sizeof find_text];
+	memcpy(previous, find_text, sizeof previous);
+	find_fid = ui.nid;
+	int entered = vui_field(&ui, R(12 * s, y + 5 * s, x - 20 * s, h), find_text, sizeof find_text, 0, "Find text");
+	int prev = vui_button(&ui, R(x, y + 5 * s, 60 * s, h), "Previous", 0, *find_text != 0);
+	int next = vui_button(&ui, R(x + 64 * s, y + 5 * s, 52 * s, h), "Next", 0, *find_text != 0);
+	int match_case = vui_button(&ui, R(x + 120 * s, y + 5 * s, 88 * s, h), "Match case", find_case, 1);
+	int close = vui_button(&ui, R(x + 212 * s, y + 5 * s, 40 * s, h), "×", 0, 1);
+	if (match_case) find_case = !find_case;
+	if (entered < 0 || close) { find_close(); return; }
+	if (entered > 0 || prev || next) find_step(prev, 0);
+	else if (match_case || strcmp(find_text, previous)) find_step(0, 1);
+	if (find_mode != FIND_REPLACE) return;
+	replace_fid = ui.nid;
+	int replaced = vui_field(&ui, R(12 * s, y + 45 * s, x - 20 * s, h), replace_text, sizeof replace_text, 0, "Replace with");
+	int one = vui_button(&ui, R(x, y + 45 * s, 100 * s, h), "Replace", 0, *find_text != 0);
+	int all = vui_button(&ui, R(x + 104 * s, y + 45 * s, 104 * s, h), "Replace all", 0, *find_text != 0);
+	if (replaced < 0) find_close();
+	else if (replaced > 0 || one || all) replace_match(all);
 }
 
 /* ---- word wrap for the dialogs' text (as in the Files app) ------------------------------------------------------------- */
@@ -1793,20 +1891,23 @@ static void draw_modal(struct vk_canvas *c)
 
 /* ---- the window -------------------------------------------------------------------------------------------------------- */
 
-static int dragging, drag_scroll, last_px, last_py;
 
 static void draw(struct vwin *w, struct vk_canvas *c)
 {
+	int finding = find_mode != FIND_CLOSED && (ui.focus == -2 ||
+		(ui.focus >= 0 && (ui.focus == find_fid || ui.focus == replace_fid)));
 	vui_begin(&ui, c);
 	name_fid = -1;
+	find_fid = replace_fid = -1;
 	relayout();
 	vk_fill(c, C_BG);
 	int smx = ui.mx, smy = ui.my;
 	int blocked = modal != M_NONE || popup != P_NONE;
 	if (blocked) ui.mx = ui.my = -1;
 	int popup_before = popup;
-	draw_doc(c, w->kbd);
+	draw_doc(c, w->kbd && !finding);
 	toolbar(c, blocked);
+	if (modal == M_NONE) draw_find(c);
 	int opened_now = popup != popup_before;               /* the press that opened it is not "outside" */
 	status_bar(c);
 	if (blocked) { ui.mx = smx; ui.my = smy; }
@@ -1822,7 +1923,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		}
 	}
 	draw_modal(c);
-	if (ui.focus >= 0 && ui.focus != name_fid) ui.focus = -1;
+	if (ui.focus >= 0 && ui.focus != name_fid && ui.focus != find_fid && ui.focus != replace_fid) ui.focus = -1;
 	update_title();
 	vui_end(&ui);
 	rearm();
@@ -1950,6 +2051,18 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		return;
 	}
 	if (popup != P_NONE) { popup = P_NONE; vwin_redraw(win); if (code == KEY_ESC) return; }
+	if (ctrl && (code == KEY_F || code == KEY_H)) { find_open(code == KEY_H ? FIND_REPLACE : FIND_TEXT); return; }
+	if (code == KEY_F3) { if (*find_text) find_step(shift, 0); else find_open(FIND_TEXT); return; }
+	if (find_mode != FIND_CLOSED) {
+		if (code == KEY_ESC) { find_close(); return; }
+		if (ui.focus == -2 || (ui.focus >= 0 && (ui.focus == find_fid || ui.focus == replace_fid))) {
+			if (code == KEY_TAB && find_mode == FIND_REPLACE) vui_focus(&ui, ui.focus == find_fid ? replace_fid : find_fid);
+			else if (code == KEY_ENTER && shift && ui.focus == find_fid) find_step(1, 0);
+			else vui_key(&ui, code, ch, mods);
+			vwin_redraw(win);
+			return;
+		}
+	}
 	relayout();
 	if (ctrl) {
 		switch (code) {

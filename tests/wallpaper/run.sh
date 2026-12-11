@@ -10,7 +10,9 @@ B=$(mktemp -d /tmp/claude-0/wpbin.XXXXXX)
 CF="-O1 -g -fsanitize=address,undefined -I$R/desktop/vcomp -I$R/core/lib"
 cc $CF -o $B/look-tests $R/tests/wallpaper/look-tests.c $R/desktop/vcomp/look.c $R/desktop/vcomp/draw.c $SP -lm || exit 1
 cc $CF -o $B/render $R/tests/wallpaper/render.c $R/desktop/vcomp/draw.c $SP -lm || exit 1
+cc $CF -o $B/palette $R/tests/wallpaper/palette.c $R/desktop/vcomp/wp_palette.c $R/desktop/vcomp/draw.c $SP -lm || exit 1
 D=$(mktemp -d /tmp/claude-0/lookt.XXXXXX)
 ASAN_OPTIONS=detect_leaks=0 $B/look-tests $D; rc=$?
+ASAN_OPTIONS=detect_leaks=0 $B/palette || exit 1
 ASAN_OPTIONS=detect_leaks=0 $B/render $OUT > /dev/null && echo "wallpapers drawn into $OUT (wp0..wp2-small.ppm, each at the size the compositor makes it: draw_wallpaper_div)"
 exit $rc

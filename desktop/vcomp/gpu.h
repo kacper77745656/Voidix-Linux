@@ -32,7 +32,8 @@ struct gpu {
 	int w, h;
 	char vendor[64], renderer[96], version[64], egl_version[48];
 	struct gbm_bo *shown, *queued;   /* the buffer on screen, and the one a page flip is bringing */
-	struct gprog p_tex, p_rr, p_line, p_text;
+	struct gprog p_tex, p_rr, p_line, p_text, p_wallpaper;
+	int wallpaper_sampler;
 	unsigned long frames;
 	int linear;                      /* buffers made with the linear layout (fallback when the first layout cannot be shown) */
 	int tiled;                       /* buffers made with one of the screen's own layouts (kms_plane_modifiers) */
@@ -75,6 +76,11 @@ void gpu_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 unsigned gpu_texture_new(int w, int h, const uint32_t *pix);
 /* The same, but stretched smoothly when drawn larger than it is (the background: a small picture over the whole screen). */
 unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix);
+struct gpu_wallpaper { unsigned texture, palette; int rows; };
+/* Use a lossless index texture at 1:1 when supported. Always keeps an ordinary RGBA fallback. */
+struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pixels, int indexed);
+void gpu_wallpaper_draw(struct gpu *g, const struct gpu_wallpaper *wp, struct rect dst);
+void gpu_wallpaper_free(struct gpu_wallpaper *wp);
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);
 /* Replace `rows` rows of the picture, from row `y0` on (`pix` points at the first of them; the rows are `w` pixels wide). */
 void gpu_texture_update_rows(unsigned tex, int w, int y0, int rows, const uint32_t *pix);

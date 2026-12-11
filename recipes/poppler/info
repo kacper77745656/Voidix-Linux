@@ -1,0 +1,12 @@
+name        = poppler
+version     = 26.12.0
+release     = 1
+description = PDF renderer with Cairo and GLib bindings and font encoding data
+license     = GPL-2.0-or-later AND BSD-3-Clause AND GPL-2.0-only
+url         = https://poppler.freedesktop.org/
+source      = https://poppler.freedesktop.org/poppler-26.12.0.tar.xz
+sha256      = 1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024
+source      = https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz
+sha256      = c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74
+build-needs = xorgproto xtrans xcb-proto cairo pixman freetype fontconfig expat glib libffi pcre2 libX11 libXext libXrender libXau libXdmcp libxcb zlib bzip2-libs xz-libs brotli libpng libjpeg-turbo lcms2 openjpeg
+build-tools = cmake ninja python

@@ -1,6 +1,7 @@
 /* vsheet: see vsheet.h. */
 #define _GNU_SOURCE
 #include "vsheet.h"
+#include "vsformula.h"
 #include "vzip.h"
 #include <ctype.h>
 #include <math.h>
@@ -16,21 +17,25 @@ const uint32_t vs_fills[VS_NCOLOURS] = { 0xf3f4f6, 0xfde2e1, 0xfef3c7, 0xdcfce7,
 
 static unsigned hkey(int r, int c) { return (unsigned)r * 2654435761u ^ (unsigned)c * 40503u; }
 
-static void rehash(struct vsheet *s)
+static void index_cell(int *hash, int cap, const struct vs_cell *cl, int i)
+{
+	unsigned k = hkey(cl->r, cl->c) & (unsigned)(cap - 1);
+	while (hash[k] >= 0) k = (k + 1) & (unsigned)(cap - 1);
+	hash[k] = i;
+}
+
+static int rehash(struct vsheet *s, int total)
 {
 	int hc = 64;
-	while (hc < s->n * 2 + 16) hc *= 2;
+	while (hc < total * 2 + 16) hc *= 2;
 	int *h = malloc(sizeof *h * (size_t)hc);
-	if (!h) return;                                    /* keep the old table (still right for the cells it has) */
+	if (!h) return -1;
 	for (int i = 0; i < hc; i++) h[i] = -1;
-	for (int i = 0; i < s->n; i++) {
-		unsigned k = hkey(s->cells[i]->r, s->cells[i]->c) & (unsigned)(hc - 1);
-		while (h[k] >= 0) k = (k + 1) & (unsigned)(hc - 1);
-		h[k] = i;
-	}
+	for (int i = 0; i < s->n; i++) index_cell(h, hc, s->cells[i], i);
 	free(s->hash);
 	s->hash = h;
 	s->hcap = hc;
+	return 0;
 }
 
 struct vsheet *vs_new(void)
@@ -38,7 +43,7 @@ struct vsheet *vs_new(void)
 	struct vsheet *s = calloc(1, sizeof *s);
 	if (!s) return NULL;
 	for (int c = 0; c < VS_COLS; c++) s->colw[c] = VS_COLW;
-	rehash(s);
+	rehash(s, 0);
 	if (!s->hash) { free(s); return NULL; }
 	return s;
 }
@@ -51,7 +56,8 @@ void vs_clear(struct vsheet *s)
 	s->n = 0;
 	for (int c = 0; c < VS_COLS; c++) { s->colw[c] = VS_COLW; free(s->filter[c]); s->filter[c] = NULL; }
 	s->ncharts = 0;
-	rehash(s);
+	if (s->hcap > 64 && !rehash(s, 0)) return;
+	for (int i = 0; i < s->hcap; i++) s->hash[i] = -1;
 }
 
 void vs_free(struct vsheet *s)
@@ -75,29 +81,36 @@ struct vs_cell *vs_get(const struct vsheet *s, int r, int c)
 	return NULL;
 }
 
+static int reserve_cells(struct vsheet *s, int total)
+{
+	if (total > s->cap) {
+		int nc = s->cap ? s->cap * 2 : 256;
+		if (nc < total) nc = total;
+		struct vs_cell **nv = realloc(s->cells, sizeof *nv * (size_t)nc);
+		if (!nv) return -1;
+		s->cells = nv;
+		s->cap = nc;
+	}
+	return total * 2 + 16 > s->hcap ? rehash(s, total) : 0;
+}
+
+static void insert_cell(struct vsheet *s, struct vs_cell *cl)
+{
+	index_cell(s->hash, s->hcap, cl, s->n);
+	s->cells[s->n++] = cl;
+}
+
 struct vs_cell *vs_cell(struct vsheet *s, int r, int c)
 {
 	if (r < 0 || c < 0 || r >= VS_ROWS || c >= VS_COLS) return NULL;
 	struct vs_cell *cl = vs_get(s, r, c);
 	if (cl) return cl;
-	if (s->n == s->cap) {
-		int nc = s->cap ? s->cap * 2 : 256;
-		struct vs_cell **nv = realloc(s->cells, sizeof *nv * (size_t)nc);
-		if (!nv) return NULL;
-		s->cells = nv;
-		s->cap = nc;
-	}
+	if (reserve_cells(s, s->n + 1)) return NULL;
 	cl = calloc(1, sizeof *cl);
 	if (!cl) return NULL;
 	cl->r = r;
 	cl->c = c;
-	s->cells[s->n++] = cl;
-	if (s->n * 2 + 16 > s->hcap) rehash(s);
-	else {
-		unsigned k = hkey(r, c) & (unsigned)(s->hcap - 1);
-		while (s->hash[k] >= 0) k = (k + 1) & (unsigned)(s->hcap - 1);
-		s->hash[k] = s->n - 1;
-	}
+	insert_cell(s, cl);
 	return cl;
 }
 
@@ -154,6 +167,42 @@ static int parse_ref2(const char *p, int *r, int *c, int *ac, int *ar)
 	return (int)(q - p);
 }
 
+int vs_parse_range(const char *p, struct vs_range *range)
+{
+	int r, c, rr, cc, n;
+	while (isspace((unsigned char)*p)) p++;
+	if (!(n = parse_ref2(p, &r, &c, NULL, NULL))) return 0;
+	p += n;
+	while (isspace((unsigned char)*p)) p++;
+	rr = r; cc = c;
+	if (*p == ':') {
+		p++;
+		while (isspace((unsigned char)*p)) p++;
+		if (!(n = parse_ref2(p, &rr, &cc, NULL, NULL))) return 0;
+		p += n;
+		while (isspace((unsigned char)*p)) p++;
+	}
+	if (*p || r < 0 || rr < 0 || r >= VS_ROWS || rr >= VS_ROWS || c < 0 || cc < 0 || c >= VS_COLS || cc >= VS_COLS)
+		return 0;
+	*range = (struct vs_range){ r < rr ? r : rr, c < cc ? c : cc, r > rr ? r : rr, c > cc ? c : cc };
+	return 1;
+}
+
+static int number_at(const struct vsheet *s, int r, int c)
+{
+	const struct vs_cell *cl = vs_get(s, r, c);
+	return cl && cl->kind == VC_NUM && !cl->isbool;
+}
+
+int vs_sum_range(const struct vsheet *s, int r, int c, struct vs_range *range)
+{
+	int top = r, left = c;
+	while (top > 0 && number_at(s, top - 1, c)) top--;
+	if (top < r) { *range = (struct vs_range){ top, c, r - 1, c }; return 1; }
+	while (left > 0 && number_at(s, r, left - 1)) left--;
+	if (left < c) { *range = (struct vs_range){ r, left, r, c - 1 }; return 1; }
+	return 0;
+}
 
 /* ---- what was typed ------------------------------------------------------------------------------------------------------------ */
 
@@ -211,22 +260,20 @@ int vs_set_src(struct vsheet *s, int r, int c, const char *src)
 
 /* ---- working formulas out ---------------------------------------------------------------------------------------------------------- */
 
-struct val { int t; int isbool; double n; char s[256]; };   /* t: VC_*; VC_ERR: s is the error's name */
+void vs_val_error(struct val *v, const char *e) { v->t = VC_ERR; v->isbool = 0; snprintf(v->s, sizeof v->s, "%s", e); }
+void vs_val_number(struct val *v, double n) { v->t = VC_NUM; v->isbool = 0; v->n = n; if (!isfinite(n)) vs_val_error(v, "#NUM!"); }
 
-static void verr(struct val *v, const char *e) { v->t = VC_ERR; v->isbool = 0; snprintf(v->s, sizeof v->s, "%s", e); }
-static void vnum(struct val *v, double n) { v->t = VC_NUM; v->isbool = 0; v->n = n; if (!isfinite(n)) verr(v, "#NUM!"); }
-
-struct ev { struct vsheet *s; const char *p; const char *err; };
+struct ev { struct vsheet *s; const char *p; const char *err; int row, col, nest; };
 
 static void eval_cell(struct vsheet *s, struct vs_cell *cl);
 
 static void cell_val(struct ev *e, int r, int c, struct val *v)
 {
 	memset(v, 0, sizeof *v);
-	if (r < 0 || c < 0 || r >= VS_ROWS || c >= VS_COLS) { verr(v, "#REF!"); return; }
+	if (r < 0 || c < 0 || r >= VS_ROWS || c >= VS_COLS) { vs_val_error(v, "#REF!"); return; }
 	struct vs_cell *cl = vs_get(e->s, r, c);
 	if (!cl || !cl->src || !cl->src[0]) { v->t = VC_EMPTY; return; }
-	if (cl->busy) { verr(v, "#CYCLE!"); return; }
+	if (cl->busy) { vs_val_error(v, "#CYCLE!"); return; }
 	eval_cell(e->s, cl);
 	v->t = cl->kind;
 	v->isbool = cl->isbool;
@@ -237,18 +284,18 @@ static void cell_val(struct ev *e, int r, int c, struct val *v)
 static void skip(struct ev *e) { while (*e->p == ' ') e->p++; }
 
 /* A value as a number: empty 0, text that reads as a number, else #VALUE!. 0 or -1 (v is then the error). */
-static int to_num(struct val *v, double *n)
+int vs_val_to_num(struct val *v, double *n)
 {
 	if (v->t == VC_ERR) return -1;
 	if (v->t == VC_EMPTY) { *n = 0; return 0; }
 	if (v->t == VC_NUM) { *n = v->n; return 0; }
 	int a, b, d;
 	if (parse_literal(v->s, n, &a, &b, &d)) return 0;
-	verr(v, "#VALUE!");
+	vs_val_error(v, "#VALUE!");
 	return -1;
 }
 
-static void to_text(const struct val *v, char *o, size_t n)
+void vs_val_to_text(const struct val *v, char *o, size_t n)
 {
 	if (v->t == VC_EMPTY) o[0] = 0;
 	else if (v->t == VC_NUM) {
@@ -261,134 +308,84 @@ static void expr(struct ev *e, struct val *v);
 
 static int is_ident(char ch) { return isalpha((unsigned char)ch) || ch == '_'; }
 
-/* The arguments of a function: each a range (A1:B5) or an expression. Calls `each` for every value: for a range each cell
-   (in_range 1), else the expression's value. Returns the number of arguments, -1 on a syntax error. */
-typedef void (*argfn)(struct val *v, int in_range, void *ud);
-static int args(struct ev *e, argfn each, void *ud, struct val *first_err)
+static const char *after_space(const char *p)
 {
-	int n = 0;
-	skip(e);
-	if (*e->p == ')') { e->p++; return 0; }
-	for (;;) {
-		skip(e);
-		int r0, c0, r1, c1, l0 = parse_ref2(e->p, &r0, &c0, NULL, NULL), l1 = 0;
-		if (l0 && e->p[l0] == ':' && (l1 = parse_ref2(e->p + l0 + 1, &r1, &c1, NULL, NULL))) {
-			e->p += l0 + 1 + l1;
-			if (r0 > r1) { int t = r0; r0 = r1; r1 = t; }
-			if (c0 > c1) { int t = c0; c0 = c1; c1 = t; }
-			if (r0 < 0 || c0 < 0 || r1 >= VS_ROWS || c1 >= VS_COLS) { if (first_err->t != VC_ERR) verr(first_err, "#REF!"); }
-			else if ((long)(r1 - r0 + 1) * (c1 - c0 + 1) <= 200000) {
-				/* only the cells that exist: walk the sheet's list for big ranges, the grid for small ones */
-				long area = (long)(r1 - r0 + 1) * (c1 - c0 + 1);
-				if (area <= e->s->n) {
-					for (int r = r0; r <= r1; r++)
-						for (int c = c0; c <= c1; c++) { struct val v; cell_val(e, r, c, &v); each(&v, 1, ud); }
-				} else {
-					for (int i = 0; i < e->s->n; i++) {
-						struct vs_cell *cl = e->s->cells[i];
-						if (cl->r < r0 || cl->r > r1 || cl->c < c0 || cl->c > c1) continue;
-						struct val v; cell_val(e, cl->r, cl->c, &v); each(&v, 1, ud);
-					}
-				}
-			} else if (first_err->t != VC_ERR) verr(first_err, "#REF!");
-		} else {
-			struct val v;
-			expr(e, &v);
-			if (e->err) return -1;
-			each(&v, 0, ud);
-		}
-		n++;
-		skip(e);
-		if (*e->p == ',' || *e->p == ';') { e->p++; continue; }
-		if (*e->p == ')') { e->p++; return n; }
-		e->err = "#ERROR!";
-		return -1;
+	while (*p == ' ') p++;
+	return p;
+}
+
+static int ident_char(char c)
+{
+	return c == '.' || is_ident(c) || isdigit((unsigned char)c);
+}
+
+static int arg_reference(struct ev *e, struct vs_arg *arg)
+{
+	int r0, c0, r1, c1;
+	int length = parse_ref2(e->p, &r0, &c0, NULL, NULL);
+	if (!length) return 0;
+	const char *end = after_space(e->p + length);
+	int ref = VS_CELL_REF;
+	r1 = r0; c1 = c0;
+	if (*end == ':') {
+		const char *next = after_space(end + 1);
+		length = parse_ref2(next, &r1, &c1, NULL, NULL);
+		if (!length) return 0;
+		end = after_space(next + length);
+		ref = VS_RANGE_REF;
 	}
+	if (*end != ',' && *end != ';' && *end != ')') return 0;
+	e->p = end;
+	arg->ref = ref;
+	arg->range = (struct vs_range) {
+		.r0 = r0 < r1 ? r0 : r1, .c0 = c0 < c1 ? c0 : c1,
+		.r1 = r0 > r1 ? r0 : r1, .c1 = c0 > c1 ? c0 : c1,
+	};
+	return 1;
 }
 
-struct agg { double sum, min, max; long count; struct val err; };
-static void agg_each(struct val *v, int in_range, void *ud)
+static void read_argument(void *context, int r, int c, struct val *out)
 {
-	struct agg *a = ud;
-	if (a->err.t == VC_ERR) return;
-	if (v->t == VC_ERR) { a->err = *v; return; }
-	double n;
-	if (in_range) {                                   /* in a range only numbers count (Excel) */
-		if (v->t != VC_NUM) return;
-		n = v->n;
-	} else if (to_num(v, &n)) { a->err = *v; return; }
-	if (!a->count || n < a->min) a->min = n;
-	if (!a->count || n > a->max) a->max = n;
-	a->sum += n;
-	a->count++;
+	cell_val(context, r, c, out);
 }
 
-struct cnt { long n; };
-static void count_each(struct val *v, int in_range, void *ud)
-{
-	(void)in_range;
-	if (v->t == VC_NUM) ((struct cnt *)ud)->n++;
-}
-
-struct list { struct val v[3]; int n; };
-static void list_each(struct val *v, int in_range, void *ud)
-{
-	struct list *l = ud;
-	if (l->n < 3) { l->v[l->n] = *v; if (in_range) verr(&l->v[l->n], "#VALUE!"); }
-	l->n++;
-}
+static int arg_separator(char c) { return c == ',' || c == ';'; }
 
 static void func(struct ev *e, const char *name, struct val *v)
 {
-	struct val ferr;
-	memset(&ferr, 0, sizeof ferr);
-	memset(v, 0, sizeof *v);
-	if (!strcasecmp(name, "SUM") || !strcasecmp(name, "AVERAGE") || !strcasecmp(name, "MIN") || !strcasecmp(name, "MAX")) {
-		struct agg a;
-		memset(&a, 0, sizeof a);
-		if (args(e, agg_each, &a, &ferr) < 0) return;
-		if (ferr.t == VC_ERR) { *v = ferr; return; }
-		if (a.err.t == VC_ERR) { *v = a.err; return; }
-		if (!strcasecmp(name, "SUM")) vnum(v, a.sum);
-		else if (!strcasecmp(name, "AVERAGE")) { if (!a.count) verr(v, "#DIV/0!"); else vnum(v, a.sum / (double)a.count); }
-		else if (!strcasecmp(name, "MIN")) vnum(v, a.count ? a.min : 0);
-		else vnum(v, a.count ? a.max : 0);
-		return;
-	}
-	if (!strcasecmp(name, "COUNT")) {
-		struct cnt c = { 0 };
-		if (args(e, count_each, &c, &ferr) < 0) return;
-		if (ferr.t == VC_ERR) { *v = ferr; return; }
-		vnum(v, (double)c.n);
-		return;
-	}
-	if (!strcasecmp(name, "IF") || !strcasecmp(name, "ROUND")) {
-		struct list l;
-		memset(&l, 0, sizeof l);
-		if (args(e, list_each, &l, &ferr) < 0) return;
-		if (ferr.t == VC_ERR) { *v = ferr; return; }
-		if (!strcasecmp(name, "IF")) {
-			if (l.n < 2 || l.n > 3) { verr(v, "#VALUE!"); return; }
-			double c;
-			if (to_num(&l.v[0], &c)) { *v = l.v[0]; return; }
-			if (c != 0) *v = l.v[1];
-			else if (l.n == 3) *v = l.v[2];
-			else { vnum(v, 0); v->isbool = 1; }
-			return;
+	enum { MAX_ARGS = 255, INLINE_ARGS = 4 };
+	struct vs_arg local[INLINE_ARGS], *args = local;
+	int count = 0, capacity = INLINE_ARGS;
+	skip(e);
+	if (*e->p != ')') {
+		for (;;) {
+			if (count == MAX_ARGS) { e->err = "#VALUE!"; break; }
+			if (count == capacity) {
+				int next = capacity * 2 > MAX_ARGS ? MAX_ARGS : capacity * 2;
+				struct vs_arg *p = malloc((size_t)next * sizeof *p);
+				if (!p) { e->err = "#NUM!"; break; }
+				memcpy(p, args, (size_t)count * sizeof *args);
+				if (args != local) free(args);
+				args = p;
+				capacity = next;
+			}
+			struct vs_arg *arg = &args[count++];
+			memset(arg, 0, sizeof *arg);
+			if (*e->p != ')' && !arg_separator(*e->p) && !arg_reference(e, arg))
+				expr(e, &arg->value);
+			skip(e);
+			if (e->err || *e->p == ')') break;
+			if (!arg_separator(*e->p)) { e->err = "#ERROR!"; break; }
+			e->p++;
+			skip(e);
 		}
-		if (l.n != 2) { verr(v, "#VALUE!"); return; }
-		double x, d;
-		if (to_num(&l.v[0], &x)) { *v = l.v[0]; return; }
-		if (to_num(&l.v[1], &d)) { *v = l.v[1]; return; }
-		double m = pow(10.0, floor(d));
-		vnum(v, (x < 0 ? -1 : 1) * floor(fabs(x) * m + 0.5) / m);
-		return;
 	}
-	/* an unknown function: read past its arguments so the rest of the formula still parses */
-	struct list l;
-	memset(&l, 0, sizeof l);
-	args(e, list_each, &l, &ferr);
-	verr(v, "#NAME?");
+	if (!e->err) {
+		e->p++;
+		const struct vs_formula_env env = { e, read_argument, e->row, e->col };
+		vs_function_eval(vs_function_find(name), &env, args, count, v);
+	}
+	if (args != local) free(args);
 }
 
 static void primary(struct ev *e, struct val *v)
@@ -397,8 +394,11 @@ static void primary(struct ev *e, struct val *v)
 	skip(e);
 	const char *p = e->p;
 	if (*p == '(') {
+		if (e->nest >= 64) { e->err = "#NUM!"; return; }
+		e->nest++;
 		e->p++;
 		expr(e, v);
+		e->nest--;
 		skip(e);
 		if (*e->p != ')') { e->err = "#ERROR!"; return; }
 		e->p++;
@@ -423,29 +423,44 @@ static void primary(struct ev *e, struct val *v)
 		double n = strtod(p, &end);
 		if (end == p) { e->err = "#ERROR!"; return; }
 		e->p = end;
-		vnum(v, n);
+		vs_val_number(v, n);
 		return;
 	}
 	int r, c, l = parse_ref2(p, &r, &c, NULL, NULL);
-	if (l) {
+	if (l && *after_space(p + l) != '(') {
 		e->p += l;
-		if (*e->p == ':') { e->err = NULL; verr(v, "#VALUE!"); int r2, c2, l2 = parse_ref2(e->p + 1, &r2, &c2, NULL, NULL); if (l2) e->p += 1 + l2; return; }
+		if (*e->p == ':') { e->err = NULL; vs_val_error(v, "#VALUE!"); int r2, c2, l2 = parse_ref2(e->p + 1, &r2, &c2, NULL, NULL); if (l2) e->p += 1 + l2; return; }
 		cell_val(e, r, c, v);
 		return;
 	}
-	if (*p == '#') {                                     /* #REF! left by moving a formula */
-		if (!strncmp(p, "#REF!", 5)) { e->p += 5; verr(v, "#REF!"); return; }
+	if (*p == '#') {
+		static const char *const errors[] = { "#REF!", "#N/A", "#VALUE!", "#NUM!", "#DIV/0!", "#NAME?", "#NULL!", "#CYCLE!" };
+		for (size_t i = 0; i < sizeof errors / sizeof errors[0]; i++) {
+			size_t length = strlen(errors[i]);
+			if (!strncasecmp(p, errors[i], length)) {
+				e->p += length;
+				vs_val_error(v, errors[i]);
+				return;
+			}
+		}
 	}
 	if (is_ident(*p)) {
 		char name[32];
 		int n = 0;
-		while ((is_ident(p[n]) || isdigit((unsigned char)p[n])) && n < 31) { name[n] = p[n]; n++; }
+		while (n < 31 && ident_char(p[n])) { name[n] = p[n]; n++; }
 		name[n] = 0;
 		e->p = p + n;
 		skip(e);
-		if (*e->p == '(') { e->p++; func(e, name, v); return; }
-		if (!strcasecmp(name, "TRUE") || !strcasecmp(name, "FALSE")) { vnum(v, !strcasecmp(name, "TRUE")); v->isbool = 1; return; }
-		verr(v, "#NAME?");
+		if (*e->p == '(') {
+			if (e->nest >= 64) { e->err = "#NUM!"; return; }
+			e->nest++;
+			e->p++;
+			func(e, name, v);
+			e->nest--;
+			return;
+		}
+		if (!strcasecmp(name, "TRUE") || !strcasecmp(name, "FALSE")) { vs_val_number(v, !strcasecmp(name, "TRUE")); v->isbool = 1; return; }
+		vs_val_error(v, "#NAME?");
 		return;
 	}
 	e->err = "#ERROR!";
@@ -458,7 +473,7 @@ static void postfix(struct ev *e, struct val *v)
 	while (!e->err && *e->p == '%') {
 		e->p++;
 		double n;
-		if (v->t != VC_ERR && !to_num(v, &n)) vnum(v, n / 100);
+		if (v->t != VC_ERR && !vs_val_to_num(v, &n)) vs_val_number(v, n / 100);
 		skip(e);
 	}
 }
@@ -471,7 +486,7 @@ static void unary(struct ev *e, struct val *v)
 		e->p++;
 		unary(e, v);
 		double n;
-		if (!e->err && v->t != VC_ERR && !to_num(v, &n)) vnum(v, neg ? -n : n);
+		if (!e->err && v->t != VC_ERR && !vs_val_to_num(v, &n)) vs_val_number(v, neg ? -n : n);
 		return;
 	}
 	postfix(e, v);
@@ -482,14 +497,14 @@ static void binop(struct val *a, struct val *b, char op)
 	if (a->t == VC_ERR) return;
 	if (b->t == VC_ERR) { *a = *b; return; }
 	double x, y;
-	if (to_num(a, &x)) return;
-	if (to_num(b, &y)) { *a = *b; return; }
+	if (vs_val_to_num(a, &x)) return;
+	if (vs_val_to_num(b, &y)) { *a = *b; return; }
 	switch (op) {
-	case '+': vnum(a, x + y); break;
-	case '-': vnum(a, x - y); break;
-	case '*': vnum(a, x * y); break;
-	case '/': if (y == 0) verr(a, "#DIV/0!"); else vnum(a, x / y); break;
-	case '^': if (x == 0 && y < 0) verr(a, "#DIV/0!"); else vnum(a, pow(x, y)); break;
+	case '+': vs_val_number(a, x + y); break;
+	case '-': vs_val_number(a, x - y); break;
+	case '*': vs_val_number(a, x * y); break;
+	case '/': if (y == 0) vs_val_error(a, "#DIV/0!"); else vs_val_number(a, x / y); break;
+	case '^': if (x == 0 && y < 0) vs_val_error(a, "#DIV/0!"); else vs_val_number(a, pow(x, y)); break;
 	}
 }
 
@@ -550,8 +565,8 @@ static void concat(struct ev *e, struct val *v)
 		if (v->t == VC_ERR) continue;
 		if (b.t == VC_ERR) { *v = b; continue; }
 		char x[256], y[256];
-		to_text(v, x, sizeof x);
-		to_text(&b, y, sizeof y);
+		vs_val_to_text(v, x, sizeof x);
+		vs_val_to_text(&b, y, sizeof y);
 		v->t = VC_TEXT;
 		v->isbool = 0;
 		snprintf(v->s, sizeof v->s, "%s%s", x, y);
@@ -584,7 +599,7 @@ static void expr(struct ev *e, struct val *v)
 		else if (!an && !bn) cmp = strcasecmp(v->s, b.s);
 		else cmp = an ? -1 : 1;                            /* numbers come before text */
 		int r = op == '=' ? cmp == 0 : op == 'n' ? cmp != 0 : op == '<' ? cmp < 0 : op == '>' ? cmp > 0 : op == 'l' ? cmp <= 0 : cmp >= 0;
-		vnum(v, r);
+		vs_val_number(v, r);
 		v->isbool = 1;
 	}
 }
@@ -607,17 +622,17 @@ static void eval_cell(struct vsheet *s, struct vs_cell *cl)
 	memset(&v, 0, sizeof v);
 	const char *src = cl->src ? cl->src : "";
 	if (src[0] == '=') {
-		struct ev e = { s, src + 1, NULL };
+		struct ev e = { .s = s, .p = src + 1, .row = cl->r, .col = cl->c };
 		expr(&e, &v);
 		skip(&e);
 		if (!e.err && *e.p) e.err = "#ERROR!";
-		if (e.err) verr(&v, e.err);
-		if (v.t == VC_EMPTY) vnum(&v, 0);                    /* =A1 of an empty cell shows 0, as in Excel */
+		if (e.err) vs_val_error(&v, e.err);
+		if (v.t == VC_EMPTY) vs_val_number(&v, 0);                    /* =A1 of an empty cell shows 0, as in Excel */
 	} else if (src[0]) {
 		double n;
 		int a, b, d;
-		if (parse_literal(src, &n, &a, &b, &d)) vnum(&v, n);
-		else if (!strcasecmp(src, "TRUE") || !strcasecmp(src, "FALSE")) { vnum(&v, !strcasecmp(src, "TRUE")); v.isbool = 1; }
+		if (parse_literal(src, &n, &a, &b, &d)) vs_val_number(&v, n);
+		else if (!strcasecmp(src, "TRUE") || !strcasecmp(src, "FALSE")) { vs_val_number(&v, !strcasecmp(src, "TRUE")); v.isbool = 1; }
 		else { v.t = VC_TEXT; snprintf(v.s, sizeof v.s, "%s", src); }
 	}
 	set_result(cl, &v);
@@ -691,7 +706,7 @@ char *vs_shift(const char *src, int dr, int dc)
 	while (*p) {
 		if (o + 32 >= cap) { char *n = realloc(out, cap *= 2); if (!n) { free(out); return NULL; } out = n; }
 		if (*p == '"') { instr = !instr; out[o++] = *p++; continue; }
-		int prev_ok = p == src || !(isalnum((unsigned char)p[-1]) || p[-1] == '_' || p[-1] == '$');
+		int prev_ok = p == src || !(isalnum((unsigned char)p[-1]) || p[-1] == '_' || p[-1] == '$' || p[-1] == '.');
 		int r, c, ac, ar, l = (!instr && prev_ok) ? parse_ref2(p, &r, &c, &ac, &ar) : 0;
 		if (l) {
 			if (!ar) r += dr;
@@ -709,6 +724,59 @@ char *vs_shift(const char *src, int dr, int dc)
 	}
 	out[o] = 0;
 	return out;
+}
+
+struct fill_change { struct vs_cell *cell; char *src; struct vs_fmt fmt; int added; };
+
+int vs_fill(struct vsheet *s, struct vs_range a, int right, const char *skip_rows)
+{
+	if (a.r0 < 0 || a.r1 >= VS_ROWS || a.r0 > a.r1 || a.c0 < 0 || a.c1 >= VS_COLS || a.c0 > a.c1) return -1;
+	int r0 = a.r0 + !right, c0 = a.c0 + !!right;
+	int total = (a.r1 - r0 + 1) * (a.c1 - c0 + 1), count = 0, additions = 0;
+	if (!total || (!right && skip_rows && skip_rows[a.r0])) return 0;
+	if (total > VS_MAX_FILL) return -1;
+	struct fill_change *changes = calloc((size_t)total, sizeof *changes);
+	if (!changes) return -1;
+	const struct vs_fmt none = { 0 };
+	for (int r = r0; r <= a.r1; r++) {
+		if (skip_rows && skip_rows[r]) continue;
+		for (int c = c0; c <= a.c1; c++) {
+			int sr = right ? r : a.r0, sc = right ? a.c0 : c;
+			const struct vs_cell *src = vs_get(s, sr, sc);
+			struct vs_cell *dst = vs_get(s, r, c);
+			struct vs_fmt fmt = src ? src->f : none;
+			char *value = src && src->src && *src->src ? vs_shift(src->src, r - sr, c - sc) : NULL;
+			if (src && src->src && *src->src && (!value || strlen(value) > VS_MAX_SRC)) { free(value); goto fail; }
+			const struct vs_fmt *old_fmt = dst ? &dst->f : &none;
+			const char *old_value = dst && dst->src ? dst->src : "";
+			if (!memcmp(&fmt, old_fmt, sizeof fmt) && !strcmp(value ? value : "", old_value)) { free(value); continue; }
+			int added = !dst;
+			if (added) {
+				dst = calloc(1, sizeof *dst);
+				if (!dst) { free(value); goto fail; }
+				dst->r = r; dst->c = c;
+				additions++;
+			}
+			changes[count++] = (struct fill_change){ dst, value, fmt, added };
+		}
+	}
+	if (reserve_cells(s, s->n + additions)) goto fail;
+	for (int i = 0; i < count; i++) {
+		struct fill_change *ch = &changes[i];
+		free(ch->cell->src);
+		ch->cell->src = ch->src;
+		ch->cell->f = ch->fmt;
+		if (ch->added) insert_cell(s, ch->cell);
+	}
+	free(changes);
+	return count;
+fail:
+	for (int i = 0; i < count; i++) {
+		free(changes[i].src);
+		if (changes[i].added) free(changes[i].cell);
+	}
+	free(changes);
+	return -1;
 }
 
 /* ---- sorting and filters ------------------------------------------------------------------------------------------------------------- */
@@ -756,7 +824,8 @@ void vs_sort(struct vsheet *s, int r0, int r1, int c0, int c1, int key, int down
 		cl->r = nrow;
 	}
 	free(rows); free(rowkey); free(dest);
-	rehash(s);
+	for (int i = 0; i < s->hcap; i++) s->hash[i] = -1;
+	for (int i = 0; i < s->n; i++) index_cell(s->hash, s->hcap, s->cells[i], i);
 	vs_recalc(s);
 }
 
@@ -937,6 +1006,37 @@ static const char x_wbrels[] =
 
 #define MAX_XF 256
 
+static void xlsx_formula(struct vbuf *out, const char *formula)
+{
+	const char *p = formula, *chunk = formula;
+	int quoted = 0;
+	for (; *p; p++) {
+		if (*p == '"') { quoted = !quoted; continue; }
+		if (!quoted && *p == ';') {
+			vbuf_xml(out, chunk, (size_t)(p - chunk));
+			vbuf_puts(out, ",");
+			chunk = p + 1;
+			continue;
+		}
+		if (quoted || !is_ident(*p) || (p != formula && ident_char(p[-1]))) continue;
+		const char *start = p;
+		while (ident_char(*p)) p++;
+		size_t length = (size_t)(p - start);
+		char name[32];
+		if (length < sizeof name && *after_space(p) == '(' && strncasecmp(start, "_xlfn.", 6)) {
+			memcpy(name, start, length);
+			name[length] = 0;
+			if (vs_function_xlfn(vs_function_find(name))) {
+				vbuf_xml(out, chunk, (size_t)(start - chunk));
+				vbuf_puts(out, "_xlfn.");
+				chunk = start;
+			}
+		}
+		p--;
+	}
+	vbuf_xml(out, chunk, (size_t)(p - chunk));
+}
+
 char *vs_xlsx(const struct vsheet *s, size_t *n)
 {
 	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
@@ -1019,7 +1119,7 @@ char *vs_xlsx(const struct vsheet *s, size_t *n)
 		if (cl->src[0] == '=') {
 			const char *t = cl->kind == VC_TEXT ? " t=\"str\"" : cl->kind == VC_ERR ? " t=\"e\"" : cl->isbool ? " t=\"b\"" : "";
 			vbuf_printf(&sh, "<c r=\"%s\"%s%s><f>", ref, sattr, t);
-			vbuf_xml(&sh, cl->src + 1, strlen(cl->src + 1));
+			xlsx_formula(&sh, cl->src + 1);
 			vbuf_puts(&sh, "</f><v>");
 			if (cl->kind == VC_NUM) vbuf_printf(&sh, "%.17g", cl->isbool ? (cl->num != 0) : cl->num);
 			else if (cl->kind == VC_ERR) vbuf_puts(&sh, !strcmp(cl->str ? cl->str : "", "#CYCLE!") || !strcmp(cl->str ? cl->str : "", "#ERROR!") ? "#VALUE!" : cl->str);

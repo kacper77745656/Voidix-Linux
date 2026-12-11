@@ -311,6 +311,36 @@ static void test_fuzz_load(void)
 	wd_free(d);
 }
 
+static void test_find_replace(void)
+{
+	struct wdoc *d = wd_new();
+	const char *text = "Cat catalog\ncat café cat";
+	const char *updated = "Dog Dogalog\nDog café Dog\n";
+	struct wd_style bold = ST(WD_BOLD, WD_DEF_SIZE, 0);
+	CHECK(wd_insert(d, 0, text, strlen(text), &WD_DEFAULT_STYLE, 0) == (int)strlen(text));
+	wd_apply(d, 0, 3, WD_FLAG_ON, WD_BOLD);
+	wd_para_set(d, 1, 1, WP_HEAD, 2);
+	CHECK(wd_find(d, "cat", 0, 0, 0) == 0);
+	CHECK(wd_find(d, "cat", 0, 1, 0) == 4);
+	CHECK(wd_find(d, "cat", 4, 0, 1) == 0);
+	CHECK(wd_find(d, "café", 0, 1, 0) == 16);
+	CHECK(wd_find(d, "a\nc", 0, 0, 0) == SIZE_MAX);
+	size_t c = 3, a = 0;
+	CHECK(wd_replace(d, "cat", "Dog", 1, 0, &c, &a) == 0);
+	CHECK(wd_replace(d, "cat", "Dog", 0, 1, &c, &a) == 4);
+	CHECK(d->len == strlen(updated) && !memcmp(d->buf, updated, d->len));
+	CHECK(d->para[1].start == 12 && d->para[1].head == 2);
+	CHECK(d->sty[1].flags == bold.flags && d->sty[5].flags == 0);
+	CHECK(wd_undo(d, &c, &a) && a == 0 && c == 3 && !memcmp(d->buf, text, strlen(text)));
+	CHECK(wd_redo(d, &c, &a) && !memcmp(d->buf, updated, d->len));
+	c = d->len - 1;
+	a = c - 3;
+	CHECK(wd_replace(d, "Dog", "", 1, 0, &c, &a) == 1);
+	CHECK(d->buf[d->len - 2] == ' ' && d->buf[d->len - 1] == '\n' && c == d->len - 1 && a == c);
+	CHECK(wd_replace(d, "Dog", "x\ny", 0, 1, &c, &a) == -1 && sane(d));
+	wd_free(d);
+}
+
 int main(void)
 {
 	test_basic();
@@ -320,6 +350,7 @@ int main(void)
 	test_words();
 	test_undo();
 	test_files();
+	test_find_replace();
 	test_fuzz();
 	test_fuzz_load();
 	printf("%d checks, %d failed\n", checks, fails);

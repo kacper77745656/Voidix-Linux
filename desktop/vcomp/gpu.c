@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "gpu.h"
 #include "gpu_shaders.h"
+#include "wp_palette.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -360,8 +361,8 @@ void gpu_close(struct gpu *g, struct kms *k, int keep_image)
 		if (g->surf) eglMakeCurrent(EGLDPY(g), (EGLSurface)g->surf, (EGLSurface)g->surf, (EGLContext)g->ctx);
 		if (g->surf && g->ctx) {
 			gpu_atlas_close(g);
-			struct gprog *ps[4] = { &g->p_tex, &g->p_rr, &g->p_line, &g->p_text };
-			for (int i = 0; i < 4; i++) if (ps[i]->id) { glDeleteProgram(ps[i]->id); ps[i]->id = 0; }
+			struct gprog *ps[] = { &g->p_tex, &g->p_rr, &g->p_line, &g->p_text, &g->p_wallpaper };
+			for (size_t i = 0; i < sizeof ps / sizeof ps[0]; i++) if (ps[i]->id) { glDeleteProgram(ps[i]->id); ps[i]->id = 0; }
 			if (g->scratch) { GLuint t = g->scratch; glDeleteTextures(1, &t); g->scratch = 0; }
 			if (g->fbo) { GLuint f = g->fbo; glDeleteFramebuffers(1, &f); g->fbo = 0; }
 		}
@@ -408,6 +409,55 @@ unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	return t;
+}
+
+/* GL ES 3 has a two-byte normalized format. Older GPUs keep the existing RGBA texture. */
+#ifndef GL_RG8
+#define GL_RG8 0x822B
+#define GL_RG 0x8227
+#endif
+
+struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pix, int indexed)
+{
+	struct gpu_wallpaper wp = { 0 };
+	glActiveTexture(GL_TEXTURE0);
+	if (indexed && !strncmp(g->version, "OpenGL ES ", 10) && g->version[10] >= '3' &&
+	    (g->p_wallpaper.id || !load_program(&g->p_wallpaper, gpu_vs_src, gpu_fs_wallpaper_src))) {
+		g->wallpaper_sampler = glGetUniformLocation(g->p_wallpaper.id, "u_palette");
+		uint32_t palette[WP_PALETTE_LIMIT] = { 0 };
+		size_t count = (size_t)w * h;
+		uint8_t *index = malloc(count * 2);
+		unsigned colors = index ? wp_palette(pix, count, index, palette) : 0;
+		if (colors) {
+			wp.rows = (colors + WP_PALETTE_WIDTH - 1) / WP_PALETTE_WIDTH;
+			(void)glGetError();
+			wp.palette = gpu_texture_new(WP_PALETTE_WIDTH, wp.rows, palette);
+			glGenTextures(1, &wp.texture);
+			glBindTexture(GL_TEXTURE_2D, wp.texture);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, w, h, 0, GL_RG, GL_UNSIGNED_BYTE, index);
+			if (glGetError() != GL_NO_ERROR || !wp.texture || !wp.palette) gpu_wallpaper_free(&wp);
+			else gpu_log("gpu: wallpaper uses %zu bytes of texels (%u exact colours)",
+			             count * 2 + (size_t)WP_PALETTE_WIDTH * wp.rows * 4, colors);
+		}
+		free(index);
+	}
+	if (!wp.texture) {
+		(void)glGetError();
+		wp.texture = gpu_texture_new_smooth(w, h, pix);
+		if (glGetError() != GL_NO_ERROR) gpu_wallpaper_free(&wp);
+	}
+	return wp;
+}
+
+void gpu_wallpaper_free(struct gpu_wallpaper *wp)
+{
+	gpu_texture_free(wp->texture);
+	gpu_texture_free(wp->palette);
+	*wp = (struct gpu_wallpaper){ 0 };
 }
 
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix)
@@ -631,6 +681,26 @@ void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, fl
 {
 	struct gpu_tex_draw d = { .tex = tex, .dst = dst, .u0 = 0, .v0 = 0, .u1 = 1, .v1 = 1, .mode = mode, .alpha = alpha };
 	gpu_draw_tex(g, &d);
+}
+
+void gpu_wallpaper_draw(struct gpu *g, const struct gpu_wallpaper *wp, struct rect dst)
+{
+	if (!wp->palette) {
+		gpu_draw_texture(g, wp->texture, dst, GPU_OPAQUE, 1.0f);
+		return;
+	}
+	const struct gprog *p = &g->p_wallpaper;
+	float v[16];
+	quad(dst.x, dst.y, dst.x + dst.w, dst.y + dst.h, 0, 0, 1, 1, v);
+	gpu_use(g, p);
+	glUniform1f(p->h, (float)wp->rows);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, wp->palette);
+	glUniform1i(g->wallpaper_sampler, 1);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, wp->texture);
+	glUniform1i(p->tex, 0);
+	draw_quad(v);
 }
 
 static void set_color(const struct gprog *p, uint32_t rgb, float alpha)

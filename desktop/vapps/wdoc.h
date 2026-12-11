@@ -66,6 +66,12 @@ struct wd_style wd_style_at(const struct wdoc *d, size_t pos);  /* what a letter
 char *wd_text(const struct wdoc *d, size_t from, size_t to, size_t *n);   /* a copy (malloc'd, NUL at the end) */
 size_t wd_words(const struct wdoc *d);
 int wd_has_format(const struct wdoc *d);                        /* anything that a .txt file cannot keep */
+/* Literal UTF-8 search. Backward searches start strictly before start. SIZE_MAX means no match. */
+size_t wd_find(const struct wdoc *d, const char *text, size_t start, int match_case, int backward);
+/* Replace a matching selection or all non-overlapping matches. The replacement takes the first
+   matched character's style. Returns the count, or -1 without changing the document on failure. */
+int wd_replace(struct wdoc *d, const char *find, const char *replace, int match_case, int all,
+               size_t *caret, size_t *anchor);
 
 /* ---- changing ---- */
 /* Put text in at pos. `sty`: one style for all of it, or (per_byte) one for each byte of `text`. Returns how many bytes went

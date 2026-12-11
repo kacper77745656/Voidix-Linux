@@ -232,12 +232,13 @@ static int find_app(const char *id)
 	return -1;
 }
 
-/* What opens a file by its ending. Pictures, PDFs and web files go to Chromium until Voidix has its own viewers. */
-static const struct { const char *ext, *app; } openers[] = {
+/* Default readers, then a compatibility reader while the native package is absent. */
+static const struct { const char *ext, *app, *fallback; } openers[] = {
 	{ "txt", "writer" }, { "vxd", "writer" }, { "vxs", "spreadsheet" }, { "vxb", "database" },
-	{ "png", "chromium" }, { "jpg", "chromium" }, { "jpeg", "chromium" }, { "gif", "chromium" }, { "webp", "chromium" },
+	{ "png", "image", "chromium" }, { "jpg", "image", "chromium" }, { "jpeg", "image", "chromium" },
+	{ "webp", "image", "chromium" }, { "gif", "chromium" },
 	{ "bmp", "chromium" }, { "svg", "chromium" }, { "avif", "chromium" }, { "ico", "chromium" },
-	{ "pdf", "chromium" }, { "html", "chromium" }, { "htm", "chromium" }, { "xhtml", "chromium" },
+	{ "pdf", "pdf", "chromium" }, { "html", "chromium" }, { "htm", "chromium" }, { "xhtml", "chromium" },
 };
 
 static const char *opener_for(const char *name)
@@ -249,7 +250,8 @@ static const char *opener_for(const char *name)
 	for (const char *p = dot + 1; *p; p++) ext[i++] = (char)tolower((unsigned char)*p);
 	ext[i] = 0;
 	for (size_t k = 0; k < sizeof openers / sizeof openers[0]; k++)
-		if (!strcmp(openers[k].ext, ext)) return openers[k].app;
+		if (!strcmp(openers[k].ext, ext))
+			return openers[k].fallback && find_app(openers[k].app) < 0 ? openers[k].fallback : openers[k].app;
 	return NULL;
 }
 
@@ -1558,6 +1560,7 @@ static int icon_for(const struct row *r)
 {
 	if (r->type == FT_DIR) return VK_ICON_FILES;
 	const char *o = opener_for(row_name(r));
+	if (o && !strcmp(o, "image")) return VK_ICON_IMAGE;
 	if (o && !strcmp(o, "chromium")) {
 		const char *dot = strrchr(row_name(r), '.');
 		if (dot && strcasecmp(dot, ".pdf") && strcasecmp(dot, ".html") && strcasecmp(dot, ".htm") && strcasecmp(dot, ".xhtml")) return VK_ICON_IMAGE;

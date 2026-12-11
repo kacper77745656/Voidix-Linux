@@ -1,0 +1,8 @@
+[ -n "$VX_HOST" ] && { echo "openjpeg is built in normal mode only"; exit 1; }
+patch -p1 -i "$SRC/91d08b11a72764f6d199f32fa0c1b1abd4edc2ad.patch?full_index=1"
+patch -p1 -i "$SRC/839936aa33eb8899bbbd80fda02796bb65068951.patch?full_index=1"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+	-DBUILD_CODEC=OFF -DBUILD_STATIC_LIBS=OFF -DBUILD_TESTING=OFF
+cmake --build build -j "$JOBS"
+DESTDIR="$DEST" cmake --install build
+install -Dm644 LICENSE "$DEST/usr/share/licenses/openjpeg/LICENSE"
