@@ -370,7 +370,7 @@ static void block(struct out *o, const struct sym *s, size_t ns, const uint8_t *
 		for (size_t i = 0; i < rawn; i++) put(o, raw[i], 8);
 		return;
 	}
-	uint16_t lc[286], dc[30], cc[19];
+	uint16_t lc[288], dc[30], cc[19];
 	if (fix <= dyn) {
 		put(o, 1, 2);
 		for (int i = 0; i < 286; i++) ll[i] = fixed_len(i);
@@ -387,7 +387,11 @@ static void block(struct out *o, const struct sym *s, size_t ns, const uint8_t *
 			if (rle[k] >= 16) put(o, rex[k], rle[k] == 16 ? 2 : rle[k] == 17 ? 3 : 7);
 		}
 	}
-	codes(ll, 286, lc);
+	if (fix <= dyn) {                                /* the fixed code also counts the two unused symbols 286 and 287 */
+		uint8_t fl[288];
+		for (int i = 0; i < 288; i++) fl[i] = fixed_len(i);
+		codes(fl, 288, lc);
+	} else codes(ll, 286, lc);
 	codes(dl, 30, dc);
 	for (size_t i = 0; i < ns; i++) {
 		if (!s[i].d) { put(o, lc[s[i].a], ll[s[i].a]); continue; }
