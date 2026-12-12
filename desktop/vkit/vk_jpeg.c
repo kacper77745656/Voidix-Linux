@@ -78,6 +78,7 @@ static int build_huff(struct huff *t, const uint8_t *counts, const uint8_t *vals
 	for (int len = 1; len <= 16; len++) {
 		t->valptr[len] = k;
 		t->mincode[len] = code;
+		if (code + counts[len - 1] > (1 << len)) return -1;  /* more codes than fit in this many bits: a broken table */
 		if (counts[len - 1]) {
 			for (int i = 0; i < counts[len - 1]; i++, k++, code++) {
 				if (len <= 9) {
@@ -87,7 +88,6 @@ static int build_huff(struct huff *t, const uint8_t *counts, const uint8_t *vals
 			}
 			t->maxcode[len] = code - 1;
 		} else t->maxcode[len] = -1;
-		if (code > (1 << len)) return -1;                  /* more codes than fit in this many bits: a broken table */
 		code <<= 1;
 	}
 	t->maxcode[17] = 0x7fffffff;
