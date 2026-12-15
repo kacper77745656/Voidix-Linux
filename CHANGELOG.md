@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m50: voidix-desktop 0.81 (window buttons close, maximise, minimise)
+Kit m51: voidix-desktop 0.82 (Settings dragged by its whole top)
