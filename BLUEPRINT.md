@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: m45 confirmed after reboot
+Update desktop and system design notes
