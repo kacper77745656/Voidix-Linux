@@ -1,3 +1,3 @@
 # Development notes
 
-BLUEPRINT: kit m45 published and installed
+BLUEPRINT: m45 confirmed after reboot
