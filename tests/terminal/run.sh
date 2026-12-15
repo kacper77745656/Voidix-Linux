@@ -4,7 +4,8 @@
 # it (read back as another app would); + opens a second tab ("Terminal 2"); a right click pastes; the second tab's X closes it;
 # the maximise button makes the window full size and the shell is told the new size (stty size); `exit` in the last tab closes
 # the window; no sanitizer reports. Also the screen model's resize test (tests/terminal/resize-test.c).
-# Needs: /usr/share/apps/terminal.app (so the compositor draws no strip: "titlebar = app"), the terminfo entry built with tic.
+# Needs: the repo's desktop/apps/terminal.app (VCOMP_APPS_DIR: "titlebar = app", so the compositor draws no buttons), the
+# terminfo entry built with tic.
 # Usage: sh tests/terminal/run.sh   (after /home/claude/build/bd.sh asan vapps/vterminal and bhh.sh plain)
 HERE=$(cd "$(dirname "$0")" && pwd)
 R=$HERE/../..
@@ -17,9 +18,9 @@ bad() { fail=$((fail+1)); echo "FAIL $1"; }
 cc -Wall -fsanitize=address,undefined -I $R/core/vterm -o $T/rt $R/tests/terminal/resize-test.c $R/core/vterm/term.c && $T/rt > $T/rt.txt 2>&1 \
 	&& ok "the screen model resizes ($(grep -c '^ok' $T/rt.txt) checks)" || bad "the screen model's resize test: $(grep FAIL $T/rt.txt | head -3)"
 tic -x -o $T/terminfo $R/core/vterm/voidix.ti
-mkdir -p /usr/share/apps; cp $R/desktop/apps/terminal.app /usr/share/apps/terminal.app
-# The window (900 x 560 logical) is placed at 270,170. Text starts at 276,212; a cell is 8 x 16 logical. The + is at 474,190,
-# the second tab's X at 620,190, the maximise button at 1122,188.
+# The window (900 x 560 logical) is placed at 270,170. Text starts at 276,212; a cell is 8 x 16 logical. The + is at 548,190,
+# the second tab's X at 694,190, the maximise button at 330,188 (since 2026-12-15 the buttons are at the tab row's left and
+# the tabs start after them: + 74).
 cat > $T/script <<'S'
 1500 type echo hello
 1600 key 28
@@ -34,16 +35,16 @@ cat > $T/script <<'S'
 3550 up
 3600 chord 29 42 46
 3900 clipsave /tmp/claude-0/term/clip.txt
-4000 click 474 190
+4000 click 548 190
 4700 type echo tab2
 4800 key 28
 5300 shot /tmp/claude-0/term/d.ppm
 5400 rclick 600 400
 5600 key 28
 6100 shot /tmp/claude-0/term/e.ppm
-6300 click 620 190
+6300 click 694 190
 6900 shot /tmp/claude-0/term/f.ppm
-7000 click 1122 188
+7000 click 330 188
 7800 type stty size
 7900 key 28
 8500 shot /tmp/claude-0/term/g.ppm
@@ -53,7 +54,7 @@ cat > $T/script <<'S'
 9800 info
 10200 quit
 S
-HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
+VCOMP_APPS_DIR=$R/desktop/apps HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
 HP=$!
 sleep 0.6
 (cd $T/home && env -i PATH=/usr/bin:/bin HOME=$T/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 \

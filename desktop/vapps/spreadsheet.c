@@ -863,11 +863,11 @@ static const int gw[G_COUNT] = { 180, 72, 72, 110, 196, 116, 76, 92 };
 
 static int tb_rows(int W, int *gx, int *gy)
 {
-	int s = win->scale, x = 12 * s, row = 0;
+	int s = win->scale, x = LOOK_DOTS_W * s, row = 0;   /* the first row starts after the window buttons */
 	for (int g = 0; g < G_COUNT; g++) {
 		int w = gw[g] * s;
 		int reserve = row ? 12 : BTN + 112;
-		if (x + w > W - reserve * s && x > 12 * s) { row++; x = 12 * s; }
+		if (x + w > W - reserve * s && x > (row ? 12 : LOOK_DOTS_W) * s) { row++; x = 12 * s; }
 		if (gx) { gx[g] = x; gy[g] = row; }
 		x += w + 12 * s;
 	}
@@ -899,6 +899,7 @@ static void toolbar(struct vk_canvas *c)
 	int s = win->scale, gx[G_COUNT], gy[G_COUNT];
 	tb_rows(win->w, gx, gy);
 	vk_rrect(c, 0, 0, (float)c->w, (float)G.tb_h, 0, C_PANEL);
+	vui_top_row(&ui, R(0, 0, c->w, s_(TB_ROW)));       /* the window buttons; the row's free part moves the window */
 	int bw = s_(BTN);
 	struct vui_rect tab = R(c->w - s_(BTN + 106), s_(6), s_(92), bw);
 	if (tool_btn(tab, formulas_tab, 1)) {
@@ -910,8 +911,8 @@ static void toolbar(struct vk_canvas *c)
 	struct vui_rect menu = R(c->w - (BTN + 10) * s, 6 * s, bw, bw);
 	if (vui_kebab(&ui, menu, popup == P_MENU)) open_popup(P_MENU, menu);
 	if (formulas_tab) {
-		if (vui_button(&ui, R(s_(12), s_(6), s_(146), bw), "Insert Function", 0, 1)) fx_start();
-		if (vui_button(&ui, R(s_(166), s_(6), s_(98), bw), "AutoSum", 0, 1)) cmd_autosum();
+		if (vui_button(&ui, R(s_(LOOK_DOTS_W), s_(6), s_(146), bw), "Insert Function", 0, 1)) fx_start();
+		if (vui_button(&ui, R(s_(LOOK_DOTS_W + 154), s_(6), s_(98), bw), "AutoSum", 0, 1)) cmd_autosum();
 		vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
 		return;
 	}
@@ -1596,7 +1597,7 @@ static const struct da_spec spec = {
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
-	int secs = 0, lw = 1200, lh = 780;
+	int secs = 0, lw = 1240, lh = 780;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

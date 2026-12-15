@@ -165,8 +165,8 @@ vapps/voidix-capture-v1-protocol.o: vapps/voidix-capture-v1-protocol.c $(VAPPS_G
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 vapps/voidix-scroll-v1-protocol.o: vapps/voidix-scroll-v1-protocol.c $(VAPPS_GEN)
 	$(CC) $(CPPFLAGS) -Ivapps $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
-VWIN_LIB = vapps/vwin.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o
-VAPPS_LIB = $(VWIN_LIB) vapps/vui.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
+VWIN_LIB = vcomp/look.o vapps/vwin.o vapps/xdg-shell-protocol.o vapps/xdg-decoration-protocol.o vapps/voidix-scroll-v1-protocol.o
+VAPPS_LIB = $(VWIN_LIB) vapps/vui.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/spleen.o
 $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm

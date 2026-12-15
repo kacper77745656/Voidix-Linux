@@ -1482,7 +1482,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 {
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
-	int y = S(&ui, 20);
+	int y = S(&ui, 60);                               /* below the window buttons (draw: vui_top_row) */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
@@ -1646,6 +1646,9 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 
 	int sw = S(&ui, SIDEBAR), x0 = sw + S(&ui, 1);
 	draw_sidebar(c, sw);
+	/* the window buttons at the top of the sidebar; the free part of the top row moves the window (the look redesign,
+	   2026-12-15: no title strip) */
+	vui_top_row(&ui, R(0, 0, c->w, S(&ui, 56)));
 
 	/* top row: back, up, where we are, search */
 	int ty = S(&ui, 10), th = S(&ui, 36);

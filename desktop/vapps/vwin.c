@@ -16,6 +16,8 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "voidix-scroll-v1-client-protocol.h"
+#include "look.h"
+#include <sys/inotify.h>
 
 #define MAX_FDS 40                      /* the Terminal app watches one per tab */
 
@@ -79,6 +81,9 @@ struct priv {
 	                                     (a whole picture) wins */
 	long long part_at;                /* the same at a time (vwin_redraw_rows_at: a caret's next blink), these rows: */
 	int part_at_y0, part_at_y1;
+	struct look look;                 /* vwin_look */
+	const char *look_dir;
+	int look_fd;                      /* inotify on look_dir, -1 none */
 };
 
 static int wants_picture(struct priv *p) { return p->dirty || p->part; }
@@ -277,6 +282,7 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 		if (*s == XDG_TOPLEVEL_STATE_MAXIMIZED) max = 1;
 		if (*s == XDG_TOPLEVEL_STATE_SUSPENDED) susp = 1;
 	}
+	if (act != p->pub->active) p->dirty = 1;      /* the window buttons are grey while the window is not the active one */
 	p->pub->active = act;
 	p->pub->maximized = max;
 	/* Suspended: the compositor keeps showing (in previews) a copy of the last picture it took, so ours is let go. Back
@@ -292,7 +298,7 @@ static void top_close(void *data, struct xdg_toplevel *t)
 {
 	struct priv *p = data;
 	(void)t;
-	if (!p->pub->ops->close || p->pub->ops->close(p->pub)) p->quit = 1;
+	vwin_close(p->pub);
 }
 static void top_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
 static void top_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) { (void)d; (void)t; (void)c; }
@@ -603,6 +609,8 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
 
+static void look_watch(struct vwin *w);
+
 struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, int min_w, int min_h,
                          const struct vwin_ops *ops, void *user)
 {
@@ -612,6 +620,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	w->priv = p; w->ops = ops; w->user = user; w->scale = 1;
 	p->pub = w; p->lw = lw; p->lh = lh; p->min_w = min_w; p->min_h = min_h;
 	p->rep_delay = 400; p->rep_rate = 30;
+	p->look_fd = -1;
 	p->title = title; p->app_id = app_id;
 	w->font = vk_font_open(getenv("VWIN_FONTS") ? getenv("VWIN_FONTS") : "/usr/share/fonts/inter");
 	if (!w->font) { fprintf(stderr, "%s: cannot open the Inter fonts\n", app_id); return NULL; }
@@ -644,6 +653,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 		p->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(p->dm, p->top);
 		zxdg_toplevel_decoration_v1_set_mode(p->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	}
+	look_watch(w);
 	w->w = lw; w->h = lh;                    /* scale 1 until the compositor says otherwise */
 	wl_surface_commit(p->surf);
 	wl_display_roundtrip(p->dpy);            /* the first configure and the scale arrive here */
@@ -668,6 +678,77 @@ void vwin_set_fullscreen(struct vwin *w, int on)
 }
 
 struct wl_display *vwin_display(struct vwin *w) { return ((struct priv *)w->priv)->dpy; }
+
+/* ---- the look and the window buttons ------------------------------------------------------------------------------- */
+
+static void look_changed(struct vwin *w, int fd, void *ud)
+{
+	struct priv *p = w->priv;
+	(void)ud;
+	char ev[4096];
+	while (read(fd, ev, sizeof ev) > 0) {}              /* any change in the folder: read the file again */
+	struct look l;
+	look_read(p->look_dir, &l);
+	if (!memcmp(&l, &p->look, sizeof l)) return;
+	p->look = l;
+	w->look_gen++;
+	vwin_redraw(w);
+}
+
+/* (Called by vwin_create.) No folder (a test, a system without Settings' file yet): the defaults, and no watch. */
+static void look_watch(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	p->look_dir = getenv("VWIN_LOOK_DIR") ? getenv("VWIN_LOOK_DIR") : LOOK_DIR;
+	look_read(p->look_dir, &p->look);
+	p->look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (p->look_fd < 0) return;
+	if (inotify_add_watch(p->look_fd, p->look_dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE) < 0
+	    || vwin_watch_fd(w, p->look_fd, look_changed, NULL)) { close(p->look_fd); p->look_fd = -1; }
+}
+
+const struct look *vwin_look(struct vwin *w) { return &((struct priv *)w->priv)->look; }
+
+static void dot_centre(struct vwin *w, int row_y, int row_h, int dot, int *cx, int *cy)
+{
+	*cx = (LOOK_DOT_X + dot * LOOK_DOT_STEP) * w->scale;
+	*cy = row_y + row_h / 2;
+}
+
+void vwin_dots_draw(struct vwin *w, struct vk_canvas *c, int row_y, int row_h, int hover, int down)
+{
+	struct priv *p = w->priv;
+	for (int i = 0; i < 3; i++) {
+		int cx, cy;
+		dot_centre(w, row_y, row_h, i, &cx, &cy);
+		uint32_t col = look_dot_colour(&p->look, i, w->active, hover == i, down == i && hover == i);
+		vk_circle(c, (float)cx, (float)cy, (float)(LOOK_DOT_D * w->scale) / 2, VK_RGB(col));
+	}
+}
+
+int vwin_dot_at(struct vwin *w, int row_y, int row_h, int x, int y)
+{
+	int half = LOOK_DOT_STEP * w->scale / 2;
+	for (int i = 0; i < 3; i++) {
+		int cx, cy;
+		dot_centre(w, row_y, row_h, i, &cx, &cy);
+		if (x >= cx - half && x < cx + half + (i == 2) && y >= cy - half && y < cy + half) return i;
+	}
+	return -1;
+}
+
+void vwin_close(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (!w->ops->close || w->ops->close(w)) p->quit = 1;
+}
+
+void vwin_dot_do(struct vwin *w, int dot)
+{
+	if (dot == LOOK_DOT_CLOSE) vwin_close(w);
+	else if (dot == LOOK_DOT_MIN) vwin_minimize(w);
+	else if (dot == LOOK_DOT_MAX) vwin_toggle_maximize(w);
+}
 
 /* For apps that draw their own top row ("titlebar = app" in their .app file): the window buttons and dragging. */
 void vwin_move(struct vwin *w) { struct priv *p = w->priv; xdg_toplevel_move(p->top, p->seat, p->serial); wl_display_flush(p->dpy); }
@@ -799,6 +880,7 @@ void vwin_destroy(struct vwin *w)
 	for (size_t i = 0; i < sizeof rest / sizeof rest[0]; i++) if (rest[i]) wl_proxy_destroy(rest[i]);
 	wl_display_disconnect(p->dpy);
 	vk_font_close(w->font);
+	if (p->look_fd >= 0) close(p->look_fd);
 	free(p->clip);
 	free(p);
 	free(w);

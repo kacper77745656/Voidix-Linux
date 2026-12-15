@@ -16,6 +16,7 @@
  */
 #define _GNU_SOURCE
 #include "vwin.h"
+#include "look.h"
 #include "font.h"
 #include "term.h"
 #include <errno.h>
@@ -35,8 +36,6 @@
 #define PAD 6                                 /* logical px around the text */
 #define ROW_H 36                              /* the tab row, logical */
 #define TAB_W 180                             /* a tab's widest */
-#define BTN_W 28                              /* a window button's slot, logical (the compositor's size) */
-#define BTN_D 18                              /* its round button */
 #define EDGE 5                                /* the edge that resizes the window, logical */
 
 /* The rescue terminal's colours (core/vterm/render.c). */
@@ -51,12 +50,8 @@ static const uint32_t palette[16] = {
 #define C_TABTXT   0x8c93a3
 #define C_TXT      0xe8eaf0
 #define C_SEL      0x3b5a8a                   /* selected text's background */
-#define COL_BTN 0x353539                      /* the compositor's window button colours (vcomp/srv_priv.h) */
-#define COL_BTN_IDLE 0x2d2d31
-#define COL_BTN_HOVER 0x414146
-#define COL_BTN_DOWN 0x4b4b51
-#define COL_BTN_SYM 0xa9a9b0
-#define COL_BTN_SYM_IDLE 0x7a7a81
+
+#define COL_BTN_HOVER 0x414146                /* a tab's x, hovered */
 
 struct tab {
 	struct term t;
@@ -223,16 +218,15 @@ static int in(struct rect r, int x, int y) { return x >= r.x && y >= r.y && x < 
 
 static int tab_w(void)
 {
-	int avail = win->w - S(8) - 3 * S(BTN_W) - S(12) - S(36);
+	int avail = win->w - S(LOOK_DOTS_W) - S(12) - S(36);
 	int w = ntabs ? avail / ntabs : S(TAB_W);
 	if (w > S(TAB_W)) w = S(TAB_W);
 	if (w < S(60)) w = S(60);
 	return w;
 }
-static struct rect tab_rect(int i) { int w = tab_w(); return (struct rect){ S(8) + i * w, S(4), w - S(2), S(ROW_H) - S(4) }; }
+static struct rect tab_rect(int i) { int w = tab_w(); return (struct rect){ S(LOOK_DOTS_W) + i * w, S(4), w - S(2), S(ROW_H) - S(4) }; }
 static struct rect tab_close_rect(int i) { struct rect t = tab_rect(i); int d = S(20); return (struct rect){ t.x + t.w - d - S(6), t.y + (t.h - d) / 2, d, d }; }
 static struct rect plus_rect(void) { struct rect t = tab_rect(ntabs); int d = S(28); return (struct rect){ t.x + S(2), S(4) + (S(ROW_H) - S(4) - d) / 2, d, d }; }
-static struct rect btn_rect(int i) { return (struct rect){ win->w - S(6) - (3 - i) * S(BTN_W), 0, S(BTN_W), S(ROW_H) }; }   /* 0 min, 1 max, 2 close */
 static struct rect text_rect(void) { return (struct rect){ S(PAD), S(ROW_H) + S(PAD), win->w - 2 * S(PAD), win->h - S(ROW_H) - 2 * S(PAD) }; }
 
 static void fit(void)
@@ -289,9 +283,9 @@ static int selection_covers_row(struct selection s, int y)
 /* A cell as it looks: the character, its final colours (reverse, dim, hidden, selection and the cursor worked in), bold,
    underline, strike-through, and the cursor's outline (window not focused). Two cells that look the same compare equal
    with memcmp (every byte is set). */
-struct look { uint32_t ch, fg, bg; uint16_t attr; uint8_t outline, pad; };
+struct seen { uint32_t ch, fg, bg; uint16_t attr; uint8_t outline, pad; };
 
-static void cell_look(const struct cell *ce, int cursor, int focused, int is_sel, struct look *o)
+static void cell_look(const struct cell *ce, int cursor, int focused, int is_sel, struct seen *o)
 {
 	uint32_t fg = colour(ce->fg, 1), bg = colour(ce->bg, 0);
 	if (ce->attr & A_REVERSE) { uint32_t s = fg; fg = bg; bg = s; }
@@ -307,7 +301,7 @@ static void cell_look(const struct cell *ce, int cursor, int focused, int is_sel
 	o->pad = 0;
 }
 
-static void draw_cell(struct vk_canvas *c, int px, int py, const struct look *lk)
+static void draw_cell(struct vk_canvas *c, int px, int py, const struct seen *lk)
 {
 	const uint16_t *g = font_glyph(lk->ch);
 	int bold = (lk->attr & A_BOLD) != 0;
@@ -324,29 +318,6 @@ static void draw_cell(struct vk_canvas *c, int px, int py, const struct look *lk
 	if (lk->outline) {                            /* the window is not the one typed into: an outline */
 		fill(c, px, py, FONT_W, 2, FG); fill(c, px, py + FONT_H - 2, FONT_W, 2, FG);
 		fill(c, px, py, 2, FONT_H, FG); fill(c, px + FONT_W - 2, py, 2, FONT_H, FG);
-	}
-}
-
-static void draw_button(struct vk_canvas *c, int i, int focused)
-{
-	struct rect b = btn_rect(i);
-	int s = win->scale, cx = b.x + b.w / 2, cy = b.y + b.h / 2, d = S(BTN_D);
-	int hover = hover_kind == P_BTN && hover_arg == i, down = pjob == P_BTN && pjob_arg == i && hover;
-	vk_circle(c, (float)cx, (float)cy, (float)d / 2, rgb(down ? COL_BTN_DOWN : hover ? COL_BTN_HOVER : focused ? COL_BTN : COL_BTN_IDLE));
-	uint32_t fg = rgb(focused ? COL_BTN_SYM : COL_BTN_SYM_IDLE);
-	if (i == 0) fill(c, cx - 4 * s, cy, 8 * s, s, fg & 0xffffff);
-	else if (i == 1) {
-		int o = win->maximized ? 2 * s : 0, q = win->maximized ? 6 * s : 8 * s;
-		int x0 = cx - 4 * s, y0 = cy - 4 * s + o;
-		if (win->maximized) {                     /* two squares, one behind the other, as the compositor draws it */
-			int bx = cx - 2 * s, by = cy - 4 * s;
-			fill(c, bx, by, q, s, fg & 0xffffff); fill(c, bx + q - s, by, s, q, fg & 0xffffff);
-		}
-		fill(c, x0, y0, q, s, fg & 0xffffff); fill(c, x0, y0 + q - s, q, s, fg & 0xffffff);
-		fill(c, x0, y0, s, q, fg & 0xffffff); fill(c, x0 + q - s, y0, s, q, fg & 0xffffff);
-	} else {
-		vk_line(c, (float)(cx - 4 * s), (float)(cy - 4 * s), (float)(cx + 4 * s), (float)(cy + 4 * s), (float)s, fg);
-		vk_line(c, (float)(cx - 4 * s), (float)(cy + 4 * s), (float)(cx + 4 * s), (float)(cy - 4 * s), (float)s, fg);
 	}
 }
 
@@ -381,13 +352,17 @@ static void draw_chrome(struct vk_canvas *c, int focused)
 		vk_line(c, (float)(cx - 6 * s), (float)cy, (float)(cx + 6 * s), (float)cy, (float)s * 1.5f, col);
 		vk_line(c, (float)cx, (float)(cy - 6 * s), (float)cx, (float)(cy + 6 * s), (float)s * 1.5f, col);
 	}
-	for (int i = 0; i < 3; i++) draw_button(c, i, focused);
+	/* the window buttons, at the row's left (the look redesign, 2026-12-15) */
+	(void)focused;
+	int hover = hover_kind == P_BTN ? hover_arg : -1;
+	vwin_dots_draw(win, c, 0, S(ROW_H), hover, pjob == P_BTN ? pjob_arg : -1);
 }
 
 /* What the tab row shows depends on these: drawn again only when they change. */
 static void chrome_key(char *k, size_t n, int focused)
 {
 	int o = snprintf(k, n, "%d %d %d %d %d %d %d %d %d:", ntabs, cur, hover_kind, hover_arg, pjob, pjob_arg, focused, win->maximized, win->w);
+	if (o > 0 && (size_t)o < n) o += snprintf(k + o, n - (size_t)o, " %d %d", win->look_gen, win->active);
 	for (int i = 0; i < ntabs && o > 0 && (size_t)o < n; i++) o += snprintf(k + o, n - (size_t)o, " %d", tabs[i]->num);
 }
 
@@ -398,7 +373,7 @@ static void chrome_key(char *k, size_t n, int focused)
    instead of taking the whole picture again); then only the cells that look different are drawn, and only their rows are
    sent. Before, every picture drew all ~9000 cells and the background (about 9 ms at 2880 x 1800 here) and vwin looked at
    every row for changes (8 ms), and the compositor copied the whole picture to the GPU (about 20 MB). */
-static struct look *shown, *now_look;
+static struct seen *shown, *now_look;
 static uint64_t *shown_row, *now_row;          /* a number for each row's looks; shown_row 0: not known */
 static int shown_cols, shown_rows, shown_w, shown_h, shown_scale, shown_empty;
 static int shown_bar_y = -1, shown_bar_h;      /* the scroll-back bar as drawn (-1: none) */
@@ -406,7 +381,7 @@ static char shown_chrome[200];
 static int looked_x = -1, looked_y = -1, looked_focus, looked_view;
 static struct selection looked_sel = { 0, -1 };
 
-static uint64_t row_key(const struct look *l, int n)
+static uint64_t row_key(const struct seen *l, int n)
 {
 	uint64_t h = 0x9e3779b97f4a7c15ull;
 	for (int i = 0; i < n; i++) {
@@ -435,7 +410,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int full = always_full || w->fresh || !shown || shown_cols != cols || shown_rows != rows || shown_w != c->w || shown_h != c->h || shown_scale != win->scale;
 	if (full) {
 		size_t nc = (size_t)cols * rows;
-		struct look *a = realloc(shown, nc * sizeof *a), *b2 = a ? realloc(now_look, nc * sizeof *b2) : NULL;
+		struct seen *a = realloc(shown, nc * sizeof *a), *b2 = a ? realloc(now_look, nc * sizeof *b2) : NULL;
 		if (a) shown = a;
 		if (b2) now_look = b2;
 		uint64_t *ra = realloc(shown_row, (size_t)rows * sizeof *ra), *rb = ra ? realloc(now_row, (size_t)rows * sizeof *rb) : NULL;
@@ -481,7 +456,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		    !(cursor_changed && (y == cursor_y || y == looked_y)) &&
 		    !(selection_changed && (selection_covers_row(pick, y) || selection_covers_row(looked_sel, y)))) continue;
 		const struct cell *row = term_row(t, y);
-		struct look *look = now_look + (size_t)y * cols;
+		struct seen *look = now_look + (size_t)y * cols;
 		for (int x = 0; x < cols; x++) {
 			int cell = y * cols + x;
 			cell_look(&row[x], y == cursor_y && x == t->x, focused, cell >= pick.first && cell <= pick.last, &look[x]);
@@ -500,12 +475,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int changed_rows = 0;
 	if (!full) for (int y = 0; y < rows; y++) if (now_row[y] != shown_row[y]) changed_rows++;
 	if (!full && changed_rows > 1) {
-		struct look blank;
+		struct seen blank;
 		struct cell bc = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
 		int bd = 0, best = 0, here = 0;
 		uint64_t bk = 0;
 		cell_look(&bc, 0, focused, 0, &blank);
-		struct look *tmp = malloc((size_t)cols * sizeof *tmp);
+		struct seen *tmp = malloc((size_t)cols * sizeof *tmp);
 		if (tmp) { for (int x = 0; x < cols; x++) tmp[x] = blank; bk = row_key(tmp, cols); free(tmp); }
 		for (int y = 0; y < rows; y++) if (now_row[y] == shown_row[y] && now_row[y] != bk) here++;
 		for (int d = -(rows - 1); d <= rows - 1; d++) {
@@ -528,7 +503,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 	for (int y = 0; y < rows; y++) {
 		if (!full && now_row[y] == shown_row[y]) continue;
-		struct look *nl = now_look + (size_t)y * cols, *sl = shown + (size_t)y * cols;
+		struct seen *nl = now_look + (size_t)y * cols, *sl = shown + (size_t)y * cols;
 		int any = 0;
 		for (int x = 0; x < cols; x++) {
 			if (!full && shown_row[y] && !memcmp(&nl[x], &sl[x], sizeof *nl)) continue;
@@ -714,7 +689,8 @@ static void hit(int x, int y, int *kind, int *arg)
 {
 	*kind = -1; *arg = -1;
 	if (y >= S(ROW_H)) return;
-	for (int i = 0; i < 3; i++) if (in(btn_rect(i), x, y)) { *kind = P_BTN; *arg = i; return; }
+	int dot = vwin_dot_at(win, 0, S(ROW_H), x, y);
+	if (dot >= 0) { *kind = P_BTN; *arg = dot; return; }
 	for (int i = 0; i < ntabs; i++) {
 		if (in(tab_close_rect(i), x, y)) { *kind = P_CLOSE; *arg = i; return; }
 		if (in(tab_rect(i), x, y)) { *kind = P_TAB; *arg = i; return; }
@@ -791,9 +767,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 	pjob = P_NONE;
 	hit(x, y, &k, &a);
 	if (job == P_BTN && k == P_BTN && a == arg) {
-		if (arg == 0) vwin_minimize(win);
-		else if (arg == 1) vwin_toggle_maximize(win);
-		else vwin_quit(win);                      /* the window: every tab ends at once */
+		vwin_dot_do(win, arg);                    /* closing: every tab ends at once */
 	} else if (job == P_CLOSE && k == P_CLOSE && a == arg) close_tab(arg);
 	else if (job == P_PLUS && k == P_PLUS) { new_tab(NULL); vwin_redraw(win); }
 	vwin_redraw(win);

@@ -9,7 +9,8 @@
 #   any window with round corners never counted); a part over its bottom left corner -> activity with one "hole" (the
 #   corner square, where what is under it is drawn first; 2026-11-23, kit m15t's log: Activity sends whole rows down to
 #   its bottom edge, so before the holes the whole wallpaper was drawn under it);
-#   Terminal minimised (its own button at 1364,18): the same.
+#   Terminal maximised with its own button (left in its tab row since 2026-12-15: maximise at 330,188 logical), minimised
+#   (39,18): the same. (The app files come from the repo: VCOMP_APPS_DIR.)
 # And "scenecheck X Y W H": that part drawn by srv_render_frame (the wallpaper, a made-up pattern here, and the windows
 # under the hiding window only in its holes) into a picture full of junk must equal the whole screen drawn with
 # everything (the stub cuts pictures to their round corners and to the clip): over the corner, a whole-width band along
@@ -21,11 +22,10 @@ VT=${VT:-/home/claude/build/work-plain/desktop/vapps/vterminal}
 VA=${VA:-/home/claude/build/work-plain/desktop/vapps/vactivity}
 T=$(mktemp -d /tmp/claude-0/cover.XXXXXX); mkdir -p $T/sock $T/home
 tic -x -o $T/terminfo $R/core/vterm/voidix.ti
-mkdir -p /usr/share/apps; cp $R/desktop/apps/terminal.app /usr/share/apps/terminal.app
 cat > $T/script <<S
 2000 cover 600 400 100 100
 2050 cover 500 400 200 100
-2100 click 1122 188
+2100 click 330 188
 2900 cover 10 10 2800 1700
 4500 info
 4600 cover 1300 800 200 100
@@ -35,7 +35,7 @@ cat > $T/script <<S
 4640 scenecheck 640 1476 1760 144
 4650 scenecheck 1300 800 200 100
 4660 scenecheck 500 300 2000 1500
-4700 click 1364 18
+4700 click 39 18
 5500 cover 640 1536 200 84
 5510 cover 1300 800 200 100
 5520 scenecheck 640 1536 200 84
@@ -43,7 +43,7 @@ cat > $T/script <<S
 5540 scenecheck 500 300 2000 1500
 6000 quit
 S
-HH_GPU_TEX=1 HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
+VCOMP_APPS_DIR=$R/desktop/apps HH_GPU_TEX=1 HH_SCALE=2 HH_NO_GRAB=1 $HH $T/sock /usr/share/fonts/inter $T/script 2880 1800 > $T/hh.log 2>&1 &
 HP=$!
 sleep 0.6
 (cd $T/home && env -i PATH=/usr/bin:/bin HOME=$T/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 $VT > $T/vt.log 2>&1) &

@@ -1,6 +1,7 @@
 /* vui: see vui.h. */
 #define _GNU_SOURCE
 #include "vui.h"
+#include "look.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,6 +107,7 @@ void vui_begin(struct vui *ui, struct vk_canvas *c)
 	ui->shx = ui->shy = 0;
 	ui->nid = 0;
 	ui->nhits = 0;
+	ui->top_id = -1;
 	ui->clip_on = 0;
 	ui->caret_y0 = ui->caret_y1 = 0;
 	ui->had_input = ui->click || ui->rclick || ui->press || ui->nkeys;
@@ -114,6 +116,13 @@ void vui_begin(struct vui *ui, struct vk_canvas *c)
 void vui_end(struct vui *ui)
 {
 	ui->hover_id = hit_at(ui, ui->mx, ui->my);
+	/* A press on the top row's free part (vui_top_row): no widget drawn after it was there. The second within 400 ms
+	   maximises (a quick click may be let go before this picture: still counted); a held one moves the window. */
+	if (ui->press && ui->top_id >= 0 && hit_at(ui, ui->click_x, ui->click_y) == ui->top_id) {
+		long long now = vwin_now_ms();
+		if (now - ui->top_click < 400) { ui->top_click = 0; vwin_toggle_maximize(ui->win); }
+		else { ui->top_click = now; if (ui->down) vwin_move(ui->win); }
+	}
 	/* A click or key may have changed what the app shows (a page, a switch): one more picture shows the new state. */
 	if (ui->had_input) vwin_redraw(ui->win);
 	ui->click = ui->rclick = ui->press = 0;
@@ -623,4 +632,20 @@ void vui_scroll_end(struct vui *ui)
 	ui->cv = ui->saved_ptr;
 	ui->ox = ui->saved_ox; ui->oy = ui->saved_oy; ui->shy = ui->saved_shy;
 	ui->clip_on = 0;
+}
+
+void vui_top_row(struct vui *ui, struct vui_rect r)
+{
+	ui->top_id = reg(ui, r);
+	int hover = -1, held = -1, half = LOOK_DOT_STEP * ui->s / 2, cy = r.y + r.h / 2;
+	for (int i = 0; i < 3; i++) {
+		int cx = S(ui, LOOK_DOT_X + i * LOOK_DOT_STEP);
+		struct vui_rect d = { cx - half, cy - half, 2 * half, 2 * half };
+		int id = reg(ui, d), h, k, clicked;
+		state(ui, id, d, &h, &k, &clicked);
+		if (h) hover = i;
+		if (k) held = i;
+		if (clicked) vwin_dot_do(ui->win, i);
+	}
+	vwin_dots_draw(ui->win, ui->cv, VY(ui, r.y), r.h, hover, held);
 }

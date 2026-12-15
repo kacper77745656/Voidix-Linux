@@ -7,3 +7,5 @@ command = /usr/bin/vactivity
 icon    = vk:activity
 windows = one
 user    = root
+# it draws its own top row with the window buttons (the look redesign, 2026-12-15: no title strip)
+titlebar = app

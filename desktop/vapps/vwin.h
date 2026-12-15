@@ -48,6 +48,8 @@ struct vwin {
 	   changes, or, with touched_sure set, does not look at all and sends those rows). */
 	int fresh;
 	int touched_sure;
+	int look_gen;                  /* counts the look's changes (vwin_look): an app that draws only what changed draws all of
+	                                  it again when this changes (a whole picture is asked for then anyway) */
 	void *priv;
 };
 
@@ -80,7 +82,21 @@ void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a tim
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */
 void vwin_unwatch_fd(struct vwin *w, int fd);
 void vwin_set_title(struct vwin *w, const char *title);
-/* Apps that draw their own top row with the window buttons ("titlebar = app" in the .app file; the Terminal app): start a
+/* The look Settings chose (vcomp/look.h): read when the window is made and again whenever Settings writes it (inotify on its
+   folder, LOOK_DIR, or VWIN_LOOK_DIR for tests; a change counts up look_gen and asks for a whole picture). */
+struct look;
+const struct look *vwin_look(struct vwin *w);
+/* The window buttons in the app's own top row (the look redesign, 2026-12-15, maintainer: no title strip on any window; plain
+   round dots with no symbols, on the left like macOS: close, minimise, maximise; look.h's LOOK_DOT_*, the look's colours).
+   The dots are centred in the row whose top is row_y and height row_h (physical px), the first LOOK_DOT_X logical px from
+   the window's left edge: the app leaves LOOK_DOTS_W free at the left of that row. hover, down: the dot under the pointer
+   and the one held (LOOK_DOT_*), or -1. vwin_dot_at: the dot at x, y, or -1. vwin_dot_do: what a click on it does (close
+   is the same as the compositor asking: ops->close decides). */
+void vwin_dots_draw(struct vwin *w, struct vk_canvas *c, int row_y, int row_h, int hover, int down);
+int vwin_dot_at(struct vwin *w, int row_y, int row_h, int x, int y);
+void vwin_dot_do(struct vwin *w, int dot);
+void vwin_close(struct vwin *w);
+/* Apps that draw their own top row with the window buttons ("titlebar = app" in the .app file; all of ours): start a
    move or a resize (edges: xdg_toplevel's, top 1, bottom 2, left 4, right 8) while the left button is held, minimise,
    maximise or restore. */
 void vwin_move(struct vwin *w);

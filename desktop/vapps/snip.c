@@ -464,7 +464,9 @@ static void draw_menu(struct vk_canvas *c)
 	vui_begin(&ui, c);
 	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
 	int M = S_(24), W = c->w - 2 * M;
-	vui_text(&ui, M, S_(20), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, W);
+	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
+	vui_top_row(&ui, R(0, 0, c->w, S_(70)));
+	vui_text(&ui, S_(LOOK_DOTS_W), S_(20), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - M);
 	vui_text(&ui, M, S_(54), S_(20), "Take a picture of part of the screen, or all of it.", S_(13), C_TEXT2, VK_REGULAR, W);
 	vui_text(&ui, M, S_(74), S_(20), "Windows + Shift + S starts an area snip from anywhere.", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {

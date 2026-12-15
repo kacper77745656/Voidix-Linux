@@ -223,8 +223,9 @@ static void app_file_settings(const char *id, int *own_top, double *scroll)
 		unsigned char ch = (unsigned char)id[i];
 		if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return;
 	}
-	char path[128];
-	snprintf(path, sizeof path, "/usr/share/apps/%s.app", id);
+	char path[384];
+	const char *dir = getenv("VCOMP_APPS_DIR");                 /* the tests' own app files (tests/vcomp-headless) */
+	snprintf(path, sizeof path, "%s/%s.app", dir && dir[0] && strlen(dir) < 256 ? dir : "/usr/share/apps", id);
 	FILE *f = fopen(path, "r");
 	if (!f) return;
 	char line[256];

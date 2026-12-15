@@ -754,7 +754,8 @@ static void toolbar(struct vk_canvas *c)
 	int s = win->scale;
 	vk_rrect(c, 0, 0, (float)c->w, (float)s_(TOOL_H), 0, C_PANEL);
 	vk_rrect(c, 0, (float)(s_(TOOL_H) - s), (float)c->w, (float)s, 0, C_LINE);
-	int x = s_(8), design = mode == M_DESIGN, data = !design;
+	vui_top_row(&ui, R(0, 0, c->w, s_(TOOL_H)));       /* the window buttons; the row's free part moves the window */
+	int x = s_(LOOK_DOTS_W - 4), design = mode == M_DESIGN, data = !design;
 	{
 		/* the three-dot menu: top right, as in every app (maintainer, 2026-11-24) */
 		struct vui_rect fr = R(c->w - s_(TOOL_H - 4), s_(7), s_(TOOL_H - 14), s_(TOOL_H - 14));
@@ -1659,7 +1660,7 @@ static const struct da_spec spec = {
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
-	int secs = 0, lw = 1200, lh = 780;
+	int secs = 0, lw = 1300, lh = 780;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

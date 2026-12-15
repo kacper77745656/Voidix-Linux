@@ -1354,13 +1354,14 @@ enum { G_FILE, G_CHAR, G_SIZE, G_COL, G_ALIGN, G_SPACE, G_LIST, G_HEAD, G_FIND, 
 static const int gw[G_COUNT] = { 180, 110, 122, 40, 148, 56, 72, 120, 60 };  /* logical pixels */
 #define BTN 34
 
-/* Where the groups go: as many in a row as fit. Returns the rows used. */
+/* Where the groups go: as many in a row as fit. Returns the rows used. The first row starts after the window buttons
+   (LOOK_DOTS_W: the look redesign, 2026-12-15, no title strip). */
 static int tb_rows(int W, int *gx, int *gy)
 {
-	int s = win->scale ? win->scale : 1, x = 12 * s, row = 0;
+	int s = win->scale ? win->scale : 1, x = LOOK_DOTS_W * s, row = 0;
 	for (int g = 0; g < G_COUNT; g++) {
 		int w = gw[g] * s;
-		if (x + w > W - (BTN + 16) * s && x > 12 * s) { row++; x = 12 * s; }
+		if (x + w > W - (BTN + 16) * s && x > (row ? 12 : LOOK_DOTS_W) * s) { row++; x = 12 * s; }
 		if (gx) { gx[g] = x; gy[g] = row; }
 		x += w + 12 * s;
 	}
@@ -1401,6 +1402,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	tb_rows(win->w, gx, gy);
 	vk_rrect(c, 0, 0, (float)c->w, (float)G.tb_h, 0, C_PANEL);
 	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
+	vui_top_row(&ui, R(0, 0, c->w, 48 * s));          /* the window buttons; the row's free part moves the window */
 	struct info in = look();
 	int head = in.head != 0;
 	int bw = BTN * s;
@@ -2142,7 +2144,7 @@ int main(int argc, char **argv)
 	char *rh = realpath(h, NULL);
 	if (rh) home = rh;
 	else vk_set(&home, "%s", h);
-	int secs = 0, lw = 1100, lh = 780;
+	int secs = 0, lw = 1160, lh = 780;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

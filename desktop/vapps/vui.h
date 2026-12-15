@@ -8,6 +8,7 @@
 #ifndef VAPPS_VUI_H
 #define VAPPS_VUI_H
 #include "vwin.h"
+#include "look.h"                    /* LOOK_DOTS_W: the room vui_top_row's window buttons take */
 
 /* The colours live in a table, so that a palette can be changed in one place. */
 extern uint32_t vui_theme[13];
@@ -58,6 +59,8 @@ struct vui {
 	struct vk_canvas *saved_ptr;          /* the window's picture while a scroll area is drawn */
 	int saved_ox, saved_oy, saved_shy;
 	struct vk_canvas area;                /* the scroll area: the part of the window's picture it covers (not a copy) */
+	int top_id;                           /* vui_top_row's free part in this picture, -1 none */
+	long long top_click;                  /* when it was last pressed (a double click maximises) */
 };
 #define S(ui, n) ((n) * (ui)->s)
 /* Where a point given to a widget call lands in the current picture (use it when drawing by hand onto ui->cv). */
@@ -117,5 +120,9 @@ void vui_scroll_end(struct vui *ui);
    offset is not changed (the app applied the scrolling itself). Ends with vui_scroll_end. */
 void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offset);
 void vui_divider(struct vui *ui, int x, int y, int w);
+/* The app's own top row (the look redesign, 2026-12-15: no title strip on any window). Call it first in the picture, before
+   the widgets in the row: it draws the window buttons at the row's left (vwin_dots_draw: leave LOOK_DOTS_W free there),
+   and a press on a part of r no widget drawn after it takes moves the window; a double click there maximises or restores. */
+void vui_top_row(struct vui *ui, struct vui_rect r);
 
 #endif

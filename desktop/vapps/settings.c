@@ -1670,8 +1670,10 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int sw = S(&ui, SIDEBAR);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
+	/* the window buttons at the top of the sidebar, its free part moves the window (the look redesign, 2026-12-15) */
+	vui_top_row(&ui, R(0, 0, sw, S(&ui, 40)));
 	/* the sidebar */
-	int y = S(&ui, 20);
+	int y = S(&ui, 44);
 	for (int oi = 0; oi < PG_COUNT; oi++) {
 		int i = page_order[oi];
 		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
