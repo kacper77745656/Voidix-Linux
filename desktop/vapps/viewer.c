@@ -23,6 +23,7 @@ struct viewer {
 	/* the window buttons at the top bar's left (the look redesign, 2026-12-15: no title strip; the bar's free part moves
 	   the window, a double click there maximises it) */
 	int dot_hover, dot_down, drawn_hover, drawn_down, drawn_gen, drawn_active;
+	int btn_down, press_x, press_y;   /* a bar button held (done when let go on it) and where the press was */
 	long long top_click;
 };
 
@@ -202,6 +203,21 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 	struct viewer *v = w->user;
 	int s = w->scale;
 	if (state == VW_PTR_LEAVE || (state == VW_PTR_UP && button == BTN_LEFT)) v->drag = 0;
+	/* a window button or a bar button pressed and dragged more than 6 px: the window moves (maintainer, 2026-12-15:
+	   "grabbing a window by anywhere at the top should work") */
+	if (state == VW_PTR_MOVE && (v->dot_down >= 0 || v->btn_down >= 0) &&
+	    (x - v->press_x) * (x - v->press_x) + (y - v->press_y) * (y - v->press_y) > 36 * s * s) {
+		v->dot_down = v->btn_down = -1;
+		vwin_move(w);
+		vwin_redraw(w);
+		return;
+	}
+	if (state == VW_PTR_LEAVE) v->btn_down = -1;
+	if (state == VW_PTR_UP && button == BTN_LEFT && v->btn_down >= 0) {
+		int i = v->btn_down;
+		v->btn_down = -1;
+		if (y >= 7 * s && y < 35 * s && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) { act(w, i); return; }
+	}
 	/* the window buttons: hover shows them lit; a press and a let-go on the same one does it */
 	int dot = state == VW_PTR_LEAVE ? -1 : vwin_dot_at(w, 0, 42 * s, x, y);
 	if (state == VW_PTR_UP && button == BTN_LEFT) {
@@ -225,11 +241,12 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 		v->last_x = x;
 		v->last_y = y;
 	} else {
+		v->press_x = x; v->press_y = y;
 		if (dot >= 0) { v->dot_down = dot; vwin_redraw(w); return; }
 		if (y >= 7 * s && y < 35 * s)
 			for (int i = 0; i < BUTTONS; i++)
 				if ((i > NEXT || v->doc.pages > 1) && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) {
-					act(w, i);
+					v->btn_down = i;           /* (done when let go on it: a drag from it moves the window) */
 					return;
 				}
 		/* the bar's free part: a double click maximises, else a drag moves the window */
@@ -271,7 +288,7 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 
 int main(int argc, char **argv)
 {
-	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .drawn_hover = -1, .drawn_down = -1 };
+	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .btn_down = -1, .drawn_hover = -1, .drawn_down = -1 };
 	const char *file = argc == 2 ? argv[1] : NULL;
 	char title[300];
 	if (file) {

@@ -549,7 +549,13 @@ int main(int argc, char **argv)
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
 	if (getenv("HH_FAKE_DMABUF") || getenv("HH_GPU_TEX")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf; GPU path for shm pictures */
 	if (getenv("HH_ANIM") || !getenv("HH_LOOK")) srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);   /* (HH_LOOK alone: the look's speed) */
-	if (getenv("HH_LOOK")) { struct look l; look_read(getenv("HH_LOOK"), &l); srv_set_look(srv, &l); }   /* a look file's folder (animation style...) */
+	{   /* a look file's folder (animation style...); the tests place floating windows, so new windows open maximised (the
+	       look's "openmax", 1 by default since 2026-12-15) only with HH_OPENMAX */
+		struct look l;
+		if (getenv("HH_LOOK")) look_read(getenv("HH_LOOK"), &l); else look_defaults(&l);
+		if (!getenv("HH_OPENMAX")) l.openmax = 0;
+		srv_set_look(srv, &l);
+	}
 	if (!getenv("HH_CAPTURE_POLICY_DEFAULT")) srv_set_capture_policy(srv, hh_allow);     /* (normally only app "snipping" in its control group) */
 	if (!getenv("HH_NO_GRAB")) srv_set_grabber(srv, hh_grab, NULL);
 	srv_set_launch_socket(srv, getenv("HH_LAUNCH") ? getenv("HH_LAUNCH") : "");

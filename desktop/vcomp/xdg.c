@@ -195,6 +195,7 @@ static void toplevel_set_parent(struct wl_client *c, struct wl_resource *r, stru
 	(void)c;
 	if (parent && wl_resource_get_user_data(parent) == wl_resource_get_user_data(r))
 		wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "a window cannot be its own parent");
+	else ((struct window *)wl_resource_get_user_data(r))->has_parent = parent != NULL;
 	/* Stacking dialogs above their parent comes with window management (step 5). */
 }
 
@@ -753,6 +754,7 @@ int xdg_precommit(struct surface *sf)
 				xdg_toplevel_send_wm_capabilities(w->res, &caps);
 				wl_array_release(&caps);
 			}
+			window_open_maximised(w);       /* (Settings: "Open apps maximised") */
 			window_configure(w, w->cfg_w, w->cfg_h);
 		} else {
 			popup_place(xs->pop);

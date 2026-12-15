@@ -8,7 +8,7 @@ The Files app (`desktop/vapps/files.c`, program `vfiles`) is in two parts: the f
 - `ui/check.sh` runs the window in the headless compositor (`tests/vcomp-headless/hh`, dev root `/home/claude/build/vroot`, see
   `tests/sandbox`) on a fake home folder made by `ui/setup.sh`, with a fake launch socket (`ui/launcher-fake.py`) that logs what the
   app asked for. The scripts in `ui/scripts` click and type (`hh` script lines: `MS click X Y`, `rclick`, `key CODE`, `chord K1 K2`,
-  `type TEXT`, `wheel N`, `shot FILE.ppm`; click coordinates are the window's logical pixels + (220, 122)):
+  `type TEXT`, `wheel N`, `shot FILE.ppm`; click coordinates are the window's logical pixels + (220, 110)):
   `fi4` copy, cut, paste, Trash, restore, new folder, rename; `fi6` opening files in each kind of app (root app: in place; trusted
   or sandboxed app: a copy in Downloads), the Open with dialog, an error from the launcher, a link that leads outside the home
   folder, the right-click menus; `fi7` delete for good and empty the Trash (with their confirmations); `fi8` the progress window and

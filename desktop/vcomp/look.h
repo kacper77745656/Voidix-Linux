@@ -23,9 +23,12 @@
  *   autohide 0|1           (only with opacity 0: maximised windows reach the bottom edge, the pill or bar shows on hover/Super)
  *   pill RRGGBB, pilltext RRGGBB, accent RRGGBB, menus RRGGBB   (colours: the pill or bar, its text and icons, the accent
  *                          of every app and the shell, the menus and panels that open from the pill or bar)
+ * Added the same day (maintainer, after trying it):
+ *   symbols off|hover|always   (the window buttons' symbols: x, -, +; "hover": while the pointer is on one of the three)
+ *   openmax 1|0            (an app's new main window opens maximised)
  *
  * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant, light, cobalt, flow, normal, icon, full,
- * 2, 0 and the colours below. Shared by vcomp, vshell and Settings. */
+ * 2, 0, the colours below, off and 1. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
 #include <stdint.h>
@@ -56,7 +59,10 @@ struct look {
 	int corners;                   /* 0..3: look_corner_radius */
 	int autohide;                  /* asked for; in effect only while opacity is 0 (look_autohide) */
 	uint32_t pill, pilltext, accent, menus;   /* 0xRRGGBB */
+	int symbols;                   /* LOOK_SYM_* */
+	int openmax;                   /* new main windows open maximised */
 };
+enum { LOOK_SYM_OFF, LOOK_SYM_HOVER, LOOK_SYM_ALWAYS };
 
 enum { LOOK_BTN_COBALT, LOOK_BTN_MAGENTA };
 enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
@@ -76,6 +82,12 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 enum { LOOK_DOT_CLOSE, LOOK_DOT_MIN, LOOK_DOT_MAX };
 /* A dot's colour (0xRRGGBB): its set's colour for the active window, a quiet grey for the others; hover lightens it. */
 uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, int down);
+/* The symbol on a dot, when look_symbols_on: up to 2 lines (x0, y0, x1, y1 in logical px from the dot's centre, 1.5 px
+   thick), how many; and its colour, a dark shade of the dot's. any_hover: the pointer is on one of the window's three. */
+int look_dot_symbol(int dot, float line[2][4]);
+uint32_t look_symbol_colour(uint32_t dot_colour);
+static inline int look_symbols_on(const struct look *l, int any_hover) { return l->symbols == LOOK_SYM_ALWAYS || (l->symbols == LOOK_SYM_HOVER && any_hover); }
+#define LOOK_SYM_THICK 1.5f
 int look_corner_radius(const struct look *l);      /* logical pixels: 0, 6, 10, 16 */
 int look_anim_ms(const struct look *l);            /* 0 when off */
 static inline int look_autohide(const struct look *l) { return l->autohide && l->opacity == 0; }

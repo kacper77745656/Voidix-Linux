@@ -55,6 +55,29 @@ static void redraw_hit(struct vui *ui, int id)
 		}
 }
 
+static const struct vui_hit *hit_of(struct vui *ui, int id)
+{
+	for (int i = 0; i < ui->nhits; i++) if (ui->hits[i].id == id) return &ui->hits[i];
+	return NULL;
+}
+
+/* A press on a widget in the top row (vui_top_row) dragged more than 6 px: the window moves (not in a text field). */
+static int top_drag(struct vui *ui, int x, int y)
+{
+	if (!ui->down || ui->active < 0 || ui->top_id < 0 || ui->active == ui->top_id) return 0;
+	int dx = x - ui->click_x, dy = y - ui->click_y, far = S(ui, 6);
+	if (dx * dx + dy * dy <= far * far) return 0;
+	const struct vui_hit *t = hit_of(ui, ui->top_id), *a = hit_of(ui, ui->active);
+	if (!t || !a || a->nodrag) return 0;
+	struct vui_rect r = t->r;
+	if (ui->click_x < r.x || ui->click_x >= r.x + r.w || ui->click_y < r.y || ui->click_y >= r.y + r.h) return 0;
+	ui->active = -1;
+	ui->down = 0;
+	vwin_move(ui->win);
+	vwin_redraw(ui->win);
+	return 1;
+}
+
 void vui_pointer(struct vui *ui, int what, int x, int y, int button)
 {
 	switch (what) {
@@ -67,6 +90,7 @@ void vui_pointer(struct vui *ui, int what, int x, int y, int button)
 		return;
 	case VW_PTR_MOVE: {
 		ui->mx = x; ui->my = y;
+		if (top_drag(ui, x, y)) return;
 		int id = hit_at(ui, x, y);
 		if (ui->down || (id != ui->hover_id && !ui->rows_ok)) vwin_redraw(ui->win);
 		else if (id != ui->hover_id) { redraw_hit(ui, ui->hover_id); redraw_hit(ui, id); }   /* (review 2026-12-06) */
@@ -215,7 +239,7 @@ static int reg(struct vui *ui, struct vui_rect r)
 		sr = (struct vui_rect){ x0, y0, x1 - x0, y1 - y0 };
 	}
 	struct vui_hit *h = vk_grow(ui->hits, &ui->hits_cap, ui->nhits + 1, sizeof *ui->hits);
-	if (h) { ui->hits = h; h[ui->nhits++] = (struct vui_hit){ sr, id }; }
+	if (h) { ui->hits = h; h[ui->nhits++] = (struct vui_hit){ sr, id, 0 }; }
 	return id;
 }
 
@@ -473,6 +497,7 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 {
 	char *buf = *f->s;
 	int id = reg(ui, r), hover, held, clicked, result = 0;
+	if (ui->nhits && ui->hits[ui->nhits - 1].id == id) ui->hits[ui->nhits - 1].nodrag = 1;   /* (a drag selects text) */
 	state(ui, id, r, &hover, &held, &clicked);
 	int took = 0;                                  /* got the focus from vui_focus_next in this very call */
 	if (ui->focus == -2) { ui->focus = id; took = 1; ui->cursor = ui->anchor = (int)strlen(buf); ui->blink0 = vwin_now_ms(); }
@@ -662,10 +687,12 @@ void vui_scroll_end(struct vui *ui)
 	ui->clip_on = 0;
 }
 
-void vui_top_row(struct vui *ui, struct vui_rect r)
+void vui_top_row(struct vui *ui, struct vui_rect r) { vui_top_area(ui, r, r.h); }
+
+void vui_top_area(struct vui *ui, struct vui_rect r, int dots_h)
 {
 	ui->top_id = reg(ui, r);
-	int hover = -1, held = -1, half = LOOK_DOT_STEP * ui->s / 2, cy = r.y + r.h / 2;
+	int hover = -1, held = -1, half = LOOK_DOT_STEP * ui->s / 2, cy = r.y + dots_h / 2;
 	for (int i = 0; i < 3; i++) {
 		int cx = S(ui, LOOK_DOT_X + i * LOOK_DOT_STEP);
 		struct vui_rect d = { cx - half, cy - half, 2 * half, 2 * half };
@@ -675,5 +702,5 @@ void vui_top_row(struct vui *ui, struct vui_rect r)
 		if (k) held = i;
 		if (clicked) vwin_dot_do(ui->win, i);
 	}
-	vwin_dots_draw(ui->win, ui->cv, VY(ui, r.y), r.h, hover, held);
+	vwin_dots_draw(ui->win, ui->cv, VY(ui, r.y), dots_h, hover, held);
 }

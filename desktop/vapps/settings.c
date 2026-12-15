@@ -1446,15 +1446,31 @@ static int draw_look_more(int x, int y, int w)
 	y += S(&ui, 32) + S(&ui, 24);
 	/* windows */
 	y = section(x, y, w, "WINDOWS");
-	card(x, y, w, 4 * rowh);
+	card(x, y, w, 6 * rowh);
 	static const char *const sets[] = { "Blues", "Bright" };
 	int c = row_choice(x, y, w, rowh, "Window buttons", look.buttons == LOOK_BTN_MAGENTA ? "Magenta, amber and turquoise"
 	                   : "Deep cobalt, sky blue and ice blue", sets, 2, look.buttons == LOOK_BTN_MAGENTA, 1);
 	if (c >= 0) { look.buttons = c ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT; look_changed(); }
 	int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 15), "Window buttons");
-	for (int k = 0; k < 3; k++)                         /* the three dots as they look */
-		vk_circle(ui.cv, (float)VX(&ui, x + S(&ui, 16) + tw + S(&ui, 18) + k * S(&ui, LOOK_DOT_STEP)), (float)VY(&ui, y + S(&ui, 26)),
-		          (float)S(&ui, LOOK_DOT_D) / 2, VK_RGB(look_dot_colour(&look, k, 1, 0, 0)));
+	for (int k = 0; k < 3; k++) {                       /* the three dots as they look (with their symbols, if on) */
+		float dx = (float)VX(&ui, x + S(&ui, 16) + tw + S(&ui, 18) + k * S(&ui, LOOK_DOT_STEP)), dy = (float)VY(&ui, y + S(&ui, 26));
+		uint32_t dc = look_dot_colour(&look, k, 1, 0, 0);
+		vk_circle(ui.cv, dx, dy, (float)S(&ui, LOOK_DOT_D) / 2, VK_RGB(dc));
+		float l[2][4], sc = (float)ui.s;
+		int n = look.symbols != LOOK_SYM_OFF ? look_dot_symbol(k, l) : 0;
+		for (int j = 0; j < n; j++)
+			vk_line(ui.cv, dx + l[j][0] * sc, dy + l[j][1] * sc, dx + l[j][2] * sc, dy + l[j][3] * sc, LOOK_SYM_THICK * sc, VK_RGB(look_symbol_colour(dc)));
+	}
+	/* (maintainer, 2026-12-15: "Add a option to see window button icons"; and "opening a app automaticly fulls screens it") */
+	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
+	static const char *const syms[] = { "Off", "On hover", "Always" };
+	c = row_choice(x, y + rowh, w, rowh, "Button symbols", "Show x, - and + on the window buttons", syms, 3, look.symbols, 1);
+	if (c >= 0) { look.symbols = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
+	static const char *const opens[] = { "Maximised", "Their own size" };
+	c = row_choice(x, y + 2 * rowh, w, rowh, "Open apps", "How a new app window starts", opens, 2, !look.openmax, 1);
+	if (c >= 0) { look.openmax = !c; look_changed(); }
+	y += 2 * rowh;
 	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
 	static const char *const corners[] = { "Square", "Small", "Normal", "Large" };
 	c = row_choice(x, y + rowh, w, rowh, "Corners", "How round the corners of windows are", corners, 4, look.corners, 1);

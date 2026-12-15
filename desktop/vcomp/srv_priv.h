@@ -247,6 +247,8 @@ struct window {
 	struct wl_resource *deco;               /* zxdg_toplevel_decoration_v1, if the app asked for one */
 	int deco_csd;                           /* it asked to draw its own frame (client side); granted only with own_top */
 	struct window *parent;
+	int has_parent;                         /* xdg_toplevel.set_parent: a dialog of another window (never opened maximised) */
+	int place_pending;                      /* opened maximised, now put back: centre it once the app has picked its size */
 	uint32_t id;                            /* the number the shell knows it by (never used twice) */
 	uint32_t sent_flags; int sent_valid;    /* what the shell was last told about it */
 	char sent_title[256], sent_app_id[128];
@@ -387,6 +389,7 @@ struct seat {
 	int suppress_release;                   /* a click that only closed popups: the release is not sent */
 	unsigned wm_grab;                       /* the compositor has the pointer: the button that began it (moving, resizing, a title-bar button) */
 	unsigned last_button;                   /* the button pressed last (a move or resize an app asks for uses it) */
+	double press_x, press_y;                /* where the pointer was then (a move an app asks for after a drag starts there) */
 	struct surface *kb_focus;
 	uint32_t keys[SRV_MAX_KEYS]; int nkeys; /* keys held down */
 	uint32_t mods_depressed, mods_locked;
@@ -608,6 +611,7 @@ int window_corner_phys(const struct srv *s, const struct window *w);   /* radius
 void wm_commit(struct window *w);                           /* the app committed a picture: keep the frame in step */
 void window_dismiss_popups(struct window *w);
 void window_place_new(struct window *w);                    /* first position (when it appears) */
+void window_open_maximised(struct window *w);               /* before the first configure: maximised (Settings' openmax) */
 void window_layout(struct window *w, int send_configure);   /* position and size for its state (maximised, snapped, ...) */
 void window_set_maximized(struct window *w, int on);
 void window_set_fullscreen(struct window *w, int on);

@@ -2,7 +2,7 @@
 # (2026-11-25) Dragging in the Files app (desktop/vapps/files.c, "dragging things onto folders"). maintainer: "File dragging in
 # the files app doesnt work which means i cant sort things into folders"; he chose drops "everywhere": folder rows, the
 # sidebar places (Trash = move to the Trash), the pieces of the path; Ctrl at the drop copies (not tested: hh cannot hold a key).
-# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (220, 122) are hh's click coordinates.
+# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (220, 110) are hh's click coordinates.
 # Home: Documents/{Sub/, a.txt, b.txt}, Downloads, Gallery, Projects, notes.txt, todo.txt. Steps:
 #   1 todo.txt dragged onto the Projects row               -> Projects/todo.txt
 #   2 notes.txt dragged onto Documents in the sidebar      -> Documents/notes.txt
@@ -27,16 +27,16 @@ drag() { echo "$5 down $1 $2"; echo "$(($5+100)) move $(($1+12)) $(($2+12))"; ec
 	echo "$(($5+300)) move $3 $4"; echo "$(($5+400)) move $3 $(($4+1))"; }
 {
 	echo "1500 click 1400 900"
-	drag 480 437 520 369 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
-	drag 480 403 320 212 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
-	echo "5000 click 320 212"                                  # into Documents: Sub, a.txt, b.txt, notes.txt
+	drag 480 415 520 347 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
+	drag 480 381 320 224 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
+	echo "5000 click 320 224"                                  # into Documents: Sub, a.txt, b.txt, notes.txt
 	echo "5600 chord 29 30"
-	drag 480 301 520 267 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
+	drag 480 279 520 245 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
 	echo "7200 click 900 700"                                  # (a click on nothing: nothing selected)
-	drag 480 301 540 150 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
-	drag 480 301 320 356 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
-	drag 480 301 520 267 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
-	echo "12000 click 520 301"
+	drag 480 279 540 130 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
+	drag 480 279 320 368 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
+	drag 480 279 520 245 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
+	echo "12000 click 520 279"
 	echo "12400 shot $T/end.ppm"
 	echo "12600 quit"
 } > $T/script

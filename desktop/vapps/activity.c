@@ -1199,9 +1199,10 @@ static void draw_whole(struct vk_canvas *cv)
 {
 	int had_input = ui.had_input;
 	for (int i = 0; i < cv->w * cv->h; i++) cv->pix[i] = C_BG;
-	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 20);
-	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, 74)));
+	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 3);
+	/* the window buttons on the title's line, as near the corner as Terminal's (maintainer, 2026-12-15: they were 37 px down);
+	   its free part moves the window */
+	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, 40)));
 	vui_text(&ui, S(&ui, LOOK_DOTS_W), y, S(&ui, 34), "Activity", S(&ui, 24), C_TEXT, VK_SEMIBOLD, cv->w - S(&ui, LOOK_DOTS_W) - pad);
 	y += S(&ui, 46);
 	int bottom;

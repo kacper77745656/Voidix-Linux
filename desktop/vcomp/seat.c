@@ -234,6 +234,7 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 	}
 	if (pressed) {
 		st->last_button = code;
+		st->press_x = st->px; st->press_y = st->py;
 		struct hit h = { .zone = Z_NONE };
 		if (st->buttons_down == 0) {
 			h = wm_hit(s, st->px, st->py);

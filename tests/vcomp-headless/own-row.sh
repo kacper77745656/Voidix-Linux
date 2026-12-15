@@ -1,8 +1,8 @@
 #!/bin/sh
 # (2026-12-15) The look redesign, step 3 (desktop/vapps/vwin.c vwin_dots_draw, vui.c vui_top_row): Voidix's apps draw the
 # three plain round window buttons in their own top row ("titlebar = app" in desktop/apps/*.app, so the compositor draws
-# none), and the row's free part moves the window. Activity in hh at 1440 x 900, scale 1 (its row: 74 high, buttons at
-# 18, 39, 60 across and 37 down); it opens at 280,130:
+# none), and the row's free part moves the window. Activity in hh at 1440 x 900, scale 1 (its row: 40 high, buttons at
+# 18, 39, 60 across and 20 down, since 2026-12-15 as near the corner as Terminal's); it opens at 280,130:
 #   - a press on the row's free part, moved 100 right and 50 down: the window moved 100,50;
 #   - its maximise button: the window fills the screen at 0,0; a double click on the row's free part puts it back;
 #   - its minimise button: minimised; Alt+Tab brings it back; its close button: the app goes.
@@ -21,15 +21,15 @@ cat > $T/script <<'S'
 2900 move 780 210
 3000 up
 3400 info
-3800 click 440 217
+3800 click 440 200
 4500 info
 4900 click 700 30
 5000 click 700 30
 5700 info
-6100 click 419 217
+6100 click 419 200
 6700 info
 7100 chord 56 15
-7800 click 398 217
+7800 click 398 200
 8800 info
 9200 quit
 S

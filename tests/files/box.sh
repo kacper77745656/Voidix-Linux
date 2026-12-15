@@ -4,7 +4,7 @@
 # name drags the file, a press on the rest of the row (or on empty list space) and a move draws a box that selects every row
 # it touches. Each case is its own run of the headless compositor on a fresh home; the selection is checked by pressing
 # Delete at the end (the selected files go to the Trash) and looking at what is left.
-# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (220, 122) are hh's click coordinates.
+# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (220, 110) are hh's click coordinates.
 # Home: Documents, Downloads, Gallery (rows 0-2), then f01.txt ... (row 3 on). Row R's middle is at y = 267 + 34 R;
 # x 1100 is the Modified column (the blank part of a row), x 480 is on the name.
 #   1 a box from the blank part of f01 down to f03                -> f01 f02 f03 selected
@@ -45,28 +45,28 @@ box() { echo "$5 down $1 $2"; echo "$(($5+100)) move $(($1+12)) $(($2+12))"; ech
 	echo "$(($5+300)) move $3 $4"; echo "$(($5+400)) move $3 $(($4+1))"; }
 DEL="key 111"
 
-{ box 1100 369 1100 437 2000; echo "2500 up"; echo "2800 $DEL"; echo "4500 shot $T/c1/end.ppm"; echo "4600 quit"; } | run c1 6
+{ box 1100 347 1100 415 2000; echo "2500 up"; echo "2800 $DEL"; echo "4500 shot $T/c1/end.ppm"; echo "4600 quit"; } | run c1 6
 [ "$(left c1)" = "f04 f05 f06" ] && ok "1 a box from a row's blank part selects the rows it touches" || bad "1 left: $(left c1)"
 
-{ box 480 369 480 437 2000; echo "2350 shot $T/c2/mid.ppm"; echo "2500 up"; echo "3000 quit"; } | run c2 6
+{ box 480 347 480 415 2000; echo "2350 shot $T/c2/mid.ppm"; echo "2500 up"; echo "3000 quit"; } | run c2 6
 grep -q "^drag 1" $T/c2/vf.log && ! grep -q "^box" $T/c2/vf.log && [ "$(left c2)" = "f01 f02 f03 f04 f05 f06" ] && ok "2 a press on the name drags the file, no box" || bad "2 log: $(grep '^drag\|^box' $T/c2/vf.log | tr '\n' ';') left: $(left c2)"
 
-{ box 1100 650 1100 505 2000; echo "2500 up"; echo "2800 $DEL"; echo "4500 quit"; } | run c3 6
+{ box 1100 628 1100 483 2000; echo "2500 up"; echo "2800 $DEL"; echo "4500 quit"; } | run c3 6
 [ "$(left c3)" = "f01 f02 f03 f04" ] && ok "3 a box from empty space under the rows" || bad "3 left: $(left c3)"
 
-{ echo "2000 click 1100 369"; echo "2400 keydown 29"; box 1100 369 1100 403 2600; echo "3100 up"; echo "3200 keyup 29"; echo "3500 $DEL"; echo "5000 quit"; } | run c4 6
+{ echo "2000 click 1100 347"; echo "2400 keydown 29"; box 1100 347 1100 381 2600; echo "3100 up"; echo "3200 keyup 29"; echo "3500 $DEL"; echo "5000 quit"; } | run c4 6
 [ "$(left c4)" = "f01 f03 f04 f05 f06" ] && ok "4 Ctrl: the rows in the box flip" || bad "4 left: $(left c4)"
 
-{ echo "2000 click 1100 369"; echo "2400 keydown 42"; box 1100 471 1100 505 2600; echo "3100 up"; echo "3200 keyup 42"; echo "3500 $DEL"; echo "5000 quit"; } | run c5 6
+{ echo "2000 click 1100 347"; echo "2400 keydown 42"; box 1100 449 1100 483 2600; echo "3100 up"; echo "3200 keyup 42"; echo "3500 $DEL"; echo "5000 quit"; } | run c5 6
 [ "$(left c5)" = "f02 f03 f06" ] && ok "5 Shift: the rows in the box are added" || bad "5 left: $(left c5)"
 
-{ echo "2000 click 1100 369"; box 1100 437 1100 471 2400; echo "2900 key 1"; echo "3000 up"; echo "3300 $DEL"; echo "5000 quit"; } | run c6 6
+{ echo "2000 click 1100 347"; box 1100 415 1100 449 2400; echo "2900 key 1"; echo "3000 up"; echo "3300 $DEL"; echo "5000 quit"; } | run c6 6
 [ "$(left c6)" = "f02 f03 f04 f05 f06" ] && grep -q "^box cancelled" $T/c6/vf.log && ok "6 Esc puts back the selection from before the box" || bad "6 left: $(left c6)"
 
-{ box 1100 369 1100 740 2000; echo "6500 move 1100 741"; echo "6600 shot $T/c7/held.ppm"; echo "6700 up"; echo "7000 $DEL"; echo "10000 quit"; } | run c7 40
+{ box 1100 347 1100 718 2000; echo "6500 move 1100 719"; echo "6600 shot $T/c7/held.ppm"; echo "6700 up"; echo "7000 $DEL"; echo "10000 quit"; } | run c7 40
 [ -z "$(left c7)" ] && ok "7 held at the bottom edge the list scrolls and the box takes all 40" || bad "7 left: $(left c7)"
 
-{ box 1100 369 1100 437 2000; echo "2500 up"; box 480 403 480 267 3000; echo "3500 up"; echo "5000 quit"; } | run c8 6
+{ box 1100 347 1100 415 2000; echo "2500 up"; box 480 381 480 245 3000; echo "3500 up"; echo "5000 quit"; } | run c8 6
 [ "$(left c8)" = "f04 f05 f06" ] && [ "$(ls $T/c8/home/Documents | tr '\n' ' ')" = "f01.txt f02.txt f03.txt " ] && ok "8 the boxed files dragged by a name onto Documents all move there" || bad "8 left: $(left c8); Documents: $(ls $T/c8/home/Documents | tr '\n' ' ')"
 
 grep -q "Sanitizer\|runtime error" $T/*/vf.log && bad "sanitizer reports" || ok "no sanitizer reports"

@@ -73,6 +73,7 @@ static int sel, sx0, sy0, sx1, sy1;
 /* the pointer's job while the left button is held */
 enum { P_NONE, P_SELECT, P_TAB, P_CLOSE, P_PLUS, P_BTN };
 static int pjob, pjob_arg, hover_kind = -1, hover_arg = -1;
+static int press_x, press_y;                  /* where a press on the tab row was (dragged from: the window moves) */
 static long long last_row_click;
 
 static int S(int n) { return n * (win ? win->scale : 1); }
@@ -728,6 +729,15 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 	if (what == VW_PTR_MOVE) {
 		hit(x, y, &k, &a);
 		if (k != hover_kind || a != hover_arg) { hover_kind = k; hover_arg = a; vwin_redraw(win); }
+		/* a press on a tab or button of the tab row dragged more than 6 px moves the window (maintainer, 2026-12-15:
+		   "grabbing a window by anywhere at the top should work"); let go where it was, it still clicks */
+		if ((pjob == P_BTN || pjob == P_CLOSE || pjob == P_PLUS || pjob == P_TAB) &&
+		    (x - press_x) * (x - press_x) + (y - press_y) * (y - press_y) > S(6) * S(6)) {
+			pjob = P_NONE;
+			vwin_move(win);
+			vwin_redraw(win);
+			return;
+		}
 		if (pjob == P_SELECT) {
 			int cx, cy;
 			cell_at(x, y, &cx, &cy);
@@ -742,8 +752,10 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 		if (e) { vwin_resize(win, e); return; }
 		hit(x, y, &k, &a);
 		pjob = P_NONE;
+		press_x = x; press_y = y;
 		if (k == P_BTN || k == P_CLOSE || k == P_PLUS) { pjob = k; pjob_arg = a; vwin_redraw(win); return; }
 		if (k == P_TAB) {
+			pjob = P_TAB; pjob_arg = a;
 			if (cur != a) { cur = a; sel = 0; term_mark_all(&tabs[cur]->t); }
 			vwin_redraw(win);
 			return;

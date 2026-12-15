@@ -47,7 +47,7 @@ struct vui {
 	                                         (vwin_redraw_rows; the app clears its picture with vk_fill or vk_clear) */
 	int caret_y0, caret_y1;               /* the window's rows of the text field with the focus in this picture (none: equal) */
 	int caret_still;                      /* set by the app: the text fields' caret stays lit and does not blink */
-	struct vui_hit { struct vui_rect r; int id; } *hits;   /* where each widget of the last picture can be clicked (grows as needed: */
+	struct vui_hit { struct vui_rect r; int id, nodrag; } *hits;   /* where each widget of the last picture can be clicked (grows as needed: */
 	int nhits, hits_cap;                                    /* before 2026-12-06 a fixed 256, and widgets after those could not be hit) */
 	struct vui_key { unsigned code; uint32_t ch; int mods, after_press; } *keys;   /* typed since the last picture */
 	int nkeys, keys_cap;                                    /* (before, a fixed 16: more between two pictures were lost) */
@@ -122,7 +122,11 @@ void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offs
 void vui_divider(struct vui *ui, int x, int y, int w);
 /* The app's own top row (the look redesign, 2026-12-15: no title strip on any window). Call it first in the picture, before
    the widgets in the row: it draws the window buttons at the row's left (vwin_dots_draw: leave LOOK_DOTS_W free there),
-   and a press on a part of r no widget drawn after it takes moves the window; a double click there maximises or restores. */
+   and a press on a part of r no widget drawn after it takes moves the window; a double click there maximises or restores.
+   A press on a widget in r that is then dragged (more than 6 px) moves the window too, except in a text field (maintainer,
+   2026-12-15: "grabbing a window by anywhere at the top should work"); a press let go where it was still clicks it.
+   vui_top_area: the same, with the buttons centred in the top dots_h of r (r can be taller: the whole head of the app). */
 void vui_top_row(struct vui *ui, struct vui_rect r);
+void vui_top_area(struct vui *ui, struct vui_rect r, int dots_h);
 
 #endif

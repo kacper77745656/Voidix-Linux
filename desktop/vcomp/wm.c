@@ -121,7 +121,9 @@ static void damage_button(struct srv *s, const struct window *w, int zone)
 	if (!window_has_dots(w)) return;
 	struct rect br[3];
 	button_rects(w, br);
-	damage_logical(s, br[zone - Z_BTN_MIN]);
+	/* (symbols on hover: all three change when the pointer comes onto or leaves any of them) */
+	if (s->look.symbols == LOOK_SYM_HOVER) for (int i = 0; i < 3; i++) damage_logical(s, br[i]);
+	else damage_logical(s, br[zone - Z_BTN_MIN]);
 }
 
 void window_title_changed(struct window *w) { srv_changed(w->srv); }        /* no title is drawn: only the pill shows it */
@@ -155,7 +157,8 @@ static void rbox(struct srv *s, struct rect r, uint32_t rgb, int radius)
 	gpu_rrect(s->gpu, r, rgb, 1.0f, radius, radius, radius, radius);
 }
 
-/* The three dots over the top-left corner: plain round, no symbols (maintainer: "no icons just like Macos"). */
+/* The three dots over the top-left corner: plain round, no symbols (maintainer: "no icons just like Macos"); Settings can turn
+   symbols on, always or while the pointer is on one of them (maintainer, 2026-12-15: "Add a option to see window button icons"). */
 static void paint_dots(struct srv *s, const struct window *w)
 {
 	struct wm *m = &s->wm;
@@ -163,6 +166,7 @@ static void paint_dots(struct srv *s, const struct window *w)
 	struct rect br[3];
 	button_rects(w, br);
 	static const int zone_dot[3] = { LOOK_DOT_MIN, LOOK_DOT_MAX, LOOK_DOT_CLOSE };
+	int any = m->hover_win == w && m->btn_hover >= Z_BTN_MIN && m->btn_hover < Z_BTN_MIN + 3;
 	for (int i = 0; i < 3; i++) {
 		int zone = Z_BTN_MIN + i;
 		struct rect b = phys(s, br[i]);
@@ -171,6 +175,13 @@ static void paint_dots(struct srv *s, const struct window *w)
 		int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
 		uint32_t col = look_dot_colour(&s->look, zone_dot[i], focused, hover, down);
 		gpu_rrect(s->gpu, (struct rect){ cx - d / 2, cy - d / 2, d, d }, col, 1.0f, d / 2, d / 2, d / 2, d / 2);
+		if (look_symbols_on(&s->look, any)) {
+			float l[2][4];
+			int n = look_dot_symbol(zone_dot[i], l);
+			for (int k = 0; k < n; k++)
+				gpu_line(s->gpu, cx + l[k][0] * sc, cy + l[k][1] * sc, cx + l[k][2] * sc, cy + l[k][3] * sc, LOOK_SYM_THICK * sc,
+				         look_symbol_colour(col), 1.0f);
+		}
 	}
 }
 
@@ -411,8 +422,9 @@ static void restore_geometry(struct window *w)
 		set_position(w, x, y);
 		request_size(w, w->restore_w, w->restore_h);
 		w->restore_set = 0;
-	} else {
+	} else {                                            /* (it opened maximised: centred at the size the app picks) */
 		if (w->mapped) srv_damage_window(w->srv, w);
+		w->place_pending = 1;
 		request_size(w, 0, 0);
 	}
 	if (w->mapped) srv_damage_window(w->srv, w);
@@ -895,6 +907,9 @@ void wm_start_move(struct srv *s, struct window *w)
 	struct wm *m = &s->wm;
 	if (m->mode != WM_IDLE || !w->mapped || w->minimized || w->fullscreen) return;
 	begin_grab(s, w, WM_MOVE, s->seat.last_button ? s->seat.last_button : BTN_LEFT);
+	/* From where the button was pressed: an app may ask only once the pointer has gone a few pixels (a drag that starts on
+	   a button of its top row, vui.c top_drag), and the window then catches up with the pointer. */
+	m->gx = s->seat.press_x; m->gy = s->seat.press_y;
 	m->moved = 1;
 }
 
@@ -944,7 +959,8 @@ static void unsnap_for_drag(struct srv *s, struct window *w, double lx, double l
 	struct rect f = window_frame_rect(w);
 	double frac = f.w > 0 ? (lx - f.x) / f.w : 0.5;
 	int known = w->restore_set;
-	int rw = known ? w->restore_w : m->ow, rh = known ? w->restore_h : m->oh;
+	/* (not known: it opened maximised; the app picks its own size, guessed here so the pointer stays on its top) */
+	int rw = known ? w->restore_w : s->work.w * 5 / 8, rh = known ? w->restore_h : s->work.h * 5 / 8;
 	w->maximized = w->fullscreen = 0;
 	w->snap = SNAP_NONE;
 	w->restore_set = 0;
@@ -986,7 +1002,14 @@ void wm_commit(struct window *w)
 		int ny = m->edges & 1 ? m->oy + m->oh - c.h : w->y;
 		w->x = nx; w->y = ny;
 	}
-	if (m->mode == WM_DIVIDER && w->snap == SNAP_RIGHT)            /* the right window's right edge stays put, whatever width the app has reached */
+	if (w->place_pending && !in_state(w)) {            /* put back after opening maximised: centred, at the app's own size */
+		struct rect g = xdgs_geometry(w->xs);
+		if (g.w > 0 && g.h > 0 && (g.w < s->work.w || g.h < s->work.h)) {
+			w->place_pending = 0;
+			set_position(w, s->work.x + (s->work.w - g.w) / 2, s->work.y + (s->work.h - g.h) / 2);
+		}
+	}
+		if (m->mode == WM_DIVIDER && w->snap == SNAP_RIGHT)            /* the right window's right edge stays put, whatever width the app has reached */
 		w->x = s->work.x + s->work.w - window_content_rect(w).w;
 	struct rect now = window_frame_phys(s, w);
 	if (now.x != w->shown.x || now.y != w->shown.y || now.w != w->shown.w || now.h != w->shown.h) {
@@ -1282,6 +1305,19 @@ void wm_work_changed(struct srv *s)
 }
 
 /* ---- new windows ------------------------------------------------------------------------------ */
+
+/* Before the first configure (maintainer, 2026-12-15: "Make it so opening a app automaticly fulls screens it"; Settings can
+   turn it off): an app's main window opens maximised, so it is drawn once at its full size. Not a dialog (it has a
+   parent), and not a window that cannot grow that big (its largest size is smaller than the screen). */
+void window_open_maximised(struct window *w)
+{
+	struct srv *s = w->srv;
+	if (!s->look.openmax || w->has_parent || w->maximized || w->fullscreen || w->snap || w->x11_or) return;
+	if ((w->max_w > 0 && w->max_w < s->work.w) || (w->max_h > 0 && w->max_h < s->work.h)) return;
+	w->maximized = 1;
+	window_layout(w, 0);
+	wm_log(w, "open maximised");
+}
 
 void window_place_new(struct window *w)
 {

@@ -1482,7 +1482,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 {
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
-	int y = S(&ui, 60);                               /* below the window buttons (draw: vui_top_row) */
+	int y = S(&ui, 44);                               /* below the window buttons (draw: vui_top_area), level with the actions */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
@@ -1646,12 +1646,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 
 	int sw = S(&ui, SIDEBAR), x0 = sw + S(&ui, 1);
 	draw_sidebar(c, sw);
-	/* the window buttons at the top of the sidebar; the free part of the top row moves the window (the look redesign,
-	   2026-12-15: no title strip) */
-	vui_top_row(&ui, R(0, 0, c->w, S(&ui, 56)));
+	/* the window buttons at the top of the sidebar, as near the corner as Terminal's (maintainer, 2026-12-15: they were 28 px
+	   down); the free part of the whole head (both rows above the column heads) moves the window */
+	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 84)), S(&ui, 40));
 
 	/* top row: back, up, where we are, search */
-	int ty = S(&ui, 10), th = S(&ui, 36);
+	int ty = S(&ui, 4), th = S(&ui, 32);                  /* (centred 20 down, level with the window buttons) */
 	int bx = x0 + S(&ui, 10);
 	if (icon_btn(R(bx, ty, th, th), VK_ICON_BACK, nhist > 0 || view == V_SEARCH)) go_back();
 	if (icon_btn(R(bx + th + S(&ui, 4), ty, th, th), VK_ICON_UP, view != V_FOLDER || strcmp(cwd, home))) go_up();
@@ -1672,7 +1672,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	draw_crumbs(crumb_x, ty, th, (view == V_TRASH ? c->w : fx) - crumb_x - S(&ui, 12));
 
 	/* second row: the things to do */
-	int ay = S(&ui, 54), ax = x0 + S(&ui, 10);
+	int ay = S(&ui, 44), ax = x0 + S(&ui, 10);
 	int ns = count_sel(), busy = job.active;
 	if (view == V_TRASH) {
 		if (tbtn(&ax, ay, "Restore", 0, ns > 0 && !busy)) do_action(A_RESTORE);
@@ -1688,7 +1688,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (tbtn(&ax, ay, "Rename", 0, ns == 1 && !busy)) do_action(A_RENAME);
 		if (tbtn(&ax, ay, "Move to the Trash", 0, ns > 0 && !busy)) do_action(A_TRASH);
 	}
-	int head_y = S(&ui, 98);
+	int head_y = S(&ui, 88);
 	vui_divider(&ui, x0, head_y - S(&ui, 2), c->w - x0);
 
 	/* column heads */

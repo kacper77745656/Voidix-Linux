@@ -56,6 +56,7 @@ struct priv {
 	uint32_t serial;               /* newest input serial */
 	int comp_version;
 	int lw, lh;                    /* logical size */
+	int own_lw, own_lh;            /* the size it was made with (back to it from maximised when no size is given) */
 	int min_w, min_h;
 	int configured, quit, dirty;
 	struct buf buf;                /* the one picture (see do_draw) */
@@ -284,6 +285,9 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	}
 	if (act != p->pub->active) p->dirty = 1;      /* the window buttons are grey while the window is not the active one */
 	p->pub->active = act;
+	/* Put back from maximised with no size given (it opened maximised, so the compositor knows no earlier size): the
+	   window's own size again, the one it was made with. */
+	if (p->pub->maximized && !max && !p->fullscreen && (w <= 0 || h <= 0)) { w = p->own_lw; h = p->own_lh; }
 	p->pub->maximized = max;
 	/* Suspended: the compositor keeps showing (in previews) a copy of the last picture it took, so ours is let go. Back
 	   again, the next picture is drawn and sent whole, even if it looks the same: the compositor let its copy go too and
@@ -619,6 +623,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	if (!w || !p) return NULL;
 	w->priv = p; w->ops = ops; w->user = user; w->scale = 1;
 	p->pub = w; p->lw = lw; p->lh = lh; p->min_w = min_w; p->min_h = min_h;
+	p->own_lw = lw; p->own_lh = lh;
 	p->rep_delay = 400; p->rep_rate = 30;
 	p->look_fd = -1;
 	p->title = title; p->app_id = app_id;
@@ -723,6 +728,13 @@ void vwin_dots_draw(struct vwin *w, struct vk_canvas *c, int row_y, int row_h, i
 		dot_centre(w, row_y, row_h, i, &cx, &cy);
 		uint32_t col = look_dot_colour(&p->look, i, w->active, hover == i, down == i && hover == i);
 		vk_circle(c, (float)cx, (float)cy, (float)(LOOK_DOT_D * w->scale) / 2, VK_RGB(col));
+		if (look_symbols_on(&p->look, hover >= 0)) {          /* (Settings: the buttons' symbols, x - +) */
+			float l[2][4], sc = (float)w->scale;
+			int n = look_dot_symbol(i, l);
+			for (int k = 0; k < n; k++)
+				vk_line(c, cx + l[k][0] * sc, cy + l[k][1] * sc, cx + l[k][2] * sc, cy + l[k][3] * sc, LOOK_SYM_THICK * sc,
+				        VK_RGB(look_symbol_colour(col)));
+		}
 	}
 }
 

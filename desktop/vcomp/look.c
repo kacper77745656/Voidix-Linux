@@ -36,6 +36,7 @@ void look_defaults(struct look *l)
 	l->pilltext = LOOK_PILLTEXT_DEFAULT;
 	l->accent = LOOK_ACCENT_DEFAULT;
 	l->menus = LOOK_MENUS_DEFAULT;
+	l->openmax = 1;
 }
 
 const uint32_t look_swatches[4][10] = {
@@ -70,6 +71,22 @@ uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, i
 	if (hover) return mix(c, 0xffffff, 50);
 	return c;
 }
+
+int look_dot_symbol(int dot, float line[2][4])
+{
+	static const float d = 3.0f, x = 2.6f;
+	if (dot == LOOK_DOT_CLOSE) {
+		line[0][0] = -x; line[0][1] = -x; line[0][2] = x; line[0][3] = x;
+		line[1][0] = -x; line[1][1] = x; line[1][2] = x; line[1][3] = -x;
+		return 2;
+	}
+	line[0][0] = -d; line[0][1] = 0; line[0][2] = d; line[0][3] = 0;
+	if (dot == LOOK_DOT_MIN) return 1;
+	line[1][0] = 0; line[1][1] = -d; line[1][2] = 0; line[1][3] = d;
+	return 2;
+}
+
+uint32_t look_symbol_colour(uint32_t dot_colour) { return mix(dot_colour, 0x000000, 170); }
 
 int look_corner_radius(const struct look *l)
 {
@@ -123,6 +140,8 @@ int look_read(const char *dir, struct look *l)
 		else if (!strcmp(line, "maximise")) l->max_gap = !strcmp(v, "gap");
 		else if (!strcmp(line, "corners")) { if (v[0] >= '0' && v[0] <= '3' && !v[1]) l->corners = v[0] - '0'; }
 		else if (!strcmp(line, "autohide")) l->autohide = !strcmp(v, "1");
+		else if (!strcmp(line, "symbols")) l->symbols = !strcmp(v, "always") ? LOOK_SYM_ALWAYS : !strcmp(v, "hover") ? LOOK_SYM_HOVER : LOOK_SYM_OFF;
+		else if (!strcmp(line, "openmax")) l->openmax = strcmp(v, "0") != 0;
 		else if (!strcmp(line, "pill")) read_rgb(v, &l->pill);
 		else if (!strcmp(line, "pilltext")) read_rgb(v, &l->pilltext);
 		else if (!strcmp(line, "accent")) read_rgb(v, &l->accent);
@@ -163,12 +182,13 @@ int look_write(const char *dir, const struct look *l)
 	snprintf(p, sizeof p, "%s/look", dir);
 	static const char *const anim[4] = { "flow", "scale", "fade", "off" }, *const speed[3] = { "slow", "normal", "fast" };
 	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n"
-	                 "buttons %s\nanim %s\nspeed %s\nminimise %s\nmaximise %s\ncorners %d\nautohide %d\n"
+	                 "buttons %s\nanim %s\nspeed %s\nminimise %s\nmaximise %s\ncorners %d\nautohide %d\nsymbols %s\nopenmax %d\n"
 	                 "pill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
 	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper, l->dark ? "dark" : "light",
 	                 l->buttons == LOOK_BTN_MAGENTA ? "magenta" : "cobalt", anim[l->anim >= 0 && l->anim < 4 ? l->anim : 0],
 	                 speed[l->speed >= 0 && l->speed < 3 ? l->speed : 1], l->min_shared ? "shared" : "icon", l->max_gap ? "gap" : "full",
 	                 l->corners >= 0 && l->corners <= 3 ? l->corners : 2, !!l->autohide,
+	                 l->symbols == LOOK_SYM_ALWAYS ? "always" : l->symbols == LOOK_SYM_HOVER ? "hover" : "off", !!l->openmax,
 	                 (unsigned)(l->pill & 0xffffff), (unsigned)(l->pilltext & 0xffffff), (unsigned)(l->accent & 0xffffff), (unsigned)(l->menus & 0xffffff),
 	                 l->picture[0] ? "picture " : "", l->picture, l->picture[0] ? "\n" : "");
 	if (n < 0 || (size_t)n >= sizeof text) return -EINVAL;
