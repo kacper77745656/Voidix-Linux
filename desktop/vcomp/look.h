@@ -72,14 +72,14 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 #define LOOK_MENUS_DEFAULT    0x181a20
 #define LOOK_MAX_GAP 8                 /* logical pixels around a maximised window with "maximise gap" */
 
-/* The window buttons (plain round dots, no symbols, on the left like macOS: close, minimise, maximise), in logical pixels:
+/* The window buttons (plain round dots, no symbols, on the left: close, maximise, minimise (maintainer 2026-12-15; the colours stay in their places)), in logical pixels:
    the first dot's centre is LOOK_DOT_X from the window's left edge, the next ones LOOK_DOT_STEP further on; LOOK_DOTS_W is
    the room an app leaves for them at the left of its top row. Shared by the compositor (apps it draws them for) and vwin. */
 #define LOOK_DOT_D 13
 #define LOOK_DOT_STEP 21
 #define LOOK_DOT_X 18
 #define LOOK_DOTS_W 82
-enum { LOOK_DOT_CLOSE, LOOK_DOT_MIN, LOOK_DOT_MAX };
+enum { LOOK_DOT_CLOSE, LOOK_DOT_MAX, LOOK_DOT_MIN };
 /* A dot's colour (0xRRGGBB): its set's colour for the active window, a quiet grey for the others; hover lightens it. */
 uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, int down);
 /* The symbol on a dot, when look_symbols_on: up to 2 lines (x0, y0, x1, y1 in logical px from the dot's centre, 1.5 px

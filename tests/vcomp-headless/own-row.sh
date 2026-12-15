@@ -4,7 +4,7 @@
 # none), and the row's free part moves the window. Activity in hh at 1440 x 900, scale 1 (its row: 40 high, buttons at
 # 18, 39, 60 across and 20 down, since 2026-12-15 as near the corner as Terminal's); it opens at 280,130:
 #   - a press on the row's free part, moved 100 right and 50 down: the window moved 100,50;
-#   - its maximise button: the window fills the screen at 0,0; a double click on the row's free part puts it back;
+#   - its maximise button (the middle one since 2026-12-15: close, maximise, minimise): the window fills the screen at 0,0; a double click on the row's free part puts it back;
 #   - its minimise button: minimised; Alt+Tab brings it back; its close button: the app goes.
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/own-row.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-$HOME/vwork/plain}
@@ -21,12 +21,12 @@ cat > $T/script <<'S'
 2900 move 780 210
 3000 up
 3400 info
-3800 click 440 200
+3800 click 419 200
 4500 info
 4900 click 700 30
 5000 click 700 30
 5700 info
-6100 click 419 200
+6100 click 440 200
 6700 info
 7100 chord 56 15
 7800 click 398 200

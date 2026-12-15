@@ -1,3 +1,3 @@
 # Development notes
 
-Dragging a maximised window by its top row takes it off maximised; dropping at the top maximises again
+Window buttons: close, maximise, minimise (colours stay in their places)

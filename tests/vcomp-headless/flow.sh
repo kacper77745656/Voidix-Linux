@@ -2,9 +2,9 @@
 # (2026-12-15) The look redesign, step 4 (desktop/vcomp/anim.c): the animation styles of Settings ("anim" in the look file).
 # hh at 1440 x 900, scale 1, no shell (so a minimised window goes to the middle of the bottom: 700,852 40x40), animations
 # 1 s long (HH_ANIM), pictures drawn as vcomp draws them (HH_GPU_TEX, HH_GPU_PIC, "rshot"). A 700 x 500 window (336699)
-# opens at 370,200; its buttons are at 388 (close), 409 (minimise), 430 (maximise), y 218. Run twice, Flow and Scale:
+# opens at 370,200; its buttons are at 388 (close), 409 (maximise), 430 (minimise), y 218. Run twice, Flow and Scale:
 #   - maximise, picture taken a third of the way: it is drawn between its old place and the whole screen;
-#   - restore (the maximise button at 60,18), minimise, picture half way: Flow: the window narrows towards the bottom
+#   - restore (the maximise button at 39,18), minimise, picture half way: Flow: the window narrows towards the bottom
 #     (its lowest rows narrower than its top rows) and reaches below where it was; Scale: a smaller copy of it, the same
 #     shape, lower down; after the animation nothing of it is drawn;
 #   - Alt+Tab brings it back: half way it is still not at its place; a second later it is exactly at 370,200 700x500;
@@ -42,12 +42,12 @@ D=$T/$style; mkdir -p $D/sock $D/look
 echo "anim $style" > $D/look/look
 cat > $D/script <<S
 1500 info
-1800 click 430 218
+1800 click 409 218
 2130 rshot $D/m1.ppm
 3000 info
-3200 click 60 18
+3200 click 39 18
 4400 info
-4600 click 409 218
+4600 click 430 218
 5100 rshot $D/g1.ppm
 5800 rshot $D/g2.ppm
 6000 chord 56 15
@@ -93,7 +93,7 @@ run scale
 D=$T/shell; mkdir -p $D/sock $D/look $D/state $D/sys $D/apps $D/run
 VS=${VS:-$B/desktop/vshell/vshell}
 echo "anim flow" > $D/look/look
-printf '2600 info\n2800 click 409 218\n3680 rshot %s/e.ppm\n4300 quit\n' $D > $D/script
+printf '2600 info\n2800 click 430 218\n3680 rshot %s/e.ppm\n4300 quit\n' $D > $D/script
 HH_NO_GRAB=1 HH_GPU_TEX=1 HH_GPU_PIC=1 HH_ANIM=1000 HH_LOOK=$D/look $HH $D/sock /usr/share/fonts/inter $D/script 1440 900 > $D/hh.log 2>&1 &
 HP=$!
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -S $D/sock/wayland-0 ] && break; sleep 0.2; done

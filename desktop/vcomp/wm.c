@@ -96,7 +96,7 @@ void srv_damage_window(struct srv *s, struct window *w)
 int window_corner_phys(const struct srv *s, const struct window *w) { return window_radius(w) * s->out.scale; }
 
 /* The dots' rectangles (logical), in the order of enum zone: 0 minimise, 1 maximise, 2 close. Each is the dot's square of
-   LOOK_DOT_STEP around its centre (what takes the click); left to right they are close, minimise, maximise. */
+   LOOK_DOT_STEP around its centre (what takes the click); left to right they are close, maximise, minimise. */
 static void button_rects(const struct window *w, struct rect out[3])
 {
 	struct rect c = window_content_rect(w);

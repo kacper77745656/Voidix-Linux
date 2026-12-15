@@ -1,13 +1,13 @@
 #!/bin/sh
 # (2026-12-15) The look redesign, step 2 (desktop/vcomp/wm.c): no title bar and no border. A window without its own top row
-# (vtestwin) gets the three plain round buttons over its top left corner (close, minimise, maximise; LOOK_DOT_X 18,
+# (vtestwin) gets the three plain round buttons over its top left corner (close, maximise, minimise since 2026-12-15; LOOK_DOT_X 18,
 # LOOK_DOT_STEP 21), and Windows key + drag anywhere on it moves it. hh at 1440 x 900, scale 1 (the whole screen is the
 # work area); the 700 x 500 window opens at 370,200:
 #   - its content is exactly where the window is (no title strip above, no border around);
 #   - Windows key held, press in the middle of it, move 100 right and 50 down, let go: the window moved 100,50, and the app
 #     got no press (it never saw the button);
-#   - a click on the third button (maximise): the window fills the screen, at 0,0;
-#   - a click on the second button (minimise): the window is minimised;
+#   - a click on the second button (maximise): the window fills the screen, at 0,0;
+#   - a click on the third button (minimise): the window is minimised;
 #   - Alt+Tab brings it back; a click on the first button (close): the app is asked to close and goes.
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/frameless.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-$HOME/vwork/plain}
@@ -25,9 +25,9 @@ cat > $T/script <<'S'
 2400 up
 2500 keyup 125
 2800 info
-3200 click 530 268
+3200 click 509 268
 3900 info
-4300 click 39 18
+4300 click 60 18
 4900 info
 5300 chord 56 15
 6000 click 18 18

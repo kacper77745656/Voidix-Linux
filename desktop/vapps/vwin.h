@@ -87,7 +87,7 @@ void vwin_set_title(struct vwin *w, const char *title);
 struct look;
 const struct look *vwin_look(struct vwin *w);
 /* The window buttons in the app's own top row (the look redesign, 2026-12-15, maintainer: no title strip on any window; plain
-   round dots with no symbols, on the left like macOS: close, minimise, maximise; look.h's LOOK_DOT_*, the look's colours).
+   round dots with no symbols, on the left: close, maximise, minimise; look.h's LOOK_DOT_*, the look's colours).
    The dots are centred in the row whose top is row_y and height row_h (physical px), the first LOOK_DOT_X logical px from
    the window's left edge: the app leaves LOOK_DOTS_W free at the left of that row. hover, down: the dot under the pointer
    and the one held (LOOK_DOT_*), or -1. vwin_dot_at: the dot at x, y, or -1. vwin_dot_do: what a click on it does (close

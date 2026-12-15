@@ -19,7 +19,7 @@ cc -Wall -fsanitize=address,undefined -I $R/core/vterm -o $T/rt $R/tests/termina
 	&& ok "the screen model resizes ($(grep -c '^ok' $T/rt.txt) checks)" || bad "the screen model's resize test: $(grep FAIL $T/rt.txt | head -3)"
 tic -x -o $T/terminfo $R/core/vterm/voidix.ti
 # The window (900 x 560 logical) is placed at 270,170. Text starts at 276,212; a cell is 8 x 16 logical. The + is at 548,190,
-# the second tab's X at 694,190, the maximise button at 330,188 (since 2026-12-15 the buttons are at the tab row's left and
+# the second tab's X at 694,190, the maximise button at 309,188 (the middle one since 2026-12-15) (since 2026-12-15 the buttons are at the tab row's left and
 # the tabs start after them: + 74).
 cat > $T/script <<'S'
 1500 type echo hello
@@ -44,7 +44,7 @@ cat > $T/script <<'S'
 6100 shot /tmp/claude-0/term/e.ppm
 6300 click 694 190
 6900 shot /tmp/claude-0/term/f.ppm
-7000 click 330 188
+7000 click 309 188
 7800 type stty size
 7900 key 28
 8500 shot /tmp/claude-0/term/g.ppm
