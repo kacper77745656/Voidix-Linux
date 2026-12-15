@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m51: voidix-desktop 0.82 (Settings dragged by its whole top)
+Kit m52: voidix-desktop 0.83 (dark edges on the pills and menus)
