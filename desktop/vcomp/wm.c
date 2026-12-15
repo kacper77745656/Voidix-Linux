@@ -910,6 +910,14 @@ void wm_start_move(struct srv *s, struct window *w)
 	/* From where the button was pressed: an app may ask only once the pointer has gone a few pixels (a drag that starts on
 	   a button of its top row, vui.c top_drag), and the window then catches up with the pointer. */
 	m->gx = s->seat.press_x; m->gy = s->seat.press_y;
+	if (in_state(w)) {
+		/* A maximised or snapped window grabbed by the app's own top row: once the pointer has gone a few pixels it gets
+		   its old size back under the pointer, as with our title bar (maintainer, 2026-12-15: "when dragging on a full screen
+		   window it should minimise"; it stayed maximised, so dropping it at the top did nothing either). */
+		m->mode = WM_PRESS_TITLE;
+		if (hypot(s->seat.px - m->gx, s->seat.py - m->gy) >= 4) wm_pointer_motion(s, s->seat.px, s->seat.py);
+		return;
+	}
 	m->moved = 1;
 }
 

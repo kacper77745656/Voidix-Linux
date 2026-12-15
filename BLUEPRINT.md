@@ -1,3 +1,3 @@
 # Development notes
 
-Window dots placed like Terminal's, drag from anywhere at the top, button symbols option, apps open maximised
+Dragging a maximised window by its top row takes it off maximised; dropping at the top maximises again

@@ -6,6 +6,9 @@
 #   - Terminal (opens at 270,170): a press on its tab dragged 100,50 moves the window 100,50;
 #   - with "openmax" (the look's default; hh turns it off unless HH_OPENMAX): Activity opens maximised (0,0, 1440x900);
 #     a double click on its top row puts it back, centred at its own size (280,130).
+#   - (maintainer, 2026-12-15) maximised Activity dragged by its top row 100,150 comes off maximised (not 1440x900) and
+#     follows the pointer; dropped with the pointer at the top of the screen it is maximised again (0,0, 1440x900);
+#     Files (floating) dragged by its New folder button to the top of the screen is maximised.
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/top-drag.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-$HOME/vwork/plain}
 HH=${HH:-$B/hh}; VA=${VA:-$B/desktop/vapps}
@@ -71,5 +74,35 @@ S
 run max vactivity "HH_OPENMAX=1"
 [ "$(at max 1)" = 0,0 ] && [ "$(shown max 1)" = 1440x900 ] && ok "openmax: Activity opened maximised (0,0, 1440x900)" || bad "openmax: at $(at max 1), $(shown max 1)"
 [ "$(at max 2)" = 280,130 ] && ok "a double click put it back, centred at its own size (280,130)" || bad "put back: at $(at max 2), $(shown max 2), wanted 280,130"
+cat > $T/maxdrag.script <<'S'
+2500 info
+2700 down 700 20
+2800 move 750 80
+2900 move 800 170
+3000 up
+3400 info
+3600 down 800 105
+3700 move 790 60
+3800 move 780 0
+3900 up
+4300 info
+4500 quit
+S
+run maxdrag vactivity "HH_OPENMAX=1"
+[ "$(at maxdrag 1)" = 0,0 ] && [ "$(shown maxdrag 1)" = 1440x900 ] && ok "openmax: Activity opened maximised" || bad "openmax: at $(at maxdrag 1), $(shown maxdrag 1)"
+[ "$(shown maxdrag 2)" != 1440x900 ] && [ "$(at maxdrag 2)" != 0,0 ] && ok "dragging its top row took it off maximised (at $(at maxdrag 2), $(shown maxdrag 2))" || bad "drag of a maximised window: at $(at maxdrag 2), $(shown maxdrag 2)"
+[ "$(at maxdrag 3)" = 0,0 ] && [ "$(shown maxdrag 3)" = 1440x900 ] && ok "dropped at the top: maximised again" || bad "drop at the top: at $(at maxdrag 3), $(shown maxdrag 3)"
+
+cat > $T/filestop.script <<'S'
+2500 info
+2700 down 480 170
+2800 move 500 100
+2900 move 520 0
+3000 up
+3400 info
+3600 quit
+S
+run filestop vfiles ""
+[ "$(at filestop 2)" = 0,0 ] && [ "$(shown filestop 2)" = 1440x900 ] && ok "Files dropped at the top: maximised" || bad "Files dropped at the top: at $(at filestop 2), $(shown filestop 2)"
 echo "$pass passed, $fail failed  (files in $T)"
 [ $fail = 0 ]
