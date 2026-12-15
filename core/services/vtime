@@ -5,3 +5,5 @@ user = vtime
 caps = sys_time
 device = /dev/rtc0
 restart = always
+state-dir = /var/lib/vtime
+state-dir = /run/vtime

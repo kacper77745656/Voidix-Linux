@@ -11,6 +11,7 @@
      vinit launch APP           start an app from /usr/share/apps/APP.app, as the desktop shell does */
 #define _GNU_SOURCE
 #include "vinit.h"
+#include "../net/clock.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -203,23 +204,49 @@ static void kernel_settings(void)
    kernel the clock is local, so any later write keeps local time. */
 static void set_clock(void)
 {
+	time_t t = (time_t)-1;
 	int fd = open("/dev/rtc0", O_RDONLY | O_CLOEXEC);
-	if (fd < 0) { logmsg("no hardware clock\n"); return; }
-	struct rtc_time rt;
-	int r = ioctl(fd, RTC_RD_TIME, &rt);
-	close(fd);
-	if (r) { logmsg("cannot read the hardware clock\n"); return; }
-	struct tm tm = { .tm_sec = rt.tm_sec, .tm_min = rt.tm_min, .tm_hour = rt.tm_hour,
-			 .tm_mday = rt.tm_mday, .tm_mon = rt.tm_mon, .tm_year = rt.tm_year, .tm_isdst = -1 };
-	time_t t = mktime(&tm);
-	if (t == (time_t)-1) return;
-	struct timezone tz = { .tz_minuteswest = (int)(-tm.tm_gmtoff / 60), .tz_dsttime = 0 };
-	settimeofday(NULL, &tz);           /* first call: marks the clock as local time */
+	if (fd < 0) logmsg("no hardware clock\n");
+	else {
+		struct rtc_time rt;
+		int r = ioctl(fd, RTC_RD_TIME, &rt);
+		close(fd);
+		if (r) logmsg("cannot read the hardware clock\n");
+		else {
+			struct tm tm = { .tm_sec = rt.tm_sec, .tm_min = rt.tm_min, .tm_hour = rt.tm_hour,
+					 .tm_mday = rt.tm_mday, .tm_mon = rt.tm_mon, .tm_year = rt.tm_year, .tm_isdst = -1 };
+			t = mktime(&tm);
+			if (t != (time_t)-1) {
+				struct timezone tz = { .tz_minuteswest = (int)(-tm.tm_gmtoff / 60), .tz_dsttime = 0 };
+				settimeofday(NULL, &tz);   /* first call: marks the clock as local time */
+			}
+		}
+	}
+	/* Never earlier than the last time vtime checked, nor than this build (net/clock.h): a reset hardware
+	   clock made every certificate look "not valid yet" and stopped DNS and vtime both (2026-12-15). */
+	long long floor = clock_floor(), saved = clock_saved();
+	if (saved > floor) floor = saved;
+	const char *from = "hardware clock, UK local time";
+	if (t == (time_t)-1 || (long long)t < floor) {
+		if (t != (time_t)-1) {
+			char was[64];
+			struct tm w;
+			localtime_r(&t, &w);
+			strftime(was, sizeof was, "%d %B %Y %H:%M:%S", &w);
+			logmsg("the hardware clock says %s, before the last known time: using that until vtime checks it\n", was);
+		}
+		t = (time_t)floor;
+		from = saved == floor ? "last time vtime checked, not exact" : "build time, not exact";
+		int g = open(CLOCK_GUESSED, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (g >= 0) close(g);
+	}
 	struct timeval tv = { .tv_sec = t };
 	if (settimeofday(&tv, NULL)) logmsg("cannot set the time: %s\n", strerror(errno));
+	struct tm tm;
+	localtime_r(&t, &tm);
 	char s[64];
 	strftime(s, sizeof s, "%A %d %B %Y %H:%M:%S %Z", &tm);
-	logmsg("time %s (hardware clock, UK local time)\n", s);
+	logmsg("time %s (%s)\n", s, from);
 }
 
 static void hostname(void)

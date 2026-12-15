@@ -13,6 +13,7 @@
    Runs as its own user with only the right to use port 53.
      vdns [--server IP[:PORT] --name HOSTNAME] [--ca FILE]   (tests)  */
 #define _GNU_SOURCE
+#include "clock.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -312,13 +313,14 @@ static uint8_t up_in[65537 + 2];
 static size_t up_inlen;
 static uint16_t next_id;
 
-/* When the clock is clearly wrong (before 2025-10-14, e.g. a flat clock
-   battery), certificate dates can't be judged: accept them until vtime has
-   fixed the clock, still checking the chain and the name. */
+/* While the clock is only a lower bound of the real time (a reset hardware
+   clock that vinit moved forward, net/clock.h), "not valid yet" can't be
+   judged: accept it until vtime has checked the clock. Expired still counts,
+   and the chain and the name are always checked. */
 static int verify_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
 	(void)ctx; (void)crt; (void)depth;
-	if (time(NULL) < 1760400000) *flags &= ~(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
+	if (clock_unsure()) *flags &= ~MBEDTLS_X509_BADCERT_FUTURE;
 	return 0;
 }
 
@@ -357,11 +359,16 @@ static void fail_all(int rcode)
 }
 
 static int quiet;                       /* failures already reported */
+static char last_tls[96];               /* the last TLS failure reported */
 
 static void up_failed(const char *why)
 {
-	/* Offline, every lookup fails the same way: say it once, not every time. */
-	if (!quiet) say("%s: %s (will keep trying when asked)", server_name, why);
+	/* Offline, every lookup fails the same way: say it once, not every time. But a TLS failure (a certificate refused)
+	   is always said when it is new: hidden behind "Network is unreachable", it kept the clock bug of 2026-12-15 out
+	   of the log. */
+	int tls = !strncmp(why, "certificate", 11) || !strncmp(why, "TLS", 3);
+	if (!quiet || (tls && strcmp(why, last_tls))) say("%s: %s (will keep trying when asked)", server_name, why);
+	if (tls) snprintf(last_tls, sizeof last_tls, "%s", why);
 	quiet = 1;
 	up_close();
 	cur_server = (cur_server + 1) % nservers;
@@ -410,6 +417,7 @@ static void up_handshake(void)
 	up_last_rx = now_ms();
 	if (quiet) say("%s: reached again", server_name);
 	quiet = 0;
+	last_tls[0] = 0;
 	up_idle_at = now_ms() + IDLE_MS;
 }
 

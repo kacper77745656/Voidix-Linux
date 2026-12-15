@@ -13,6 +13,7 @@
     --once and --dry-run are for tests.) */
 #define _GNU_SOURCE
 #include "aes_siv.h"
+#include "clock.h"
 #include "netlink.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -33,6 +34,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -40,7 +42,6 @@
 #define CA_FILE      "/usr/share/ca-certificates/cacert.pem"
 #define KE_PORT      4460
 #define AEAD_SIV     15
-#define CLOCK_FLOOR  1760400000LL   /* 2025-10-14: a clock before this is certainly wrong */
 #define NTP_UNIX     2208988800LL   /* seconds from 1900 to 1970 */
 #define SAMPLES      3
 #define EVERY_S      (12 * 3600)
@@ -82,8 +83,6 @@ static long long now_boot(void)
 	clock_gettime(CLOCK_BOOTTIME, &t);
 	return t.tv_sec;
 }
-
-static int clock_trusted(void) { return time(NULL) >= CLOCK_FLOOR; }
 
 static int random_bytes(void *p, size_t n) { return psa_generate_random(p, n) == PSA_SUCCESS ? 0 : -1; }
 
@@ -134,12 +133,13 @@ static int bio_recv(void *ctx, unsigned char *b, size_t n)
 	return r ? (int)r : MBEDTLS_ERR_NET_CONN_RESET;
 }
 
-/* When the clock is clearly wrong (before CLOCK_FLOOR), certificate dates
-   can't be judged: accept them, still checking the chain and the name. */
+/* While the clock is only a lower bound of the real time (net/clock.h), a
+   certificate that looks "not valid yet" can't be judged by it: accept it.
+   Expired still counts, and the chain and the name are always checked. */
 static int verify_cb(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
 	(void)ctx; (void)crt; (void)depth;
-	if (!clock_trusted()) *flags &= ~(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
+	if (clock_unsure()) *flags &= ~MBEDTLS_X509_BADCERT_FUTURE;
 	return 0;
 }
 
@@ -189,6 +189,9 @@ static int ntske(const struct server *sv, struct nts *n)
 	while (!done) {
 		r = mbedtls_ssl_read(&ssl, buf + len, sizeof buf - len);
 		if (r == MBEDTLS_ERR_SSL_WANT_READ) continue;
+		/* A TLS 1.3 server may send a session ticket first; Mbed TLS reports it even with tickets off. Read on: as
+		   "cut short (-31488)" it failed every key exchange with Netnod, so only PTB's time was ever used. */
+		if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
 		if (r <= 0) { say("%s: key exchange cut short (%d)", sv->name, r); goto out; }
 		len += r;
 		size_t off = 0;
@@ -373,6 +376,21 @@ static void write_rtc(void)
 	close(fd);
 }
 
+/* Keep the checked time for the next start-up (vinit never sets the clock
+   earlier), and tell vdns and ourselves that the clock is right now. */
+static void save_time(void)
+{
+	char tmp[sizeof CLOCK_SAVED + 8];
+	snprintf(tmp, sizeof tmp, "%s.new", CLOCK_SAVED);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	char line[32];
+	int n = snprintf(line, sizeof line, "%lld\n", (long long)time(NULL));
+	if (fd < 0 || write(fd, line, n) != n || fsync(fd) || rename(tmp, CLOCK_SAVED)) say("cannot save the time: %s", strerror(errno));
+	if (fd >= 0) close(fd);
+	fd = open(CLOCK_SYNCED, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0) close(fd);
+}
+
 static void apply(double offset)
 {
 	if (dry_run) { say("dry run: would correct the clock by %+.3f s", offset); return; }
@@ -389,6 +407,7 @@ static void apply(double offset)
 		if (adjtime(&tv, NULL)) { say("cannot adjust the clock: %s", strerror(errno)); return; }
 		say("clock eased by %+.3f s", offset);
 	}
+	save_time();
 	write_rtc();
 }
 
@@ -464,6 +483,7 @@ int main(int argc, char **argv)
 	mbedtls_x509_crt_init(&ca);
 	if (mbedtls_x509_crt_parse_file(&ca, ca_file) < 0) { say("cannot read the CA list %s", ca_file); return 1; }
 	if (once) return sync_once() ? 1 : 0;
+	chmod("/run/vtime", 0755);              /* vdns looks for CLOCK_SYNCED in it */
 
 	/* Network addresses appearing (Wi-Fi connected) trigger a sync. */
 	struct nlsock ev;

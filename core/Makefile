@@ -8,6 +8,9 @@ CC      ?= cc
 CFLAGS  ?= -O2
 DEPS    ?= /usr
 CPPFLAGS += -I$(DEPS)/include -Ilib -Iluks
+# The clock is never set earlier than this at start-up (net/clock.h).
+BUILD_TIME ?= $(shell date +%s)
+CPPFLAGS += -DBUILD_TIME=$(BUILD_TIME)LL
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 CRYPTO   = -L$(DEPS)/lib -l:libargon2.a -l:libtfpsacrypto.a -pthread
 
