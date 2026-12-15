@@ -1,3 +1,3 @@
 # Development notes
 
-Look redesign step 4: Flow (genie), Scale and Fade animations from the look, icon positions from the shell
+Look redesign step 5: auto-hide pill/bar behind maximised windows (reveal on hover or Windows key)

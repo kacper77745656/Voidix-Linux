@@ -47,7 +47,7 @@ void shell_fullscreen(struct shell *sh, int active)
 {
 	sh->fullscreen = active;
 	if (active) shell_close_menus(sh, NULL);
-	bar_set_hidden(sh, active);
+	bar_autohide(sh);
 }
 
 /* ---- voidix_shell events ------------------------------------------------------------------------------------------------ */
@@ -85,8 +85,16 @@ static void vs_super_key(void *d, struct voidix_shell *vs)
 	home_toggle(d);
 }
 
+static void vs_reveal(void *d, struct voidix_shell *vs, uint32_t inside)
+{
+	(void)vs;
+	struct shell *sh = d;
+	sh->bar.reveal_in = inside != 0;
+}
+
 static const struct voidix_shell_listener vs_listener = {
 	.output = vs_output, .window = vs_window, .window_closed = vs_window_closed, .fullscreen = vs_fullscreen, .super_key = vs_super_key,
+	.reveal = vs_reveal,
 };
 
 /* ---- the pointer ------------------------------------------------------------------------------------------------------- */
@@ -544,6 +552,7 @@ int main(int argc, char **argv)
 
 	while (sh->running && !got_term) {
 		wl_display_dispatch_pending(sh->dpy);
+		bar_autohide(sh);
 		panel_flush_all(sh);
 		int fl = wl_display_flush(sh->dpy);
 		if (fl < 0 && errno != EAGAIN) break;

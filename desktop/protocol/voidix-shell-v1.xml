@@ -77,19 +77,6 @@
       <arg name="id" type="uint"/>
     </request>
 
-    <request name="set_window_icon" since="3">
-      <description summary="where a window's app icon is in the pill or bar">
-        The rectangle (logical pixels on the screen) of the button that stands for the window's
-        app. The "Flow" and "Scale" animations minimise the window into it and bring it back out
-        of it (2026-12-15). Width or height 0: none, the window goes to the middle of the pill.
-      </description>
-      <arg name="id" type="uint"/>
-      <arg name="x" type="int"/>
-      <arg name="y" type="int"/>
-      <arg name="width" type="int"/>
-      <arg name="height" type="int"/>
-    </request>
-
     <event name="output">
       <description summary="the screen, sent when the shell binds">
         The size in logical pixels and the scale (physical = logical times scale).
@@ -126,6 +113,37 @@
       <description summary="the Windows key was pressed and let go on its own">
         Not sent when another key was pressed in between (Windows + arrows and the like).
       </description>
+    </event>
+
+    <request name="set_window_icon" since="3">
+      <description summary="where a window's app icon is in the pill or bar">
+        The rectangle (logical pixels on the screen) of the button that stands for the window's
+        app. The "Flow" and "Scale" animations minimise the window into it and bring it back out
+        of it (2026-12-15). Width or height 0: none, the window goes to the middle of the pill.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <request name="set_reveal" since="3">
+      <description summary="where the hidden pill or bar comes back">
+        Auto-hide (Settings, 2026-12-15: the pill or bar fully see-through and "hide behind maximised
+        windows" on): while the shell hides its pill or bar, the pointer still goes to the windows
+        under it, and the compositor sends `reveal` when the pointer goes into or out of this
+        rectangle (logical pixels: where the pill or bar is). Width or height 0: none.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <event name="reveal" since="3">
+      <description summary="the pointer went into (1) or out of (0) the set_reveal rectangle"/>
+      <arg name="inside" type="uint"/>
     </event>
   </interface>
 

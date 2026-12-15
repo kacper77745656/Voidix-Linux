@@ -77,7 +77,7 @@ enum { LOOK_DOT_CLOSE, LOOK_DOT_MIN, LOOK_DOT_MAX };
 /* A dot's colour (0xRRGGBB): its set's colour for the active window, a quiet grey for the others; hover lightens it. */
 uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, int down);
 int look_corner_radius(const struct look *l);      /* logical pixels: 0, 6, 10, 16 */
-int look_anim_ms(const struct look *l);            /* 0 when off */
+int look_anim_ms(const struct look *l);
 static inline int look_autohide(const struct look *l) { return l->autohide && l->opacity == 0; }
 /* The palette of ready colours Settings offers for each colour (maintainer: swatches plus Custom). */
 extern const uint32_t look_swatches[10];

@@ -326,10 +326,29 @@ static void shell_set_window_icon(struct wl_client *c, struct wl_resource *res, 
 	w->icon = (struct rect){ x, y, w_, h };
 }
 
+static void shell_set_reveal(struct wl_client *c, struct wl_resource *res, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	if (w <= 0 || h <= 0 || w > 100000 || h > 100000) s->shell.reveal = (struct rect){ 0, 0, 0, 0 };
+	else s->shell.reveal = (struct rect){ x, y, w, h };
+	shell_pointer_at(s, s->seat.px, s->seat.py);
+}
+
+void shell_pointer_at(struct srv *s, double lx, double ly)
+{
+	struct rect r = s->shell.reveal;
+	int in = !rect_empty(r) && lx >= r.x && ly >= r.y && lx < r.x + r.w && ly < r.y + r.h;
+	if (in == s->shell.reveal_in || !s->shell.res) return;
+	s->shell.reveal_in = in;
+	if (wl_resource_get_version(s->shell.res) >= 3) voidix_shell_send_reveal(s->shell.res, (uint32_t)in);
+}
+
 static const struct voidix_shell_interface shell_impl = {
 	.destroy = shell_destroy_req, .get_panel = shell_get_panel, .set_reserved = shell_set_reserved,
 	.activate_window = shell_activate_window, .minimize_window = shell_minimize_window, .close_window = shell_close_window,
-	.set_window_icon = shell_set_window_icon,
+	.set_window_icon = shell_set_window_icon, .set_reveal = shell_set_reveal,
 };
 
 static void shell_resource_destroy(struct wl_resource *res)
@@ -340,6 +359,8 @@ static void shell_resource_destroy(struct wl_resource *res)
 	s->shell.client = NULL;
 	s->shell.grab = NULL;
 	s->shell.fs_sent = 0;
+	s->shell.reveal = (struct rect){ 0, 0, 0, 0 };
+	s->shell.reveal_in = 0;
 	s->work = (struct rect){ 0, 0, s->out.width / s->out.scale, s->out.height / s->out.scale };   /* the whole screen again */
 	wm_work_changed(s);
 	struct window *w;

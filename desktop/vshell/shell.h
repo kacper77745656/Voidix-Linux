@@ -154,7 +154,9 @@ struct bar {
 	int right_hover, right_down;       /* the status group */
 	int mid_w, right_w;
 	int group_w, clock_w;
-	int hidden;                        /* a full-screen window covers the screen */
+	int hidden;                        /* a full-screen window covers the screen, or auto-hide (bar_autohide) */
+	int reveal_in;                     /* auto-hide: the pointer is where the pill or bar sits (the compositor's "reveal") */
+	int rv[4];                         /* the reveal rectangle last sent (x, y, w, h; w 0: none) */
 };
 
 struct home {
@@ -330,6 +332,7 @@ void look_event(struct shell *sh);                              /* the folder ch
 void bar_rebuild(struct shell *sh, int force);
 void bar_redraw(struct shell *sh);                              /* the right pill: status icons and the clock */
 void bar_set_hidden(struct shell *sh, int hidden);
+void bar_autohide(struct shell *sh);                           /* hides or shows the pill or bar for auto-hide and full screen */
 void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h);  /* on screen, logical */
 void bar_activate_app(struct shell *sh, const char *app_id, int app);
 

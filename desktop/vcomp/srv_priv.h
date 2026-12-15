@@ -294,6 +294,8 @@ struct shell {
 	struct panel *grab;                     /* the panel that has the keyboard and is told about clicks elsewhere */
 	int super_clean;                        /* the Windows key is down and nothing else was pressed meanwhile */
 	int fs_sent;                            /* the last "fullscreen" value the shell was told */
+	struct rect reveal;                     /* set_reveal: where the hidden pill or bar comes back (logical; w 0: none) */
+	int reveal_in;                          /* the pointer is in it (what the shell was last told) */
 };
 
 struct popup {
@@ -586,6 +588,7 @@ void anim_init(struct srv *s);
 void anim_finish(struct srv *s);
 void anim_window_in(struct window *w);       /* it has just appeared or come back: fade in and rise */
 void anim_window_out(struct window *w);      /* call BEFORE it disappears (closed): fade out and sink */
+void shell_pointer_at(struct srv *s, double lx, double ly);   /* the pointer moved: "reveal" for the hidden pill or bar */
 void anim_window_minimise(struct window *w); /* call BEFORE it is minimised: into its app's button (Flow, Scale), or fade */
 void anim_window_restore(struct window *w);  /* it has just come back from minimised: out of its app's button, or fade in */
 void anim_window_change(struct window *w);   /* call BEFORE its shape changes (maximise, snap, restore, full screen) */

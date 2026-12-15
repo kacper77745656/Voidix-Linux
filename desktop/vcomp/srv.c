@@ -1599,7 +1599,7 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
    take their new place (with or without the gap); every window is drawn again. */
 void srv_set_look(struct srv *s, const struct look *l)
 {
-	int gap = s->look.max_gap != l->max_gap;
+	int gap = s->look.max_gap != l->max_gap || look_autohide(&s->look) != look_autohide(l);
 	s->look = *l;
 	if (!s->anim_fixed) s->anim_ms = look_anim_ms(l);         /* the style's length at the speed chosen (0: Off) */
 	struct window *w;

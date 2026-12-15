@@ -254,7 +254,12 @@ static void info(void)
 		fprintf(stderr, "hh: window '%s' app_id '%s' mapped=%d at %d,%d covered=%d\n", w->title, w->app_id, w->mapped, w->x, w->y, w->covered + w->cover_quiet);
 		if (w->icon.w) fprintf(stderr, "hh: icon '%s' %d,%d %dx%d\n", w->title, w->icon.x, w->icon.y, w->icon.w, w->icon.h);   /* its app's button (set_window_icon) */
 		if (w->surf) dump_tree(w->surf, 0);
+		if (w->mapped) { struct rect f = window_frame_rect(w); fprintf(stderr, "hh: frame '%s' %d,%d %dx%d\n", w->title, f.x, f.y, f.w, f.h); }
 	}
+	struct panel *pn;
+	int bars = 0, bars_shown = 0;
+	wl_list_for_each(pn, &srv->shell.panels, link) if (pn->layer == 0) { bars++; bars_shown += pn->shown; }
+	fprintf(stderr, "hh: bar panels %d, shown %d\n", bars, bars_shown);   /* the pill or bar (auto-hide, full screen) */
 	fprintf(stderr, "hh: %d windows, %d clients, kb focus %p\n", n, srv_client_count(srv), (void *)srv->seat.kb_focus);
 }
 

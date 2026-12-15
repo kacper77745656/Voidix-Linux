@@ -338,6 +338,7 @@ static int layout_target(const struct window *w, int *x, int *y, int *cw, int *c
 	if (w->fullscreen) { *x = 0; *y = 0; *cw = screen_w(s); *ch = screen_h(s); return 1; }
 	if (w->maximized) {                     /* "Maximise style" in Settings: the whole work area, or a small gap around it */
 		int g = s->look.max_gap ? LOOK_MAX_GAP : 0;
+		if (look_autohide(&s->look)) k.h = screen_h(s) - k.y;   /* auto-hide: down to the bottom edge, under the pill or bar */
 		*x = k.x + g; *y = k.y + g; *cw = k.w - 2 * g; *ch = k.h - 2 * g;
 		return 1;
 	}

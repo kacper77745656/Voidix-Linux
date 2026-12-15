@@ -192,6 +192,7 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 {
 	struct seat *st = &s->seat;
 	st->px = lx; st->py = ly;
+	shell_pointer_at(s, lx, ly);
 	if (st->wm_grab) {                                      /* moving, resizing or pressing a title-bar button */
 		wm_pointer_motion(s, lx, ly);
 		srv_flush(s);

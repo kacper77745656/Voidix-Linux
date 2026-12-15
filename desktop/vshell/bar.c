@@ -527,6 +527,32 @@ void bar_set_hidden(struct shell *sh, int hidden)
 	}
 }
 
+/* Auto-hide (maintainer, 2026-12-15: in Settings, with the pill or bar fully see-through): while a maximised window is on the
+   screen (it then reaches the bottom edge, vcomp's wm.c) the pill or bar is hidden, and it comes back while the pointer is
+   where it sits (the compositor's "reveal") or the start menu or another of its menus is open (the Windows key opens the
+   start menu). Called once per turn of the main loop: it only compares a few numbers unless something changed. */
+void bar_autohide(struct shell *sh)
+{
+	struct bar *b = B(sh);
+	if (!b->mid) return;
+	int on = look_autohide(&sh->look), rv[4] = { 0, 0, 0, 0 };
+	if (on) {
+		int h = shell_reserved(sh);
+		rv[1] = sh->H - h; rv[2] = sh->W; rv[3] = h;
+	}
+	if (memcmp(rv, b->rv, sizeof rv) && sh->vs && wl_proxy_get_version((struct wl_proxy *)sh->vs) >= 3) {
+		memcpy(b->rv, rv, sizeof rv);
+		voidix_shell_set_reveal(sh->vs, rv[0], rv[1], rv[2], rv[3]);
+	}
+	int covered = 0;
+	for (int i = 0; on && i < sh->nwins && !covered; i++) {
+		struct win *w = &sh->wins[i];
+		covered = w->used && (w->flags & VOIDIX_SHELL_WINDOW_FLAG_MAXIMIZED) && !(w->flags & VOIDIX_SHELL_WINDOW_FLAG_MINIMIZED);
+	}
+	int menus = sh->home.open || sh->quick.open || sh->ctx.open || sh->preview.open;
+	bar_set_hidden(sh, sh->fullscreen || (covered && !b->reveal_in && !menus));
+}
+
 /* ---- the look (Settings' Personalisation page) --------------------------------------------------------------------------- */
 
 void look_init(struct shell *sh)
