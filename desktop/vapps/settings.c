@@ -1886,8 +1886,9 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int sw = S(&ui, SIDEBAR);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
-	/* the window buttons at the top of the sidebar, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_row(&ui, R(0, 0, sw, S(&ui, 40)));
+	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it (the
+	   look redesign, 2026-12-15; maintainer: it "cant be dragged by the top": only the sidebar's strip did) */
+	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 72)), S(&ui, 40));
 	/* the sidebar */
 	int y = S(&ui, 44);
 	for (int oi = 0; oi < PG_COUNT; oi++) {

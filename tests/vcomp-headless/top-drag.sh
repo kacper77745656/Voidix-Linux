@@ -9,6 +9,8 @@
 #   - (maintainer, 2026-12-15) maximised Activity dragged by its top row 100,150 comes off maximised (not 1440x900) and
 #     follows the pointer; dropped with the pointer at the top of the screen it is maximised again (0,0, 1440x900);
 #     Files (floating) dragged by its New folder button to the top of the screen is maximised.
+#   - (maintainer, 2026-12-15: Settings "cant be dragged by the top") Settings: a press on its page title (right of the sidebar,
+#     50 down) dragged 100,50 moves the window 100,50; so does one in the empty top right corner (20 down).
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/top-drag.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-$HOME/vwork/plain}
 HH=${HH:-$B/hh}; VA=${VA:-$B/desktop/vapps}
@@ -104,5 +106,27 @@ cat > $T/filestop.script <<'S'
 S
 run filestop vfiles ""
 [ "$(at filestop 2)" = 0,0 ] && [ "$(shown filestop 2)" = 1440x900 ] && ok "Files dropped at the top: maximised" || bad "Files dropped at the top: at $(at filestop 2), $(shown filestop 2)"
+# Settings opens centred at its own size: a first run finds its place, the second presses relative to it
+printf '2500 info\n2700 quit\n' > $T/set0.script
+run set0 vsettings ""
+p=$(at set0 1); sx=${p%,*}; sy=${p#*,}
+[ -n "$sx" ] && [ -n "$sy" ] || { bad "Settings: no window"; sx=0; sy=0; }
+cat > $T/set.script <<S
+2500 info
+2700 down $((sx+400)) $((sy+50))
+2800 move $((sx+450)) $((sy+75))
+2900 move $((sx+500)) $((sy+100))
+3000 up
+3400 info
+3700 down $((sx+800)) $((sy+70))
+3800 move $((sx+850)) $((sy+95))
+3900 move $((sx+900)) $((sy+120))
+4000 up
+4400 info
+4600 quit
+S
+run set vsettings ""
+[ "$(at set 2)" = "$((sx+100)),$((sy+50))" ] && ok "Settings: a drag from its page title moved it 100,50" || bad "Settings, page title: at $(at set 2), wanted $((sx+100)),$((sy+50)) (opened at $sx,$sy)"
+[ "$(at set 3)" = "$((sx+200)),$((sy+100))" ] && ok "Settings: a drag from its empty top right moved it 100,50" || bad "Settings, top right: at $(at set 3), wanted $((sx+200)),$((sy+100))"
 echo "$pass passed, $fail failed  (files in $T)"
 [ $fail = 0 ]

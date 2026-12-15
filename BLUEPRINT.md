@@ -1,3 +1,3 @@
 # Development notes
 
-Window buttons: close, maximise, minimise (colours stay in their places)
+Settings: the whole top of the window moves it, not only the sidebar's strip
