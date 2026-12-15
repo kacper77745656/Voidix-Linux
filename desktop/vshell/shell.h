@@ -18,20 +18,35 @@
 #include "look.h"
 
 /* ---- the mock-up's colours --------------------------------------------------------------------------------------------- */
-#define C_PILL      VK_RGB(0x12141a)   /* pills, level bar, cards */
-#define C_BORDER    VK_RGB(0x323642)
-#define C_QUIET     VK_RGB(0x262a34)   /* quiet borders, dividers inside menus */
-#define C_MENU      VK_RGB(0x181a20)   /* home menu, quick panel */
-#define C_ACTIVE    VK_RGB(0x1f3a5f)   /* selection, "active" fill, hover (Claude's reading) */
-#define C_PRESSED   VK_RGB(0x4a7ac4)   /* pressed (Claude's reading); also the slider and accent blue */
-#define C_ACCENT    VK_RGB(0x4a7ac4)
-#define C_LIGHT     VK_RGB(0x8fb4ee)   /* focused-app mark, card icons */
+/* The shell's colours (0xAARRGGBB). Since the look redesign (maintainer, 2026-12-15) they follow the look's pill, pill text,
+   accent and menus colours (Settings > Personalisation); shell_colours() works out the rest from those four, each tone kept
+   the same distance from its base as in the old fixed palette, so the defaults look exactly as before. */
+struct shcol {
+	uint32_t pill, pborder;            /* the pills or bar, their edge */
+	uint32_t btext, btext2;            /* text and icons on the pills or bar, and the quieter ones (date, dots) */
+	uint32_t menu, card, border, quiet, tile, tile_off, field;   /* menus and panels (start menu, quick panel, previews, cards) */
+	uint32_t accent, active, light;    /* the accent; selection and hover fill; the focused-app mark */
+};
+extern struct shcol shcol;
+void shell_colours(const struct look *l);
+#define C_PILL      shcol.pill
+#define C_PBORDER   shcol.pborder
+#define C_BTEXT     shcol.btext
+#define C_BTEXT2    shcol.btext2
+#define C_CARD      shcol.card         /* previews, cards, the level card */
+#define C_BORDER    shcol.border
+#define C_QUIET     shcol.quiet        /* quiet borders, dividers inside menus */
+#define C_MENU      shcol.menu         /* home menu, quick panel, right-click menus */
+#define C_ACTIVE    shcol.active       /* selection, "active" fill, hover */
+#define C_PRESSED   shcol.accent       /* pressed; also the slider */
+#define C_ACCENT    shcol.accent
+#define C_LIGHT     shcol.light        /* focused-app mark, card icons */
 #define C_TEXT      VK_RGB(0xe8eaf0)
 #define C_TEXT2     VK_RGB(0x8c93a3)   /* secondary text */
 #define C_DISABLED  VK_RGB(0x5f6677)
-#define C_TILE      VK_RGB(0x22252d)
-#define C_TILE_OFF  VK_RGB(0x1a1c21)   /* disabled tile */
-#define C_FIELD     VK_RGB(0x0d0e12)   /* search field */
+#define C_TILE      shcol.tile
+#define C_TILE_OFF  shcol.tile_off     /* disabled tile */
+#define C_FIELD     shcol.field        /* search field */
 #define C_ON_TEXT2  VK_RGB(0xa9b8d4)   /* status text on a lit tile */
 
 /* The pill's height is the look's size now (Personalisation, 2026-11-22: 40 to 80, the mock-up's 56 by default); everything in
@@ -87,6 +102,7 @@ void panel_move(struct panel *p, int x, int y, int animate);
 void panel_damage(struct panel *p);
 void panel_flush(struct panel *p);                 /* draw and commit now if it is dirty */
 void panel_flush_all(struct shell *sh);
+void panel_damage_all(struct shell *sh);
 void panel_show(struct panel *p, unsigned effect);
 void panel_hide(struct panel *p, unsigned effect);
 void panel_grab(struct panel *p);

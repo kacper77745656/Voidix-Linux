@@ -99,8 +99,36 @@ void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 	vwin_redraw(ui->win);
 }
 
+/* The accent of Settings > Personalisation (the look redesign, maintainer 2026-12-15): the accent blue, its hover and pressed
+   tones and the selection fill follow it; the default keeps the old fixed values. */
+static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x5b8bd4), accent_dim = VK_RGB(0x2a3f5f);
+
+static uint32_t mixc(uint32_t a, uint32_t b, float t)
+{
+	uint32_t o = 0;
+	for (int sh = 0; sh <= 16; sh += 8) {
+		float x = (float)(a >> sh & 255) + ((float)(b >> sh & 255) - (float)(a >> sh & 255)) * t;
+		o |= (uint32_t)(x + 0.5f) << sh;
+	}
+	return VK_RGB(o);
+}
+
+static void follow_accent(struct vwin *w)
+{
+	const struct look *l = vwin_look(w);
+	if (!l || l->accent == accent_seen) return;
+	accent_seen = l->accent;
+	int def = l->accent == LOOK_ACCENT_DEFAULT;
+	C_ACCENT = VK_RGB(l->accent);
+	C_HOVER = def ? VK_RGB(0x1f3a5f) : mixc(C_BG, l->accent, 0.38f);
+	C_LIGHT = def ? VK_RGB(0x8fb4ee) : mixc(l->accent, 0xffffff, 0.45f);
+	accent_hover = def ? VK_RGB(0x5b8bd4) : mixc(l->accent, 0xffffff, 0.12f);
+	accent_dim = def ? VK_RGB(0x2a3f5f) : mixc(C_BG, l->accent, 0.45f);
+}
+
 void vui_begin(struct vui *ui, struct vk_canvas *c)
 {
+	follow_accent(ui->win);
 	ui->s = ui->win->scale;
 	ui->cv = c;
 	ui->ox = ui->oy = 0;
@@ -226,7 +254,7 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
-	uint32_t fill = kind == 1 ? (held ? C_LIGHT : hover ? VK_RGB(0x5b8bd4) : C_ACCENT)
+	uint32_t fill = kind == 1 ? (held ? C_LIGHT : hover ? accent_hover : C_ACCENT)
 	              : kind == 2 ? (held ? VK_RGB(0xe0645c) : hover ? VK_RGB(0xd25a52) : C_DANGER)
 	              : (held ? C_ACCENT : hover ? C_HOVER : VK_RGB(0x2e323d));
 	if (!enabled) fill = C_PANEL;
@@ -249,7 +277,7 @@ int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int
 		state(ui, id, p, &hover, &held, &clicked);
 		if (!enabled) hover = held = clicked = 0;
 		if (i == sel || hover) {
-			uint32_t fill = i == sel ? (enabled ? (hover ? VK_RGB(0x5b8bd4) : C_ACCENT) : VK_RGB(0x2a3f5f)) : VK_RGB(0x3a3f4d);
+			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : VK_RGB(0x3a3f4d);
 			int in = S(ui, 2);
 			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)(p.h - 2 * in) / 2, fill);
 		}
@@ -268,7 +296,7 @@ int vui_toggle(struct vui *ui, int x, int y, int on, int enabled)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
-	uint32_t track = !enabled ? (on ? VK_RGB(0x2a3f5f) : VK_RGB(0x1d2028)) : on ? (hover ? VK_RGB(0x5b8bd4) : C_ACCENT) : (hover ? VK_RGB(0x3a3f4d) : VK_RGB(0x2c303a));
+	uint32_t track = !enabled ? (on ? accent_dim : VK_RGB(0x1d2028)) : on ? (hover ? accent_hover : C_ACCENT) : (hover ? VK_RGB(0x3a3f4d) : VK_RGB(0x2c303a));
 	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)r.w, (float)r.h, (float)r.h / 2, track);
 	float kx = on ? (float)(x + r.w - r.h) + (float)S(ui, 3) : (float)x + (float)S(ui, 3);
 	vk_circle(ui->cv, (float)VX(ui, (int)kx) + (float)(r.h - S(ui, 6)) / 2, (float)VY(ui, y) + (float)r.h / 2, (float)(r.h - S(ui, 6)) / 2,

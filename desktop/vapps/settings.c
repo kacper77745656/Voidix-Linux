@@ -29,6 +29,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1300,11 +1301,200 @@ static int choice(int x, int y, int w, const char *const *names, int n, int curr
 	return hit;
 }
 
+/* ---- The look redesign (maintainer, 2026-12-15): colours, windows and animations -------------------------------------------- */
+
+/* A row of a card: its name and a note on the left, a choice on the right. Returns the part clicked, or -1. */
+static int row_choice(int x, int y, int w, int rowh, const char *title, const char *note, const char *const *names, int n, int cur, int enabled)
+{
+	int lw = w / 2 - S(&ui, 24);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), title, S(&ui, 15), enabled ? C_TEXT : C_TEXT2, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), note, S(&ui, 12), C_TEXT2, VK_REGULAR, lw);
+	return choice(x + w / 2, y + (rowh - S(&ui, 32)) / 2, w / 2 - S(&ui, 16), names, n, cur, enabled);
+}
+
+static uint32_t *look_colour(int i)
+{
+	return i == LOOK_COL_PILL ? &look.pill : i == LOOK_COL_PILLTEXT ? &look.pilltext : i == LOOK_COL_ACCENT ? &look.accent : &look.menus;
+}
+
+/* Custom colours: hue 0..359, saturation and brightness 0..100 (HSV). */
+static void rgb_hsv(uint32_t c, int *h, int *sat, int *v)
+{
+	float r = (float)(c >> 16 & 255) / 255.0f, g = (float)(c >> 8 & 255) / 255.0f, b = (float)(c & 255) / 255.0f;
+	float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn, hh = 0;
+	if (d > 0) {
+		if (mx == r) hh = 60.0f * ((g - b) / d);
+		else if (mx == g) hh = 60.0f * ((b - r) / d + 2.0f);
+		else hh = 60.0f * ((r - g) / d + 4.0f);
+		if (hh < 0) hh += 360.0f;
+	}
+	*h = (int)(hh + 0.5f) % 360;
+	*sat = mx > 0 ? (int)(d / mx * 100.0f + 0.5f) : 0;
+	*v = (int)(mx * 100.0f + 0.5f);
+}
+
+static uint32_t hsv_rgb(int h, int sat, int v)
+{
+	float S_ = (float)sat / 100.0f, V = (float)v / 100.0f, C = V * S_, hp = (float)(h % 360) / 60.0f;
+	float X = C * (1.0f - (float)fabs(fmod(hp, 2.0) - 1.0)), r = 0, g = 0, b = 0, m = V - C;
+	if (hp < 1) { r = C; g = X; } else if (hp < 2) { r = X; g = C; } else if (hp < 3) { g = C; b = X; }
+	else if (hp < 4) { g = X; b = C; } else if (hp < 5) { r = X; b = C; } else { r = C; b = X; }
+	return (uint32_t)((int)((r + m) * 255.0f + 0.5f) << 16 | (int)((g + m) * 255.0f + 0.5f) << 8 | (int)((b + m) * 255.0f + 0.5f));
+}
+
+static int custom_open = -1;                        /* the colour whose Custom editor is open (LOOK_COL_*), -1 none */
+static int cu_h, cu_s, cu_v;
+static char cu_hex[16];
+
+static void custom_from(uint32_t c)
+{
+	rgb_hsv(c, &cu_h, &cu_s, &cu_v);
+	snprintf(cu_hex, sizeof cu_hex, "#%06x", (unsigned)(c & 0xffffff));
+}
+
+/* One colour: its name, a note, the ready colours (round swatches, the chosen one ringed) and Custom, which opens hue and
+   brightness sliders and a hex box under it. Returns the height drawn. */
+static int colour_row(int x, int y, int w, int i, const char *title, const char *note)
+{
+	uint32_t *col = look_colour(i);
+	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), title, S(&ui, 15), C_TEXT, VK_SEMIBOLD, S(&ui, 200));
+	vui_text(&ui, x + S(&ui, 200), y + S(&ui, 12), S(&ui, 24), note, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
+	int d = S(&ui, 28), gap = S(&ui, 8), sy = y + S(&ui, 44), sx = x + S(&ui, 16);
+	for (int k = 0; k < 10; k++) {
+		uint32_t c = look_swatches[i][k];
+		struct vui_rect r = R(sx + k * (d + gap), sy, d, d);
+		if (vui_row(&ui, r, 0, (float)d / 2) && *col != c) {
+			*col = c;
+			if (custom_open == i) custom_from(c);
+			look_changed();
+		}
+		float cx = (float)VX(&ui, r.x) + (float)d / 2, cy = (float)VY(&ui, r.y) + (float)d / 2;
+		if (*col == c) vk_circle(ui.cv, cx, cy, (float)d / 2, C_TEXT);
+		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 3), VK_RGB(0x4a4f5c));   /* (a ring: dark ones show on the card) */
+		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 4), VK_RGB(c));
+	}
+	int bx = sx + 10 * (d + gap) + S(&ui, 8), bw = S(&ui, 84);
+	if (vui_button(&ui, R(bx, sy - S(&ui, 2), bw, S(&ui, 32)), custom_open == i ? "Close" : "Custom", custom_open == i, 1)) {
+		custom_open = custom_open == i ? -1 : i;
+		if (custom_open == i) custom_from(*col);
+	}
+	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 11), VK_RGB(0x4a4f5c));
+	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 10), VK_RGB(*col));   /* the colour now */
+	int h = S(&ui, 88);
+	if (custom_open != i) return h;
+	int ly = y + h, sw = w - S(&ui, 140) - S(&ui, 16);
+	char t[32];
+	int changed = 0;
+	snprintf(t, sizeof t, "Hue  %d", cu_h);
+	vui_text(&ui, x + S(&ui, 16), ly + S(&ui, 2), S(&ui, 28), t, S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 120));
+	if (vui_slider(&ui, R(x + S(&ui, 140), ly, sw, S(&ui, 28)), &cu_h, 359)) {
+		if (cu_s < 5) cu_s = 45;                       /* (a grey has no hue to turn: give it some colour) */
+		changed = 1;
+	}
+	ly += S(&ui, 36);
+	snprintf(t, sizeof t, "Brightness  %d%%", cu_v);
+	vui_text(&ui, x + S(&ui, 16), ly + S(&ui, 2), S(&ui, 28), t, S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 120));
+	if (vui_slider(&ui, R(x + S(&ui, 140), ly, sw, S(&ui, 28)), &cu_v, 100)) changed = 1;
+	ly += S(&ui, 36);
+	if (changed) {
+		*col = hsv_rgb(cu_h, cu_s, cu_v);
+		snprintf(cu_hex, sizeof cu_hex, "#%06x", (unsigned)*col);
+		look_changed();
+	}
+	vui_text(&ui, x + S(&ui, 16), ly + S(&ui, 2), S(&ui, 32), "Hex", S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 120));
+	vui_field(&ui, R(x + S(&ui, 140), ly, S(&ui, 120), S(&ui, 32)), cu_hex, sizeof cu_hex, 0, "#rrggbb");
+	const char *hx = cu_hex[0] == '#' ? cu_hex + 1 : cu_hex;
+	char *end;
+	unsigned long v = strtoul(hx, &end, 16);
+	if (strlen(hx) == 6 && !*end && (uint32_t)v != *col) {      /* six hex digits typed: the colour, at once */
+		*col = (uint32_t)v;
+		int hh, ss, vv;
+		rgb_hsv(*col, &hh, &ss, &vv);
+		cu_h = hh; cu_s = ss; cu_v = vv;
+		look_changed();
+	}
+	return h + S(&ui, 120);
+}
+
+static int draw_look_more(int x, int y, int w)
+{
+	int rowh = S(&ui, 72);
+	/* colours */
+	y = section(x, y, w, "COLOURS");
+	static const char *const titles[4] = { "Pill or bar", "Its text and icons", "Accent", "Menus and panels" };
+	static const char *const notes[4] = {
+		"The pills or the bar at the bottom of the screen",
+		"The clock, the status icons and the dots under the apps",
+		"Selections, switches, sliders and buttons in every app",
+		"The start menu, quick panel, previews and notifications",
+	};
+	int ch = 0;
+	for (int i = 0; i < 4; i++) ch += S(&ui, 88) + (custom_open == i ? S(&ui, 120) : 0);
+	card(x, y, w, ch);
+	int cy = y;
+	for (int i = 0; i < 4; i++) {
+		if (i) vui_divider(&ui, x + S(&ui, 16), cy, w - S(&ui, 32));
+		cy += colour_row(x, cy, w, i, titles[i], notes[i]);
+	}
+	y += ch + S(&ui, 8);
+	if (vui_button(&ui, R(x, y, S(&ui, 150), S(&ui, 32)), "Default colours", 0,
+	               look.pill != LOOK_PILL_DEFAULT || look.pilltext != LOOK_PILLTEXT_DEFAULT || look.accent != LOOK_ACCENT_DEFAULT || look.menus != LOOK_MENUS_DEFAULT)) {
+		look.pill = LOOK_PILL_DEFAULT; look.pilltext = LOOK_PILLTEXT_DEFAULT; look.accent = LOOK_ACCENT_DEFAULT; look.menus = LOOK_MENUS_DEFAULT;
+		if (custom_open >= 0) custom_from(*look_colour(custom_open));
+		look_changed();
+	}
+	y += S(&ui, 32) + S(&ui, 24);
+	/* windows */
+	y = section(x, y, w, "WINDOWS");
+	card(x, y, w, 4 * rowh);
+	static const char *const sets[] = { "Blues", "Bright" };
+	int c = row_choice(x, y, w, rowh, "Window buttons", look.buttons == LOOK_BTN_MAGENTA ? "Magenta, amber and turquoise"
+	                   : "Deep cobalt, sky blue and ice blue", sets, 2, look.buttons == LOOK_BTN_MAGENTA, 1);
+	if (c >= 0) { look.buttons = c ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT; look_changed(); }
+	int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 15), "Window buttons");
+	for (int k = 0; k < 3; k++)                         /* the three dots as they look */
+		vk_circle(ui.cv, (float)VX(&ui, x + S(&ui, 16) + tw + S(&ui, 18) + k * S(&ui, LOOK_DOT_STEP)), (float)VY(&ui, y + S(&ui, 26)),
+		          (float)S(&ui, LOOK_DOT_D) / 2, VK_RGB(look_dot_colour(&look, k, 1, 0, 0)));
+	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
+	static const char *const corners[] = { "Square", "Small", "Normal", "Large" };
+	c = row_choice(x, y + rowh, w, rowh, "Corners", "How round the corners of windows are", corners, 4, look.corners, 1);
+	if (c >= 0) { look.corners = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
+	static const char *const maxs[] = { "Full", "Small gap" };
+	c = row_choice(x, y + 2 * rowh, w, rowh, "Maximise", "Fill all the room, or keep a small gap around", maxs, 2, look.max_gap, 1);
+	if (c >= 0) { look.max_gap = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, w - S(&ui, 32));
+	static const char *const mins[] = { "Its app icon", "One spot" };
+	int moving = look.anim == LOOK_ANIM_FLOW || look.anim == LOOK_ANIM_SCALE;
+	c = row_choice(x, y + 3 * rowh, w, rowh, "Minimise into", moving ? "Where a window goes when it is minimised"
+	               : "Only with the Flow and Scale animations", mins, 2, look.min_shared, moving);
+	if (c >= 0) { look.min_shared = c; look_changed(); }
+	y += 4 * rowh + S(&ui, 24);
+	/* animations */
+	y = section(x, y, w, "ANIMATIONS");
+	card(x, y, w, 2 * rowh);
+	static const char *const anims[] = { "Flow", "Scale", "Fade", "Off" };
+	static const char *const anote[] = {
+		"Windows pour into their app icon, like water",
+		"Windows grow and shrink in one piece",
+		"Windows fade in and out",
+		"No animations: everything at once",
+	};
+	c = row_choice(x, y, w, rowh, "Opening, closing, minimising", anote[look.anim >= 0 && look.anim <= 3 ? look.anim : 0], anims, 4, look.anim, 1);
+	if (c >= 0) { look.anim = c; look_changed(); }
+	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
+	static const char *const speeds[] = { "Slow", "Normal", "Fast" };
+	c = row_choice(x, y + rowh, w, rowh, "Speed", "How long the animations take", speeds, 3, look.speed, look.anim != LOOK_ANIM_OFF);
+	if (c >= 0) { look.speed = c; look_changed(); }
+	y += 2 * rowh + S(&ui, 24);
+	return y;
+}
+
 static void draw_look(int x, int y, int w)
 {
 	if (!look_loaded) { look_read(path(LOOK_DIR), &look); look_loaded = 1; pics_scan(); }
 	if (pick >= 0 && pick < npics && prep_pid < 0) { prep_start(&pics[pick]); pick = -1; }
-	y = heading(x, y, w, "Personalisation", "The bottom of the screen and the wallpaper. Changes show at once.");
+	y = heading(x, y, w, "Personalisation", "Colours, windows, animations, the bottom of the screen and the wallpaper. Changes show at once.");
 	int rowh = S(&ui, 72), lw = w - S(&ui, 32);
 	/* Light or dark (maintainer, 2026-11-24); so far Writer's paper follows it */
 	y = section(x, y, w, "THEME");
@@ -1319,7 +1509,7 @@ static void draw_look(int x, int y, int w)
 	y += rowh + S(&ui, 24);
 	/* the pill or the bar */
 	y = section(x, y, w, "BOTTOM OF THE SCREEN");
-	card(x, y, w, 5 * rowh);
+	card(x, y, w, 6 * rowh);
 	int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 14), S(&ui, 24), "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "Two floating pills, or one bar across the bottom", S(&ui, 12), C_TEXT2, VK_REGULAR, w / 2 - S(&ui, 24));
@@ -1363,7 +1553,17 @@ static void draw_look(int x, int y, int w)
 		look.opacity = v;
 		look_changed();
 	}
-	y += 5 * rowh + S(&ui, 24);
+	vui_divider(&ui, x + S(&ui, 16), y + 5 * rowh, lw);
+	int hy = y + 5 * rowh, can = look.opacity == 0;   /* auto-hide (maintainer, 2026-12-15): only with the background fully see-through */
+	vui_text(&ui, x + S(&ui, 16), hy + S(&ui, 14), S(&ui, 24), "Hide behind maximised windows", S(&ui, 15), can ? C_TEXT : C_TEXT2, VK_SEMIBOLD, lw);
+	vui_text(&ui, x + S(&ui, 16), hy + S(&ui, 38), S(&ui, 20), can ? "Comes back when you point at the bottom or press the Windows key"
+	         : "Only with Background at 0%", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
+	if (vui_toggle(&ui, x + w - S(&ui, 16) - S(&ui, 44), hy + (rowh - S(&ui, 24)) / 2, look.autohide && can, can)) {
+		look.autohide = !look.autohide;
+		look_changed();
+	}
+	y += 6 * rowh + S(&ui, 24);
+	y = draw_look_more(x, y, w);
 	/* the wallpaper */
 	y = section(x, y, w, "WALLPAPER");
 	thumbs_make();

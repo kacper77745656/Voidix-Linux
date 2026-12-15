@@ -47,7 +47,7 @@ static long long quit_at;
 #define C_HDR_BG C_PANEL
 #define C_HDR_TEXT C_TEXT2
 #define C_SEL_LINE C_LIGHT
-#define C_SEL_FILL VK_RGBA(0x4a7ac4, 0x40)
+#define C_SEL_FILL VK_RGBA(C_ACCENT, 0x40)                  /* (the accent of Settings: vui follows the look) */
 
 static int s_(int n) { return n * win->scale; }
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }

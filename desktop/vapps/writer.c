@@ -1578,7 +1578,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 					if (!last && hi >= b && lo < b) x1 = G.text_x + x_in_line(pi, li, ln->e);
 					if (x1 > x0) {
 						int y0 = ly < top ? top : ly, y1 = ly + ln->h > bot ? bot : ly + ln->h;
-						vk_rrect(c, (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0), 0, VK_RGBA(0x4a7ac4, 0x80));
+						vk_rrect(c, (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0), 0, VK_RGBA(C_ACCENT, 0x80));
 					}
 				}
 			}

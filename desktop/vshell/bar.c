@@ -241,13 +241,13 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_BORDER));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PBORDER));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));   /* (the bar behind draws; this keeps the panel's area) */
 	for (int i = 0; i < b->nitems; i++) {
 		struct bar_item *it = &b->items[i];
 		float x = (float)(it->x * sc), y = (float)((m->h - m->item) / 2 * sc);
 		if (it->kind == ITEM_DIVIDER) {
-			vk_rrect(c, x + (float)(4 * sc), (float)((m->h - m->div_h) / 2 * sc), (float)sc, (float)(m->div_h * sc), 0, C_BORDER);
+			vk_rrect(c, x + (float)(4 * sc), (float)((m->h - m->div_h) / 2 * sc), (float)sc, (float)(m->div_h * sc), 0, C_PBORDER);
 			continue;
 		}
 		int lit = it->kind == ITEM_HOME ? sh->home.open : it->focused;
@@ -255,7 +255,7 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 		if (fill) vk_rrect(c, x, y, (float)(m->item * sc), (float)(m->item * sc), 12 * k * (float)sc, fill);
 		int isz = m->icon * sc, ix = (int)x + (m->item * sc - isz) / 2, iy = (int)y + (m->item * sc - isz) / 2;
 		if (it->kind == ITEM_HOME) {
-			vk_icon(c, VK_ICON_HOME, ix, iy, isz, C_TEXT);
+			vk_icon(c, VK_ICON_HOME, ix, iy, isz, C_BTEXT);
 			continue;
 		}
 		struct app *a = it->app >= 0 ? &sh->apps[it->app] : NULL;
@@ -263,7 +263,7 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 		float it_s = (float)(m->item * sc), u = k * (float)sc;     /* the item's size and one mock-up pixel, physical */
 		if (it->running) {
 			if (it->focused) vk_rrect(c, x + (it_s - 14 * u) / 2, y + it_s - 6 * u, 14 * u, 3 * u, 1.5f * u, C_LIGHT);
-			else vk_rrect(c, x + (it_s - 4 * u) / 2, y + it_s - 6 * u, 4 * u, 3 * u, 1.5f * u, C_TEXT2);
+			else vk_rrect(c, x + (it_s - 4 * u) / 2, y + it_s - 6 * u, 4 * u, 3 * u, 1.5f * u, C_BTEXT2);
 		}
 		if (it->nwin > 1) {                                   /* the number of windows (Claude's drawing: not in the mock-up) */
 			char n[16];
@@ -285,7 +285,7 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_BORDER));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PBORDER));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));
 	float gx = (float)((1 + rnd(8 * k)) * sc), gy = (float)(((m->h - m->grp_h) / 2) * sc);
 	uint32_t fill = button_fill(sh->quick.open, b->right_hover, b->right_down && b->right_hover);
@@ -293,33 +293,33 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	int x = (int)gx + rnd(12 * k) * sc, iy = (int)gy + (m->grp_h - m->sicon) / 2 * sc;
 	/* Wi-Fi */
 	int icon = VK_ICON_WIFI;
-	uint32_t col = C_TEXT;
+	uint32_t col = C_BTEXT;
 	if (!strcmp(sh->wifi_state, "connected")) { }
-	else if (!strcmp(sh->wifi_state, "connecting") || !strcmp(sh->wifi_state, "scanning")) col = C_TEXT2;
+	else if (!strcmp(sh->wifi_state, "connecting") || !strcmp(sh->wifi_state, "scanning")) col = C_BTEXT2;
 	else if (!strcmp(sh->wifi_state, "unknown")) col = C_DISABLED;
-	else { icon = VK_ICON_WIFI_OFF; col = C_TEXT2; }
+	else { icon = VK_ICON_WIFI_OFF; col = C_BTEXT2; }
 	vk_icon(c, icon, x, iy, m->sicon * sc, col);
 	x += (m->sicon + m->sgap) * sc;
 	/* volume */
-	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, m->sicon * sc, C_TEXT);
+	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, m->sicon * sc, C_BTEXT);
 	x += (m->sicon + m->sgap) * sc;
 	if (sh->have_battery) {
 		if (sh->battery_charging) {                         /* the bolt's shape starts 9 of 24 units into its box */
-			vk_icon(c, VK_ICON_BOLT, x - rnd((float)m->bat * 9.0f / 24.0f) * sc, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, C_TEXT);
+			vk_icon(c, VK_ICON_BOLT, x - rnd((float)m->bat * 9.0f / 24.0f) * sc, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, C_BTEXT);
 			x += bolt_w(m) * sc;
 		}
 		/* the battery's outline starts 1.65 of its 24 units into its box: draw the box that much to the left */
 		int bx = x - rnd((float)m->bat * 1.65f / 24.0f) * sc;
-		vk_battery(c, bx, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_TEXT);
+		vk_battery(c, bx, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_BTEXT);
 		char t[16];
 		battery_text(sh, t, sizeof t);
-		draw_text(sh, c, VK_REGULAR, m->t_bat, (float)x / (float)sc + (float)rnd((float)m->bat * 20.2f / 24.0f) + 6 * k, gy / (float)sc, (float)m->grp_h, t, C_TEXT, 60 * k);
+		draw_text(sh, c, VK_REGULAR, m->t_bat, (float)x / (float)sc + (float)rnd((float)m->bat * 20.2f / 24.0f) + 6 * k, gy / (float)sc, (float)m->grp_h, t, C_BTEXT, 60 * k);
 	}
 	/* clock and date, right-aligned (at the mock-up's 56: the time's box from 13.6, the date's from 29.7) */
 	float cx_end = (float)(p->w - 1) - rnd(10 * k) - rnd(6 * k);
 	int tw = text_w(sh, VK_SEMIBOLD, m->t_time, sh->clock_time), dw = text_w(sh, VK_REGULAR, m->t_date, sh->clock_date);
-	draw_text(sh, c, VK_SEMIBOLD, m->t_time, cx_end - (float)tw, 13.6f * k, 16.1f * k, sh->clock_time, C_TEXT, 80 * k);
-	draw_text(sh, c, VK_REGULAR, m->t_date, cx_end - (float)dw, 29.7f * k, 12.65f * k, sh->clock_date, C_TEXT2, 80 * k);
+	draw_text(sh, c, VK_SEMIBOLD, m->t_time, cx_end - (float)tw, 13.6f * k, 16.1f * k, sh->clock_time, C_BTEXT, 80 * k);
+	draw_text(sh, c, VK_REGULAR, m->t_date, cx_end - (float)dw, 29.7f * k, 12.65f * k, sh->clock_date, C_BTEXT2, 80 * k);
 }
 
 /* The bar across the bottom (style "bar"): only the background, with a line along its top. */
@@ -328,7 +328,7 @@ static void back_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	int sc = sh->scale;
 	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), 0, back_col(sh, C_PILL));
-	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_BORDER));
+	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_PBORDER));
 }
 
 /* ---- the pointer ----------------------------------------------------------------------------------------------------------- */
@@ -527,6 +527,45 @@ void bar_set_hidden(struct shell *sh, int hidden)
 	}
 }
 
+struct shcol shcol;
+
+static uint32_t shade(uint32_t base, int dr, int dg, int db)
+{
+	int r = (int)(base >> 16 & 255) + dr, g = (int)(base >> 8 & 255) + dg, b = (int)(base & 255) + db;
+	r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+	return VK_RGB((uint32_t)(r << 16 | g << 8 | b));
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, float t)   /* a to b, t 0..1 */
+{
+	uint32_t o = 0;
+	for (int sh = 0; sh <= 16; sh += 8) {
+		float x = (float)(a >> sh & 255) + ((float)(b >> sh & 255) - (float)(a >> sh & 255)) * t;
+		o |= (uint32_t)(x + 0.5f) << sh;
+	}
+	return VK_RGB(o);
+}
+
+void shell_colours(const struct look *l)
+{
+	struct shcol *c = &shcol;
+	c->pill = VK_RGB(l->pill);
+	c->pborder = shade(l->pill, 0x20, 0x22, 0x28);
+	c->btext = VK_RGB(l->pilltext);
+	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(0x8c93a3)   /* (as before) */
+	          : mix(l->pilltext, l->pill, 0.42f);
+	c->menu = VK_RGB(l->menus);
+	c->card = shade(l->menus, -6, -6, -6);
+	c->border = shade(l->menus, 0x1a, 0x1c, 0x22);
+	c->quiet = shade(l->menus, 0x0e, 0x10, 0x14);
+	c->tile = shade(l->menus, 0x0a, 0x0b, 0x0d);
+	c->tile_off = shade(l->menus, 2, 2, 1);
+	c->field = shade(l->menus, -0x0b, -0x0c, -0x0e);
+	c->accent = VK_RGB(l->accent);
+	c->active = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(0x1f3a5f) : mix(l->menus, l->accent, 0.42f);
+	c->light = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(0x8fb4ee) : mix(l->accent, 0xffffff, 0.45f);
+}
+
 /* Auto-hide (maintainer, 2026-12-15: in Settings, with the pill or bar fully see-through): while a maximised window is on the
    screen (it then reaches the bottom edge, vcomp's wm.c) the pill or bar is hidden, and it comes back while the pointer is
    where it sits (the compositor's "reveal") or the start menu or another of its menus is open (the Windows key opens the
@@ -558,6 +597,7 @@ void bar_autohide(struct shell *sh)
 void look_init(struct shell *sh)
 {
 	look_read(sh->look_dir, &sh->look);
+	shell_colours(&sh->look);
 	mkdir(sh->look_dir, 0755);
 	sh->look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (sh->look_fd >= 0 && inotify_add_watch(sh->look_fd, sh->look_dir, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
@@ -573,6 +613,10 @@ void look_event(struct shell *sh)
 	while (read(sh->look_fd, buf, sizeof buf) > 0) {}
 	struct look l;
 	look_read(sh->look_dir, &l);
+	if (l.pill != sh->look.pill || l.pilltext != sh->look.pilltext || l.accent != sh->look.accent || l.menus != sh->look.menus) {
+		shell_colours(&l);
+		panel_damage_all(sh);
+	}
 	if (l.bar == sh->look.bar && l.left == sh->look.left && l.size == sh->look.size && l.icons == sh->look.icons && l.opacity == sh->look.opacity) {
 		sh->look = l;                                        /* (only the wallpaper changed: that is the compositor's) */
 		return;

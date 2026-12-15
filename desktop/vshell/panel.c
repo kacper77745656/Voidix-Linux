@@ -150,14 +150,27 @@ void panel_flush(struct panel *p)
 	b->busy = 1;
 }
 
-void panel_flush_all(struct shell *sh)
+static int panels_of(struct shell *sh, struct panel **all)
 {
-	struct panel *all[96];
 	int n = 0;
 	struct panel *mine[] = { sh->bar.back, sh->bar.mid, sh->bar.right, sh->home.p, sh->quick.p, sh->ctx.p, sh->cards.level, sh->cards.more };
 	for (size_t i = 0; i < sizeof mine / sizeof *mine && n < 96; i++) if (mine[i]) all[n++] = mine[i];
 	for (int i = 0; i < sh->cards.n && n < 96; i++) if (sh->cards.c[i].used && sh->cards.c[i].p) all[n++] = sh->cards.c[i].p;
+	return n;
+}
+
+void panel_flush_all(struct shell *sh)
+{
+	struct panel *all[96];
+	int n = panels_of(sh, all);
 	for (int i = 0; i < n; i++) panel_flush(all[i]);
+}
+
+void panel_damage_all(struct shell *sh)          /* new colours (the look): every panel is drawn again */
+{
+	struct panel *all[96];
+	int n = panels_of(sh, all);
+	for (int i = 0; i < n; i++) panel_damage(all[i]);
 }
 
 void panel_show(struct panel *p, unsigned effect)
