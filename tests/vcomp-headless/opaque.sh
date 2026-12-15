@@ -9,7 +9,8 @@
 #   argb-all         alpha, the whole window opaque         left: the window, right: the window
 #   argb-left        alpha, only its left half opaque       left: the window, right: none
 #   argb-empty       alpha, an empty opaque region          left: none,       right: none
-# and a part crossing the window's top edge (title bar and content) is never hidden by it.
+# and a part at the very top of the screen is like the left half: since the look redesign (2026-12-15) a maximised window
+# has no title strip and reaches the top (before, the strip's part was never hidden by the app's picture).
 # Usage: sh tests/vcomp-headless/opaque.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-/home/claude/build/work-plain}
 HH=${HH:-$B/hh}; TW=${TW:-$B/desktop/vtestwin/vtestwin}
@@ -40,7 +41,7 @@ chk() {   # NAME LEFT RIGHT
 	m=$(grep -c 'wm .*state=maximized' $T/hh-$1.log)
 	[ "$m" -ge 1 ] || { bad "$1: the window was not maximised (see $T/hh-$1.log)"; return; }
 	[ "$l" = "$2" ] && [ "$r" = "$3" ] && ok "$1: left half $l, right half $r" || bad "$1: left half '$l' (want $2), right half '$r' (want $3)"
-	[ "$e" = none ] && ok "$1: a part across the top edge is not hidden" || bad "$1: a part across the top edge: '$e' (want none)"
+	[ "$e" = "$2" ] && ok "$1: a part at the top of the screen: $e" || bad "$1: a part at the top of the screen: '$e' (want $2)"
 }
 one xrgb;                       chk xrgb op-xrgb op-xrgb
 one argb --argb;                chk argb none none

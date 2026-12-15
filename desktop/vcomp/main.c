@@ -476,6 +476,7 @@ static void bg_make(struct vcomp *v, int force)
 {
 	struct look l;
 	look_read(v->look_dir, &l);
+	if (v->srv) srv_set_look(v->srv, &l);          /* the windows' dots, corners and maximise style */
 	char key[600], path[600];
 	snprintf(path, sizeof path, "%s/wallpaper", v->look_dir);
 	struct stat st;
@@ -760,6 +761,11 @@ int main(int argc, char **argv)
 	v->srv = srv_create(&so, &hooks, socket_dir, font_dir);
 	if (!v->srv) { fprintf(stderr, "vcomp: cannot start the Wayland server\n"); v->failed = 1; gpu_close(&v->gpu, &v->kms, 0); kms_close(&v->kms); return 1; }
 	srv_set_gpu(v->srv, &v->gpu);
+	{
+		struct look l;
+		look_read(v->look_dir, &l);
+		srv_set_look(v->srv, &l);
+	}
 	srv_set_grabber(v->srv, grab_screen, v);
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	srv_set_ping(v->srv, ping_every, ping_stuck);

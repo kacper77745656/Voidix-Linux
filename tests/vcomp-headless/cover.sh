@@ -4,7 +4,7 @@
 # hh with HH_GPU_TEX=1 (2880 x 1800, scale 2) asks srv_cover about rectangles ("cover X Y W H", physical pixels):
 #   Terminal floating (at 540,340, 1800 x 1120): a part inside it -> terminal; a part crossing its edge -> none;
 #   maximised: nearly the whole screen -> terminal;
-#   Activity opened on top (compositor title bar, round bottom corners; its content at 640,364, 1760 x 1280 physical): a
+#   Activity opened on top (no title strip since 2026-12-15, four round corners; at 640,340, 1760 x 1280 physical): a
 #   part inside it -> activity; a part along its bottom edge but clear of the corners -> activity (2026-11-22: before,
 #   any window with round corners never counted); a part over its bottom left corner -> activity with one "hole" (the
 #   corner square, where what is under it is drawn first; 2026-11-23, kit m15t's log: Activity sends whole rows down to
@@ -29,17 +29,17 @@ cat > $T/script <<S
 2900 cover 10 10 2800 1700
 4500 info
 4600 cover 1300 800 200 100
-4610 cover 1000 1560 400 84
-4620 cover 640 1560 200 84
-4630 scenecheck 640 1560 200 84
-4640 scenecheck 640 1500 1760 144
+4610 cover 1000 1536 400 84
+4620 cover 640 1536 200 84
+4630 scenecheck 640 1536 200 84
+4640 scenecheck 640 1476 1760 144
 4650 scenecheck 1300 800 200 100
 4660 scenecheck 500 300 2000 1500
 4700 click 1364 18
-5500 cover 640 1560 200 84
+5500 cover 640 1536 200 84
 5510 cover 1300 800 200 100
-5520 scenecheck 640 1560 200 84
-5530 scenecheck 640 1500 1760 144
+5520 scenecheck 640 1536 200 84
+5530 scenecheck 640 1476 1760 144
 5540 scenecheck 500 300 2000 1500
 6000 quit
 S
@@ -57,14 +57,14 @@ chk() { if grep -q "hh: cover $1: $2\$" $T/hh.log; then pass=$((pass+1)); echo "
 chk "600 400 100 100" terminal "a part inside the floating Terminal: Terminal hides it"
 chk "500 400 200 100" none "a part across its edge: nothing hides all of it"
 chk "10 10 2800 1700" terminal "maximised: nearly the whole screen is hidden by Terminal"
-chk "1000 1560 400 84" activity "Activity on top: a part along its bottom edge, clear of its round corners: Activity hides it"
-[ "$(grep -c "hh: cover 640 1560 200 84: activity hole 640,1626 18x18\$" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part over Activity's bottom left corner: Activity, with the corner square as a hole (Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL the corner part ($(grep "hh: cover 640 1560" $T/hh.log | tr '\n' ' '))"; }
+chk "1000 1536 400 84" activity "Activity on top: a part along its bottom edge, clear of its round corners: Activity hides it"
+[ "$(grep -c "hh: cover 640 1536 200 84: activity hole 640,1600 20x20\$" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part over Activity's bottom left corner: Activity, with the corner square as a hole (Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL the corner part ($(grep "hh: cover 640 1536" $T/hh.log | tr '\n' ' '))"; }
 [ "$(grep -c "hh: cover 1300 800 200 100: activity\$" $T/hh.log)" = 2 ] && { pass=$((pass+1)); echo "ok   a part inside Activity: Activity hides it (with Terminal maximised and minimised)"; } || { fail=$((fail+1)); echo "FAIL a part inside Activity ($(grep "hh: cover 1300 800" $T/hh.log | tr '\n' ' '))"; }
 sc() {   # RECT WANT-WINDOW WANT-HOLES COUNT TEXT
 	if [ "$(grep -c "hh: scenecheck $1: $2, $3 holes, 0 pixels differ" $T/hh.log)" = "$4" ]; then pass=$((pass+1)); echo "ok   $5"; else fail=$((fail+1)); echo "FAIL $5 ($(grep "hh: scenecheck $1:" $T/hh.log | tr '\n' ' '))"; fi
 }
-sc "640 1560 200 84" activity 1 2 "drawn with the corner hole: the same as everything drawn (Terminal maximised and minimised)"
-sc "640 1500 1760 144" activity 2 2 "a whole-width band along Activity's bottom: two holes, the same as everything drawn"
+sc "640 1536 200 84" activity 1 2 "drawn with the corner hole: the same as everything drawn (Terminal maximised and minimised)"
+sc "640 1476 1760 144" activity 2 2 "a whole-width band along Activity's bottom: two holes, the same as everything drawn"
 sc "1300 800 200 100" activity 0 1 "a part inside Activity: only Activity drawn, the same as everything drawn"
 sc "500 300 2000 1500" terminal 0 1 "a part crossing Activity's edges: the maximised Terminal hides it, the same as everything drawn"
 sc "500 300 2000 1500" none 0 1 "the same with Terminal minimised: the wallpaper and Activity, the same as everything drawn"

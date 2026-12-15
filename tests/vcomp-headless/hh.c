@@ -392,7 +392,7 @@ static void run_step(struct step *st)
 				for (int yy = cy; yy < cy + ch && yy < H; yy++)
 					for (int xx = cx; xx < cx + cw && xx < W; xx++)
 						if (xx >= 0 && yy >= 0 && ref[(size_t)yy * W + xx] != got[(size_t)yy * W + xx]) diff++;
-				struct rect holes[2];
+				struct rect holes[4];
 				int nh = 0;
 				srv_cover(srv, (struct rect){ cx, cy, cw, ch }, holes, &nh);
 				printf("hh: scenecheck %d %d %d %d: %s, %d holes, %ld pixels differ\n", cx, cy, cw, ch,
@@ -406,7 +406,7 @@ static void run_step(struct step *st)
 	} else if (!strcmp(st->cmd, "cover")) {               /* "cover X Y W H" (physical px): which window srv_cover finds (HH_GPU_TEX) */
 		int cx, cy, cw, ch;
 		if (sscanf(st->arg, "%d %d %d %d", &cx, &cy, &cw, &ch) == 4) {
-			struct rect holes[2];
+			struct rect holes[4];
 			int nh = 0;
 			struct window *cw_ = srv_cover(srv, (struct rect){ cx, cy, cw, ch }, holes, &nh);
 			printf("hh: cover %d %d %d %d: %s", cx, cy, cw, ch, cw_ ? (cw_->app_id[0] ? cw_->app_id : "?") : "none");

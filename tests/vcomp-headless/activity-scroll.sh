@@ -108,7 +108,12 @@ for k in range(12):
     seen.add(ap)
     diff = 0
     for y in range(ah):
-        for part in ((20, aw - 20),) if y >= ah - 20 else ((0, aw),):
+        # left out: the four round corners (10 px at scale 2) and, since the look redesign (2026-12-15), the window
+        # buttons vcomp draws over the top left (LOOK_DOTS_W 82 x 32 px)
+        if y < 20 or y >= ah - 20: parts = ((164, aw - 20),) if y < 64 else ((20, aw - 20),)
+        elif y < 64: parts = ((164, aw),)
+        else: parts = ((0, aw),)
+        for part in parts:
             o = (y * aw + part[0]) * 3
             so = ((win[1] + y) * sw + win[0] + part[0]) * 3
             n = (part[1] - part[0]) * 3

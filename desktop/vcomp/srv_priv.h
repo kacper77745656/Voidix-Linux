@@ -10,6 +10,7 @@
 #include "voidix-capture-v1-server-protocol.h"
 #include "text.h"
 #include "gpu.h"
+#include "look.h"
 
 #define SRV_MAX_DMG 16                      /* damage rectangles kept per commit; more: whole surface */
 #define SRV_MAX_SIZE 16384                  /* largest buffer side */
@@ -19,26 +20,14 @@
 
 enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 
-/* Window frames (step 5), in logical pixels; the colours are the mock-up's. */
-#define FR_TITLE_H 24                       /* title bar height: the thin strip (maintainer, 2026-11-08; was 32). Apps that draw
-                                               their own top row with the buttons get none (window.own_top). */
-#define FR_BORDER 1                         /* border of a floating or snapped window */
-#define FR_RADIUS 10                        /* corner radius of a floating window */
-#define FR_BTN_W 28                         /* width of each title-bar button (a round button of FR_BTN_D in the middle) */
-#define FR_BTN_D 18                         /* diameter of the round buttons, in the style of LibreWolf's (maintainer, 2026-11-08) */
-#define FR_RESIZE_MARGIN 6                  /* grab area for resizing, outside the border */
+/* Windows (the look redesign, maintainer 2026-12-15): no title strip and no border; corners rounded by the look
+   (look_corner_radius), the window buttons plain round dots on the left (look.h LOOK_DOT_*), drawn by the app in its own top
+   row, or by us over the top-left corner of an app that has none. In logical pixels. */
+#define FR_RESIZE_MARGIN 6                  /* grab area for resizing, outside the window's edge */
 #define FR_RESIZE_CORNER 14                 /* how far along an edge a corner grab reaches */
 #define FR_MIN_W 200                        /* smallest window content when the app asks for nothing */
 #define FR_MIN_H 120
-#define COL_BORDER 0x323642
-#define COL_TITLE_FOCUS 0x2b2b2e            /* dark grey strip (maintainer, 2026-11-08) */
-#define COL_TITLE_IDLE 0x232326
-#define COL_BTN 0x353539                    /* round button, its hover and pressed colours: matte, only a little lighter than */
-#define COL_BTN_IDLE 0x2d2d31               /* the strip (maintainer, 2026-11-08: "a bit too glowing, ... matte just darker") */
-#define COL_BTN_HOVER 0x414146
-#define COL_BTN_DOWN 0x4b4b51
-#define COL_BTN_SYM 0xa9a9b0                /* the symbols on the buttons (softer than the title text) */
-#define COL_BTN_SYM_IDLE 0x7a7a81
+#define COL_BORDER 0x323642                  /* the Alt+Tab list's edge (windows have none) */
 #define COL_TEXT 0xe8eaf0
 #define COL_TEXT_IDLE 0x8c93a3
 #define COL_SELECT 0x1f3a5f
@@ -268,12 +257,6 @@ struct window {
 	uint32_t uncovered_at;                  /* when they started again (seat_now; the frame watch counts from it) */
 	uint32_t wake_at;                       /* being brought back after its picture was let go: shown when the app's new
 	                                           picture has come, or at this time (0: not) */
-	struct {                                /* the title as last laid out (wm.c, draw_title): laid out again only when the
-	                                           text, its size or the room for it changes, not every frame */
-		struct text_pos *pos;
-		int cap, n, px, maxw;
-		char *str;
-	} tl;
 };
 
 /* A surface of the desktop shell: a pill, a menu, the level bar or a card (panel.c). */
@@ -469,6 +452,7 @@ struct srv {
 	struct seat seat;
 	struct wm wm;
 	struct rect work;                       /* where maximised windows go (logical); the whole screen until the pill exists */
+	struct look look;                       /* the look file (look.h): buttons, corners, animations; srv_set_look */
 	int cascade;
 	struct gpu *gpu;                        /* what everything is drawn with */
 	struct wl_global *subcomp_global, *dmabuf_global;
@@ -600,12 +584,12 @@ void anim_render_ghosts(struct srv *s);
 /* wm.c: window frames and window management */
 void wm_init(struct srv *s, const char *font_dir);
 void wm_finish(struct srv *s);
-void window_metrics(const struct window *w, int *border, int *title, int *radius);
-struct rect window_frame_rect(const struct window *w);      /* logical: the whole window with title bar and border */
+int window_radius(const struct window *w);                  /* logical corner radius in its state (look); 0: square */
+struct rect window_frame_rect(const struct window *w);      /* logical: the whole window (no frame since 2026-12-15: its content) */
 struct rect window_content_rect(const struct window *w);    /* logical: the app's window geometry */
 struct rect window_frame_phys(const struct srv *s, const struct window *w);
 void srv_damage_window(struct srv *s, struct window *w);    /* repaint the frame where it was and where it is now */
-int window_corner_phys(const struct srv *s, const struct window *w);   /* radius (physical px) of the picture's bottom corners; 0: square */
+int window_corner_phys(const struct srv *s, const struct window *w);   /* radius (physical px) of the picture's four corners; 0: square */
 void wm_commit(struct window *w);                           /* the app committed a picture: keep the frame in step */
 void window_dismiss_popups(struct window *w);
 void window_place_new(struct window *w);                    /* first position (when it appears) */
@@ -617,7 +601,6 @@ void window_restore(struct window *w);                      /* back from maximis
 void window_minimize(struct window *w);
 void window_activate(struct window *w);                     /* un-minimise, raise, give the keyboard */
 void window_thumb_free(struct window *w);
-void window_title_free(struct window *w);                     /* w->tl */
 void wm_wake_tick(struct srv *s, uint32_t now);              /* minimised windows' pictures let go, and brought back */
 long wm_wake_next_ms(struct srv *s, uint32_t now);           /* when wm_wake_tick must run again (-1: never) */
 void window_close(struct window *w);
@@ -634,7 +617,9 @@ void wm_hover(struct srv *s, const struct hit *h);
 void wm_start_move(struct srv *s, struct window *w);
 void wm_start_resize(struct srv *s, struct window *w, uint32_t edges);
 int wm_key(struct srv *s, unsigned code, int pressed);
-void wm_render_window(struct srv *s, struct window *w);    /* border, title bar and the body behind the picture */
+void wm_render_window(struct srv *s, struct window *w);    /* the body behind the picture */
+void wm_render_dots(struct srv *s, struct window *w);
+int wm_super_drag(struct srv *s, struct hit *h);            /* Windows key held over a window: the press moves it */      /* the window buttons over its top-left corner, after the picture */
 void wm_render_overlays(struct srv *s);
 
 /* xwayland.c: X11 apps (maintainer, 2026-11-12). Xwayland is started by vinit on the first X11 connection and recognised here by

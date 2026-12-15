@@ -103,7 +103,7 @@ while len(parts) < 4:
     while not d[pos:pos+1].isspace(): pos += 1
     parts.append(d[s:pos])
 pix = d[pos+1:]
-print(sum(1 for i in range(0, len(pix), 3) if pix[i:i+3] == b'\x16\x19\x22'))
+print(sum(1 for i in range(0, len(pix), 3) if pix[i:i+3] == b'\x13\x15\x1a'))
 P
 )
 [ "$m1" -ge 1 ] && ok "Terminal shown: it has its picture ($m1)" || bad "Terminal shown: no picture ($m1)"

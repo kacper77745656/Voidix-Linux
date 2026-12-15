@@ -150,7 +150,6 @@ void window_unmap(struct window *w)
 	w->minimized = 0;
 	w->wake_at = 0;
 	window_thumb_free(w);
-	window_title_free(w);
 	wm_window_gone(s, w);
 	if (w->linked) { wl_list_remove(&w->link); w->linked = 0; }
 	srv_damage_window(s, w);
@@ -208,8 +207,9 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 }
 
 /* What the app's description file (/usr/share/apps/ID.app, written by its package) says that the compositor needs:
-   - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no title strip for its windows
-     (maintainer, 2026-11-08: buttons in the app's own top row, like Apple; a thin dark grey strip only for apps without one);
+   - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no buttons over it
+     (maintainer, 2026-11-08: buttons in the app's own top row, like Apple; since the look redesign of 2026-12-15 there is no
+     title strip at all: apps without their own row get the three round buttons over their top left corner);
    - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app (maintainer, 2026-11-21: half speed
      in Chromium only; a mouse wheel is not changed). Anything else (missing, not a number, out of range) is 1.
    The app id is untrusted text: only a plain file name is looked up. */
@@ -362,7 +362,6 @@ static void toplevel_resource_destroy(struct wl_resource *res)
 		w->xs->nserials = 0;
 	}
 	if (w->surf) w->surf->win = NULL;
-	window_title_free(w);
 	free(w);
 }
 
@@ -744,8 +743,7 @@ int xdg_precommit(struct surface *sf)
 			struct window *w = xs->win;
 			struct srv *s = xs->srv;
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION)
-				xdg_toplevel_send_configure_bounds(w->res, s->work.w - (w->own_top ? 0 : 2 * FR_BORDER),
-				                                   s->work.h - (w->own_top ? 0 : FR_TITLE_H + 2 * FR_BORDER));
+				xdg_toplevel_send_configure_bounds(w->res, s->work.w, s->work.h);
 			if (wl_resource_get_version(w->res) >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
 				struct wl_array caps;
 				wl_array_init(&caps);

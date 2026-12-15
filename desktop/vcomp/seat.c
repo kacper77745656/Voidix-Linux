@@ -256,7 +256,8 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 				return;
 			}
 		}
-		if (st->buttons_down == 0 && h.zone != Z_CONTENT && h.zone != Z_NONE) {   /* title bar, buttons, edges: ours */
+		if (st->buttons_down == 0 && code == BTN_LEFT) wm_super_drag(s, &h);      /* Windows key + drag: moves the window */
+		if (st->buttons_down == 0 && h.zone != Z_CONTENT && h.zone != Z_NONE) {   /* dots, edges, Windows key + drag: ours */
 			if (wm_pointer_press(s, &h, code)) { srv_flush(s); return; }
 		}
 		if (st->buttons_down == 0) {

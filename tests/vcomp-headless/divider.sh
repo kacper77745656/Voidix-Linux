@@ -3,8 +3,9 @@
 # maintainer: "when 2 apps are windowed and snapped into 1 full screen with 2 windows, you should be able to drag the centre to
 # make one bigger and one smaller just like windows". hh at 1440 x 900, scale 1 (the whole screen is the work area):
 #   - "left" snapped left (Windows+Left), "right" snapped right (Windows+Right): halves, the seam at x = 720;
-#   - press on the seam (x = 721), drag to 900, let go: the seam moves 179 px to 899: left 897 wide (content), right 539, right window at x = 900;
-#   - drag far left / far right: stopped at the smallest size (200 content + 2 border: seam at 202 / 1238);
+#   - press on the seam (x = 721), drag to 900, let go: the seam moves 179 px to 899: left 899 wide, right 541, right window at x = 899
+#     (no borders since the look redesign, 2026-12-15);
+#   - drag far left / far right: stopped at the smallest size (200: seam at 200 / 1240);
 #   - double click on the seam: back to the halves;
 #   - a press 30 px from the seam does not move it (it goes to the window).
 # Usage: sh tests/vcomp-headless/divider.sh   (after bd.sh plain and bhh.sh plain; B = the build folder)
@@ -62,13 +63,13 @@ check() { # BLOCK WHAT LEFT-X LEFT-W RIGHT-X RIGHT-W
 	if [ "$lx" = "$3" ] && [ "$lw" = "$4" ] && [ "$rx" = "$5" ] && [ "$rw" = "$6" ]; then ok "$2 (left $lx/$lw, right $rx/$rw)"
 	else bad "$2: left $lx/$lw right $rx/$rw, wanted $3/$4 $5/$6"; fi
 }
-check 1 "halves after the two snaps" 1 718 721 718
-check 2 "dragged 179 px (721 to 900)" 1 897 900 539
-check 3 "stays after let go" 1 897 900 539
-check 4 "far left: stopped at the smallest" 1 200 203 1236
-check 5 "far right: stopped at the smallest" 1 1236 1239 200
-check 6 "after the drag back and a double click" 1 718 721 718
-check 7 "a press 30 px from the seam does not move it" 1 718 721 718
+check 1 "halves after the two snaps" 0 720 720 720
+check 2 "dragged 179 px (721 to 900)" 0 899 899 541
+check 3 "stays after let go" 0 899 899 541
+check 4 "far left: stopped at the smallest" 0 200 200 1240
+check 5 "far right: stopped at the smallest" 0 1240 1240 200
+check 6 "after the drag back and a double click" 0 720 720 720
+check 7 "a press 30 px from the seam does not move it" 0 720 720 720
 grep -q "ERROR: AddressSanitizer\|runtime error" $T/hh.log && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "$pass passed, $fail failed  (files in $T)"
 [ $fail = 0 ]

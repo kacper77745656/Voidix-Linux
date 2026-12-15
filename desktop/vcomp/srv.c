@@ -234,7 +234,7 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 		d.v0 = (float)((by + (y0 - pr.y) * bhei / pr.h) / sf->bh);
 		d.v1 = (float)((by + (y1 - pr.y) * bhei / pr.h) / sf->bh);
 	}
-	if (corner > 0) { d.mask = only; d.rad_br = d.rad_bl = corner; }
+	if (corner > 0) { d.mask = only; d.rad_tl = d.rad_tr = d.rad_br = d.rad_bl = corner; }     /* all four (no title strip above) */
 	if (sf->ring_h > 0 && !sf->vp.has_src && !sf->vp.has_dst && !sf->dbuf) {
 		/* Scrolling on the GPU (scroll.c): the band's rows lie turned round in the texture; drawn in up to 4 pieces, each a
 		   run of rows that lie together. Screen row y shows buffer row (y - pr.y) * k. */
@@ -258,10 +258,11 @@ void srv_render_surface(struct srv *s, struct surface *sf, struct rect only, int
 
 void srv_render_window_plain(struct srv *s, struct window *w)
 {
-	wm_render_window(s, w);                                /* border, title bar and the body behind the picture */
+	wm_render_window(s, w);                                /* the body behind the picture, where it may not cover */
 	struct rect cp = window_content_rect(w);
 	struct rect only = { cp.x * s->out.scale, cp.y * s->out.scale, cp.w * s->out.scale, cp.h * s->out.scale };
 	sub_render(s, w->surf, only, window_corner_phys(s, w), 1.0f);
+	wm_render_dots(s, w);                                  /* the window buttons over its corner (apps without a top row) */
 }
 
 /* Skipping what cannot be seen (2026-11-22, maintainer: 40 % GPU while scrolling a maximised Terminal; every frame drew the whole
@@ -270,7 +271,7 @@ void srv_render_window_plain(struct srv *s, struct window *w)
    animation), its picture opaque (no alpha channel, or the app's opaque region covering the clip, 2026-11-22), the clip clear
    of the round corners the picture is cut to, and the picture covering the clip. NULL: none;
    then everything is drawn as before. */
-struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], int *nholes)
+struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[4], int *nholes)
 {
 	if (nholes) *nholes = 0;
 	if (!s->gpu || rect_empty(clip)) return NULL;
@@ -285,16 +286,17 @@ struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], 
 		int x0 = c.x > pr.x ? c.x : pr.x, y0 = c.y > pr.y ? c.y : pr.y;
 		int x1 = c.x + c.w < pr.x + pr.w ? c.x + c.w : pr.x + pr.w, y1 = c.y + c.h < pr.y + pr.h ? c.y + c.h : pr.y + pr.h;
 		if (!(x0 <= clip.x && y0 <= clip.y && x1 >= clip.x + clip.w && y1 >= clip.y + clip.h)) continue;
-		/* Round corners cut the picture at its two bottom corners (srv_render_surface): what lies under them shows. The
-		   window still hides the rest of the clip: the parts of the clip in the two corner squares are "holes", where the
+		/* Round corners cut the picture at its four corners (srv_render_surface): what lies under them shows. The
+		   window still hides the rest of the clip: the parts of the clip in the corner squares are "holes", where the
 		   caller draws what is under the window (2026-11-22, the measuring log of kit m15t: a floating Activity sends whole
 		   rows down to its bottom edge, so every frame's part touched a corner and the whole wallpaper was drawn under it).
 		   Without room for holes (holes NULL), a clip that touches a corner is not hidden. */
 		int r = window_corner_phys(s, w), nh = 0;
-		struct rect hl[2];
+		struct rect hl[4];
 		if (r > 0) {
-			struct rect sq[2] = { { c.x, c.y + c.h - r, r, r }, { c.x + c.w - r, c.y + c.h - r, r, r } };
-			for (int k = 0; k < 2; k++) {
+			struct rect sq[4] = { { c.x, c.y, r, r }, { c.x + c.w - r, c.y, r, r },
+			                      { c.x, c.y + c.h - r, r, r }, { c.x + c.w - r, c.y + c.h - r, r, r } };
+			for (int k = 0; k < 4; k++) {
 				struct rect h = rect_intersect(clip, sq[k]);
 				if (!rect_empty(h)) hl[nh++] = h;
 			}
@@ -344,6 +346,15 @@ static int rects_less(struct rect *r, int n, int cap, struct rect h)
 	return m;
 }
 
+/* sol[0..n) less the four corner squares (r wide) of rectangle c: the round corners let what is under them show. */
+static int corners_less(struct rect *sol, int n, struct rect c, int r)
+{
+	if (r <= 0) return n;
+	struct rect sq[4] = { { c.x, c.y, r, r }, { c.x + c.w - r, c.y, r, r }, { c.x, c.y + c.h - r, r, r }, { c.x + c.w - r, c.y + c.h - r, r, r } };
+	for (int k = 0; k < 4 && n > 0; k++) n = rects_less(sol, n, 8, sq[k]);
+	return n;
+}
+
 /* The solid part of window o (physical pixels): up to 8 rectangles in sol. Their count (0: none counts). Our frame is drawn
    solid (wm_render_window): the border's box under the whole window (title bar, border and the app's part), or, maximised,
    the title bar and the body behind the picture; only its round corners let what is under it show. So, without the app's
@@ -357,21 +368,11 @@ static int window_solid(struct srv *s, const struct window *o, struct rect sol[8
 	int sc = s->out.scale, n = 1;
 	struct rect c = window_content_rect(o);
 	c = (struct rect){ c.x * sc, c.y * sc, c.w * sc, c.h * sc };
-	if (!o->own_top) {
-		int b, t, rad;
-		window_metrics(o, &b, &t, &rad);
+	if (!o->own_top) {                                         /* our body is under its picture: all of it is solid */
 		struct rect F = window_frame_phys(s, o);
 		if (rect_empty(F)) return 0;
 		sol[0] = F;
-		int R = rad * sc, rb = window_corner_phys(s, o);
-		if (R > 0) {
-			struct rect sq[4] = { { F.x, F.y, R, R }, { F.x + F.w - R, F.y, R, R },
-			                      { F.x, F.y + F.h - R, R, R }, { F.x + F.w - R, F.y + F.h - R, R, R } };
-			for (int k = 0; k < 4 && n > 0; k++) n = rects_less(sol, n, 8, sq[k]);
-		} else if (b == 0 && rb > 0) {                         /* no border's box: the body's round bottom corners */
-			n = rects_less(sol, n, 8, (struct rect){ c.x, c.y + c.h - rb, rb, rb });
-			if (n > 0) n = rects_less(sol, n, 8, (struct rect){ c.x + c.w - rb, c.y + c.h - rb, rb, rb });
-		}
+		n = corners_less(sol, n, F, window_corner_phys(s, o));
 		return n > 0 ? n : 0;
 	}
 	struct rect pr = surface_phys_rect(s, sf), in = rect_intersect(c, pr);
@@ -382,11 +383,7 @@ static int window_solid(struct srv *s, const struct window *o, struct rect sol[8
 		if (!rgn_covers(sf->opaque, (struct rect){ lx0, ly0, lx1 - lx0, ly1 - ly0 })) return 0;
 	}
 	sol[0] = in;
-	int rb = window_corner_phys(s, o);
-	if (rb > 0) {
-		n = rects_less(sol, n, 8, (struct rect){ c.x, c.y + c.h - rb, rb, rb });
-		if (n > 0) n = rects_less(sol, n, 8, (struct rect){ c.x + c.w - rb, c.y + c.h - rb, rb, rb });
-	}
+	n = corners_less(sol, n, c, window_corner_phys(s, o));
 	return n > 0 ? n : 0;
 }
 
@@ -495,7 +492,7 @@ void srv_render_below(struct srv *s, struct window *upto)
 struct window *srv_render_frame(struct srv *s, struct rect clip, void (*draw_bg)(void *ctx), void *ctx)
 {
 	if (!s->gpu) return NULL;
-	struct rect holes[2];
+	struct rect holes[4];
 	int nh = 0;
 	struct window *cover = srv_cover(s, clip, holes, &nh);
 	if (!cover) draw_bg(ctx);
@@ -1594,7 +1591,23 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 	}
 	wm_init(s, font_dir);
 	anim_init(s);
+	look_defaults(&s->look);
 	return s;
+}
+
+/* Settings wrote the look file: the dots' colours, the corners and the maximise style may be others now. Maximised windows
+   take their new place (with or without the gap); every window is drawn again. */
+void srv_set_look(struct srv *s, const struct look *l)
+{
+	int gap = s->look.max_gap != l->max_gap;
+	s->look = *l;
+	struct window *w;
+	wl_list_for_each(w, &s->windows, link) {
+		if (!w->mapped) continue;
+		srv_damage_window(s, w);
+		if (gap && w->maximized) window_layout(w, 1);
+	}
+	srv_changed(s);
 }
 
 void srv_destroy(struct srv *s)

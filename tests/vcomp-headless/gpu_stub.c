@@ -19,8 +19,6 @@ int gpu_device_id(struct gpu *g, unsigned long long *dev) { (void)g; if (!getenv
 unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t f, uint64_t mod, int n, const int *fd, const uint32_t *of, const uint32_t *st, void **im)
 { (void)g; (void)f; (void)mod; (void)n; (void)fd; (void)of; (void)st; *im = 0; return getenv("HH_TEST_DMABUF_IMPORT") ? gpu_texture_new(w, h, NULL) : 0; }
 void gpu_dmabuf_free(struct gpu *g, unsigned t, void *im) { (void)g; (void)im; if (getenv("HH_TEST_DMABUF_IMPORT")) gpu_texture_free(t); }
-void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)r; (void)c; (void)a; }
-void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)r; (void)c; (void)a; (void)t; (void)u; (void)b; (void)l; }
 void gpu_line(struct gpu *g, float a, float b, float c, float d, float e, uint32_t f, float h) { (void)g; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)h; }
 /* The GPU's clip (gpu_set_clip; "scenecheck" in hh): drawing outside it does nothing. */
 struct rect hh_clip = { -100000, -100000, 200000, 200000 };
@@ -173,3 +171,23 @@ void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 		}
 	}
 }
+
+/* Plain boxes (gpu_fill, gpu_rrect) are drawn into "rshot" too (2026-12-15, the look redesign: the window buttons are round
+   dots vcomp draws over an app's corner), opaque, with round corners cut like a picture's (in or out per pixel). */
+static void solid(struct rect r, uint32_t c, int tl, int tr, int br, int bl)
+{
+	if (!hh_rcanvas || r.w <= 0 || r.h <= 0) return;
+	struct gpu_tex_draw m = { .mask = r, .rad_tl = tl, .rad_tr = tr, .rad_br = br, .rad_bl = bl };
+	struct rect clip = pic_on ? (struct rect){ -100000, -100000, 200000, 200000 } : hh_clip;
+	for (int y = r.y; y < r.y + r.h; y++) {
+		int cy = y - pic_oy;
+		if (cy < 0 || cy >= hh_rh || y < clip.y || y >= clip.y + clip.h) continue;
+		for (int x = r.x; x < r.x + r.w; x++) {
+			int cx = x - pic_ox;
+			if (cx < 0 || cx >= hh_rw || x < clip.x || x >= clip.x + clip.w || !in_mask(&m, x, y)) continue;
+			hh_rcanvas[(size_t)cy * hh_rw + cx] = c | 0xff000000u;
+		}
+	}
+}
+void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)a; solid(r, c, 0, 0, 0, 0); }
+void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)a; solid(r, c, t, u, b, l); }

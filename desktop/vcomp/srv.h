@@ -58,9 +58,9 @@ void srv_set_gpu(struct srv *s, struct gpu *g);
 /* Draw windows, popups, panels and overlays; `from`: start at this window (the ones under it are hidden, see srv_cover). */
 void srv_render(struct srv *s, struct window *from);
 /* The topmost window that hides everything under it in `clip` (see srv.c), or NULL. With `holes`: such a window may still
-   show what is under it in up to two small parts of the clip (its round corners), returned there (*nholes of them); the
+   show what is under it in up to four small parts of the clip (its round corners), returned there (*nholes of them); the
    caller draws the wallpaper and srv_render_below in those parts first. */
-struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[2], int *nholes);
+struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[4], int *nholes);
 /* The windows under `upto` (bottom first), not `upto` itself. */
 void srv_render_below(struct srv *s, struct window *upto);
 /* One frame's part `clip` (physical px; the GPU's clip is already set to it): draw_bg (the wallpaper, drawn over the whole
@@ -86,6 +86,8 @@ void srv_render_capture(struct srv *s, struct wl_client *skip);
    what the windows did: call it once in every round of the main loop before drawing. While srv_animating
    is true the next frame should come in about 1/60 s. */
 void srv_set_animation_ms(struct srv *s, int ms);
+struct look;
+void srv_set_look(struct srv *s, const struct look *l);   /* the look file changed (Settings): buttons, corners, maximise style */
 void srv_tick(struct srv *s);
 /* Apps are pinged every `every_ms` (default 5000); one that has not answered after `stuck_ms` (default 5000) is "not
    responding": its title bar says so, and the close button (or Alt+F4) ends the app instead of asking it. */
