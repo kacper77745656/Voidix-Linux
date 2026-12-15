@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m45: voidix-core 0.42 (clock and DNS fix)
+Kit m46: voidix-desktop 0.78 (the look redesign), voidix-release
