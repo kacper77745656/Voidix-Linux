@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m49: voidix-desktop 0.80 (dragging a maximised window takes it off maximised, dropping at the top maximises)
+Kit m50: voidix-desktop 0.81 (window buttons close, maximise, minimise)
