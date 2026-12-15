@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m47: voidix-desktop 0.78-2 (m46's source carried stale vcomp shell-protocol files; dist now excludes them)
+Kit m48: voidix-desktop 0.79 (dots placed like Terminal's, drag from the whole top, button symbols, apps open maximised)
