@@ -252,6 +252,7 @@ static void info(void)
 	wl_list_for_each(w, &srv->windows, link) {
 		n++;
 		fprintf(stderr, "hh: window '%s' app_id '%s' mapped=%d at %d,%d covered=%d\n", w->title, w->app_id, w->mapped, w->x, w->y, w->covered + w->cover_quiet);
+		if (w->icon.w) fprintf(stderr, "hh: icon '%s' %d,%d %dx%d\n", w->title, w->icon.x, w->icon.y, w->icon.w, w->icon.h);   /* its app's button (set_window_icon) */
 		if (w->surf) dump_tree(w->surf, 0);
 	}
 	fprintf(stderr, "hh: %d windows, %d clients, kb focus %p\n", n, srv_client_count(srv), (void *)srv->seat.kb_focus);
@@ -324,7 +325,12 @@ static void run_step(struct step *st)
 		if (hh_rcanvas) {
 			struct window *w;
 			wl_list_for_each_reverse(w, &srv->windows, link)
-				if (w->mapped && w->surf && !w->minimized && surface_has_picture(w->surf)) srv_render_window_plain(srv, w);
+				if (w->mapped && w->surf && !w->minimized && surface_has_picture(w->surf)) {
+					if (w->an.active) { srv->anim_now = seat_now(); anim_render_window(srv, w); }   /* (as srv.c: where an animation has it) */
+					else srv_render_window_plain(srv, w);
+				}
+			srv->anim_now = seat_now();
+			anim_render_ghosts(srv);                         /* windows going away (closed, minimised) */
 			panel_render(srv);                              /* the shell's panels, with the pill's live window previews */
 			write_ppm_buf(st->arg, hh_rcanvas, hh_rw, hh_rh);
 			free(hh_rcanvas);
@@ -537,7 +543,8 @@ int main(int argc, char **argv)
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
 	if (getenv("HH_FAKE_DMABUF") || getenv("HH_GPU_TEX")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf; GPU path for shm pictures */
-	srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);
+	if (getenv("HH_ANIM") || !getenv("HH_LOOK")) srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);   /* (HH_LOOK alone: the look's speed) */
+	if (getenv("HH_LOOK")) { struct look l; look_read(getenv("HH_LOOK"), &l); srv_set_look(srv, &l); }   /* a look file's folder (animation style...) */
 	if (!getenv("HH_CAPTURE_POLICY_DEFAULT")) srv_set_capture_policy(srv, hh_allow);     /* (normally only app "snipping" in its control group) */
 	if (!getenv("HH_NO_GRAB")) srv_set_grabber(srv, hh_grab, NULL);
 	srv_set_launch_socket(srv, getenv("HH_LAUNCH") ? getenv("HH_LAUNCH") : "");

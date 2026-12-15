@@ -26,8 +26,20 @@ void gpu_set_clip(struct gpu *g, int x, int y, int w, int h) { (void)g; hh_clip 
 static int pic_on, pic_ox, pic_oy;
 extern int hh_rw, hh_rh;
 struct rect gpu_draw_area(const struct gpu *g) { (void)g; return pic_on ? (struct rect){ pic_ox, pic_oy, hh_rw, hh_rh } : hh_clip; }
-unsigned gpu_scratch(struct gpu *g, int w, int h) { (void)g; (void)w; (void)h; return 0; }
-void gpu_scratch_free(struct gpu *g) { (void)g; }
+unsigned gpu_texture_new(int w, int h, const uint32_t *pix);
+void gpu_texture_free(unsigned t);
+/* HH_GPU_PIC: the scratch picture (a window drawn off the screen while it animates) is a texture too. */
+unsigned gpu_scratch(struct gpu *g, int w, int h)
+{
+	if (!getenv("HH_GPU_PIC") || w < 1 || h < 1) return 0;
+	if (g->scratch && w <= g->scratch_w && h <= g->scratch_h) return g->scratch;
+	if (g->scratch) gpu_texture_free(g->scratch);
+	g->scratch = gpu_texture_new(w, h, NULL);
+	g->scratch_w = w; g->scratch_h = h;
+	return g->scratch;
+}
+void gpu_scratch_free(struct gpu *g) { if (g->scratch) gpu_texture_free(g->scratch); g->scratch = 0; g->scratch_w = g->scratch_h = 0; }
+void gpu_texture_smooth(unsigned t) { (void)t; }
 /* HH_GPU_TEX=1: textures are kept here in plain memory, so the server's GPU path for shared-memory pictures (sent straight to
    the texture at the commit, no copy of vcomp's own) can be drawn by hh and compared with the CPU path (hh_tex). */
 #include <string.h>

@@ -77,6 +77,29 @@ static void add_item(struct bar *b, int kind, int app, const char *app_id, int n
 	it->w = kind == ITEM_DIVIDER ? DIV_W : b->m.item;
 }
 
+/* The compositor learns where each window's app button is (where Flow and Scale minimise it to): only what changed. Uses
+   where the centre pill is going (not where a move animation has it now). */
+static void send_icons(struct shell *sh)
+{
+	struct bar *b = B(sh);
+	if (!sh->vs || wl_proxy_get_version((struct wl_proxy *)sh->vs) < 3) return;
+	int mx = sh->look.bar && sh->look.left ? 4 : (sh->W - b->mid_w) / 2;
+	int my = sh->H - (sh->look.bar ? 0 : PILL_MARGIN) - b->m.h + (b->m.h - b->m.item) / 2;
+	for (int i = 0; i < sh->nwins; i++) {
+		struct win *w = &sh->wins[i];
+		if (!w->used) continue;
+		int x = 0, y = 0, iw = 0, ih = 0;
+		for (int k = 0; k < b->nitems; k++)
+			if (b->items[k].kind == ITEM_APP && !strcmp(b->items[k].app_id, w->app_id)) {
+				x = mx + b->items[k].x; y = my; iw = b->items[k].w; ih = b->m.item;
+				break;
+			}
+		if (x == w->icon_x && y == w->icon_y && iw == w->icon_w && ih == w->icon_h) continue;
+		w->icon_x = x; w->icon_y = y; w->icon_w = iw; w->icon_h = ih;
+		voidix_shell_set_window_icon(sh->vs, w->id, x, y, iw, ih);
+	}
+}
+
 void bar_rebuild(struct shell *sh, int force)
 {
 	struct bar *b = B(sh);
@@ -135,13 +158,14 @@ void bar_rebuild(struct shell *sh, int force)
 	b->mid_down = -1;
 
 	int same = !force && w == b->mid_w && nold == b->nitems && (!nold || !memcmp(b->prev, b->items, sizeof(struct bar_item) * (size_t)nold));
-	if (same) return;
+	if (same) { send_icons(sh); return; }
 	int animate = b->mid->shown && w != b->mid_w && !(sh->look.bar && sh->look.left);   /* (on the left it only grows to the right) */
 	b->mid_w = w;
 	panel_resize(b->mid, w, b->m.h);
 	int mx = sh->look.bar && sh->look.left ? 4 : (sh->W - w) / 2;
 	panel_move(b->mid, mx, sh->H - (sh->look.bar ? 0 : PILL_MARGIN) - b->m.h, animate);
 	panel_damage(b->mid);
+	send_icons(sh);
 }
 
 void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)

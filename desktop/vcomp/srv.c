@@ -1595,12 +1595,13 @@ struct srv *srv_create(const struct srv_output *out, const struct srv_hooks *hoo
 	return s;
 }
 
-/* Settings wrote the look file: the dots' colours, the corners and the maximise style may be others now. Maximised windows
+/* Settings wrote the look file: the dots' colours, the corners, the maximise style and the animations may be others now. Maximised windows
    take their new place (with or without the gap); every window is drawn again. */
 void srv_set_look(struct srv *s, const struct look *l)
 {
 	int gap = s->look.max_gap != l->max_gap;
 	s->look = *l;
+	if (!s->anim_fixed) s->anim_ms = look_anim_ms(l);         /* the style's length at the speed chosen (0: Off) */
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {
 		if (!w->mapped) continue;

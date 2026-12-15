@@ -286,7 +286,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 		sh->seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 7 ? ver : 7);
 		wl_seat_add_listener(sh->seat, &seat_listener, sh);
 	} else if (!strcmp(iface, "voidix_shell")) {
-		sh->vs = wl_registry_bind(r, name, &voidix_shell_interface, ver < 2 ? ver : 2);
+		sh->vs = wl_registry_bind(r, name, &voidix_shell_interface, ver < 3 ? ver : 3);
 		voidix_shell_add_listener(sh->vs, &vs_listener, sh);
 	}
 }

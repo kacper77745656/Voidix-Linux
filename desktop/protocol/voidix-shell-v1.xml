@@ -5,7 +5,7 @@
      of Wayland; the shell draws its surfaces at buffer scale equal to the output's scale. -->
 <protocol name="voidix_shell_v1">
 
-  <interface name="voidix_shell" version="2">
+  <interface name="voidix_shell" version="3">
     <description summary="the desktop shell's connection to the compositor">
       Only one program may use this global: the first client that binds it. A second bind is a
       protocol error (in_use). The compositor also checks who the client is: the kernel reports the
@@ -75,6 +75,19 @@
     <request name="close_window">
       <description summary="ask a window to close, as the close button does"/>
       <arg name="id" type="uint"/>
+    </request>
+
+    <request name="set_window_icon" since="3">
+      <description summary="where a window's app icon is in the pill or bar">
+        The rectangle (logical pixels on the screen) of the button that stands for the window's
+        app. The "Flow" and "Scale" animations minimise the window into it and bring it back out
+        of it (2026-12-15). Width or height 0: none, the window goes to the middle of the pill.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </request>
 
     <event name="output">

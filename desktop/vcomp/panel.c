@@ -315,9 +315,21 @@ static void shell_close_window(struct wl_client *c, struct wl_resource *res, uin
 	if (w) window_close(w);
 }
 
+static void shell_set_window_icon(struct wl_client *c, struct wl_resource *res, uint32_t id, int32_t x, int32_t y, int32_t w_, int32_t h)
+{
+	(void)c;
+	struct srv *s = wl_resource_get_user_data(res);
+	if (!s || s->shell.res != res) return;
+	struct window *w = window_by_id(s, id);
+	if (!w) return;
+	if (w_ <= 0 || h <= 0 || w_ > 4096 || h > 4096 || x < -10000 || y < -10000 || x > 100000 || y > 100000) { w->icon = (struct rect){ 0, 0, 0, 0 }; return; }
+	w->icon = (struct rect){ x, y, w_, h };
+}
+
 static const struct voidix_shell_interface shell_impl = {
 	.destroy = shell_destroy_req, .get_panel = shell_get_panel, .set_reserved = shell_set_reserved,
 	.activate_window = shell_activate_window, .minimize_window = shell_minimize_window, .close_window = shell_close_window,
+	.set_window_icon = shell_set_window_icon,
 };
 
 static void shell_resource_destroy(struct wl_resource *res)
@@ -337,7 +349,7 @@ static void shell_resource_destroy(struct wl_resource *res)
 static void shell_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
 	struct srv *s = data;
-	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, (int)(version < 2 ? version : 2), id);
+	struct wl_resource *r = wl_resource_create(client, &voidix_shell_interface, (int)(version < 3 ? version : 3), id);
 	if (!r) { wl_client_post_no_memory(client); return; }
 	if (s->shell_uid >= 0) {
 		pid_t pid;
@@ -369,7 +381,7 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version, u
 int panel_init(struct srv *s)
 {
 	wl_list_init(&s->shell.panels);
-	s->shell.global = wl_global_create(s->display, &voidix_shell_interface, 2, s, shell_bind);
+	s->shell.global = wl_global_create(s->display, &voidix_shell_interface, 3, s, shell_bind);
 	return s->shell.global ? 0 : -1;
 }
 

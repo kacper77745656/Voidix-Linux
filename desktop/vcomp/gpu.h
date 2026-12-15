@@ -115,6 +115,8 @@ void gpu_target_screen(struct gpu *g);
 /* The scratch picture, at least w x h pixels (0 if that is too big or off-screen drawing does not work). gpu_scratch_free
    gives its memory back (when no window fades any more). */
 unsigned gpu_scratch(struct gpu *g, int w, int h);
+/* The picture `tex` is drawn smoothly when it is drawn bigger or smaller than it is (the Flow and Scale animations). */
+void gpu_texture_smooth(unsigned tex);
 void gpu_scratch_free(struct gpu *g);
 
 /* One frame: gpu_begin, the drawing calls (in order, later ones over earlier ones), then gpu_present. */

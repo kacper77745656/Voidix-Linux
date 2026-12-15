@@ -499,7 +499,7 @@ void window_minimize(struct window *w)
 	struct srv *s = w->srv;
 	if (!w->mapped || w->minimized) return;
 	window_dismiss_popups(w);
-	anim_window_out(w);
+	anim_window_minimise(w);
 	w->minimized = 1;
 	srv_damage_window(s, w);
 	if (w->linked) {                          /* to the bottom of the stack: the next window to switch to is the one above */
@@ -598,7 +598,7 @@ static void activate_now(struct window *w)
 		w->minimized = 0;
 		if (w->linked) { wl_list_remove(&w->link); wl_list_insert(&s->windows, &w->link); }
 		srv_damage_window(s, w);
-		anim_window_in(w);
+		anim_window_restore(w);
 		if (!w->surf->entered) surface_send_enter(s, w->surf);
 	}
 	window_raise(w);

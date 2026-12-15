@@ -49,7 +49,15 @@ struct anim {
 	int a0, a1;                             /* opacity at the start and the end: 0 to 256 */
 	int dx0, dx1, dy0, dy1;                 /* offset from the real place at the start and the end (logical pixels) */
 	int ease_in;                            /* 0: fast at first, slow at the end (things appearing); 1: the other way round */
+	/* The kinds of the look's styles (2026-12-15). ANIM_SHIFT (0, the Fade style and the panels): moved by the offset.
+	   ANIM_MORPH: the picture is drawn into a rectangle that goes from `from` to `to` (physical; `to` empty: the window's
+	   place now, or with `cfg` the place and size it was last asked to take). ANIM_GENIE (Flow's minimise): the picture
+	   pours into the rectangle `to` (its app's button), its bottom first; `rev`: it pours out of it. */
+	int kind;
+	struct rect from, to;
+	int cfg, rev;
 };
+enum { ANIM_SHIFT, ANIM_MORPH, ANIM_GENIE };
 /* A snapshot of a window that has gone (closed, minimised, or about to change shape), fading out. */
 struct ghost {
 	int active;
@@ -244,6 +252,7 @@ struct window {
 	char sent_title[256], sent_app_id[128];
 	struct anim an;                         /* appearing, restoring or changing shape */
 	struct rect an_shown;                   /* the frame as last drawn while animating (physical) */
+	struct rect icon;                       /* its app's button in the pill or bar (logical, from the shell; w 0: not known) */
 	struct xwin *xw;                        /* an X11 app's window (xwayland.c); then `res` is NULL */
 	int x11_or;                             /* an X11 menu, tip or drop-down ("override-redirect"): no frame, never the
 	                                           active window, not in the shell's list or Alt+Tab, always on top */
@@ -460,6 +469,7 @@ struct srv {
 	int ndfmt;
 	int ncallbacks;
 	int anim_ms;                            /* length of every animation; 0: all changes are instant */
+	int anim_fixed;                         /* anim_ms was set by --anim-ms (or a test): the look's speed does not change it */
 	uint32_t anim_now;                      /* the time the picture being drawn belongs to */
 	struct shell shell;
 	struct xform xf;
@@ -575,7 +585,9 @@ int anim_eval(const struct anim *a, uint32_t now, int *alpha, int *dx, int *dy);
 void anim_init(struct srv *s);
 void anim_finish(struct srv *s);
 void anim_window_in(struct window *w);       /* it has just appeared or come back: fade in and rise */
-void anim_window_out(struct window *w);      /* call BEFORE it disappears (close, minimise): fade out and sink */
+void anim_window_out(struct window *w);      /* call BEFORE it disappears (closed): fade out and sink */
+void anim_window_minimise(struct window *w); /* call BEFORE it is minimised: into its app's button (Flow, Scale), or fade */
+void anim_window_restore(struct window *w);  /* it has just come back from minimised: out of its app's button, or fade in */
 void anim_window_change(struct window *w);   /* call BEFORE its shape changes (maximise, snap, restore, full screen) */
 /* A window that is animating, drawn as one picture off-screen and then faded and moved as a whole. */
 void anim_render_window(struct srv *s, struct window *w);

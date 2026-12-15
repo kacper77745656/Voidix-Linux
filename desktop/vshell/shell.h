@@ -116,6 +116,7 @@ struct win {
 	char *title;                       /* before: app_id at 127 bytes, like the bar's and preview's copies it is compared with; title 255) */
 	uint32_t flags;                    /* voidix_shell window_flag bits */
 	unsigned stamp;                    /* larger = was active more recently */
+	int icon_x, icon_y, icon_w, icon_h; /* its app's button as last told to the compositor (set_window_icon) */
 };
 
 /* ---- the parts ----------------------------------------------------------------------------------------------------------- */

@@ -588,6 +588,14 @@ unsigned gpu_scratch(struct gpu *g, int w, int h)
 	return g->scratch;
 }
 
+void gpu_texture_smooth(unsigned tex)
+{
+	if (!tex) return;
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+}
+
 void gpu_scratch_free(struct gpu *g)
 {
 	if (g->scratch) gpu_texture_free(g->scratch);
