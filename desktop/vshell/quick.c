@@ -98,7 +98,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 {
 	struct shell *sh = p->data;
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(16 * sc), (float)sc, C_MENU, C_BORDER);
+	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(16 * sc), (float)sc, C_MENU, C_EDGE);
 	char st[96];
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);

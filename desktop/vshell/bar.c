@@ -241,7 +241,7 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PBORDER));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));   /* (the bar behind draws; this keeps the panel's area) */
 	for (int i = 0; i < b->nitems; i++) {
 		struct bar_item *it = &b->items[i];
@@ -285,7 +285,7 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PBORDER));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));
 	float gx = (float)((1 + rnd(8 * k)) * sc), gy = (float)(((m->h - m->grp_h) / 2) * sc);
 	uint32_t fill = button_fill(sh->quick.open, b->right_hover, b->right_down && b->right_hover);
@@ -328,7 +328,7 @@ static void back_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	int sc = sh->scale;
 	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), 0, back_col(sh, C_PILL));
-	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_PBORDER));
+	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_PEDGE));
 }
 
 /* ---- the pointer ----------------------------------------------------------------------------------------------------------- */
@@ -551,12 +551,15 @@ void shell_colours(const struct look *l)
 	struct shcol *c = &shcol;
 	c->pill = VK_RGB(l->pill);
 	c->pborder = shade(l->pill, 0x20, 0x22, 0x28);
+	/* outer edges dark, not light (maintainer, 2026-12-15: "light highlights look pretty bad") */
+	c->pedge = mix(l->pill, 0x000000, 0.55f);
 	c->btext = VK_RGB(l->pilltext);
 	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(0x8c93a3)   /* (as before) */
 	          : mix(l->pilltext, l->pill, 0.42f);
 	c->menu = VK_RGB(l->menus);
 	c->card = shade(l->menus, -6, -6, -6);
 	c->border = shade(l->menus, 0x1a, 0x1c, 0x22);
+	c->edge = mix(l->menus, 0x000000, 0.55f);
 	c->quiet = shade(l->menus, 0x0e, 0x10, 0x14);
 	c->tile = shade(l->menus, 0x0a, 0x0b, 0x0d);
 	c->tile_off = shade(l->menus, 2, 2, 1);

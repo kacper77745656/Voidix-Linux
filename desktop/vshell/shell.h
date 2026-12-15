@@ -22,19 +22,21 @@
    accent and menus colours (Settings > Personalisation); shell_colours() works out the rest from those four, each tone kept
    the same distance from its base as in the old fixed palette, so the defaults look exactly as before. */
 struct shcol {
-	uint32_t pill, pborder;            /* the pills or bar, their edge */
+	uint32_t pill, pborder, pedge;     /* the pills or bar, their dividers, their outer edge (dark) */
 	uint32_t btext, btext2;            /* text and icons on the pills or bar, and the quieter ones (date, dots) */
-	uint32_t menu, card, border, quiet, tile, tile_off, field;   /* menus and panels (start menu, quick panel, previews, cards) */
+	uint32_t menu, card, border, edge, quiet, tile, tile_off, field;   /* menus and panels (start menu, quick panel, previews, cards) */
 	uint32_t accent, active, light;    /* the accent; selection and hover fill; the focused-app mark */
 };
 extern struct shcol shcol;
 void shell_colours(const struct look *l);
 #define C_PILL      shcol.pill
-#define C_PBORDER   shcol.pborder
+#define C_PBORDER   shcol.pborder      /* the dividers in the pills */
+#define C_PEDGE     shcol.pedge        /* the outer edge of the pills or bar */
 #define C_BTEXT     shcol.btext
 #define C_BTEXT2    shcol.btext2
 #define C_CARD      shcol.card         /* previews, cards, the level card */
-#define C_BORDER    shcol.border
+#define C_BORDER    shcol.border       /* slider tracks, scroll bars */
+#define C_EDGE      shcol.edge         /* the outer edge of menus, panels and cards */
 #define C_QUIET     shcol.quiet        /* quiet borders, dividers inside menus */
 #define C_MENU      shcol.menu         /* home menu, quick panel, right-click menus */
 #define C_ACTIVE    shcol.active       /* selection, "active" fill, hover */

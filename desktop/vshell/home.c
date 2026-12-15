@@ -87,7 +87,7 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct home *h = H(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(16 * sc), (float)sc, C_MENU, C_BORDER);
+	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(16 * sc), (float)sc, C_MENU, C_EDGE);
 
 	/* the search field */
 	vk_rrect_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(10 * sc), (float)sc, C_FIELD, C_ACCENT);
