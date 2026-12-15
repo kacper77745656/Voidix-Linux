@@ -12,7 +12,7 @@
 /* ---- the drawings ------------------------------------------------------------------------------------------------------ */
 
 /* Ops, separated by '|': "P<path>" stroked path, "R x y w h rx" stroked rectangle, "C cx cy r" stroked circle, "D cx cy r"
-   filled circle, "F x y w h rx" filled rounded rectangle. */
+   filled circle, "F x y w h rx" filled rounded rectangle, "G x y x y ..." one filled polygon (up to 12 corners). */
 struct def { const char *name; float stroke; const char *ops; };
 
 static const struct def defs[VK_ICON_COUNT] = {
@@ -37,8 +37,10 @@ static const struct def defs[VK_ICON_COUNT] = {
 	/* Claude's own: the speaker with a cross instead of the waves. */
 	[VK_ICON_VOLUME_MUTE] = { "volume-mute", 1.8f, "PM4 9.5h3.5L12 5.5v13l-4.5-4H4z|PM16 9.5l5 5M21 9.5l-5 5" },
 	[VK_ICON_BATTERY]     = { "battery", 1.7f, "R2.5 7.5 16.5 9 2.2|PM21 10.5v3" },
-	/* Claude's own (2026-11-24): a lightning bolt, drawn left of the battery while it charges; it fills x 6.5..17.5. */
-	[VK_ICON_BOLT]        = { "bolt", 1.7f, "PM13.5 3L6.5 13.5h5L10.5 21l7-10.5h-5z" },
+	/* Claude's own: a lightning bolt, drawn left of the battery while it charges. Since 2026-12-15 (maintainer: "the size and
+	   shape of the lightning symbol is off, make it simpler and smaller") a small solid one, about as tall as the battery's
+	   body (y 6..18, centred on it) and x 9..15. */
+	[VK_ICON_BOLT]        = { "bolt", 1.7f, "G13.6 6 9 12.9 11.9 12.9 10.4 18 15 11.1 12.1 11.1" },
 	/* Claude's own (2026-11-24): "i" in a circle, for Settings' About page. */
 	[VK_ICON_INFO]        = { "info", 1.7f, "C12 12 8.5|PM12 11v5.5|D12 7.8 1.1" },
 	/* Claude's own (2026-11-24): a grid, for the Spreadsheet; a stack of discs, for the Database. */
@@ -83,6 +85,8 @@ struct work {
 	int nseg;
 	struct shape sh[8];
 	int nsh;
+	float poly[12][2];                               /* the 'G' polygon, in pixels */
+	int npoly;
 	float k;                                         /* pixels per drawing unit */
 };
 
@@ -267,6 +271,11 @@ static void parse_ops(struct work *w, const char *ops)
 			else if (w->nsh < 8) w->sh[w->nsh++] = (struct shape){ 'F', v[0], v[1], v[2], v[3], n > 4 ? v[4] : 0 };
 			break;
 		}
+		case 'G': {
+			float x, y;
+			while (w->npoly < 12 && number(&a, &x) && number(&a, &y)) { w->poly[w->npoly][0] = x * w->k; w->poly[w->npoly][1] = y * w->k; w->npoly++; }
+			break;
+		}
 		case 'C': case 'D': {
 			int n = 0;
 			while (n < 3 && number(&a, &v[n])) n++;
@@ -324,6 +333,21 @@ static uint8_t *make_coverage(int icon, int size)
 					d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
 				}
 				float cc = 0.5f - d;
+				if (cc > c) c = cc;
+			}
+			if (w->npoly >= 3) {                     /* the polygon: inside by crossings, soft edge by the distance to it */
+				int in = 0;
+				float d2 = 1e9f;
+				for (int i = 0, j = w->npoly - 1; i < w->npoly; j = i++) {
+					float x0 = w->poly[j][0], y0 = w->poly[j][1], x1 = w->poly[i][0], y1 = w->poly[i][1];
+					if ((y1 > fy) != (y0 > fy) && fx < (x0 - x1) * (fy - y1) / (y0 - y1) + x1) in = !in;
+					float dx = x1 - x0, dy = y1 - y0, qx = fx - x0, qy = fy - y0, l2 = dx * dx + dy * dy;
+					float t = l2 > 0 ? (qx * dx + qy * dy) / l2 : 0;
+					t = t < 0 ? 0 : t > 1 ? 1 : t;
+					float ex = qx - t * dx, ey = qy - t * dy;
+					if (ex * ex + ey * ey < d2) d2 = ex * ex + ey * ey;
+				}
+				float cc = in ? 0.5f + sqrtf(d2) : 0.5f - sqrtf(d2);
 				if (cc > c) c = cc;
 			}
 			c = c < 0 ? 0 : c > 1 ? 1 : c;

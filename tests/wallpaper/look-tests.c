@@ -56,6 +56,36 @@ int main(int argc, char **argv)
 	fclose(f);
 	look_read(d, &r);
 	ok(!strcmp(r.wallpaper, "slant"), "another removed one (dunes): the slant");
+	/* the redesign's keys (2026-12-15) */
+	look_defaults(&l);
+	ok(l.buttons == LOOK_BTN_COBALT && l.anim == LOOK_ANIM_FLOW && l.speed == 1 && !l.min_shared && !l.max_gap && l.corners == 2
+	   && !l.autohide && l.pill == LOOK_PILL_DEFAULT && l.pilltext == LOOK_PILLTEXT_DEFAULT && l.accent == LOOK_ACCENT_DEFAULT
+	   && l.menus == LOOK_MENUS_DEFAULT, "new keys: defaults cobalt, flow, normal, icon, full, corners 2, no auto-hide, today's colours");
+	l.buttons = LOOK_BTN_MAGENTA; l.anim = LOOK_ANIM_SCALE; l.speed = 2; l.min_shared = 1; l.max_gap = 1; l.corners = 0;
+	l.autohide = 1; l.opacity = 0; l.pill = 0xabcdef; l.pilltext = 0x010203; l.accent = 0xd6338f; l.menus = 0x000000;
+	ok(look_write(d, &l) == 0, "new keys written");
+	look_read(d, &r);
+	ok(r.buttons == LOOK_BTN_MAGENTA && r.anim == LOOK_ANIM_SCALE && r.speed == 2 && r.min_shared && r.max_gap && r.corners == 0
+	   && r.autohide && r.pill == 0xabcdef && r.pilltext == 0x010203 && r.accent == 0xd6338f && r.menus == 0, "new keys read back the same");
+	ok(look_autohide(&r) && (r.opacity = 1, !look_autohide(&r)), "auto-hide only while the pill or bar is fully see-through");
+	f = fopen(p, "w");
+	fprintf(f, "buttons pink\nanim spin\nspeed warp\ncorners 7\npill 12345\naccent zzzzzz\nmenus 1234567\n");
+	fclose(f);
+	look_read(d, &r);
+	ok(r.buttons == LOOK_BTN_COBALT && r.anim == LOOK_ANIM_FLOW && r.speed == 1 && r.corners == 2 && r.pill == LOOK_PILL_DEFAULT
+	   && r.accent == LOOK_ACCENT_DEFAULT && r.menus == LOOK_MENUS_DEFAULT, "new keys: nonsense values give the defaults");
+	look_defaults(&l);
+	ok(look_corner_radius(&l) == 10 && (l.corners = 0, look_corner_radius(&l) == 0) && (l.corners = 3, look_corner_radius(&l) == 16),
+	   "corners: normal 10, square 0, large 16");
+	look_defaults(&l);
+	int fl = look_anim_ms(&l); l.speed = 0; int slow = look_anim_ms(&l); l.speed = 2; int fast = look_anim_ms(&l);
+	l.anim = LOOK_ANIM_OFF;
+	ok(fl > 0 && slow > fl && fast < fl && look_anim_ms(&l) == 0, "animation time: slow longer, fast shorter, off none");
+	look_defaults(&l);
+	ok(look_dot_colour(&l, LOOK_DOT_CLOSE, 1, 0, 0) != look_dot_colour(&l, LOOK_DOT_MIN, 1, 0, 0)
+	   && look_dot_colour(&l, LOOK_DOT_CLOSE, 0, 0, 0) == look_dot_colour(&l, LOOK_DOT_MAX, 0, 0, 0)
+	   && (l.buttons = LOOK_BTN_MAGENTA, look_dot_colour(&l, LOOK_DOT_CLOSE, 1, 0, 0) == 0xd6338f),
+	   "dots: each its own colour, grey when the window is not active, magenta set");
 	/* the built-in list: slant, smoke, night; each id known, each kind its own; each drawn whole, dark, and not flat; Smoke
 	   and Night drawn at the screen's full size (maintainer: the half-size ones were blurry) */
 	int seen[WP_COUNT] = { 0 }, list_ok = look_nwallpapers == 3 && !strcmp(look_wallpapers[0].id, "slant")

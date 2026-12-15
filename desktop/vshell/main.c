@@ -549,15 +549,16 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[6 + MAX_CLI + MAX_LAUNCHES];
+		struct pollfd pf[7 + MAX_CLI + MAX_LAUNCHES];
 		int ln_i[MAX_LAUNCHES];
-		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, lk_i = -1, cl_i[MAX_CLI];
+		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, lk_i = -1, ue_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
 		if (lfd >= 0) pf[ls_i = np++] = (struct pollfd){ .fd = lfd, .events = POLLIN };
 		if (sh->rec_fd >= 0) pf[rc_i = np++] = (struct pollfd){ .fd = sh->rec_fd, .events = POLLIN };
 		if (sh->clock_fd >= 0) pf[ck_i = np++] = (struct pollfd){ .fd = sh->clock_fd, .events = POLLIN };
 		if (sh->look_fd >= 0) pf[lk_i = np++] = (struct pollfd){ .fd = sh->look_fd, .events = POLLIN };
+		if (sh->ue_fd >= 0) pf[ue_i = np++] = (struct pollfd){ .fd = sh->ue_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
 			if (clis[i]) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i]->fd, .events = POLLIN };
@@ -586,6 +587,7 @@ int main(int argc, char **argv)
 			if (rc_i >= 0 && (pf[rc_i].revents & POLLIN)) rec_event(sh);
 			if (ck_i >= 0 && (pf[ck_i].revents & POLLIN)) clock_event(sh);
 			if (lk_i >= 0 && (pf[lk_i].revents & POLLIN)) look_event(sh);
+			if (ue_i >= 0 && (pf[ue_i].revents & POLLIN)) battery_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)
 				if (cl_i[i] >= 0 && clis[i] && (pf[cl_i[i]].revents & (POLLIN | POLLHUP | POLLERR))) cli_read(sh, i);

@@ -13,7 +13,19 @@
  *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
  *
- * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant, light. Shared by vcomp, vshell and Settings. */
+ * The redesign of 2026-12-15 (maintainer: no title strips, plain round window buttons, more to customise; BLUEPRINT):
+ *   buttons cobalt|magenta (the window buttons' colours: Cobalt/Sky/Ice or Magenta/Amber/Turquoise)
+ *   anim flow|scale|fade|off   (minimise, maximise and close; flow pours a window into its icon in the pill or bar)
+ *   speed slow|normal|fast
+ *   minimise icon|shared   (into the app's own icon, or into one spot: the middle of the pill or bar)
+ *   maximise full|gap      (fill the screen above the pill or bar, or keep a small gap around the window)
+ *   corners 0..3           (window corners: square, small, normal, large)
+ *   autohide 0|1           (only with opacity 0: maximised windows reach the bottom edge, the pill or bar shows on hover/Super)
+ *   pill RRGGBB, pilltext RRGGBB, accent RRGGBB, menus RRGGBB   (colours: the pill or bar, its text and icons, the accent
+ *                          of every app and the shell, the menus and panels that open from the pill or bar)
+ *
+ * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant, light, cobalt, flow, normal, icon, full,
+ * 2, 0 and the colours below. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
 #include <stdint.h>
@@ -36,7 +48,39 @@ struct look {
 	char wallpaper[32];            /* an id of look_wallpapers[], or "picture" */
 	int dark;                      /* theme dark (else light) */
 	char picture[512];
+	int buttons;                   /* LOOK_BTN_* */
+	int anim;                      /* LOOK_ANIM_* */
+	int speed;                     /* 0 slow, 1 normal, 2 fast */
+	int min_shared;                /* minimise into one spot instead of the app's icon */
+	int max_gap;                   /* maximise keeps a gap of LOOK_MAX_GAP around the window */
+	int corners;                   /* 0..3: look_corner_radius */
+	int autohide;                  /* asked for; in effect only while opacity is 0 (look_autohide) */
+	uint32_t pill, pilltext, accent, menus;   /* 0xRRGGBB */
 };
+
+enum { LOOK_BTN_COBALT, LOOK_BTN_MAGENTA };
+enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
+#define LOOK_PILL_DEFAULT     0x12141a
+#define LOOK_PILLTEXT_DEFAULT 0xe8eaf0
+#define LOOK_ACCENT_DEFAULT   0x4a7ac4
+#define LOOK_MENUS_DEFAULT    0x181a20
+#define LOOK_MAX_GAP 8                 /* logical pixels around a maximised window with "maximise gap" */
+
+/* The window buttons (plain round dots, no symbols, on the left like macOS: close, minimise, maximise), in logical pixels:
+   the first dot's centre is LOOK_DOT_X from the window's left edge, the next ones LOOK_DOT_STEP further on; LOOK_DOTS_W is
+   the room an app leaves for them at the left of its top row. Shared by the compositor (apps it draws them for) and vwin. */
+#define LOOK_DOT_D 13
+#define LOOK_DOT_STEP 21
+#define LOOK_DOT_X 18
+#define LOOK_DOTS_W 82
+enum { LOOK_DOT_CLOSE, LOOK_DOT_MIN, LOOK_DOT_MAX };
+/* A dot's colour (0xRRGGBB): its set's colour for the active window, a quiet grey for the others; hover lightens it. */
+uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, int down);
+int look_corner_radius(const struct look *l);      /* logical pixels: 0, 6, 10, 16 */
+int look_anim_ms(const struct look *l);            /* 0 when off */
+static inline int look_autohide(const struct look *l) { return l->autohide && l->opacity == 0; }
+/* The palette of ready colours Settings offers for each colour (maintainer: swatches plus Custom). */
+extern const uint32_t look_swatches[10];
 
 /* The built-in wallpapers: the mock-up's slant (the default), Smoke and Night (maintainer, 2026-11-22: "dark themed and
    minimalistic"; of seven he kept these two, drawn sharp). `kind` is what draw_wallpaper() draws. An id that is no longer

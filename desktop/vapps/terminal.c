@@ -40,7 +40,7 @@
 #define EDGE 5                                /* the edge that resizes the window, logical */
 
 /* The rescue terminal's colours (core/vterm/render.c). */
-#define BG 0x161922                        /* 0x1b1f2a until 2026-12-07 (maintainer: a little darker) */
+#define BG 0x13151a                        /* the other apps' background, vui_theme C_BG (maintainer, 2026-12-15: "must match everything else like the activity app"; 0x161922 before) */
 #define FG 0xd6dbe6
 static const uint32_t palette[16] = {
 	0x2a2f3d, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0cadc,

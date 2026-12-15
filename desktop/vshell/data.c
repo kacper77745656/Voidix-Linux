@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
+#include <linux/netlink.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -411,6 +412,34 @@ static int read_text(const char *path, char *out, size_t n)
 	return 0;
 }
 
+/* The charger plugged in or out (or the battery's state changed): the kernel sends a "change" device event for the
+   power_supply device at once, so the bolt comes and goes when it happens instead of at the next minute (maintainer,
+   2026-12-15: "when you unplug it it still stays with the lightning symbol for a while"). Only with the real /sys. */
+static void battery_watch(struct shell *sh)
+{
+	sh->ue_fd = -1;
+	if (strcmp(sh->sys_dir, "/sys")) return;
+	int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+	if (fd < 0) return;
+	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+	if (bind(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return; }
+	sh->ue_fd = fd;
+}
+
+void battery_event(struct shell *sh)
+{
+	char buf[4096];
+	int power = 0;
+	for (int n = 0; n < 64; n++) {
+		ssize_t r = recv(sh->ue_fd, buf, sizeof buf - 1, 0);
+		if (r <= 0) break;
+		buf[r] = 0;
+		for (ssize_t i = 0; i < r; i += (ssize_t)strlen(buf + i) + 1)
+			if (!strcmp(buf + i, "SUBSYSTEM=power_supply")) power = 1;
+	}
+	if (power) battery_update(sh);
+}
+
 void battery_update(struct shell *sh)
 {
 	char dir[300], p[640], v[64];
@@ -796,6 +825,7 @@ void data_init(struct shell *sh)
 	long long now = now_ms();
 	clock_update(sh, now);
 	battery_update(sh);
+	battery_watch(sh);
 	sh->clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC);
 	clock_arm(sh);
 }

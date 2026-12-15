@@ -30,6 +30,66 @@ void look_defaults(struct look *l)
 	l->icons = LOOK_ICONS_DEFAULT;
 	l->opacity = 100;
 	snprintf(l->wallpaper, sizeof l->wallpaper, "slant");
+	l->speed = 1;
+	l->corners = 2;
+	l->pill = LOOK_PILL_DEFAULT;
+	l->pilltext = LOOK_PILLTEXT_DEFAULT;
+	l->accent = LOOK_ACCENT_DEFAULT;
+	l->menus = LOOK_MENUS_DEFAULT;
+}
+
+const uint32_t look_swatches[10] = {
+	0x12141a, 0x1e2230, 0x2b2b2e, 0x4a7ac4, 0x2456c9, 0x58b4ea, 0x2ec4b6, 0x7d5bd6, 0xd6338f, 0xf2a93b,
+};
+
+/* Cobalt/Sky/Ice and Magenta/Amber/Turquoise (maintainer, 2026-12-15). */
+static const uint32_t dot_sets[2][3] = {
+	{ 0x2456c9, 0x58b4ea, 0xbfe6f7 },
+	{ 0xd6338f, 0xf2a93b, 0x2ec4b6 },
+};
+
+static uint32_t mix(uint32_t a, uint32_t b, int t)      /* t/256 of the way from a to b */
+{
+	uint32_t r = 0;
+	for (int sh = 0; sh < 24; sh += 8) {
+		int x = (int)(a >> sh & 255), y = (int)(b >> sh & 255);
+		r |= (uint32_t)(x + (y - x) * t / 256) << sh;
+	}
+	return r;
+}
+
+uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, int down)
+{
+	if (dot < 0 || dot > 2) dot = 0;
+	uint32_t c = dot_sets[l->buttons == LOOK_BTN_MAGENTA][dot];
+	if (!active && !hover) return 0x3a3e48;
+	if (down) return mix(c, 0x000000, 60);
+	if (hover) return mix(c, 0xffffff, 50);
+	return c;
+}
+
+int look_corner_radius(const struct look *l)
+{
+	static const int r[4] = { 0, 6, 10, 16 };
+	return r[l->corners >= 0 && l->corners <= 3 ? l->corners : 2];
+}
+
+int look_anim_ms(const struct look *l)
+{
+	if (l->anim == LOOK_ANIM_OFF) return 0;
+	static const int base[3] = { 200, 250, 200 };            /* scale, fade: 0.2 s at normal; flow a little longer */
+	int ms = l->anim == LOOK_ANIM_FLOW ? 380 : base[l->anim == LOOK_ANIM_FADE ? 2 : 0];
+	return l->speed == 0 ? ms * 2 : l->speed == 2 ? ms * 3 / 5 : ms;
+}
+
+static int read_rgb(const char *v, uint32_t *out)
+{
+	if (strlen(v) != 6) return -1;
+	char *end;
+	unsigned long x = strtoul(v, &end, 16);
+	if (*end) return -1;
+	*out = (uint32_t)x;
+	return 0;
 }
 
 int look_read(const char *dir, struct look *l)
@@ -40,7 +100,7 @@ int look_read(const char *dir, struct look *l)
 	FILE *f = fopen(p, "re");
 	if (!f) return -1;
 	char line[700];
-	for (int n = 0; n < 32 && fgets(line, sizeof line, f); n++) {
+	for (int n = 0; n < 64 && fgets(line, sizeof line, f); n++) {
 		line[strcspn(line, "\n")] = 0;
 		char *v = strchr(line, ' ');
 		if (!v) continue;
@@ -53,6 +113,17 @@ int look_read(const char *dir, struct look *l)
 		else if (!strcmp(line, "wallpaper")) { if (!strcmp(v, "picture") || look_wallpaper_kind(v) >= 0) snprintf(l->wallpaper, sizeof l->wallpaper, "%s", v); }
 		else if (!strcmp(line, "theme")) l->dark = !strcmp(v, "dark");
 		else if (!strcmp(line, "picture")) snprintf(l->picture, sizeof l->picture, "%s", v);
+		else if (!strcmp(line, "buttons")) l->buttons = !strcmp(v, "magenta") ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT;
+		else if (!strcmp(line, "anim")) l->anim = !strcmp(v, "scale") ? LOOK_ANIM_SCALE : !strcmp(v, "fade") ? LOOK_ANIM_FADE : !strcmp(v, "off") ? LOOK_ANIM_OFF : LOOK_ANIM_FLOW;
+		else if (!strcmp(line, "speed")) l->speed = !strcmp(v, "slow") ? 0 : !strcmp(v, "fast") ? 2 : 1;
+		else if (!strcmp(line, "minimise")) l->min_shared = !strcmp(v, "shared");
+		else if (!strcmp(line, "maximise")) l->max_gap = !strcmp(v, "gap");
+		else if (!strcmp(line, "corners")) { if (v[0] >= '0' && v[0] <= '3' && !v[1]) l->corners = v[0] - '0'; }
+		else if (!strcmp(line, "autohide")) l->autohide = !strcmp(v, "1");
+		else if (!strcmp(line, "pill")) read_rgb(v, &l->pill);
+		else if (!strcmp(line, "pilltext")) read_rgb(v, &l->pilltext);
+		else if (!strcmp(line, "accent")) read_rgb(v, &l->accent);
+		else if (!strcmp(line, "menus")) read_rgb(v, &l->menus);
 	}
 	fclose(f);
 	return 0;
@@ -85,10 +156,17 @@ static int replace_file(const char *path, const void *a, size_t an, const void *
 int look_write(const char *dir, const struct look *l)
 {
 	mkdir(dir, 0755);
-	char p[600], text[1024];
+	char p[600], text[1536];
 	snprintf(p, sizeof p, "%s/look", dir);
-	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n%s%s%s",
+	static const char *const anim[4] = { "flow", "scale", "fade", "off" }, *const speed[3] = { "slow", "normal", "fast" };
+	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n"
+	                 "buttons %s\nanim %s\nspeed %s\nminimise %s\nmaximise %s\ncorners %d\nautohide %d\n"
+	                 "pill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
 	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper, l->dark ? "dark" : "light",
+	                 l->buttons == LOOK_BTN_MAGENTA ? "magenta" : "cobalt", anim[l->anim >= 0 && l->anim < 4 ? l->anim : 0],
+	                 speed[l->speed >= 0 && l->speed < 3 ? l->speed : 1], l->min_shared ? "shared" : "icon", l->max_gap ? "gap" : "full",
+	                 l->corners >= 0 && l->corners <= 3 ? l->corners : 2, !!l->autohide,
+	                 (unsigned)(l->pill & 0xffffff), (unsigned)(l->pilltext & 0xffffff), (unsigned)(l->accent & 0xffffff), (unsigned)(l->menus & 0xffffff),
 	                 l->picture[0] ? "picture " : "", l->picture, l->picture[0] ? "\n" : "");
 	if (n < 0 || (size_t)n >= sizeof text) return -EINVAL;
 	return replace_file(p, text, (size_t)n, NULL, 0);

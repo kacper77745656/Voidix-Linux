@@ -155,19 +155,29 @@ void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)
 
 /* ---- the right pill ---------------------------------------------------------------------------------------------------- */
 
-/* The lightning bolt shown left of the battery while it charges (maintainer, 2026-11-24): drawn at the battery's size, its
-   shape is 11 of the 24 units wide; this is its width plus a small gap, in logical pixels. */
-static int bolt_w(const struct barm *m) { return rnd((float)m->bat * 11.0f / 24.0f) + rnd(3 * m->k); }
+/* The lightning bolt shown left of the battery while it charges (maintainer, 2026-11-24; small and solid since 2026-12-15):
+   drawn at the battery's size, its shape is x 9..15 of the 24 units; this is its width plus a gap as wide as the one
+   between the battery and its number, in logical pixels. */
+static int bolt_w(const struct barm *m) { return rnd((float)m->bat * 6.0f / 24.0f) + rnd(4 * m->k); }
+
+/* The battery's number as shown, and its width: the real text, not the widest ("100%"), so the space after it is the
+   same as before the first icon (maintainer, 2026-12-15: "the right side looks weird ... and not symmetrical"). */
+static void battery_text(const struct shell *sh, char *t, size_t n) { snprintf(t, n, "%d%%", sh->battery_pct); }
 
 static void measure_right(struct shell *sh)
 {
 	struct bar *b = B(sh);
 	const struct barm *m = &b->m;
 	int p12 = rnd(12 * m->k), p8 = rnd(8 * m->k), p6 = rnd(6 * m->k), p10 = rnd(10 * m->k);
-	int battery = sh->have_battery ? m->bat + p6 + text_w(sh, VK_REGULAR, m->t_bat, "100%") : 0;
+	char bt[16];
+	battery_text(sh, bt, sizeof bt);
+	/* the battery's outline is 20.2 of its 24 units wide (1.65 .. 21.85): the number starts p6 after the outline */
+	int bat_vis = rnd((float)m->bat * 20.2f / 24.0f);
+	int battery = sh->have_battery ? bat_vis + p6 + text_w(sh, VK_REGULAR, m->t_bat, bt) : 0;
 	if (battery && sh->battery_charging) battery += bolt_w(m);       /* the lightning bolt left of the battery */
 	/* the group: padding 12, icons 18, gaps 14 (at the mock-up's size); the battery block only where there is a battery */
-	b->group_w = p12 + m->sicon + m->sgap + m->sicon + (battery ? m->sgap + battery : 0) + p12;
+	/* (the Wi-Fi drawing starts about 2.6 of its 24 units into its box: as much again after the number, for balance) */
+	b->group_w = p12 + m->sicon + m->sgap + m->sicon + (battery ? m->sgap + battery + rnd((float)m->sicon * 2.6f / 24.0f) : 0) + p12;
 	int tw = text_w(sh, VK_SEMIBOLD, m->t_time, "12:00 AM"), dw = text_w(sh, VK_REGULAR, m->t_date, "30/30/3030");
 	b->clock_w = tw > dw ? tw : dw;
 	b->right_w = 1 + p8 + b->group_w + p8 + b->clock_w + p6 + p10 + 1;
@@ -270,14 +280,16 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	vk_icon(c, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, x, iy, m->sicon * sc, C_TEXT);
 	x += (m->sicon + m->sgap) * sc;
 	if (sh->have_battery) {
-		if (sh->battery_charging) {                         /* the bolt's shape starts 6.5 of 24 units into its box */
-			vk_icon(c, VK_ICON_BOLT, x - rnd((float)m->bat * 6.5f / 24.0f) * sc, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, C_TEXT);
+		if (sh->battery_charging) {                         /* the bolt's shape starts 9 of 24 units into its box */
+			vk_icon(c, VK_ICON_BOLT, x - rnd((float)m->bat * 9.0f / 24.0f) * sc, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, C_TEXT);
 			x += bolt_w(m) * sc;
 		}
-		vk_battery(c, x, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_TEXT);
+		/* the battery's outline starts 1.65 of its 24 units into its box: draw the box that much to the left */
+		int bx = x - rnd((float)m->bat * 1.65f / 24.0f) * sc;
+		vk_battery(c, bx, (int)gy + (m->grp_h - m->bat) / 2 * sc, m->bat * sc, sh->battery_pct, C_TEXT);
 		char t[16];
-		snprintf(t, sizeof t, "%d%%", sh->battery_pct);
-		draw_text(sh, c, VK_REGULAR, m->t_bat, (float)x / (float)sc + (float)m->bat + 6 * k, gy / (float)sc, (float)m->grp_h, t, C_TEXT, 60 * k);
+		battery_text(sh, t, sizeof t);
+		draw_text(sh, c, VK_REGULAR, m->t_bat, (float)x / (float)sc + (float)rnd((float)m->bat * 20.2f / 24.0f) + 6 * k, gy / (float)sc, (float)m->grp_h, t, C_TEXT, 60 * k);
 	}
 	/* clock and date, right-aligned (at the mock-up's 56: the time's box from 13.6, the date's from 29.7) */
 	float cx_end = (float)(p->w - 1) - rnd(10 * k) - rnd(6 * k);

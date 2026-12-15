@@ -255,6 +255,8 @@ struct shell {
 	int have_battery, battery_pct, battery_charging;
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
 	long long battery_at;
+	int ue_fd;                                           /* the kernel's device events (NETLINK_KOBJECT_UEVENT): the charger going in
+	                                                        or out is shown at once (2026-12-15), -1 = none */
 	char clock_time[16], clock_date[16];
 	int clock_fd;                                        /* a timer that fires at every full minute of the wall clock, -1 = none */
 	long long clock_at;                                  /* (only without that timer: when the clock is looked at again) */
@@ -306,6 +308,7 @@ void launches_tick(struct shell *sh, long long now);
 void clock_update(struct shell *sh, long long now);
 void clock_event(struct shell *sh);                             /* the minute timer fired (or the clock was set) */
 void battery_update(struct shell *sh);
+void battery_event(struct shell *sh);                           /* a device event came: re-read the battery if it was a power one */
 void power_connect(struct shell *sh);
 void power_read(struct shell *sh);
 void power_send(struct shell *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
