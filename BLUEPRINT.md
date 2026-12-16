@@ -1,3 +1,3 @@
 # Development notes
 
-Shell: dark outer edges on the pills, start menu, quick panel, menus, cards and previews
+Kit m53: chromium 158-10 (window buttons on the left)

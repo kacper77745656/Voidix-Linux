@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m52: voidix-desktop 0.83 (dark edges on the pills and menus)
+Kit m53: chromium 158-10 (window buttons on the left)
