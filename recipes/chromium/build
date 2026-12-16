@@ -190,9 +190,10 @@ JSON
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$L/initial_preferences"
 
 # GTK (which Chromium uses for its file dialog and the window buttons' order) reads its settings from this folder: the
-# window buttons minimise, maximise and close on the right, as for LibreWolf (maintainer, 2026-11-08).
+# window buttons close, maximise and minimise on the left, as on Voidix's own windows (maintainer, 2026-12-16; they were
+# minimise, maximise, close on the right since 2026-11-08).
 mkdir -p "$DEST/usr/share/chromium/xdg/gtk-3.0"
-printf '[Settings]\ngtk-decoration-layout=:minimize,maximize,close\ngtk-application-prefer-dark-theme=1\n' > "$DEST/usr/share/chromium/xdg/gtk-3.0/settings.ini"
+printf '[Settings]\ngtk-decoration-layout=close,maximize,minimize:\ngtk-application-prefer-dark-theme=1\n' > "$DEST/usr/share/chromium/xdg/gtk-3.0/settings.ini"
 
 # The start script.
 cat > "$DEST/usr/bin/chromium" <<'SH'
