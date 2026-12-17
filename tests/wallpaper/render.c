@@ -2,6 +2,8 @@
 #include "draw.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include "wp_palette.h"
 
 static void ppm(const char *path, const uint32_t *pix, int w, int h)
 {
@@ -25,7 +27,26 @@ int main(int argc, char **argv)
 		free(small);
 		snprintf(p, sizeof p, "%s/%s", argv[1], look_wallpapers[index].id);
 		uint32_t *pixels = look_picture_read(p, &width, &height);
-		if (!pixels || width < 1440 || height < 900) return 1;
+		const char *id = look_wallpapers[index].id;
+		int slant = !strcmp(id, "slant"), smoke = !strcmp(id, "smoke");
+		if (!pixels || width < (slant ? 720 : 1440) || height < (slant ? 450 : 900)) return 1;
+		if (smoke && (width != 2880 || height != 1800)) return 1;
+		size_t count = (size_t)width * height;
+		uint64_t sum = 0;
+		int peak = 0;
+		for (size_t i = 0; i < count; i++) {
+			int value = (pixels[i] >> 8) & 255;
+			sum += value;
+			if (value > peak) peak = value;
+		}
+		printf("%s %dx%d, mean green %.1f, peak %d\n", id, width, height, (double)sum / count, peak);
+		if (sum > 20 * count || peak < 12 || (smoke && peak < 70)) return 1;
+		if (smoke || slant) {
+			uint32_t palette[WP_PALETTE_LIMIT];
+			uint8_t *indices = malloc(2 * count);
+			if (!indices || !wp_palette(pixels, count, indices, palette)) return 1;
+			free(indices);
+		}
 		int fit_w, fit_h;
 		uint32_t *scene = draw_fill_picture(pixels, width, height, W, H, &fit_w, &fit_h);
 		free(pixels);

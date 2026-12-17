@@ -128,7 +128,7 @@ static void card_draw(struct panel *p, struct vk_canvas *cv)
 			const char *label = b == 1 ? "Allow" : "Don\xe2\x80\x99t allow";
 			int tw = text_w(sh, VK_REGULAR, 13, label);
 			draw_text(sh, cv, VK_REGULAR, 13, (float)(ask_btn[b].x + (ask_btn[b].w - tw) / 2), (float)top, ASK_H, label,
-			          b == 1 ? VK_RGB(0x0d0e12) : C_TEXT, (float)ask_btn[b].w);
+			          fill == C_LIGHT ? VK_RGB(LOOK_BG) : C_TEXT, (float)ask_btn[b].w);
 		}
 	}
 	float bx = (float)(CARD_W - 1 - 12 - 24), by = 15;

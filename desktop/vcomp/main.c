@@ -507,7 +507,9 @@ static void bg_make(struct vcomp *v, int force)
 		else if (pix) fit = draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
 		free(pix);
 		if (fit) {
-			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, 0);
+			/* Smoke fits an exact palette. Keep linear filtering when scaling. */
+			int indexed = !custom && !strcmp(key, "smoke") && w == v->kms.width && h == v->kms.height;
+			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, indexed);
 			gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
 			free(fit);
 		} else fprintf(stderr, "vcomp: wallpaper not available: using fallback\n");

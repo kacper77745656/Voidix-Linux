@@ -123,7 +123,7 @@ void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 
 /* The accent of Settings > Personalisation (the look redesign, maintainer 2026-12-15): the accent blue, its hover and pressed
    tones and the selection fill follow it; the default keeps the old fixed values. */
-static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x426fb0), accent_dim = VK_RGB(0x2a3f5f);
+static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x43658b), accent_dim = VK_RGB(0x293f59);
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t)
 {
@@ -144,8 +144,8 @@ static void follow_accent(struct vwin *w)
 	C_ACCENT = VK_RGB(l->accent);
 	C_HOVER = def ? VK_RGB(LOOK_SELECTED) : mixc(C_BG, l->accent, 0.38f);
 	C_LIGHT = def ? VK_RGB(LOOK_LIGHT) : mixc(l->accent, 0xffffff, 0.45f);
-	accent_hover = def ? VK_RGB(0x426fb0) : mixc(l->accent, 0xffffff, 0.12f);
-	accent_dim = def ? VK_RGB(0x2a3f5f) : mixc(C_BG, l->accent, 0.45f);
+	accent_hover = def ? VK_RGB(0x43658b) : mixc(l->accent, 0xffffff, 0.12f);
+	accent_dim = def ? VK_RGB(0x293f59) : mixc(C_BG, l->accent, 0.45f);
 }
 
 void vui_begin(struct vui *ui, struct vk_canvas *c)

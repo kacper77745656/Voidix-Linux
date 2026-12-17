@@ -16,28 +16,28 @@ int main(int argc, char **argv)
 	char p[600];
 	struct look l, r;
 	look_read(d, &r);
-	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "mountains"), "no file: the defaults (bar, centre, 56, icons 100, 100, mountains)");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "smoke"), "no file: the defaults (bar, centre, 56, icons 100, 100, smoke)");
 	look_defaults(&l);
-	l.bar = 1; l.left = 1; l.size = 72; l.icons = 130; l.opacity = 35; snprintf(l.wallpaper, sizeof l.wallpaper, "coast"); snprintf(l.picture, sizeof l.picture, "/root/Gallery/a b.jpg");
+	l.bar = 1; l.left = 1; l.size = 72; l.icons = 130; l.opacity = 35; snprintf(l.wallpaper, sizeof l.wallpaper, "ridge"); snprintf(l.picture, sizeof l.picture, "/root/Gallery/a b.jpg");
 	ok(look_write(d, &l) == 0, "written");
 	look_read(d, &r);
-	ok(r.bar && r.left && r.size == 72 && r.icons == 130 && r.opacity == 35 && !strcmp(r.wallpaper, "coast") && !strcmp(r.picture, "/root/Gallery/a b.jpg"), "read back the same (a picture path with a space too)");
+	ok(r.bar && r.left && r.size == 72 && r.icons == 130 && r.opacity == 35 && !strcmp(r.wallpaper, "ridge") && !strcmp(r.picture, "/root/Gallery/a b.jpg"), "read back the same (a picture path with a space too)");
 	snprintf(p, sizeof p, "%s/look", d);
 	FILE *f = fopen(p, "w");
 	fprintf(f, "style sideways\napps right\nsize 500\nicons 999\nopacity -3\nwallpaper ../../etc/passwd\njunk\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "mountains"), "nonsense values: the defaults instead");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "smoke"), "nonsense values: the defaults instead");
 	f = fopen(p, "w");
 	fprintf(f, "style bar\nwallpaper waves-blue\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(r.bar && !strcmp(r.wallpaper, "mountains"), "a removed wallpaper (waves-blue): the mountains instead, the rest kept");
+	ok(r.bar && !strcmp(r.wallpaper, "smoke"), "a removed wallpaper (waves-blue): Smoke instead, the rest kept");
 	f = fopen(p, "w");
 	fprintf(f, "wallpaper dunes\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!strcmp(r.wallpaper, "mountains"), "another removed one (dunes): the mountains");
+	ok(!strcmp(r.wallpaper, "smoke"), "another removed one (dunes): Smoke");
 	/* the redesign's keys (2026-12-15) */
 	look_defaults(&l);
 	ok(l.buttons == LOOK_BTN_COBALT && l.anim == LOOK_ANIM_FLOW && l.speed == 1 && !l.min_shared && !l.max_gap && l.corners == 2
@@ -68,13 +68,26 @@ int main(int argc, char **argv)
 	   && look_dot_colour(&l, LOOK_DOT_CLOSE, 0, 0, 0) == look_dot_colour(&l, LOOK_DOT_MAX, 0, 0, 0)
 	   && (l.buttons = LOOK_BTN_MAGENTA, look_dot_colour(&l, LOOK_DOT_CLOSE, 1, 0, 0) == 0xd6338f),
 	   "dots: each its own colour, grey when the window is not active, magenta set");
-	ok(WP_COUNT == 3 && look_wallpaper_kind("mountains") == 0 && look_wallpaper_kind("fold") == 1
-	   && look_wallpaper_kind("coast") == 2 && look_wallpaper_kind("picture") == -1, "three built-in scenes");
+	ok(WP_COUNT == 6 && look_wallpaper_kind("smoke") == 0 && look_wallpaper_kind("slant") == 1
+	   && look_wallpaper_kind("night") == 2 && look_wallpaper_kind("mountains") == 3
+	   && look_wallpaper_kind("ridge") == 4 && look_wallpaper_kind("fold") == 5
+	   && look_wallpaper_kind("picture") == -1, "six built-in wallpapers");
+	f = fopen(p, "w");
+	fprintf(f, "wallpaper fold\nsize 52\npill 191c21\npilltext f7f9ff\naccent 376ab1\nmenus 20242b\n");
+	fclose(f);
+	look_read(d, &r);
+	ok(!strcmp(r.wallpaper, "smoke") && r.size == 52 && r.pill == LOOK_BG && r.pilltext == 0xf7f9ff
+	   && r.accent == LOOK_ACCENT_DEFAULT && r.menus == LOOK_PANEL, "m54 Fold becomes Smoke, custom bar settings kept");
+	strcpy(r.wallpaper, "fold");
+	r.accent = 0x376ab1;
+	ok(!look_write(d, &r) && !look_read(d, &r) && !strcmp(r.wallpaper, "fold") && r.accent == 0x376ab1,
+	   "choosing Fold or an old accent again sticks");
+
 	f = fopen(p, "w");
 	fprintf(f, "wallpaper smoke\nstyle pill\naccent 4a7ac4\nmenus 2468ac\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!r.bar && !strcmp(r.wallpaper, "mountains") && r.accent == LOOK_ACCENT_DEFAULT && r.menus == 0x2468ac,
+	ok(!r.bar && !strcmp(r.wallpaper, "smoke") && r.accent == LOOK_ACCENT_DEFAULT && r.menus == 0x2468ac,
 	   "legacy wallpaper and accent migrate, personal choices stay");
 	/* the picture */
 	int w = 300, h = 200;

@@ -49,7 +49,7 @@ void shell_colours(const struct look *l);
 #define C_TILE      shcol.tile
 #define C_TILE_OFF  shcol.tile_off     /* disabled tile */
 #define C_FIELD     shcol.field        /* search field */
-#define C_ON_TEXT2  VK_RGB(0xc4d9f5)   /* status text on a lit tile */
+#define C_ON_TEXT2  VK_RGB(0xd2dce9)   /* status text on a lit tile */
 
 /* The pill's height is the look's size now (Personalisation, 2026-11-22: 40 to 80, the mock-up's 56 by default); everything in
    it grows and shrinks with it (struct barm). The pills float 12 from the screen's edges; the bar lies on the bottom edge. */

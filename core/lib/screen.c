@@ -340,26 +340,54 @@ int draw_text(struct screen *s, int x, int y, const char *t, uint32_t fg, uint32
 	return x - x0;
 }
 
+/* One quiet outline on the first paint. Only the dots and status change on input. */
+static void draw_lock(struct screen *s, int x, int y, int unit, uint32_t ink, uint32_t bg)
+{
+	/* Cut the bottom half of the shackle into two vertical sides. */
+	int r = 5 * unit;
+	fill_circle(s, x, y - 3 * unit, r, ink);
+	fill_circle(s, x, y - 3 * unit, r - unit, bg);
+	fill_rect(s, x - r - 1, y - 3 * unit, 2 * r + 3, r + 2, bg);
+	for (int side = -1; side <= 1; side += 2) {
+		int edge = x + side * r;
+		fill_rect(s, side < 0 ? edge : edge - unit + 1, y - 3 * unit, unit, 3 * unit, ink);
+	}
+	/* Rounded body, hollow except for a short keyhole. */
+	for (int inset = 0; inset <= unit; inset += unit) {
+		uint32_t colour = inset ? bg : ink;
+		int corner = 2 * unit - inset;
+		fill_rect(s, x - 6 * unit, y + inset, 12 * unit + 1, 12 * unit + 1 - 2 * inset, colour);
+		fill_rect(s, x - 8 * unit + inset, y + 2 * unit, 16 * unit + 1 - 2 * inset, 8 * unit + 1, colour);
+		for (int side = -1; side <= 1; side += 2) {
+			fill_circle(s, x + side * 6 * unit, y + 2 * unit, corner, colour);
+			fill_circle(s, x + side * 6 * unit, y + 10 * unit, corner, colour);
+		}
+	}
+	fill_circle(s, x, y + 5 * unit, unit, ink);
+	fill_rect(s, x - unit / 2, y + 5 * unit, unit, 3 * unit, ink);
+}
+
 void draw_unlock(struct screen *screen, const char *input, unsigned length, int busy, int caps,
                  const char *message, int offset, int full)
 {
-	const uint32_t background = 0x191c21, accent = 0x91bfff, muted = 0xb4bece;
-	int centre = screen->width / 2, row = screen->height / 2;
-	int radius = screen->height / 180;
-	if (radius < 5) radius = 5;
-	int spacing = 4 * radius, count = 0;
+	const uint32_t background = 0x08090b, accent = 0x91afd1, muted = 0xa2a9b3;
+	int centre = screen->width / 2, mid = screen->height / 2;
+	int unit = (screen->height + 300) / 600;
+	if (unit < 2) unit = 2;
+	int radius = 2 * unit, spacing = 5 * radius, count = 0;
 	for (unsigned pos = 0; pos < length && count < 24; pos++)
 		if (((unsigned char)input[pos] & 0xc0) != 0x80) count++;
-	int line = row + 3 * radius;
-	int status = line + FONT_H;
-	if (full) fill_rect(screen, 0, 0, screen->width, screen->height, background);
-	else fill_rect(screen, 0, row - FONT_H - radius, screen->width, 4 * radius + 5 * FONT_H, background);
-	if (!count) draw_text(screen, centre - text_width("Password") / 2, row - FONT_H / 2, "Password", muted, NO_BG);
+	int row = mid + 20 * unit, status = row + 8 * unit;
+	if (full) {
+		fill_rect(screen, 0, 0, screen->width, screen->height, background);
+		draw_lock(screen, centre, mid - 2 * unit, unit, muted, background);
+	} else {
+		int top = row - radius - 1;
+		fill_rect(screen, 0, top, screen->width, status + 3 * FONT_H - top, background);
+	}
 	for (int index = 0; index < count; index++)
 		fill_circle(screen, centre + offset + (2 * index + 1 - count) * spacing / 2,
-		            row, radius, busy ? 0x607895 : accent);
-	int width = (count > 9 ? count + 1 : 10) * spacing;
-	fill_rect(screen, centre - width / 2, line, width, 2, count ? accent : 0x52647e);
+		            row, radius, busy ? 0x52657c : accent);
 	if (message) {
 		draw_text(screen, centre - text_width(message) / 2, status, message, muted, NO_BG);
 		status += FONT_H + FONT_H / 2;

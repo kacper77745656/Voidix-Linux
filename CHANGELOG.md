@@ -1,3 +1,3 @@
 # Release notes
 
-m54: unify graphite desktop, shell and unlock screens, pack original wallpapers and isolate EFI dry runs
+m55: darken Voidix, bring back Smoke and simplify boot and lock screens
