@@ -1,3 +1,3 @@
 # Development workflow
 
-Versioning: voidix-release package (os-release stamped per kit), CHANGELOG.md, make-kit adds it; 1.0 kit naming noted
+Hand Voidix over to Codex: new AGENTS.md and a rewritten BLUEPRINT.md

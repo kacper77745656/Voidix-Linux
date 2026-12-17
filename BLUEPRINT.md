@@ -1,3 +1,3 @@
 # Development notes
 
-Kit m53: chromium 158-10 (window buttons on the left)
+Hand Voidix over to Codex: new AGENTS.md and a rewritten BLUEPRINT.md
