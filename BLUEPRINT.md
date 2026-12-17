@@ -1,3 +1,3 @@
 # Development notes
 
-m55: darken Voidix, bring back Smoke and simplify boot and lock screens
+Record m55 installation and verified m54 fallback pending restart
