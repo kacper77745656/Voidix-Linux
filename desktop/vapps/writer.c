@@ -113,7 +113,7 @@ static const uint32_t pal[WD_NCOLOURS] = { 0x1b1d22, 0x6b7280, 0xc0392b, 0xd9770
    is first used the page starts as Personalisation's theme (the look file, vcomp/look.h). Dark: dark grey page with the default
    colour (pal[0]) drawn white; the other colours and the saved file stay as they are. */
 static int dark;
-#define C_PAPER VK_RGB(dark ? 0x2b2d33 : 0xffffff)
+#define C_PAPER VK_RGB(dark ? LOOK_TILE : 0xffffff)
 static uint32_t ink(int k) { k = k >= 0 && k < WD_NCOLOURS ? k : 0; return VK_RGB(dark && k == 0 ? 0xeef0f4 : pal[k]); }
 
 static void theme_path(char *p, size_t n) { snprintf(p, n, "%.4000s/.config/voidix/writer-theme", home); }
@@ -1402,7 +1402,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	tb_rows(win->w, gx, gy);
 	vk_rrect(c, 0, 0, (float)c->w, (float)G.tb_h, 0, C_PANEL);
 	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
-	vui_top_row(&ui, R(0, 0, c->w, 48 * s));          /* the window buttons; the row's free part moves the window */
+	vui_top_row(&ui, R(0, 0, c->w, LOOK_TOP * s));          /* the window buttons; the row's free part moves the window */
 	struct info in = look();
 	int head = in.head != 0;
 	int bw = BTN * s;
@@ -1471,7 +1471,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		int px = 16 * s, tw = vk_text_width(ui.font, VK_SEMIBOLD, px, "A");
 		vk_text(c, ui.font, VK_SEMIBOLD, px, r.x + (r.w - tw) / 2, r.y - 2 * s, r.h, "A", C_TEXT, tw + 4);
 		int cc = in.col >= 0 && in.col < WD_NCOLOURS ? in.col : 0;
-		vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 11 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), in.col == -1 ? C_OFF : VK_RGB(pal[cc] == 0x1b1d22 ? 0xe8eaf0 : pal[cc]));
+		vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 11 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), in.col == -1 ? C_OFF : VK_RGB(pal[cc] == 0x1b1d22 ? LOOK_TEXT : pal[cc]));
 	}
 	/* alignment */
 	{
@@ -1627,7 +1627,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 		int th = (int)((long long)dr.h * dr.h / content_h());
 		if (th < 30 * s) th = 30 * s;
 		int ty = dr.y + (int)((long long)scroll_y * (dr.h - th) / m);
-		vk_rrect(c, (float)(c->w - 8 * s), (float)ty, (float)(4 * s), (float)th, (float)(2 * s), VK_RGBA(0x8c93a3, 0x80));
+		vk_rrect(c, (float)(c->w - 8 * s), (float)ty, (float)(4 * s), (float)th, (float)(2 * s), VK_RGBA(LOOK_MUTED, 0x80));
 	}
 }
 

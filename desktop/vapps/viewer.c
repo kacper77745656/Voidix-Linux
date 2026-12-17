@@ -34,7 +34,7 @@ static double clamp(double value, double low, double high)
 
 static struct layout layout(const struct vwin *w, struct viewer *v)
 {
-	struct layout g = { .top = 42 * w->scale, .margin = 12 * w->scale };
+	struct layout g = { .top = LOOK_TOP * w->scale, .margin = 12 * w->scale };
 	double aw = fmax(1, w->w - 2 * g.margin), ah = fmax(1, w->h - g.top - 2 * g.margin);
 	if (!v->doc.backend) return g;
 	g.scale = v->fit ? fmin(aw / v->doc.width, ah / v->doc.height) : v->scale;
@@ -95,7 +95,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	v->drawn_page = v->page;
 	v->drawn_error = !!v->message[0];
 	int s = w->scale;
-	vk_fill(c, VK_RGB(0x111317));
+	vk_fill(c, VK_RGB(LOOK_BG));
 	if (v->doc.backend && !v->message[0]) {
 		/* The window's existing pixels are the render target. The page never gets its own full-size bitmap. */
 		int stride = c->stride ? c->stride : c->w;
@@ -113,8 +113,11 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		cairo_surface_flush(surface);
 		cairo_surface_destroy(surface);
 	} else {
-		text(w, c, v->message[0] ? v->message : viewer_empty, 24 * s, g.top + 32 * s, 28 * s,
-		     w->w - 48 * s, VK_RGB(0xe2e5eb));
+		const char *message = v->message[0] ? v->message : viewer_empty;
+		int width = vk_text_width(w->font, VK_REGULAR, 13 * s, message);
+		if (width > w->w - 48 * s) width = w->w - 48 * s;
+		text(w, c, message, (w->w - width) / 2, (w->h + g.top - 32 * s) / 2, 32 * s,
+		     width, VK_RGB(v->message[0] ? LOOK_TEXT : LOOK_MUTED));
 	}
 	draw_bar(w, c, g);
 }
@@ -123,23 +126,23 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 {
 	struct viewer *v = w->user;
 	int s = w->scale;
-	vk_rrect(c, 0, 0, w->w, g.top, 0, VK_RGB(0x1a1d23));
+	vk_rrect(c, 0, 0, w->w, g.top, 0, VK_RGB(LOOK_PANEL));
 	vwin_dots_draw(w, c, 0, g.top, v->dot_hover, v->dot_down);
 	for (int i = 0; i < BUTTONS; i++) {
 		if (i <= NEXT && v->doc.pages <= 1) continue;
 		int x = button_x(v, i) * s, width = buttons[i].width * s;
 		int on = enabled(v, i);
-		uint32_t bg = i == FIT && v->fit && on ? 0x334b67 : on ? 0x2a2f38 : 0x20242c;
-		vk_rrect(c, x, 7 * s, width, 28 * s, 5 * s, VK_RGB(bg));
+		uint32_t bg = i == FIT && v->fit && on ? LOOK_SELECTED : on ? LOOK_LINE : LOOK_TILE;
+		vk_rrect(c, x, 8 * s, width, 32 * s, 8 * s, VK_RGB(bg));
 		int tw = vk_text_width(w->font, VK_REGULAR, 13 * s, buttons[i].label);
-		text(w, c, buttons[i].label, x + (width - tw) / 2, 7 * s, 28 * s, width, VK_RGB(on ? 0xf0f2f6 : 0x777e88));
+		text(w, c, buttons[i].label, x + (width - tw) / 2, 8 * s, 32 * s, width, VK_RGB(on ? LOOK_TEXT : LOOK_DISABLED));
 	}
 	if (v->doc.backend) {
 		char buf[72];
 		if (v->doc.pages > 1) snprintf(buf, sizeof buf, "%d / %d   %.0f%%", v->page + 1, v->doc.pages, g.scale * 100);
 		else snprintf(buf, sizeof buf, "%.0f%%", g.scale * 100);
 		int tx = button_x(v, ACTUAL) + buttons[ACTUAL].width + 14;
-		text(w, c, buf, tx * s, 7 * s, 28 * s, w->w - (tx + 10) * s, VK_RGB(0xbec6d3));
+		text(w, c, buf, tx * s, 8 * s, 32 * s, w->w - (tx + 10) * s, VK_RGB(LOOK_MUTED));
 	}
 }
 
@@ -177,7 +180,7 @@ static void act(struct vwin *w, int button)
 	case PREV: page(w, v->page - 1); return;
 	case NEXT: page(w, v->page + 1); return;
 	case SMALLER: case LARGER:
-		zoom(w, button == LARGER ? 1.25 : 0.8, w->w / 2, (w->h + 42 * w->scale) / 2);
+		zoom(w, button == LARGER ? 1.25 : 0.8, w->w / 2, (w->h + LOOK_TOP * w->scale) / 2);
 		return;
 	default:
 		v->fit = button == FIT;
@@ -216,10 +219,10 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 	if (state == VW_PTR_UP && button == BTN_LEFT && v->btn_down >= 0) {
 		int i = v->btn_down;
 		v->btn_down = -1;
-		if (y >= 7 * s && y < 35 * s && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) { act(w, i); return; }
+		if (y >= 8 * s && y < 40 * s && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) { act(w, i); return; }
 	}
 	/* the window buttons: hover shows them lit; a press and a let-go on the same one does it */
-	int dot = state == VW_PTR_LEAVE ? -1 : vwin_dot_at(w, 0, 42 * s, x, y);
+	int dot = state == VW_PTR_LEAVE ? -1 : vwin_dot_at(w, 0, LOOK_TOP * s, x, y);
 	if (state == VW_PTR_UP && button == BTN_LEFT) {
 		int was = v->dot_down;
 		v->dot_down = -1;
@@ -236,14 +239,14 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 		v->last_y = y;
 	}
 	if (state != VW_PTR_DOWN || button != BTN_LEFT) return;
-	if (y >= 42 * s) {
+	if (y >= LOOK_TOP * s) {
 		v->drag = 1;
 		v->last_x = x;
 		v->last_y = y;
 	} else {
 		v->press_x = x; v->press_y = y;
 		if (dot >= 0) { v->dot_down = dot; vwin_redraw(w); return; }
-		if (y >= 7 * s && y < 35 * s)
+		if (y >= 8 * s && y < 40 * s)
 			for (int i = 0; i < BUTTONS; i++)
 				if ((i > NEXT || v->doc.pages > 1) && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) {
 					v->btn_down = i;           /* (done when let go on it: a drag from it moves the window) */

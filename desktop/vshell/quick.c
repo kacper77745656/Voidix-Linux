@@ -12,7 +12,11 @@
 #define INNER_X 17
 #define INNER_W 326
 #define TILE_H 84
-#define TILE_W ((INNER_W - 16) / 3.0f)
+static float tile_width(int row)
+{
+	int columns = row ? 2 : 3;
+	return (INNER_W - (columns - 1) * 8) / (float)columns;
+}
 #define TRACK_X 47            /* 17 + icon 18 + gap 12 */
 #define TRACK_W 256           /* up to 12 before the value box (28 wide) */
 #define SLIDER_Y0 209         /* 17 + 84 + 8 + 84 + 16 */
@@ -49,13 +53,14 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 {
 	struct quick *q = Q(sh);
 	int sc = sh->scale;
-	float x = (float)INNER_X + (float)(i % 3) * (TILE_W + 8), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
+	float width = tile_width(i / 3);
+	float x = (float)INNER_X + (float)(i % 3) * (width + 8), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
 	uint32_t fill = disabled ? C_TILE_OFF : on ? C_ACTIVE : C_TILE;
 	if (!disabled && q->hover == i) fill = q->down == i ? C_PRESSED : on ? C_PRESSED : C_ACTIVE;
-	vk_rrect(c, x * (float)sc, y * (float)sc, TILE_W * (float)sc, (float)(TILE_H * sc), (float)(12 * sc), fill);
+	vk_rrect(c, x * (float)sc, y * (float)sc, width * (float)sc, (float)(TILE_H * sc), (float)(12 * sc), fill);
 	uint32_t fg = disabled ? C_DISABLED : C_TEXT;
 	vk_icon(c, icon, (int)((x + 12) * (float)sc), (int)((y + 12) * (float)sc), 18 * sc, fg);
-	float maxw = TILE_W - 24;
+	float maxw = width - 24;
 	draw_text(sh, c, VK_REGULAR, 14, x + 12, y + 12 + 18 + 8, 17, label, fg, maxw);
 	draw_text(sh, c, VK_REGULAR, 12, x + 12, y + 12 + 18 + 8 + 17, 15, status, disabled ? C_DISABLED : on ? C_ON_TEXT2 : C_TEXT2, maxw);
 }
@@ -98,13 +103,13 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 {
 	struct shell *sh = p->data;
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(16 * sc), (float)sc, C_MENU, C_EDGE);
+	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(12 * sc), (float)sc, C_MENU, C_EDGE);
 	char st[96];
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
 	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
-	tile(sh, c, 3, VK_ICON_BATTERY, "Saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
-	tile(sh, c, 4, VK_ICON_MIC, "Mic", sh->mic ? "On" : "Off", sh->mic, 0);             /* off at every start: only the user switches it on */
+	tile(sh, c, 3, VK_ICON_BATTERY, "Power saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
+	tile(sh, c, 4, VK_ICON_MIC, "Microphone", sh->mic ? "On" : "Off", sh->mic, 0);             /* off at every start: only the user switches it on */
 	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh), bright_pct(sh), 0);
 	slider(sh, c, 1, VK_ICON_KEYBOARD, kbd_pct(sh), sh->kbd_light, sh->kbd_max <= 0);
 	int vol = sh->muted ? 0 : sh->volume;
@@ -118,11 +123,12 @@ static int tile_at(int x, int y)
 	for (int row = 0; row < 2; row++) {
 		int y0 = 17 + row * TILE_ROW_STEP;
 		if (y < y0 || y >= y0 + TILE_H) continue;
-		for (int col = 0; col < 3; col++) {
+		float width = tile_width(row);
+		for (int col = 0; col < (row ? 2 : 3); col++) {
 			int id = row * 3 + col;
-			if (id == 2 || id > 4) continue;                    /* the Bluetooth tile is not a button; the rest of row two is empty */
-			float bx = (float)INNER_X + (float)col * (TILE_W + 8);
-			if ((float)x >= bx && (float)x < bx + TILE_W) return id;
+			if (id == 2) continue;
+			float bx = (float)INNER_X + (float)col * (width + 8);
+			if ((float)x >= bx && (float)x < bx + width) return id;
 		}
 	}
 	return -1;

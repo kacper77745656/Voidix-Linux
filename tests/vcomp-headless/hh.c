@@ -261,6 +261,7 @@ static void info(void)
 	wl_list_for_each(pn, &srv->shell.panels, link) if (pn->layer == 0) { bars++; bars_shown += pn->shown; }
 	fprintf(stderr, "hh: bar panels %d, shown %d\n", bars, bars_shown);   /* the pill or bar (auto-hide, full screen) */
 	fprintf(stderr, "hh: %d windows, %d clients, kb focus %p\n", n, srv_client_count(srv), (void *)srv->seat.kb_focus);
+	fprintf(stderr, "hh: reserved %d\n", srv->out.height / srv->out.scale - srv->work.h);
 }
 
 /* Where the shell's panels take the pointer, every 2 logical pixels: one line per row, '1' where a panel's visible pixel is

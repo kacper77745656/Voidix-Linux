@@ -48,6 +48,8 @@ void draw_glyph(struct screen *s, int x, int y, uint32_t cp, uint32_t fg, uint32
 /* Draw UTF-8 text; returns the width in pixels. */
 int draw_text(struct screen *s, int x, int y, const char *utf8, uint32_t fg, uint32_t bg);
 int text_width(const char *utf8);
+void draw_unlock(struct screen *screen, const char *input, unsigned length, int busy, int caps,
+                 const char *message, int offset, int full);
 /* Decode one UTF-8 character; returns bytes used (at least 1). */
 int utf8_decode(const char *p, uint32_t *cp);
 

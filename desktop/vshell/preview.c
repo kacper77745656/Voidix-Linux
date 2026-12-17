@@ -53,11 +53,11 @@ static void pv_draw(struct panel *p, struct vk_canvas *c)
 		if (i == v->hover) vk_rrect(c, (float)(x * sc), (float)(PAD * sc), (float)(cw * sc), (float)((PANEL_H - 2 * PAD) * sc), (float)(10 * sc), v->down == i ? C_PRESSED : C_ACTIVE);
 		draw_text(sh, c, VK_REGULAR, 12, (float)(x + 10), (float)PAD, (float)TITLE_H, w && w->title[0] ? w->title : "Window", C_TEXT, (float)(cw - 20 - CLOSE - 6));
 		int bx = x + cw - 6 - CLOSE, by = PAD + (TITLE_H - CLOSE) / 2;
-		if (i == v->hover && v->hover_close) vk_rrect(c, (float)(bx * sc), (float)(by * sc), (float)(CLOSE * sc), (float)(CLOSE * sc), (float)(6 * sc), VK_RGB(0xc0392b));
+		if (i == v->hover && v->hover_close) vk_rrect(c, (float)(bx * sc), (float)(by * sc), (float)(CLOSE * sc), (float)(CLOSE * sc), (float)(6 * sc), VK_RGB(LOOK_DANGER));
 		vk_icon(c, VK_ICON_CLOSE, (bx + 3) * sc, (by + 3) * sc, (CLOSE - 6) * sc, C_TEXT);
 		/* behind the live picture (seen when the app has not drawn yet): a dark box and the app's icon */
 		int tx = x + 10, ty = PAD + TITLE_H, tw = cw - 20;
-		vk_rrect(c, (float)(tx * sc), (float)(ty * sc), (float)(tw * sc), (float)(THUMB_H * sc), (float)(6 * sc), VK_RGB(0x0b0c10));
+		vk_rrect(c, (float)(tx * sc), (float)(ty * sc), (float)(tw * sc), (float)(THUMB_H * sc), (float)(6 * sc), VK_RGB(LOOK_FIELD));
 		if (w) draw_app_icon(sh, c, app_by_id(sh, w->app_id), w->app_id, (tx + tw / 2 - 16) * sc, (ty + THUMB_H / 2 - 16) * sc, 32 * sc);
 	}
 }

@@ -13,18 +13,18 @@
 # rows sent to the GPU are counted (in small steps of 3 lines, at most an eighth of full) and the app's processor time is compared (at most two thirds: each picture still moves the whole band in the app's own memory).
 # Usage: sh tests/terminal/incremental.sh   (after bd.sh plain and bhh.sh plain)
 R=$(cd "$(dirname "$0")/../.." && pwd)
-HH=${HH:-/home/claude/build/work-plain/hh}
-VT=${VT:-/home/claude/build/work-plain/desktop/vapps/vterminal}
+B=${B:-$HOME/vwork/plain}
+HH=${HH:-$B/hh}
+VT=${VT:-$B/desktop/vapps/vterminal}
 T=$(mktemp -d /tmp/claude-0/tinc.XXXXXX)
 pass=0 fail=0
 ok() { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
 tic -x -o $T/terminfo $R/core/vterm/voidix.ti 2>/dev/null || { mkdir -p $T/terminfo; tic -x -o $T/terminfo $R/core/vterm/voidix.ti; }
-mkdir -p /usr/share/apps; cp $R/desktop/apps/terminal.app /usr/share/apps/terminal.app
 run() {   # run MODE-DIR ENV...
 	O=$T/$1; shift; mkdir -p $O/sock $O/home
 	{
-	echo "1500 click 1122 188"
+	echo "1500 click 309 194"
 	echo "2500 type seq 1 3000"
 	echo "2600 key 28"
 	echo "4000 move 700 450"
@@ -37,10 +37,10 @@ run() {   # run MODE-DIR ENV...
 	echo "$t texrows scroll"; t=$((t+10))
 	echo "$t type echo hi"; t=$((t+100)); echo "$t key 28"; t=$((t+500)); echo "$t shot $O/s$k.ppm"; k=$((k+1))
 	t=$((t+100)); echo "$t down 300 600"; t=$((t+50)); echo "$t move 500 640"; t=$((t+50)); echo "$t up"; t=$((t+400)); echo "$t shot $O/s$k.ppm"; k=$((k+1))
-	t=$((t+100)); echo "$t move 204 20"; t=$((t+400)); echo "$t shot $O/s$k.ppm"; k=$((k+1))
+	t=$((t+100)); echo "$t move 278 24"; t=$((t+400)); echo "$t shot $O/s$k.ppm"; k=$((k+1))
 	echo "$((t+500)) quit"
 	} > $O/script
-	HH_SCALE=2 HH_NO_GRAB=1 $HHENV $HH $O/sock /usr/share/fonts/inter $O/script 2880 1800 > $O/hh.log 2>&1 &
+	VCOMP_APPS_DIR="$R/desktop/apps" HH_SCALE=2 HH_NO_GRAB=1 $HHENV $HH $O/sock /usr/share/fonts/inter $O/script 2880 1800 > $O/hh.log 2>&1 &
 	HP=$!
 	sleep 0.6
 	(cd $O/home && env -i PATH=/usr/bin:/bin HOME=$O/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$O/sock WAYLAND_DISPLAY=wayland-0 "$@" $VT > $O/vt.log 2>&1) &

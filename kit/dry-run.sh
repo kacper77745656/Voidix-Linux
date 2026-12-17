@@ -5,8 +5,6 @@
 #   usage: sh kit/dry-run.sh kit-out/build-kit-NAME.tar [INSTALLED-PACKAGES]
 # INSTALLED-PACKAGES: names the pretend vx says are installed (default: everything the recipes in the kit list under `needs`,
 # so only the recipes themselves are installed). Name some less to try the "needs a package that is not installed" branch.
-# A kit with a boot file (BOOT= in make-kit.sh): give ESP=DIR, a folder holding a copy of the laptop's current BOOTX64.EFI;
-# without it the boot step looks at the real /boot/EFI/BOOT and stops (2026-12-06, kit m35).
 set -e
 TAR=$1; INSTALLED=$2
 [ -f "$TAR" ] || { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
@@ -14,6 +12,15 @@ D=$(mktemp -d "${TMPDIR:-/tmp}/dry.XXXXXX")
 trap 'rm -rf "${D:?}"' EXIT
 mkdir -p "$D/k" "$D/bin" "$D/tools"
 tar -xf "$TAR" -C "$D/k"
+mkdir "$D/esp"
+if [ -f "$D/k/boot-step.sh" ]; then
+	[ -n "${ESP:-}" ] && [ -f "$ESP/BOOTX64.EFI" ] || {
+		echo "A boot kit needs ESP=DIR containing the previous BOOTX64.EFI (only read, never changed)"
+		exit 1
+	}
+	cp "$ESP/BOOTX64.EFI" "$D/esp/BOOTX64.EFI"
+fi
+export ESP="$D/esp"
 [ -f "$D/k/next.sh" ] && sh -n "$D/k/next.sh" || { echo "no next.sh, or it has a syntax error"; exit 1; }
 [ -n "$INSTALLED" ] || INSTALLED="bash curl ca-certificates $(cat "$D"/k/recipes/*/info | sed -n 's/^needs *= *//p' | tr '\n' ' ')"
 # Package files that the build and run-time needs expect on the laptop.

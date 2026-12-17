@@ -1,7 +1,7 @@
 #!/bin/sh
 # (2026-12-15) The look redesign, step 6: the shell's colours come from the look file (pill, pilltext, accent, menus; vshell
 # bar.c shell_colours). hh 1440 x 900 scale 1 with vshell; the Windows key opens the start menu, then a picture:
-#   - default look: many pixels of the old pill colour 12141a at the bottom, and of the old menu colour 181a20;
+#   - default look: many pixels of the old pill colour 191c21 at the bottom, and of the old menu colour 20242b;
 #   - pill 2a1418, menus 141d30: those colours instead, and none of the old ones;
 #   - then the look file is changed while the shell runs (pill 0f2422): the pill is drawn again in the new colour.
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/colours.sh   (after bd.sh plain and bhh.sh plain)
@@ -40,13 +40,13 @@ if [ -n "$3" ]; then sleep 3.6; printf "$3" > $D/look/new; mv $D/look/new $D/loo
 wait $HP; kill $SP 2> /dev/null; wait 2> /dev/null
 }
 run def ''
-n=$(count $T/def/a.ppm 12141a 820 900); [ $n -gt 1000 ] && ok "default: the pill in 12141a ($n px)" || bad "default: pill 12141a $n px"
-n=$(count $T/def/a.ppm 181a20 400 820); [ $n -gt 20000 ] && ok "default: the start menu in 181a20 ($n px)" || bad "default: menu 181a20 $n px"
+n=$(count $T/def/a.ppm 191c21 820 900); [ $n -gt 1000 ] && ok "default: the pill in 191c21 ($n px)" || bad "default: pill 191c21 $n px"
+n=$(count $T/def/a.ppm 20242b 400 820); [ $n -gt 20000 ] && ok "default: the start menu in 20242b ($n px)" || bad "default: menu 20242b $n px"
 run own 'pill 2a1418\naccent d6338f\nmenus 141d30\n' 'pill 0f2422\naccent d6338f\nmenus 141d30\n'
-n=$(count $T/own/a.ppm 2a1418 820 900); o=$(count $T/own/a.ppm 12141a 820 900)
-[ $n -gt 1000 ] && [ $o = 0 ] && ok "own: the pill in 2a1418 ($n px, none of 12141a)" || bad "own: pill 2a1418 $n px, 12141a $o px"
-n=$(count $T/own/a.ppm 141d30 400 820); o=$(count $T/own/a.ppm 181a20 400 820)
-[ $n -gt 20000 ] && [ $o = 0 ] && ok "own: the start menu in 141d30 ($n px, none of 181a20)" || bad "own: menu 141d30 $n px, 181a20 $o px"
+n=$(count $T/own/a.ppm 2a1418 820 900); o=$(count $T/own/a.ppm 191c21 820 900)
+[ $n -gt 1000 ] && [ $o = 0 ] && ok "own: the pill in 2a1418 ($n px, none of 191c21)" || bad "own: pill 2a1418 $n px, 191c21 $o px"
+n=$(count $T/own/a.ppm 141d30 400 820); o=$(count $T/own/a.ppm 20242b 400 820)
+[ $n -gt 20000 ] && [ $o = 0 ] && ok "own: the start menu in 141d30 ($n px, none of 20242b)" || bad "own: menu 141d30 $n px, 20242b $o px"
 n=$(count $T/own/b.ppm 0f2422 820 900); [ $n -gt 1000 ] && ok "look changed while running: the pill drawn again in 0f2422 ($n px)" || bad "changed: pill 0f2422 $n px"
 echo "$pass passed, $fail failed  (files in $T)"
 [ $fail = 0 ]

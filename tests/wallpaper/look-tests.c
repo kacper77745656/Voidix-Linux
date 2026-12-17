@@ -9,24 +9,6 @@
 static int pass, failn;
 static void ok(int c, const char *what) { printf("%s %s\n", c ? "ok  " : "FAIL", what); if (c) pass++; else failn++; }
 
-static double lum(uint32_t q) { return 0.2126 * (q >> 16 & 255) + 0.7152 * (q >> 8 & 255) + 0.0722 * (q & 255); }
-
-/* How sharp: at the brightest pixel of a box, the width (in pixels) where it is above half its height over the darkest pixel
-   near it, measured along x (dx 1) or along y (dx 0). */
-static int peak_width(const uint32_t *pix, int w, int x0, int y0, int x1, int y1, int dx, int *at_x, int *at_y)
-{
-	int bx = x0, by = y0;
-	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (lum(pix[(size_t)y * w + x]) > lum(pix[(size_t)by * w + bx])) { bx = x; by = y; }
-	double top = lum(pix[(size_t)by * w + bx]), base = top;
-	for (int k = -20; k <= 20; k++) { int x = bx + (dx ? k : 0), y = by + (dx ? 0 : k); double l = lum(pix[(size_t)y * w + x]); if (l < base) base = l; }
-	double half = base + (top - base) / 2;
-	int n = 1;
-	for (int k = 1; k < 20 && lum(pix[(size_t)(by + (dx ? 0 : k)) * w + bx + (dx ? k : 0)]) >= half; k++) n++;
-	for (int k = 1; k < 20 && lum(pix[(size_t)(by - (dx ? 0 : k)) * w + bx - (dx ? k : 0)]) >= half; k++) n++;
-	*at_x = bx; *at_y = by;
-	return n;
-}
-
 int main(int argc, char **argv)
 {
 	if (argc != 2) return 2;
@@ -34,28 +16,28 @@ int main(int argc, char **argv)
 	char p[600];
 	struct look l, r;
 	look_read(d, &r);
-	ok(!r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "slant"), "no file: the defaults (pills, centre, 56, icons 100, 100, slant)");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "mountains"), "no file: the defaults (bar, centre, 56, icons 100, 100, mountains)");
 	look_defaults(&l);
-	l.bar = 1; l.left = 1; l.size = 72; l.icons = 130; l.opacity = 35; snprintf(l.wallpaper, sizeof l.wallpaper, "night"); snprintf(l.picture, sizeof l.picture, "/root/Gallery/a b.jpg");
+	l.bar = 1; l.left = 1; l.size = 72; l.icons = 130; l.opacity = 35; snprintf(l.wallpaper, sizeof l.wallpaper, "coast"); snprintf(l.picture, sizeof l.picture, "/root/Gallery/a b.jpg");
 	ok(look_write(d, &l) == 0, "written");
 	look_read(d, &r);
-	ok(r.bar && r.left && r.size == 72 && r.icons == 130 && r.opacity == 35 && !strcmp(r.wallpaper, "night") && !strcmp(r.picture, "/root/Gallery/a b.jpg"), "read back the same (a picture path with a space too)");
+	ok(r.bar && r.left && r.size == 72 && r.icons == 130 && r.opacity == 35 && !strcmp(r.wallpaper, "coast") && !strcmp(r.picture, "/root/Gallery/a b.jpg"), "read back the same (a picture path with a space too)");
 	snprintf(p, sizeof p, "%s/look", d);
 	FILE *f = fopen(p, "w");
 	fprintf(f, "style sideways\napps right\nsize 500\nicons 999\nopacity -3\nwallpaper ../../etc/passwd\njunk\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "slant"), "nonsense values: the defaults instead");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "mountains"), "nonsense values: the defaults instead");
 	f = fopen(p, "w");
 	fprintf(f, "style bar\nwallpaper waves-blue\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(r.bar && !strcmp(r.wallpaper, "slant"), "a removed wallpaper (waves-blue): the slant instead, the rest kept");
+	ok(r.bar && !strcmp(r.wallpaper, "mountains"), "a removed wallpaper (waves-blue): the mountains instead, the rest kept");
 	f = fopen(p, "w");
 	fprintf(f, "wallpaper dunes\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!strcmp(r.wallpaper, "slant"), "another removed one (dunes): the slant");
+	ok(!strcmp(r.wallpaper, "mountains"), "another removed one (dunes): the mountains");
 	/* the redesign's keys (2026-12-15) */
 	look_defaults(&l);
 	ok(l.buttons == LOOK_BTN_COBALT && l.anim == LOOK_ANIM_FLOW && l.speed == 1 && !l.min_shared && !l.max_gap && l.corners == 2
@@ -86,45 +68,14 @@ int main(int argc, char **argv)
 	   && look_dot_colour(&l, LOOK_DOT_CLOSE, 0, 0, 0) == look_dot_colour(&l, LOOK_DOT_MAX, 0, 0, 0)
 	   && (l.buttons = LOOK_BTN_MAGENTA, look_dot_colour(&l, LOOK_DOT_CLOSE, 1, 0, 0) == 0xd6338f),
 	   "dots: each its own colour, grey when the window is not active, magenta set");
-	/* the built-in list: slant, smoke, night; each id known, each kind its own; each drawn whole, dark, and not flat; Smoke
-	   and Night drawn at the screen's full size (maintainer: the half-size ones were blurry) */
-	int seen[WP_COUNT] = { 0 }, list_ok = look_nwallpapers == 3 && !strcmp(look_wallpapers[0].id, "slant")
-	                                     && !strcmp(look_wallpapers[1].id, "smoke") && !strcmp(look_wallpapers[2].id, "night");
-	for (int i = 0; i < look_nwallpapers; i++) {
-		int k = look_wallpapers[i].kind;
-		if (k < 0 || k >= WP_COUNT || seen[k]++ || look_wallpaper_kind(look_wallpapers[i].id) != k) list_ok = 0;
-	}
-	ok(list_ok, "the list: Slant, Smoke, Night; every id leads to its own kind");
-	ok(draw_wallpaper_div(WP_SMOKE) == 1 && draw_wallpaper_div(WP_NIGHT) == 1 && draw_wallpaper_div(WP_SLANT) == 8,
-	   "Smoke and Night are drawn at the screen's full size, the slant at an eighth");
-	for (int i = 0; i < look_nwallpapers; i++) {
-		int k = look_wallpapers[i].kind, dv = draw_wallpaper_div(k);
-		struct canvas c = { (2880 + dv - 1) / dv, (1800 + dv - 1) / dv, NULL };
-		c.pix = malloc((size_t)c.w * c.h * 4);
-		for (int j = 0; j < c.w * c.h; j++) c.pix[j] = 0xff00ff01;              /* a mark no drawing leaves */
-		draw_wallpaper(&c, k, 2880, 1800);
-		double sum = 0, lo = 255, hi = 0;
-		int left = 0;
-		for (int j = 0; j < c.w * c.h; j++) {
-			uint32_t q = c.pix[j];
-			if (q == 0xff00ff01) left++;
-			double y = 0.2126 * (q >> 16 & 255) + 0.7152 * (q >> 8 & 255) + 0.0722 * (q & 255);
-			sum += y; if (y < lo) lo = y; if (y > hi) hi = y;
-		}
-		double mean = sum / (c.w * c.h);
-		char what[200];
-		snprintf(what, sizeof what, "%s (drawn at 1/%d, %dx%d): every pixel drawn, dark (mean brightness %.0f of 255), not flat (%.0f to %.0f)",
-		         look_wallpapers[i].name, dv, c.w, c.h, mean, lo, hi);
-		ok(!left && mean < 60 && hi - lo > 15 && dv >= 1, what);
-		if (k == WP_SMOKE || k == WP_NIGHT) {          /* sharp on the screen itself: a line of smoke across, a star along */
-			int ax, ay, pw = k == WP_SMOKE ? peak_width(c.pix, c.w, 1900, 600, 1901, 1300, 0, &ax, &ay)
-			                               : peak_width(c.pix, c.w, 100, 100, 2780, 900, 1, &ax, &ay);
-			snprintf(what, sizeof what, "%s is sharp: its %s at %d,%d is %d pixels wide at half its brightness (at most 4)",
-			         look_wallpapers[i].name, k == WP_SMOKE ? "brightest line" : "brightest star", ax, ay, pw);
-			ok(pw <= 4, what);
-		}
-		free(c.pix);
-	}
+	ok(WP_COUNT == 3 && look_wallpaper_kind("mountains") == 0 && look_wallpaper_kind("fold") == 1
+	   && look_wallpaper_kind("coast") == 2 && look_wallpaper_kind("picture") == -1, "three built-in scenes");
+	f = fopen(p, "w");
+	fprintf(f, "wallpaper smoke\nstyle pill\naccent 4a7ac4\nmenus 2468ac\n");
+	fclose(f);
+	look_read(d, &r);
+	ok(!r.bar && !strcmp(r.wallpaper, "mountains") && r.accent == LOOK_ACCENT_DEFAULT && r.menus == 0x2468ac,
+	   "legacy wallpaper and accent migrate, personal choices stay");
 	/* the picture */
 	int w = 300, h = 200;
 	uint32_t *pix = malloc((size_t)w * h * 4);

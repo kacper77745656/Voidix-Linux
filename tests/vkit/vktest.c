@@ -97,6 +97,12 @@ int main(int argc, char **argv)
 		check(w2 > w, "SemiBold is wider than Regular");
 		int drawn = vk_text(&s, f, VK_REGULAR, 28, 20, 290, 40, "Hello, Voidix", VK_RGB(0xe8eaf0), 400);
 		check(drawn == w, "the width drawn is the width measured");
+		const char *labels[] = { "Cut", "New folder", "Move to the Trash" };
+		for (unsigned index = 0; index < sizeof labels / sizeof labels[0]; index++) {
+			int width = vk_text_width(f, VK_REGULAR, 14, labels[index]);
+			int actual = vk_text(&s, f, VK_REGULAR, 14, 0, -40, 20, labels[index], VK_RGB(0xffffff), width);
+			check(actual == width, "a toolbar label fits its measured width");
+		}
 		vk_text(&s, f, VK_SEMIBOLD, 28, 20, 330, 40, "6:37 PM", VK_RGB(0xe8eaf0), 400);
 		vk_text(&s, f, VK_REGULAR, 22, 200, 336, 30, "17/10/2026", VK_RGB(0x8c93a3), 400);
 		vk_text(&s, f, VK_REGULAR, 26, 20, 380, 40, "A very long title that does not fit", VK_RGB(0xe8eaf0), 200);

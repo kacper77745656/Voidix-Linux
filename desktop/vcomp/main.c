@@ -478,16 +478,24 @@ static void bg_make(struct vcomp *v, int force)
 	look_read(v->look_dir, &l);
 	if (v->srv) srv_set_look(v->srv, &l);          /* the windows' dots, corners and maximise style */
 	char key[600], path[600];
-	snprintf(path, sizeof path, "%s/wallpaper", v->look_dir);
-	struct stat st;
-	if (!strcmp(l.wallpaper, "picture") && stat(path, &st) == 0)
-		snprintf(key, sizeof key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
-	else snprintf(key, sizeof key, "%s", strcmp(l.wallpaper, "picture") ? l.wallpaper : "slant");
+	int custom = !strcmp(l.wallpaper, "picture");
+	if (custom) {
+		struct stat st;
+		snprintf(path, sizeof path, "%s/wallpaper", v->look_dir);
+		if (stat(path, &st) == 0)
+			snprintf(key, sizeof key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
+		else custom = 0;
+	}
+	if (!custom) {
+		int index = look_wallpaper_kind(l.wallpaper);
+		snprintf(key, sizeof key, "%s", look_wallpapers[index < 0 ? 0 : index].id);
+		snprintf(path, sizeof path, LOOK_ART_DIR "/%s", look_wallpapers[index < 0 ? 0 : index].id);
+	}
 	if (!force && v->background.texture && !strcmp(key, v->wp_key)) return;
 	double t0 = mono_us();
 	struct gpu_wallpaper bg = { 0 };
 	const char *what = key;
-	if (!strncmp(key, "picture", 7)) {
+	{
 		int pw, ph, w, h;
 		uint32_t *pix = look_picture_read(path, &pw, &ph), *fit = NULL;
 		/* Settings cut it for this screen already: then it goes up as it is, without a second copy of 20 MB (review
@@ -498,20 +506,20 @@ static void bg_make(struct vcomp *v, int force)
 		}
 		else if (pix) fit = draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
 		free(pix);
-		if (fit) { bg = gpu_wallpaper_new(&v->gpu, w, h, fit, 0); what = "the user's picture"; }
-		else fprintf(stderr, "vcomp: the wallpaper picture cannot be read (%s): the slant instead\n", strerror(errno));
-		free(fit);
-		if (fit) gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
+		if (fit) {
+			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, 0);
+			gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
+			free(fit);
+		} else fprintf(stderr, "vcomp: wallpaper not available: using fallback\n");
 		malloc_trim(0);                                /* the 20 MB back to the system at once */
 	}
 	if (!bg.texture) {
-		int kind = look_wallpaper_kind(strncmp(key, "picture", 7) ? key : "slant");
-		int div = draw_wallpaper_div(kind);
+		int div = 8;
 		struct canvas bc = { (v->kms.width + div - 1) / div, (v->kms.height + div - 1) / div, NULL };
 		bc.pix = calloc((size_t)bc.w * bc.h, 4);
 		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory for the wallpaper\n"); return; }
-		draw_wallpaper(&bc, kind, v->kms.width, v->kms.height);
-		bg = gpu_wallpaper_new(&v->gpu, bc.w, bc.h, bc.pix, kind == WP_SMOKE || kind == WP_NIGHT);
+		draw_background_small(&bc, v->kms.width, v->kms.height);
+		bg = gpu_wallpaper_new(&v->gpu, bc.w, bc.h, bc.pix, 0);
 		free(bc.pix);
 	}
 	if (!bg.texture) { fprintf(stderr, "vcomp: could not upload wallpaper\n"); return; }
@@ -732,7 +740,7 @@ int main(int argc, char **argv)
 		kms_close(&v->kms);
 		return 1;
 	}
-	/* the background: the wallpaper of the look (the slant unless Settings chose another), watched for changes */
+	/* the background: the wallpaper of the look (Mountains unless Settings chose another), watched for changes */
 	mkdir(v->look_dir, 0755);
 	v->look_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (v->look_fd >= 0 && inotify_add_watch(v->look_fd, v->look_dir, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {

@@ -102,7 +102,7 @@ static void button_rects(const struct window *w, struct rect out[3])
 	struct rect c = window_content_rect(w);
 	static const int zone_dot[3] = { LOOK_DOT_MIN, LOOK_DOT_MAX, LOOK_DOT_CLOSE };
 	for (int i = 0; i < 3; i++) {
-		int cx = c.x + LOOK_DOT_X + zone_dot[i] * LOOK_DOT_STEP, cy = c.y + LOOK_DOT_X;
+		int cx = c.x + LOOK_DOT_X + zone_dot[i] * LOOK_DOT_STEP, cy = c.y + LOOK_TOP / 2;
 		out[i] = (struct rect){ cx - LOOK_DOT_STEP / 2, cy - LOOK_DOT_STEP / 2, LOOK_DOT_STEP, LOOK_DOT_STEP };
 	}
 }
@@ -110,7 +110,7 @@ static void button_rects(const struct window *w, struct rect out[3])
 static struct rect dots_rect(const struct window *w)
 {
 	struct rect c = window_content_rect(w);
-	return (struct rect){ c.x + LOOK_DOT_X - LOOK_DOT_STEP / 2, c.y + LOOK_DOT_X - LOOK_DOT_STEP / 2, 3 * LOOK_DOT_STEP, LOOK_DOT_STEP };
+	return (struct rect){ c.x + LOOK_DOT_X - LOOK_DOT_STEP / 2, c.y + LOOK_TOP / 2 - LOOK_DOT_STEP / 2, 3 * LOOK_DOT_STEP, LOOK_DOT_STEP };
 }
 
 static void damage_logical(struct srv *s, struct rect r) { srv_damage_phys(s, phys(s, r)); }
@@ -302,21 +302,21 @@ void wm_render_overlays(struct srv *s)
 	if (m->snap_cand && m->mode == WM_MOVE && m->moved) {
 		struct rect o = snap_rect(s, m->snap_cand);
 		o.x += 4; o.y += 4; o.w -= 8; o.h -= 8;
-		outline(s, phys(s, o), sc, COL_ACCENT);
+		outline(s, phys(s, o), sc, s->look.accent);
 	}
 	if (m->alt_active && m->alt_n) {
 		struct rect panel;
 		int first, nvis;
 		alt_layout(s, &panel, &first, &nvis);
 		struct rect pp = phys(s, panel);
-		rbox(s, pp, COL_BORDER, 14 * sc);
-		rbox(s, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, COL_PANEL, 13 * sc);
+		rbox(s, pp, COL_BORDER, 12 * sc);
+		rbox(s, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, s->look.menus, 11 * sc);
 		for (int i = 0; i < nvis; i++) {
 			struct window *w = m->alt_list[first + i];
 			struct rect item = phys(s, (struct rect){ panel.x + ALT_PAD + i * (ALT_ITEM_W + ALT_GAP), panel.y + ALT_PAD, ALT_ITEM_W, ALT_ITEM_H });
 			int sel = first + i == m->alt_sel;
 			if (sel) {
-				rbox(s, item, COL_ACCENT, 10 * sc);
+				rbox(s, item, s->look.accent, 10 * sc);
 				rbox(s, (struct rect){ item.x + sc, item.y + sc, item.w - 2 * sc, item.h - 2 * sc }, COL_SELECT, 9 * sc);
 			}
 			struct rect icon = { item.x + 12 * sc, item.y + 12 * sc, 32 * sc, 32 * sc };
@@ -332,7 +332,7 @@ void wm_render_overlays(struct srv *s)
 			int lpx = 15 * sc, lwid = text_width(s->wm.text, TEXT_SEMIBOLD, lpx, letter);
 			struct rect screen = { 0, 0, s->out.width, s->out.height };
 			gpu_text(s->gpu, s->wm.text, TEXT_SEMIBOLD, lpx, icon.x + (icon.w - lwid) / 2, icon.y + text_baseline(s->wm.text, TEXT_SEMIBOLD, lpx, icon.h), letter, COL_TEXT, 1.0f, screen, icon.w);
-			uint32_t col = w->minimized ? 0x5f6677 : sel ? COL_TEXT : COL_TEXT_IDLE;
+			uint32_t col = w->minimized ? LOOK_DISABLED : sel ? COL_TEXT : COL_TEXT_IDLE;
 			int px = 13 * sc, tx = item.x + 56 * sc;
 			gpu_text(s->gpu, s->wm.text, TEXT_REGULAR, px, tx, item.y + text_baseline(s->wm.text, TEXT_REGULAR, px, item.h), label, col, 1.0f, screen, item.w - 56 * sc - 12 * sc);
 		}

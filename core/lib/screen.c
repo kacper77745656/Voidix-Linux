@@ -339,3 +339,30 @@ int draw_text(struct screen *s, int x, int y, const char *t, uint32_t fg, uint32
 	}
 	return x - x0;
 }
+
+void draw_unlock(struct screen *screen, const char *input, unsigned length, int busy, int caps,
+                 const char *message, int offset, int full)
+{
+	const uint32_t background = 0x191c21, accent = 0x91bfff, muted = 0xb4bece;
+	int centre = screen->width / 2, row = screen->height / 2;
+	int radius = screen->height / 180;
+	if (radius < 5) radius = 5;
+	int spacing = 4 * radius, count = 0;
+	for (unsigned pos = 0; pos < length && count < 24; pos++)
+		if (((unsigned char)input[pos] & 0xc0) != 0x80) count++;
+	int line = row + 3 * radius;
+	int status = line + FONT_H;
+	if (full) fill_rect(screen, 0, 0, screen->width, screen->height, background);
+	else fill_rect(screen, 0, row - FONT_H - radius, screen->width, 4 * radius + 5 * FONT_H, background);
+	if (!count) draw_text(screen, centre - text_width("Password") / 2, row - FONT_H / 2, "Password", muted, NO_BG);
+	for (int index = 0; index < count; index++)
+		fill_circle(screen, centre + offset + (2 * index + 1 - count) * spacing / 2,
+		            row, radius, busy ? 0x607895 : accent);
+	int width = (count > 9 ? count + 1 : 10) * spacing;
+	fill_rect(screen, centre - width / 2, line, width, 2, count ? accent : 0x52647e);
+	if (message) {
+		draw_text(screen, centre - text_width(message) / 2, status, message, muted, NO_BG);
+		status += FONT_H + FONT_H / 2;
+	}
+	if (caps) draw_text(screen, centre - text_width("Caps Lock") / 2, status, "Caps Lock", accent, NO_BG);
+}

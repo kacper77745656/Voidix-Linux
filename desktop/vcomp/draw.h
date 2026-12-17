@@ -15,14 +15,6 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
 /* The desktop background (the mock-up's dark blue-to-black slant), sampled coarsely into a small picture, for the GPU to
    stretch over a screen of full_w x full_h. */
 void draw_background_small(struct canvas *c, int full_w, int full_h);
-/* The wallpapers (maintainer, 2026-11-22): the slant above (the default), Smoke (one wide band) and Night (navy with an
-   accent-blue glow), his choices after seven dark minimal ones made that day, redrawn sharp (the four "waves" of the morning
-   are gone too). Drawn into c, whose pixels stand for points spread evenly over a screen of full_w x full_h (c may be
-   smaller: draw_wallpaper_div() says how much smaller vcomp makes it before the GPU stretches it). Also used by Settings for
-   the small previews. */
-enum { WP_SLANT, WP_SMOKE, WP_NIGHT, WP_COUNT };
-void draw_wallpaper(struct canvas *c, int kind, int full_w, int full_h);
-int draw_wallpaper_div(int kind);                 /* how much smaller than the screen to draw it (then stretched smoothly) */
 /* A picture (0x00RRGGBB, pw x ph) made to fill a screen of sw x sh: the middle part with the screen's shape is cut out
    ("Fill", maintainer choice), then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
    NULL if out of memory. *ow, *oh: its size. */

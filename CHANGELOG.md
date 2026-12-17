@@ -1,3 +1,3 @@
 # Release notes
 
-Kit m53: chromium 158-10 (window buttons on the left)
+m54: unify graphite desktop, shell and unlock screens, pack original wallpapers and isolate EFI dry runs

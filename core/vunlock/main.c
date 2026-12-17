@@ -28,11 +28,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define BG   RGB(0x1b, 0x1f, 0x2a)
-#define DOT  RGB(0xd6, 0xdb, 0xe6)
-#define DIM  RGB(0x78, 0x84, 0x9c)
-#define BUSY RGB(0x4a, 0x54, 0x68)
-
 #define ROOT_NAME "voidix-root"
 #define SYSROOT "/sysroot"
 #define GEN_DIR SYSROOT "/var/lib/vx/generations"
@@ -74,36 +69,12 @@ struct ui {
 	int full_redraw;
 };
 
-static int count_chars(const char *s, size_t n)
-{
-	int c = 0;
-	for (size_t i = 0; i < n; i++) if (((unsigned char)s[i] & 0xc0) != 0x80) c++;
-	return c;
-}
-
 static void draw(struct ui *u, int xoff)
 {
 	if (!u->have_screen) return;
 	struct screen *s = &u->scr;
-	int cy = s->height / 2;
-	int r = s->height / 150 > 6 ? s->height / 150 : 6;
-	int gap = r * 16 / 5;
-	if (u->full_redraw) { fill_rect(s, 0, 0, s->width, s->height, BG); u->full_redraw = 0; }
-	else fill_rect(s, 0, cy - 4 * r, s->width, 4 * r + 4 * FONT_H, BG);
-	int n = count_chars(u->pw, u->pwlen);
-	if (n > 24) n = 24;
-	int w = n ? (n - 1) * gap : 0;
-	for (int i = 0; i < n; i++)
-		fill_circle(s, s->width / 2 - w / 2 + i * gap + xoff, cy, r, u->busy ? BUSY : DOT);
-	/* A faint line where the dots appear, so the screen invites typing. */
-	int lw = 10 * gap;
-	fill_rect(s, s->width / 2 - lw / 2, cy + 3 * r, lw, 2, BUSY);
-	int ty = cy + 3 * r + FONT_H;
-	if (u->msg) {
-		draw_text(s, s->width / 2 - text_width(u->msg) / 2, ty, u->msg, DIM, NO_BG);
-		ty += FONT_H + FONT_H / 2;
-	}
-	if (u->kbd.caps) draw_text(s, s->width / 2 - text_width("Caps Lock") / 2, ty, "Caps Lock", DIM, NO_BG);
+	draw_unlock(s, u->pw, u->pwlen, u->busy, u->kbd.caps, u->msg, xoff, u->full_redraw);
+	u->full_redraw = 0;
 	u->caps_drawn = u->kbd.caps;
 	if (screen_flush(s) < 0) u->have_screen = 0;
 }

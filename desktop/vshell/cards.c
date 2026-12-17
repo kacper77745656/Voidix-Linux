@@ -112,7 +112,7 @@ static void card_draw(struct panel *p, struct vk_canvas *cv)
 	if (i < 0) return;
 	struct card *c = &k->c[i];
 	int sc = sh->scale;
-	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(c->h * sc), (float)(14 * sc), (float)sc, C_CARD, C_EDGE);
+	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(c->h * sc), (float)(12 * sc), (float)sc, C_CARD, C_EDGE);
 	int ic = vk_icon_by_name(c->icon);
 	if (!strcmp(c->icon, "battery")) vk_battery(cv, 17 * sc, 15 * sc, 20 * sc, 30, C_LIGHT);       /* as drawn for "Battery low" */
 	else vk_icon(cv, ic == VK_ICON_NONE ? VK_ICON_APP : ic, 17 * sc, 15 * sc, 20 * sc, C_LIGHT);
@@ -222,7 +222,7 @@ static void more_draw(struct panel *p, struct vk_canvas *cv)
 	struct cards *k = K(sh);
 	int sc = sh->scale;
 	uint32_t fill = k->more_down && k->more_hover ? C_PRESSED : k->more_hover ? C_ACTIVE : C_CARD;
-	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(MORE_H * sc), (float)(14 * sc), (float)sc, fill, C_EDGE);
+	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(MORE_H * sc), (float)(12 * sc), (float)sc, fill, C_EDGE);
 	char t[32];
 	snprintf(t, sizeof t, "+ %d more", k->n > SHOWN_MAX ? k->n - SHOWN_MAX : 0);
 	int w = text_w(sh, VK_REGULAR, 12, t);
@@ -264,7 +264,7 @@ static void level_draw(struct panel *p, struct vk_canvas *cv)
 	struct shell *sh = p->data;
 	struct cards *k = K(sh);
 	int sc = sh->scale;
-	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(LEVEL_H * sc), (float)(14 * sc), (float)sc, C_CARD, C_EDGE);
+	vk_rrect_border(cv, 0, 0, (float)(CARD_W * sc), (float)(LEVEL_H * sc), (float)(12 * sc), (float)sc, C_CARD, C_EDGE);
 	int pct = k->level_max > 0 ? (k->level_value * 100 + k->level_max / 2) / k->level_max : 0;
 	if (pct > 100) pct = 100;
 	vk_icon(cv, k->level_icon == VK_ICON_VOLUME && pct == 0 ? VK_ICON_VOLUME_MUTE : k->level_icon, (1 + 16) * sc, (1 + 11) * sc, 18 * sc, C_TEXT);

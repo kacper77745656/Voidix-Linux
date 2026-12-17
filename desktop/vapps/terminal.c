@@ -34,24 +34,24 @@
 #define MAX_TABS 32
 #define SCROLLBACK 5000
 #define PAD 6                                 /* logical px around the text */
-#define ROW_H 36                              /* the tab row, logical */
+#define ROW_H LOOK_TOP                              /* the tab row, logical */
 #define TAB_W 180                             /* a tab's widest */
 #define EDGE 5                                /* the edge that resizes the window, logical */
 
 /* The rescue terminal's colours (core/vterm/render.c). */
-#define BG 0x13151a                        /* the other apps' background, vui_theme C_BG (maintainer, 2026-12-15: "must match everything else like the activity app"; 0x161922 before) */
-#define FG 0xd6dbe6
+#define BG LOOK_BG
+#define FG LOOK_TEXT
 static const uint32_t palette[16] = {
 	0x2a2f3d, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0cadc,
 	0x565f89, 0xff899d, 0xb9f27c, 0xffc777, 0x8db0ff, 0xc7a9ff, 0xa4daff, 0xe6eaf5,
 };
-#define C_ROW      0x0e1015                   /* the tab row (0x12141a until 2026-12-07) */
-#define C_TAB      0x22252d                   /* an inactive tab under the pointer */
-#define C_TABTXT   0x8c93a3
-#define C_TXT      0xe8eaf0
-#define C_SEL      0x3b5a8a                   /* selected text's background */
+#define C_ROW      LOOK_PANEL
+#define C_TAB      LOOK_TILE                   /* an inactive tab under the pointer */
+#define C_TABTXT   LOOK_MUTED
+#define C_TXT      LOOK_TEXT
+#define C_SEL      LOOK_SELECTED                   /* selected text's background */
 
-#define COL_BTN_HOVER 0x414146                /* a tab's x, hovered */
+#define COL_BTN_HOVER LOOK_BORDER                /* a tab's x, hovered */
 
 struct tab {
 	struct term t;

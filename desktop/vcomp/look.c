@@ -10,16 +10,16 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-const struct look_wallpaper look_wallpapers[] = {
-	{ "slant", "Slant", WP_SLANT },
-	{ "smoke", "Smoke", WP_SMOKE },
-	{ "night", "Night", WP_NIGHT },
+const struct look_wallpaper look_wallpapers[WP_COUNT] = {
+	{ "mountains", "Mountains" },
+	{ "fold", "Fold" },
+	{ "coast", "Coast" },
 };
-const int look_nwallpapers = sizeof look_wallpapers / sizeof look_wallpapers[0];
 
 int look_wallpaper_kind(const char *id)
 {
-	for (int i = 0; i < look_nwallpapers; i++) if (!strcmp(look_wallpapers[i].id, id)) return look_wallpapers[i].kind;
+	for (int index = 0; index < WP_COUNT; index++)
+		if (!strcmp(look_wallpapers[index].id, id)) return index;
 	return -1;
 }
 
@@ -29,7 +29,8 @@ void look_defaults(struct look *l)
 	l->size = LOOK_SIZE_DEFAULT;
 	l->icons = LOOK_ICONS_DEFAULT;
 	l->opacity = 100;
-	snprintf(l->wallpaper, sizeof l->wallpaper, "slant");
+	l->bar = 1;
+	snprintf(l->wallpaper, sizeof l->wallpaper, "%s", look_wallpapers[0].id);
 	l->speed = 1;
 	l->corners = 2;
 	l->pill = LOOK_PILL_DEFAULT;
@@ -40,15 +41,15 @@ void look_defaults(struct look *l)
 }
 
 const uint32_t look_swatches[4][10] = {
-	{ 0x12141a, 0x000000, 0x1b1d24, 0x22252d, 0x2b2b2e, 0x101a2e, 0x1a1030, 0x0f2422, 0x2a1418, 0x3a3f4d },   /* pill or bar: darks */
-	{ 0xe8eaf0, 0xffffff, 0xc9ced9, 0x8fb4ee, 0x9fe3ff, 0xb5f0e6, 0xd9c8ff, 0xffc4e1, 0xffe0a3, 0x12141a },   /* its text: lights */
-	{ 0x4a7ac4, 0x2456c9, 0x58b4ea, 0x2ec4b6, 0x3aa76d, 0x7d5bd6, 0xd6338f, 0xc0392b, 0xf2a93b, 0x8c93a3 },   /* accent */
-	{ 0x181a20, 0x101114, 0x1e2026, 0x24272f, 0x2b2b2e, 0x141d30, 0x1e1630, 0x132826, 0x2a181c, 0x3a3f4d },   /* menus and panels */
+	{ LOOK_PILL_DEFAULT, 0x000000, 0x1b1d24, 0x22252d, 0x2b2b2e, 0x101a2e, 0x1a1030, 0x0f2422, 0x2a1418, 0x3a3f4d },   /* pill or bar: darks */
+	{ LOOK_PILLTEXT_DEFAULT, 0xffffff, 0xc9ced9, 0x8fb4ee, 0x9fe3ff, 0xb5f0e6, 0xd9c8ff, 0xffc4e1, 0xffe0a3, 0x12141a },   /* its text: lights */
+	{ LOOK_ACCENT_DEFAULT, 0x2456c9, 0x58b4ea, 0x2ec4b6, 0x3aa76d, 0x7d5bd6, 0xd6338f, 0xc0392b, 0xf2a93b, 0x8c93a3 },   /* accent */
+	{ LOOK_MENUS_DEFAULT, 0x101114, 0x1e2026, 0x24272f, 0x2b2b2e, 0x141d30, 0x1e1630, 0x132826, 0x2a181c, 0x3a3f4d },   /* menus and panels */
 };
 
 /* Cobalt/Sky/Ice and Magenta/Amber/Turquoise (maintainer, 2026-12-15). */
 static const uint32_t dot_sets[2][3] = {
-	{ 0x2456c9, 0x58b4ea, 0xbfe6f7 },
+	{ 0x377fe2, 0x7cb5fa, 0xbde6ff },
 	{ 0xd6338f, 0xf2a93b, 0x2ec4b6 },
 };
 
@@ -120,17 +121,21 @@ int look_read(const char *dir, struct look *l)
 	FILE *f = fopen(p, "re");
 	if (!f) return -1;
 	char line[700];
+	int legacy = 0;
 	for (int n = 0; n < 64 && fgets(line, sizeof line, f); n++) {
 		line[strcspn(line, "\n")] = 0;
 		char *v = strchr(line, ' ');
 		if (!v) continue;
 		*v++ = 0;
-		if (!strcmp(line, "style")) l->bar = !strcmp(v, "bar");
+		if (!strcmp(line, "style")) l->bar = strcmp(v, "pill") != 0;
 		else if (!strcmp(line, "apps")) l->left = !strcmp(v, "left");
 		else if (!strcmp(line, "size")) { int s = atoi(v); if (s >= LOOK_SIZE_MIN && s <= LOOK_SIZE_MAX) l->size = s; }
 		else if (!strcmp(line, "icons")) { int s = atoi(v); if (s >= LOOK_ICONS_MIN && s <= LOOK_ICONS_MAX) l->icons = s; }
 		else if (!strcmp(line, "opacity")) { int o = atoi(v); if (o >= 0 && o <= 100) l->opacity = o; }
-		else if (!strcmp(line, "wallpaper")) { if (!strcmp(v, "picture") || look_wallpaper_kind(v) >= 0) snprintf(l->wallpaper, sizeof l->wallpaper, "%s", v); }
+		else if (!strcmp(line, "wallpaper")) {
+			legacy = !strcmp(v, "slant") || !strcmp(v, "smoke") || !strcmp(v, "night");
+			if (!strcmp(v, "picture") || look_wallpaper_kind(v) >= 0) snprintf(l->wallpaper, sizeof l->wallpaper, "%s", v);
+		}
 		else if (!strcmp(line, "theme")) l->dark = !strcmp(v, "dark");
 		else if (!strcmp(line, "picture")) snprintf(l->picture, sizeof l->picture, "%s", v);
 		else if (!strcmp(line, "buttons")) l->buttons = !strcmp(v, "magenta") ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT;
@@ -148,6 +153,11 @@ int look_read(const char *dir, struct look *l)
 		else if (!strcmp(line, "menus")) read_rgb(v, &l->menus);
 	}
 	fclose(f);
+	if (legacy) {
+		if (l->pill == 0x12141a) l->pill = LOOK_PILL_DEFAULT;
+		if (l->menus == 0x181a20) l->menus = LOOK_MENUS_DEFAULT;
+		if (l->accent == 0x4a7ac4) l->accent = LOOK_ACCENT_DEFAULT;
+	}
 	return 0;
 }
 

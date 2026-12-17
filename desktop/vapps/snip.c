@@ -403,7 +403,7 @@ static void pill(struct vk_canvas *c, int cx, int top, const char *text, int px)
 {
 	int tw = vk_text_width(win->font, VK_REGULAR, px, text);
 	int pad = S_(10), h = px + S_(12);
-	vk_rrect(c, (float)(cx - tw / 2 - pad), (float)top, (float)(tw + 2 * pad), (float)h, (float)h / 2, VK_RGBA(0x12141a, 0xe6));
+	vk_rrect(c, (float)(cx - tw / 2 - pad), (float)top, (float)(tw + 2 * pad), (float)h, (float)h / 2, VK_RGBA(LOOK_BG, 0xe6));
 	vk_text(c, win->font, VK_REGULAR, px, cx - tw / 2, top, h, text, C_TEXT, tw + 4);
 }
 
@@ -438,7 +438,7 @@ static void draw_area(struct vk_canvas *c)
 		if (ly < 0) ly = 0;
 		if (lx < 0) lx = 0;
 		if (lx + lw > W) lx = W - lw;
-		vk_rrect(c, (float)lx, (float)ly, (float)lw, (float)lh, (float)S_(6), VK_RGBA(0x12141a, 0xe6));
+		vk_rrect(c, (float)lx, (float)ly, (float)lw, (float)lh, (float)S_(6), VK_RGBA(LOOK_BG, 0xe6));
 		vk_text(c, win->font, VK_SEMIBOLD, px, lx + S_(8), ly, lh, label, C_TEXT, tw + 4);
 	} else {
 		if (ptr_x >= 0 && ptr_y >= 0) {                                      /* hairlines through the pointer */
@@ -462,11 +462,11 @@ static void tile(struct vui_rect r, int icon, const char *title, const char *sub
 static void draw_menu(struct vk_canvas *c)
 {
 	vui_begin(&ui, c);
-	for (int i = 0; i < c->w * c->h; i++) c->pix[i] = C_BG;
+	vk_fill(c, C_BG);
 	int M = S_(24), W = c->w - 2 * M;
 	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_row(&ui, R(0, 0, c->w, S_(70)));
-	vui_text(&ui, S_(LOOK_DOTS_W), S_(20), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - M);
+	vui_top_area(&ui, R(0, 0, c->w, S_(70)), S_(LOOK_TOP));
+	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - M);
 	vui_text(&ui, M, S_(54), S_(20), "Take a picture of part of the screen, or all of it.", S_(13), C_TEXT2, VK_REGULAR, W);
 	vui_text(&ui, M, S_(74), S_(20), "Windows + Shift + S starts an area snip from anywhere.", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {

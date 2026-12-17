@@ -185,7 +185,13 @@ int da_open_path(const char *path)
 	if (path[0] != '/') {
 		char cwd[PATH_MAX];
 		if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
-		if (strlen(cwd) + 1 + strlen(path) < sizeof abs) { snprintf(abs, sizeof abs, "%s/%s", cwd, path); path = abs; }
+		size_t prefix = strlen(cwd), length = strlen(path);
+		if (prefix && prefix + 1 + length < sizeof abs) {
+			memcpy(abs, cwd, prefix);
+			abs[prefix] = '/';
+			memcpy(abs + prefix + 1, path, length + 1);
+			path = abs;
+		}
 	}
 	size_t n;
 	char *data = read_file(path, &n, err, sizeof err);

@@ -554,19 +554,19 @@ void shell_colours(const struct look *l)
 	/* outer edges dark, not light (maintainer, 2026-12-15: "light highlights look pretty bad") */
 	c->pedge = mix(l->pill, 0x000000, 0.55f);
 	c->btext = VK_RGB(l->pilltext);
-	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(0x8c93a3)   /* (as before) */
+	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(LOOK_MUTED)   /* (as before) */
 	          : mix(l->pilltext, l->pill, 0.42f);
 	c->menu = VK_RGB(l->menus);
 	c->card = shade(l->menus, -6, -6, -6);
-	c->border = shade(l->menus, 0x1a, 0x1c, 0x22);
+	c->border = shade(l->menus, 38, 42, 48);
 	c->edge = mix(l->menus, 0x000000, 0.55f);
-	c->quiet = shade(l->menus, 0x0e, 0x10, 0x14);
-	c->tile = shade(l->menus, 0x0a, 0x0b, 0x0d);
+	c->quiet = shade(l->menus, 20, 22, 25);
+	c->tile = shade(l->menus, 9, 10, 11);
 	c->tile_off = shade(l->menus, 2, 2, 1);
 	c->field = shade(l->menus, -0x0b, -0x0c, -0x0e);
 	c->accent = VK_RGB(l->accent);
-	c->active = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(0x1f3a5f) : mix(l->menus, l->accent, 0.42f);
-	c->light = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(0x8fb4ee) : mix(l->accent, 0xffffff, 0.45f);
+	c->active = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_SELECTED) : mix(l->menus, l->accent, 0.42f);
+	c->light = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_LIGHT) : mix(l->accent, 0xffffff, 0.45f);
 }
 
 /* Auto-hide (maintainer, 2026-12-15: in Settings, with the pill or bar fully see-through): while a maximised window is on the

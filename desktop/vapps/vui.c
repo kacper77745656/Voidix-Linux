@@ -6,12 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Background, sidebars and text fields about 20% darker than the shell's since 2026-12-07 (maintainer: "a little darker, not
-   very dark"); before: 0x181a20, 0x12141a, 0x0d0e12. */
 uint32_t vui_theme[13] = {
-	VK_RGB(0x13151a), VK_RGB(0x0e1015), VK_RGB(0x262a34), VK_RGB(0x323642), VK_RGB(0x1f3a5f), VK_RGB(0x4a7ac4), VK_RGB(0x8fb4ee),
-	VK_RGB(0xe8eaf0), VK_RGB(0x8c93a3), VK_RGB(0x5f6677), VK_RGB(0x22252d), VK_RGB(0x0a0b0e), VK_RGB(0xc4524a),
+	VK_RGB(LOOK_BG), VK_RGB(LOOK_PANEL), VK_RGB(LOOK_LINE), VK_RGB(LOOK_BORDER),
+	VK_RGB(LOOK_SELECTED), VK_RGB(LOOK_ACCENT_DEFAULT), VK_RGB(LOOK_LIGHT), VK_RGB(LOOK_TEXT),
+	VK_RGB(LOOK_MUTED), VK_RGB(LOOK_DISABLED), VK_RGB(LOOK_TILE), VK_RGB(LOOK_FIELD), VK_RGB(LOOK_DANGER),
 };
 
 void vui_init(struct vui *ui, struct vwin *w)
@@ -125,7 +123,7 @@ void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 
 /* The accent of Settings > Personalisation (the look redesign, maintainer 2026-12-15): the accent blue, its hover and pressed
    tones and the selection fill follow it; the default keeps the old fixed values. */
-static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x5b8bd4), accent_dim = VK_RGB(0x2a3f5f);
+static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x426fb0), accent_dim = VK_RGB(0x2a3f5f);
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t)
 {
@@ -144,9 +142,9 @@ static void follow_accent(struct vwin *w)
 	accent_seen = l->accent;
 	int def = l->accent == LOOK_ACCENT_DEFAULT;
 	C_ACCENT = VK_RGB(l->accent);
-	C_HOVER = def ? VK_RGB(0x1f3a5f) : mixc(C_BG, l->accent, 0.38f);
-	C_LIGHT = def ? VK_RGB(0x8fb4ee) : mixc(l->accent, 0xffffff, 0.45f);
-	accent_hover = def ? VK_RGB(0x5b8bd4) : mixc(l->accent, 0xffffff, 0.12f);
+	C_HOVER = def ? VK_RGB(LOOK_SELECTED) : mixc(C_BG, l->accent, 0.38f);
+	C_LIGHT = def ? VK_RGB(LOOK_LIGHT) : mixc(l->accent, 0xffffff, 0.45f);
+	accent_hover = def ? VK_RGB(0x426fb0) : mixc(l->accent, 0xffffff, 0.12f);
 	accent_dim = def ? VK_RGB(0x2a3f5f) : mixc(C_BG, l->accent, 0.45f);
 }
 
@@ -278,9 +276,9 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
-	uint32_t fill = kind == 1 ? (held ? C_LIGHT : hover ? accent_hover : C_ACCENT)
-	              : kind == 2 ? (held ? VK_RGB(0xe0645c) : hover ? VK_RGB(0xd25a52) : C_DANGER)
-	              : (held ? C_ACCENT : hover ? C_HOVER : VK_RGB(0x2e323d));
+	uint32_t fill = kind == 1 ? (held ? accent_dim : hover ? accent_hover : C_ACCENT)
+	              : kind == 2 ? (held ? VK_RGB(0x91343b) : hover ? VK_RGB(0xb94a50) : C_DANGER)
+	              : (held ? C_ACCENT : hover ? C_HOVER : C_TILE);
 	if (!enabled) fill = C_PANEL;
 	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)S(ui, 8), fill);
 	int px = S(ui, 14);
@@ -294,16 +292,16 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled)
 {
 	int picked = -1;
-	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)r.h / 2, enabled ? VK_RGB(0x2c303a) : VK_RGB(0x1d2028));
+	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)S(ui, 8), enabled ? C_TILE : C_PANEL);
 	for (int i = 0; i < n; i++) {
 		struct vui_rect p = { r.x + r.w * i / n, r.y, r.w * (i + 1) / n - r.w * i / n, r.h };
 		int id = reg(ui, p), hover, held, clicked;
 		state(ui, id, p, &hover, &held, &clicked);
 		if (!enabled) hover = held = clicked = 0;
 		if (i == sel || hover) {
-			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : VK_RGB(0x3a3f4d);
+			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : C_BORDER;
 			int in = S(ui, 2);
-			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)(p.h - 2 * in) / 2, fill);
+			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)S(ui, 6), fill);
 		}
 		int px = S(ui, 12);
 		int tw = vk_text_width(ui->font, VK_SEMIBOLD, px, labels[i]);
@@ -320,7 +318,7 @@ int vui_toggle(struct vui *ui, int x, int y, int on, int enabled)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
-	uint32_t track = !enabled ? (on ? accent_dim : VK_RGB(0x1d2028)) : on ? (hover ? accent_hover : C_ACCENT) : (hover ? VK_RGB(0x3a3f4d) : VK_RGB(0x2c303a));
+	uint32_t track = !enabled ? (on ? accent_dim : C_PANEL) : on ? (hover ? accent_hover : C_ACCENT) : (hover ? C_BORDER : C_TILE);
 	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)r.w, (float)r.h, (float)r.h / 2, track);
 	float kx = on ? (float)(x + r.w - r.h) + (float)S(ui, 3) : (float)x + (float)S(ui, 3);
 	vk_circle(ui->cv, (float)VX(ui, (int)kx) + (float)(r.h - S(ui, 6)) / 2, (float)VY(ui, y) + (float)r.h / 2, (float)(r.h - S(ui, 6)) / 2,
@@ -333,7 +331,7 @@ int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (selected || hover || held)
-		vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, radius, held ? C_ACCENT : selected ? C_HOVER : VK_RGB(0x1d2028));
+		vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, radius, held ? C_ACCENT : selected ? C_HOVER : C_TILE);
 	return clicked;
 }
 
@@ -357,7 +355,7 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max)
 		if (v != *value) { *value = v; changed = 1; }
 	}
 	int th = S(ui, 6), cy = r.y + r.h / 2;
-	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)track, (float)th, (float)th / 2, VK_RGB(0x2c303a));
+	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)track, (float)th, (float)th / 2, C_TILE);
 	int fw = max ? (int)((long long)track * *value / max) : 0;
 	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)fw, (float)th, (float)th / 2, C_ACCENT);
 	vk_circle(ui->cv, (float)VX(ui, r.x + pad + fw), (float)VY(ui, cy), (float)S(ui, held || hover ? 9 : 8), C_TEXT);

@@ -569,7 +569,12 @@ static void concat(struct ev *e, struct val *v)
 		vs_val_to_text(&b, y, sizeof y);
 		v->t = VC_TEXT;
 		v->isbool = 0;
-		snprintf(v->s, sizeof v->s, "%s%s", x, y);
+		size_t used = strlen(x);
+		if (used >= sizeof v->s) used = sizeof v->s - 1;
+		memcpy(v->s, x, used);
+		size_t extra = strnlen(y, sizeof v->s - used - 1);
+		memcpy(v->s + used, y, extra);
+		v->s[used + extra] = 0;
 	}
 }
 
@@ -922,7 +927,10 @@ static int col_of(const char *t, int *c)
 {
 	int r;
 	char tmp[16];
-	snprintf(tmp, sizeof tmp, "%s1", t);
+	size_t length = strlen(t);
+	if (length > sizeof tmp - 2) return 0;
+	memcpy(tmp, t, length);
+	memcpy(tmp + length, "1", 2);
 	return parse_ref2(tmp, &r, c, NULL, NULL) && *c >= 0 && *c < VS_COLS;
 }
 

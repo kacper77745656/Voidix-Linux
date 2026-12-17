@@ -39,7 +39,7 @@ static struct vbase *db;
 static long long quit_at;
 
 #define NAV_W 208
-#define TOOL_H 46                           /* the one toolbar row */
+#define TOOL_H LOOK_TOP                           /* the one toolbar row */
 #define TAB_H 32
 #define NAVBAR_H 34
 #define ST_H 28

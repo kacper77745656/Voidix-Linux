@@ -34,7 +34,7 @@ static long long quit_at;
 
 /* ---- layout (logical px) ------------------------------------------------------------------------------------------------- */
 
-#define TB_ROW 46                /* a toolbar row */
+#define TB_ROW LOOK_TOP                /* a toolbar row */
 #define FB_H 38                  /* the formula bar */
 #define HDR_H 24                 /* the column letters */
 #define ROW_H 24
@@ -950,7 +950,7 @@ static void toolbar(struct vk_canvas *c)
 		if (tool_btn(r, popup == P_TCOL, 1)) open_popup(P_TCOL, r);
 		int tw = vk_text_width(ui.font, VK_SEMIBOLD, 15 * s, "A");
 		vk_text(c, ui.font, VK_SEMIBOLD, 15 * s, r.x + (r.w - tw) / 2, r.y - 3 * s, r.h, "A", C_TEXT, tw + 4);
-		vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 10 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), VK_RGB(f->col ? vs_palette[f->col] : 0xe8eaf0));
+		vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 10 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), VK_RGB(f->col ? vs_palette[f->col] : LOOK_TEXT));
 		r = R(x + bw + 4 * s, y, bw, bw);
 		if (tool_btn(r, popup == P_FILL, 1)) open_popup(P_FILL, r);
 		vk_rrect_border(c, (float)(r.x + 9 * s), (float)(r.y + 9 * s), (float)(r.w - 18 * s), (float)(r.h - 18 * s), (float)(4 * s), (float)s,

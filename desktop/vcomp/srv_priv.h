@@ -27,14 +27,12 @@ enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 #define FR_RESIZE_CORNER 14                 /* how far along an edge a corner grab reaches */
 #define FR_MIN_W 200                        /* smallest window content when the app asks for nothing */
 #define FR_MIN_H 120
-#define COL_BORDER 0x323642                  /* the Alt+Tab list's edge (windows have none) */
-#define COL_TEXT 0xe8eaf0
-#define COL_TEXT_IDLE 0x8c93a3
-#define COL_SELECT 0x1f3a5f
-#define COL_ACCENT 0x4a7ac4
-#define COL_PANEL 0x12141a
-#define COL_TILE 0x22252d
-#define COL_BODY 0x1c1e24                    /* behind an app's picture, where it does not cover the window */
+#define COL_BORDER LOOK_LINE                  /* the Alt+Tab list's edge (windows have none) */
+#define COL_TEXT LOOK_TEXT
+#define COL_TEXT_IDLE LOOK_MUTED
+#define COL_SELECT LOOK_SELECTED
+#define COL_TILE LOOK_TILE
+#define COL_BODY LOOK_BG                    /* behind an app's picture, where it does not cover the window */
 
 enum snap { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT };
 

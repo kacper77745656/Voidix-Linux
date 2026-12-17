@@ -207,7 +207,12 @@ vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
 vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
-install: all
+pack-wallpapers: wallpapers/pack.o vcomp/look.o vkit/vk_png.o vkit/vk_z.o vkit/vk_gfx.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
+
+install: all pack-wallpapers
+	install -d $(DESTDIR)/usr/share/voidix/wallpapers
+	./pack-wallpapers $(DESTDIR)/usr/share/voidix/wallpapers
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
 	install -Dm755 vcomp/vcomp $(DESTDIR)/usr/bin/vcomp
 	install -Dm755 vapps/vsettings $(DESTDIR)/usr/bin/vsettings
@@ -241,17 +246,17 @@ install: all
 	install -Dm644 apps/trusted $(DESTDIR)/usr/share/voidix/trusted.d/voidix-desktop
 
 clean:
-	rm -f $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
+	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
 # 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
 # Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
-VERSION = 0.83
+VERSION = 0.84
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vapps/voidix-scroll-v1-*' \
 		--exclude=vapps/vimage --exclude=vapps/vpdf \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
+		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all test-progs install clean dist

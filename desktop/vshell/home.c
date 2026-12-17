@@ -87,7 +87,7 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct home *h = H(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(16 * sc), (float)sc, C_MENU, C_EDGE);
+	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(12 * sc), (float)sc, C_MENU, C_EDGE);
 
 	/* the search field */
 	vk_rrect_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(10 * sc), (float)sc, C_FIELD, C_ACCENT);
@@ -125,7 +125,7 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	for (int i = 0; i < 4; i++) {
 		float x = (float)INNER_X + (float)i * (BTN_W + BTN_GAP), y = (float)btn_y(h);
 		uint32_t fill = h->down_btn == i && h->hover_btn == i ? C_PRESSED : h->hover_btn == i ? C_ACTIVE : C_TILE;
-		vk_rrect(c, x * (float)sc, y * (float)sc, BTN_W * (float)sc, (float)(56 * sc), (float)(10 * sc), fill);
+		vk_rrect(c, x * (float)sc, y * (float)sc, BTN_W * (float)sc, (float)(56 * sc), (float)(8 * sc), fill);
 		vk_icon(c, power_buttons[i].icon, (int)((x + (BTN_W - 18) / 2) * (float)sc), (int)((y + 9.5f) * (float)sc), 18 * sc, C_TEXT);
 		int w = text_w(sh, VK_REGULAR, 12, power_buttons[i].label);
 		draw_text(sh, c, VK_REGULAR, 12, x + (BTN_W - (float)w) / 2, y + 31.5f, 15, power_buttons[i].label, C_TEXT, BTN_W);

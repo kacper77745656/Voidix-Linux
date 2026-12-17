@@ -9,7 +9,7 @@
  *   size 40..80            (the height of the pill or bar in logical pixels; 56 is the mock-up's)
  *   icons 60..160          (the app icons in the pill or bar, in % of their normal size for that height; 100 is normal)
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
- *   wallpaper ID           (slant, one of the built-in ones below, or picture)
+ *   wallpaper ID           (mountains, one of the built-in ones below, or picture)
  *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
  *
@@ -27,7 +27,7 @@
  *   symbols off|hover|always   (the window buttons' symbols: x, -, +; "hover": while the pointer is on one of the three)
  *   openmax 1|0            (an app's new main window opens maximised)
  *
- * Anything missing or out of range is the default: pill, centre, 56, 100, 100, slant, light, cobalt, flow, normal, icon, full,
+ * Anything missing or out of range is the default: bar, centre, 56, 100, 100, mountains, light, cobalt, flow, normal, icon, full,
  * 2, 0, the colours below, off and 1. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
@@ -66,10 +66,24 @@ enum { LOOK_SYM_OFF, LOOK_SYM_HOVER, LOOK_SYM_ALWAYS };
 
 enum { LOOK_BTN_COBALT, LOOK_BTN_MAGENTA };
 enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
-#define LOOK_PILL_DEFAULT     0x12141a
-#define LOOK_PILLTEXT_DEFAULT 0xe8eaf0
-#define LOOK_ACCENT_DEFAULT   0x4a7ac4
-#define LOOK_MENUS_DEFAULT    0x181a20
+#define LOOK_TOP 48
+#define LOOK_SIDEBAR 216
+#define LOOK_BG 0x191c21
+#define LOOK_PANEL 0x20242b
+#define LOOK_TILE 0x292e36
+#define LOOK_FIELD 0x15181d
+#define LOOK_LINE 0x343a44
+#define LOOK_BORDER 0x464e5b
+#define LOOK_TEXT 0xf1f4f9
+#define LOOK_MUTED 0xb5bfce
+#define LOOK_DISABLED 0x8791a1
+#define LOOK_SELECTED 0x30496b
+#define LOOK_LIGHT 0xa5cfff
+#define LOOK_DANGER 0xad4147
+#define LOOK_PILL_DEFAULT     LOOK_BG
+#define LOOK_PILLTEXT_DEFAULT LOOK_TEXT
+#define LOOK_ACCENT_DEFAULT   0x376ab1
+#define LOOK_MENUS_DEFAULT    LOOK_PANEL
 #define LOOK_MAX_GAP 8                 /* logical pixels around a maximised window with "maximise gap" */
 
 /* The window buttons (plain round dots, no symbols, on the left: close, maximise, minimise (maintainer 2026-12-15; the colours stay in their places)), in logical pixels:
@@ -95,13 +109,11 @@ static inline int look_autohide(const struct look *l) { return l->autohide && l-
 enum { LOOK_COL_PILL, LOOK_COL_PILLTEXT, LOOK_COL_ACCENT, LOOK_COL_MENUS };
 extern const uint32_t look_swatches[4][10];
 
-/* The built-in wallpapers: the mock-up's slant (the default), Smoke and Night (maintainer, 2026-11-22: "dark themed and
-   minimalistic"; of seven he kept these two, drawn sharp). `kind` is what draw_wallpaper() draws. An id that is no longer
-   here (the removed "waves-..." ones, dunes, dusk, glow, shapes, hills) reads as the default. */
-struct look_wallpaper { const char *id, *name; int kind; };
-extern const struct look_wallpaper look_wallpapers[];
-extern const int look_nwallpapers;
-int look_wallpaper_kind(const char *id);          /* the kind of a built-in id; -1 for "picture" or an unknown id */
+#define LOOK_ART_DIR "/usr/share/voidix/wallpapers"
+enum { WP_COUNT = 3 };
+struct look_wallpaper { const char *id, *name; };
+extern const struct look_wallpaper look_wallpapers[WP_COUNT];
+int look_wallpaper_kind(const char *id);
 
 void look_defaults(struct look *l);
 /* Read DIR/look (defaults for anything missing). 0 if the file was there. */

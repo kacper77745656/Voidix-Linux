@@ -10,11 +10,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define BG   RGB(0x1b, 0x1f, 0x2a)
-#define DOT  RGB(0xd6, 0xdb, 0xe6)
-#define DIM  RGB(0x78, 0x84, 0x9c)
-#define BUSY RGB(0x4a, 0x54, 0x68)
-
 void lock_clear(struct lockscreen *l)
 {
 	wipe(l->pw, sizeof l->pw);
@@ -56,33 +51,9 @@ void lock_key(struct lockscreen *l, const struct kbd_event *e)
 	l->msg = NULL;
 }
 
-static int count_chars(const char *s, size_t n)
-{
-	int c = 0;
-	for (size_t i = 0; i < n; i++) if (((unsigned char)s[i] & 0xc0) != 0x80) c++;
-	return c;
-}
-
 void lock_draw(struct lockscreen *l, struct screen *s, const struct kbd *kb, int xoff, int full)
 {
-	int cy = s->height / 2;
-	int r = s->height / 150 > 6 ? s->height / 150 : 6;
-	int gap = r * 16 / 5;
-	if (full) fill_rect(s, 0, 0, s->width, s->height, BG);
-	else fill_rect(s, 0, cy - 4 * r, s->width, 4 * r + 4 * FONT_H, BG);
-	int n = count_chars(l->pw, l->pwlen);
-	if (n > 24) n = 24;
-	int w = n ? (n - 1) * gap : 0;
-	for (int i = 0; i < n; i++)
-		fill_circle(s, s->width / 2 - w / 2 + i * gap + xoff, cy, r, l->busy ? BUSY : DOT);
-	int lw = 10 * gap;
-	fill_rect(s, s->width / 2 - lw / 2, cy + 3 * r, lw, 2, BUSY);
-	int ty = cy + 3 * r + FONT_H;
-	if (l->msg) {
-		draw_text(s, s->width / 2 - text_width(l->msg) / 2, ty, l->msg, DIM, NO_BG);
-		ty += FONT_H + FONT_H / 2;
-	}
-	if (kb && kb->caps) draw_text(s, s->width / 2 - text_width("Caps Lock") / 2, ty, "Caps Lock", DIM, NO_BG);
+	draw_unlock(s, l->pw, l->pwlen, l->busy, kb && kb->caps, l->msg, xoff, full);
 }
 
 /* ---- checking the password --------------------------------------------- */

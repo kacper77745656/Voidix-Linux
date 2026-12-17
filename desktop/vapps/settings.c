@@ -672,7 +672,7 @@ static void change_disk_password(void)
 
 /* ---- drawing ----------------------------------------------------------------------------------------------------------- */
 
-#define SIDEBAR 220
+#define SIDEBAR LOOK_SIDEBAR
 #define PAD 32
 
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
@@ -1146,10 +1146,22 @@ static void thumbs_make(void)
 	int tw = S(&ui, 152), th = S(&ui, 95);
 	if (tw != thumb_w || th != thumb_h) {
 		thumb_w = tw; thumb_h = th;
-		struct canvas c = { tw, th, malloc((size_t)tw * th * 4) };
-		if (!c.pix) return;
-		for (int i = 0; i < look_nwallpapers && i < WP_COUNT; i++) { draw_wallpaper(&c, look_wallpapers[i].kind, 2880, 1800); to_thumb(&thumbs[i], c.pix); }
-		free(c.pix);
+		for (int index = 0; index < WP_COUNT; index++) {
+			free(thumbs[index]);
+			thumbs[index] = NULL;
+			struct vk_image small;
+			small.pix = look_picture_read(path(LOOK_ART_DIR "/%s.thumb", look_wallpapers[index].id), &small.w, &small.h);
+			if (!small.pix) continue;
+			if (small.w == tw && small.h == th) thumbs[index] = small.pix;
+			else {
+				struct vk_image *scaled = vk_image_scaled(&small, tw, th);
+				free(small.pix);
+				if (scaled) {
+					thumbs[index] = scaled->pix;
+					free(scaled);
+				}
+			}
+		}
 		pthumb_key[0] = 0;
 	}
 	struct stat st;
@@ -1583,7 +1595,7 @@ static void draw_look(int x, int y, int w)
 	/* the wallpaper */
 	y = section(x, y, w, "WALLPAPER");
 	thumbs_make();
-	int nw = look_nwallpapers < WP_COUNT ? look_nwallpapers : WP_COUNT;
+	int nw = WP_COUNT;
 	int gap = S(&ui, 16), tw = thumb_w, cols = (w + gap) / (tw + gap), n = nw + (thumbs[WP_COUNT] ? 1 : 0);
 	if (cols < 1) cols = 1;
 	for (int i = 0; i < n; i++) {
@@ -1888,9 +1900,9 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
 	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it (the
 	   look redesign, 2026-12-15; maintainer: it "cant be dragged by the top": only the sidebar's strip did) */
-	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 72)), S(&ui, 40));
+	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 72)), S(&ui, LOOK_TOP));
 	/* the sidebar */
-	int y = S(&ui, 44);
+	int y = S(&ui, LOOK_TOP);
 	for (int oi = 0; oi < PG_COUNT; oi++) {
 		int i = page_order[oi];
 		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
@@ -1898,7 +1910,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 			if (page != i) { page = i; confirm_id[0] = 0; vui_focus(&ui, -1); if (i == PG_WIFI && wifi_fd >= 0) { wifi_cmd("list"); } }
 		}
 		vk_icon(c, page_icon[i], r.x + S(&ui, 12), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), page == i ? C_LIGHT : C_TEXT2);
-		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, page_name[i], S(&ui, 14), page == i ? C_TEXT : C_TEXT2, page == i ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
+		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, page_name[i], S(&ui, 14), page == i ? C_LIGHT : C_TEXT, page == i ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
 		y += S(&ui, 48);
 	}
 	/* the page, in a scroll area */
@@ -1906,6 +1918,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vui_scroll_begin(&ui, area, page_h[page], &scroll_off[page]);
 	int cx = area.x + S(&ui, PAD), cw = area.w - 2 * S(&ui, PAD);
 	if (cw > S(&ui, 760)) cw = S(&ui, 760);
+	cx = area.x + (area.w - cw) / 2;
 	int cy = S(&ui, PAD);
 	switch (page) {
 	case PG_APPS: draw_apps(cx, cy, cw); break;

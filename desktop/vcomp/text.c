@@ -200,7 +200,7 @@ static int layout(struct text *t, struct sized *s, const char *utf8, int maxw, s
 	*n = shape(t, s, utf8, line, MAX_BYTES);
 	long total = 0;
 	for (unsigned i = 0; i < *n; i++) total += line[i].adv;
-	long limit = (long)maxw << 6;
+	long limit = ((long)maxw << 6) + 31;
 	if (total <= limit) return 0;
 	if (shape(t, s, ELLIPSIS, ell, 1) != 1) { *n = 0; return 0; }   /* too wide: the letters that fit and "..." */
 	long w = ell->adv;

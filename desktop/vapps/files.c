@@ -38,8 +38,8 @@
 #include <unistd.h>
 
 #define APPS_GID 20000
-#define ROWH 34
-#define SIDEBAR 200
+#define ROWH 38
+#define SIDEBAR LOOK_SIDEBAR
 
 static const char *root = "";
 static char *path(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -1464,13 +1464,28 @@ static int icon_btn(struct vui_rect r, int icon, int enabled)
 	return c;
 }
 
-/* A button that is as wide as its text. */
-static int tbtn(int *x, int y, const char *label, int kind, int enabled)
+static int tbtn(int *left, int top, const char *label, int icon, int enabled)
 {
-	int w = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 14), label) + S(&ui, 28);
-	int c = vui_button(&ui, R(*x, y, w, S(&ui, 34)), label, kind, enabled);
-	*x += w + S(&ui, 8);
-	return c;
+	int available = ui.cv->w - S(&ui, SIDEBAR);
+	int compact = available < S(&ui, 680);
+	int size = S(&ui, compact ? 13 : 14);
+	int pad = S(&ui, compact ? 6 : 10);
+	int space = compact ? 0 : S(&ui, 24);
+	int width = vk_text_width(ui.font, VK_REGULAR, size, label) + 2 * pad + space;
+	struct vui_rect rect = R(*left, top, width, S(&ui, 36));
+	int clicked = vui_row(&ui, rect, 0, (float)S(&ui, 8));
+	uint32_t colour = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? VK_RGB(0xffa6a6) : C_TEXT;
+	if (space) vk_icon(ui.cv, icon, rect.x + pad, top + S(&ui, 9), S(&ui, 18), colour);
+	vui_text(&ui, rect.x + pad + space, top, rect.h, label, size, colour, VK_REGULAR, width - 2 * pad - space);
+	*left += width + S(&ui, 4);
+	return enabled && clicked;
+}
+
+static void toolbar_gap(int *left, int top)
+{
+	int gap = S(&ui, 12);
+	vk_rrect(ui.cv, *left + S(&ui, 4), top + S(&ui, 8), S(&ui, 1), S(&ui, 20), 0, C_BORDER);
+	*left += gap;
 }
 
 static const struct { const char *name; int icon; const char *dir; } places[] = {
@@ -1482,7 +1497,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 {
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
-	int y = S(&ui, 44);                               /* below the window buttons (draw: vui_top_area), level with the actions */
+	int y = S(&ui, LOOK_TOP);                               /* below the window buttons (draw: vui_top_area), level with the actions */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
@@ -1504,7 +1519,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 			}
 		}
 		vk_icon(c, places[i].icon, r.x + S(&ui, 12), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), cur ? C_LIGHT : C_TEXT2);
-		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, places[i].name, S(&ui, 14), cur ? C_TEXT : C_TEXT2, cur ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
+		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, places[i].name, S(&ui, 14), cur ? C_LIGHT : C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
 		y += S(&ui, 48);
 	}
 }
@@ -1558,7 +1573,7 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 
 static int icon_for(const struct row *r)
 {
-	if (r->type == FT_DIR) return VK_ICON_FILES;
+	if (r->type == FT_DIR) return VK_ICON_FOLDER;
 	const char *o = opener_for(row_name(r));
 	if (o && !strcmp(o, "image")) return VK_ICON_IMAGE;
 	if (o && !strcmp(o, "chromium")) {
@@ -1648,14 +1663,15 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	draw_sidebar(c, sw);
 	/* the window buttons at the top of the sidebar, as near the corner as Terminal's (maintainer, 2026-12-15: they were 28 px
 	   down); the free part of the whole head (both rows above the column heads) moves the window */
-	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 84)), S(&ui, 40));
+	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 92)), S(&ui, LOOK_TOP));
 
 	/* top row: back, up, where we are, search */
-	int ty = S(&ui, 4), th = S(&ui, 32);                  /* (centred 20 down, level with the window buttons) */
+	int ty = S(&ui, 8), th = S(&ui, 32);
 	int bx = x0 + S(&ui, 10);
 	if (icon_btn(R(bx, ty, th, th), VK_ICON_BACK, nhist > 0 || view == V_SEARCH)) go_back();
 	if (icon_btn(R(bx + th + S(&ui, 4), ty, th, th), VK_ICON_UP, view != V_FOLDER || strcmp(cwd, home))) go_up();
 	int fw = view == V_TRASH ? 0 : S(&ui, 240);
+	if (fw > (c->w - x0) / 3) fw = (c->w - x0) / 3;
 	int fx = c->w - S(&ui, 12) - fw;
 	if (view != V_TRASH) {
 		int saved_focus = ui.focus;
@@ -1672,32 +1688,34 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	draw_crumbs(crumb_x, ty, th, (view == V_TRASH ? c->w : fx) - crumb_x - S(&ui, 12));
 
 	/* second row: the things to do */
-	int ay = S(&ui, 44), ax = x0 + S(&ui, 10);
+	int ay = S(&ui, 52), ax = x0 + S(&ui, 12);
 	int ns = count_sel(), busy = job.active;
 	if (view == V_TRASH) {
-		if (tbtn(&ax, ay, "Restore", 0, ns > 0 && !busy)) do_action(A_RESTORE);
-		if (tbtn(&ax, ay, "Delete for good", 2, ns > 0 && !busy)) do_action(A_DELFOREVER);
-		if (tbtn(&ax, ay, "Empty the Trash", 2, nrows > 0 && !busy)) do_action(A_EMPTYTRASH);
+		if (tbtn(&ax, ay, "Restore", VK_ICON_BACK, ns > 0 && !busy)) do_action(A_RESTORE);
+		if (tbtn(&ax, ay, "Delete for good", VK_ICON_TRASH, ns > 0 && !busy)) do_action(A_DELFOREVER);
+		if (tbtn(&ax, ay, "Empty the Trash", VK_ICON_TRASH, nrows > 0 && !busy)) do_action(A_EMPTYTRASH);
 	} else {
-		if (tbtn(&ax, ay, "New folder", 0, view == V_FOLDER && !busy)) do_action(A_NEWFOLDER);
-		ax += S(&ui, 8);
-		if (tbtn(&ax, ay, "Cut", 0, ns > 0 && !busy)) do_action(A_CUT);
-		if (tbtn(&ax, ay, "Copy", 0, ns > 0 && !busy)) do_action(A_COPY);
-		if (tbtn(&ax, ay, "Paste", 0, view == V_FOLDER && nclip > 0 && !busy)) do_action(A_PASTE);
-		ax += S(&ui, 8);
-		if (tbtn(&ax, ay, "Rename", 0, ns == 1 && !busy)) do_action(A_RENAME);
-		if (tbtn(&ax, ay, "Move to the Trash", 0, ns > 0 && !busy)) do_action(A_TRASH);
+		if (tbtn(&ax, ay, "New folder", VK_ICON_PLUS, view == V_FOLDER && !busy)) do_action(A_NEWFOLDER);
+		toolbar_gap(&ax, ay);
+		if (tbtn(&ax, ay, "Cut", VK_ICON_CUT, ns > 0 && !busy)) do_action(A_CUT);
+		if (tbtn(&ax, ay, "Copy", VK_ICON_COPY, ns > 0 && !busy)) do_action(A_COPY);
+		if (tbtn(&ax, ay, "Paste", VK_ICON_PASTE, view == V_FOLDER && nclip > 0 && !busy)) do_action(A_PASTE);
+		toolbar_gap(&ax, ay);
+		if (tbtn(&ax, ay, "Rename", VK_ICON_RENAME, ns == 1 && !busy)) do_action(A_RENAME);
+		if (tbtn(&ax, ay, "Move to the Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(A_TRASH);
 	}
-	int head_y = S(&ui, 88);
+	int head_y = S(&ui, 96);
 	vui_divider(&ui, x0, head_y - S(&ui, 2), c->w - x0);
 
 	/* column heads */
 	int right = c->w - S(&ui, 18), mod_x = right - S(&ui, 150), size_x = mod_x - S(&ui, 90);
-	int det_x = view == V_FOLDER ? size_x : size_x - S(&ui, 200);
+	int detail = view == V_FOLDER ? 0 : (size_x - x0) / 2;
+	if (detail > S(&ui, 200)) detail = S(&ui, 200);
+	int det_x = size_x - detail;
 	int name_x = x0 + S(&ui, 50), name_w = det_x - name_x - S(&ui, 10);
 	int hpx = S(&ui, 12);
 	vui_text(&ui, name_x, head_y, S(&ui, 28), "Name", hpx, C_TEXT2, VK_SEMIBOLD, name_w);
-	if (view != V_FOLDER) vui_text(&ui, det_x, head_y, S(&ui, 28), view == V_TRASH ? "Was in" : "Folder", hpx, C_TEXT2, VK_SEMIBOLD, S(&ui, 190));
+	if (view != V_FOLDER) vui_text(&ui, det_x, head_y, S(&ui, 28), view == V_TRASH ? "Was in" : "Folder", hpx, C_TEXT2, VK_SEMIBOLD, detail - S(&ui, 10));
 	vui_text(&ui, size_x, head_y, S(&ui, 28), "Size", hpx, C_TEXT2, VK_SEMIBOLD, S(&ui, 80));
 	vui_text(&ui, mod_x, head_y, S(&ui, 28), view == V_TRASH ? "Deleted" : "Modified", hpx, C_TEXT2, VK_SEMIBOLD, S(&ui, 140));
 	vui_divider(&ui, x0, head_y + S(&ui, 28), c->w - x0);
@@ -1761,7 +1779,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int ic = icon_for(r);
 		vk_icon(ui.cv, ic, VX(&ui, rr.x + S(&ui, 12)), VY(&ui, rr.y + (rh - S(&ui, 20)) / 2), S(&ui, 20), r->type == FT_DIR ? (dim ? C_OFF : C_LIGHT) : (dim ? C_OFF : C_TEXT2));
 		vui_text(&ui, name_x, rr.y, rh, row_name(r), S(&ui, 14), tc, VK_REGULAR, name_w);
-		if (view != V_FOLDER) vui_text(&ui, det_x, rr.y, rh, row_sub(r), S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 190));
+		if (view != V_FOLDER) vui_text(&ui, det_x, rr.y, rh, row_sub(r), S(&ui, 13), C_TEXT2, VK_REGULAR, detail - S(&ui, 10));
 		if (r->type != FT_DIR) {
 			char sz[32];
 			fmt_size(r->size, sz, sizeof sz);

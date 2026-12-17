@@ -1,6 +1,4 @@
-/* (2026-11-22) Draws the built-in wallpapers the way the compositor makes them (smaller than the screen by draw_wallpaper_div(),
-   stretched by the GPU), as PPM files, for looking at them and for tests/wallpaper/run.sh. Also fits a test picture with
-   draw_fill_picture. Usage: render OUTDIR [W H] */
+#include "look.h"
 #include "draw.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,14 +17,22 @@ int main(int argc, char **argv)
 	if (argc < 2) return 2;
 	int W = argc > 3 ? atoi(argv[2]) : 2880, H = argc > 3 ? atoi(argv[3]) : 1800;
 	char p[512];
-	for (int k = 0; k < WP_COUNT; k++) {
-		int dv = draw_wallpaper_div(k);
-		struct canvas c = { (W + dv - 1) / dv, (H + dv - 1) / dv, NULL };
-		c.pix = calloc((size_t)c.w * c.h, 4);
-		draw_wallpaper(&c, k, W, H);
-		snprintf(p, sizeof p, "%s/wp%d-small.ppm", argv[1], k);
-		ppm(p, c.pix, c.w, c.h);
-		free(c.pix);
+	for (int index = 0; index < WP_COUNT; index++) {
+		int width, height;
+		snprintf(p, sizeof p, "%s/%s.thumb", argv[1], look_wallpapers[index].id);
+		uint32_t *small = look_picture_read(p, &width, &height);
+		if (!small || width != 304 || height != 190) return 1;
+		free(small);
+		snprintf(p, sizeof p, "%s/%s", argv[1], look_wallpapers[index].id);
+		uint32_t *pixels = look_picture_read(p, &width, &height);
+		if (!pixels || width < 1440 || height < 900) return 1;
+		int fit_w, fit_h;
+		uint32_t *scene = draw_fill_picture(pixels, width, height, W, H, &fit_w, &fit_h);
+		free(pixels);
+		if (!scene || fit_w < 1 || fit_h < 1 || abs(fit_w * H - fit_h * W) > W + H) return 1;
+		snprintf(p, sizeof p, "%s/wp%d-small.ppm", argv[1], index);
+		ppm(p, scene, fit_w, fit_h);
+		free(scene);
 	}
 	/* a 4000 x 3000 test picture (4:3, wider marks at the edges) fitted to the screen */
 	int pw = 4000, ph = 3000;

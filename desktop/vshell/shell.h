@@ -43,13 +43,13 @@ void shell_colours(const struct look *l);
 #define C_PRESSED   shcol.accent       /* pressed; also the slider */
 #define C_ACCENT    shcol.accent
 #define C_LIGHT     shcol.light        /* focused-app mark, card icons */
-#define C_TEXT      VK_RGB(0xe8eaf0)
-#define C_TEXT2     VK_RGB(0x8c93a3)   /* secondary text */
-#define C_DISABLED  VK_RGB(0x5f6677)
+#define C_TEXT      VK_RGB(LOOK_TEXT)
+#define C_TEXT2     VK_RGB(LOOK_MUTED)   /* secondary text */
+#define C_DISABLED  VK_RGB(LOOK_DISABLED)
 #define C_TILE      shcol.tile
 #define C_TILE_OFF  shcol.tile_off     /* disabled tile */
 #define C_FIELD     shcol.field        /* search field */
-#define C_ON_TEXT2  VK_RGB(0xa9b8d4)   /* status text on a lit tile */
+#define C_ON_TEXT2  VK_RGB(0xc4d9f5)   /* status text on a lit tile */
 
 /* The pill's height is the look's size now (Personalisation, 2026-11-22: 40 to 80, the mock-up's 56 by default); everything in
    it grows and shrinks with it (struct barm). The pills float 12 from the screen's edges; the bar lies on the bottom edge. */
