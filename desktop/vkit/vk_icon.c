@@ -15,27 +15,29 @@
    filled circle, "F x y w h rx" filled rounded rectangle, "G x y x y ..." one filled polygon (up to 12 corners). */
 struct def { const char *name; float stroke; const char *ops; };
 
+#define PATH_HOME "PM3 10.4L12 3L21 10.4M4.9 9V18.5a2 2 0 0 0 2 2H9.8V15.3a1.1 1.1 0 0 1 1.1-1.1h2.2a1.1 1.1 0 0 1 1.1 1.1V20.5h2.9a2 2 0 0 0 2-2V9"
+#define PATH_FILES "PM2.7 6.1a1.9 1.9 0 0 1 1.9-1.9h5.2a1.9 1.9 0 0 1 1.9 1.9h7.6a2 2 0 0 1 2 2v9.8a2 2 0 0 1-2 2H4.7a2 2 0 0 1-2-2zM2.7 9.2h18.6"
 static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_MINIMISE]    = { "minimise", 1.7f, "PM5 12h14" },
 	[VK_ICON_MAXIMISE]    = { "maximise", 1.7f, "R6 6 12 12 1.5" },
 	[VK_ICON_CLOSE]       = { "close", 1.8f, "PM6.5 6.5l11 11M17.5 6.5l-11 11" },
 	[VK_ICON_SEARCH]      = { "search", 1.8f, "C11 11 6.5|PM16 16l4.5 4.5" },
 	[VK_ICON_BROWSER]     = { "browser", 1.7f, "C12 12 8.5|PM3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.5-3.5-8.5s1-6 3.5-8.5z" },
-	[VK_ICON_FILES]       = { "files", 1.7f, "PM3.5 7.5a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" },
-	[VK_ICON_FOLDER]      = { "folder", 1.7f, "F2 6 20 14 2|F2 4 9 6 2" },
+	[VK_ICON_FILES]       = { "files", 1.7f, PATH_FILES },
+	[VK_ICON_FOLDER]      = { "folder", 1.7f, PATH_FILES },
 	[VK_ICON_CUT]         = { "cut", 1.7f, "C6 17.5 3|C18 17.5 3|PM8 15l9-12M16 15L7 3" },
 	[VK_ICON_COPY]        = { "copy", 1.7f, "R8 8 13 13 2|PM5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1" },
 	[VK_ICON_PASTE]       = { "paste", 1.7f, "R8 3 8 4 1|PM8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" },
 	[VK_ICON_RENAME]      = { "rename", 1.7f, "PM4 16L16 4l4 4L8 20H4zM13 7l4 4" },
 	[VK_ICON_SETTINGS]    = { "settings", 1.7f, "PM4 7h9M17 7h3M4 17h3M11 17h9|C15 7 2|C9 17 2" },
 	[VK_ICON_SNIP]        = { "snip", 1.7f, "PM7 3.5v13.5h13.5M3.5 7H17v13.5" },
-	[VK_ICON_TERMINAL]    = { "terminal", 1.7f, "R3 4.5 18 15 2.5|PM7 9.5l3 2.5-3 2.5M12.5 15h4.5" },
-	[VK_ICON_TEXT]        = { "text", 1.7f, "PM6.5 3.5h8l4 4v13h-12z|PM9 12h6M9 15.5h6" },
+	[VK_ICON_TERMINAL]    = { "terminal", 1.7f, "R2.5 4.1 19 15.8 2.5|PM6.7 8.8L10.1 12L6.7 15.2M12.7 15.2h4.1" },
+	[VK_ICON_TEXT]        = { "text", 1.7f, "R4.6 2.7 14.8 18.6 2.3|PM8.3 7.8h7.4M8.3 12.2h7.4M8.3 16h5" },
 	[VK_ICON_LOCK]        = { "lock", 1.7f, "R5 10.5 14 9.5 2|PM8 10.5V8a4 4 0 0 1 8 0v2.5" },
 	[VK_ICON_SLEEP]       = { "sleep", 1.7f, "PM19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z" },
 	[VK_ICON_RESTART]     = { "restart", 1.7f, "PM19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4h-4" },
 	[VK_ICON_POWER]       = { "power", 1.7f, "PM12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0" },
-	[VK_ICON_HOME]        = { "home", 1.7f, "R4 4 6.5 6.5 1.5|R13.5 4 6.5 6.5 1.5|R4 13.5 6.5 6.5 1.5|R13.5 13.5 6.5 6.5 1.5" },
+	[VK_ICON_HOME]        = { "home", 1.7f, PATH_HOME },
 	[VK_ICON_WIFI]        = { "wifi", 1.8f, "PM3.5 9.5a12 12 0 0 1 17 0M6.5 12.8a8 8 0 0 1 11 0M9.4 16a4 4 0 0 1 5.2 0|D12 19 1" },
 	[VK_ICON_WIFI_OFF]    = { "wifi-off", 1.7f, "PM3.5 9.5a12 12 0 0 1 17 0M6.5 12.8a8 8 0 0 1 11 0M9.4 16a4 4 0 0 1 5.2 0|PM4 4l16 16" },
 	[VK_ICON_VOLUME]      = { "volume", 1.8f, "PM4 9.5h3.5L12 5.5v13l-4.5-4H4z|PM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" },
@@ -60,14 +62,14 @@ static const struct def defs[VK_ICON_COUNT] = {
 	/* Claude's own: a rounded square, for an app that has no icon of its own. */
 	[VK_ICON_APP]         = { "app", 1.7f, "R4 4 16 16 4.5|PM9 12h6" },
 	/* Claude's own, for the files app: a picture, a bin, an arrow back, an arrow up, a plus and a house. */
-	[VK_ICON_IMAGE]       = { "image", 1.7f, "R3.5 4.5 17 15 2.5|C9 9.5 1.5|PM4 17.5l5-4.5 3.5 3 3-2.5 5 4.5" },
-	[VK_ICON_TRASH]       = { "trash", 1.7f, "PM4.5 7h15M9.5 7V4.5h5V7|PM6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5" },
+	[VK_ICON_IMAGE]       = { "image", 1.7f, "R3 3.9 18 16.2 2.7|D8.3 8.9 1.85|PM3.3 17.2L8.1 12.9L11.4 15.6L16.2 10.6L21 15.4" },
+	[VK_ICON_TRASH]       = { "trash", 1.7f, "PM3.4 6.4h17.2M8.8 6.4V3.5a1.4 1.4 0 0 1 1.4-1.4h3.6a1.4 1.4 0 0 1 1.4 1.4v2.9M5.3 6.4v12.5a2.1 2.1 0 0 0 2.1 2.1h9.2a2.1 2.1 0 0 0 2.1-2.1V6.4M9.8 10.7v6M14.2 10.7v6" },
 	[VK_ICON_BACK]        = { "back", 1.8f, "PM19 12H5M11 6l-6 6 6 6" },
 	[VK_ICON_UP]          = { "up", 1.8f, "PM12 19V5M6 11l6-6 6 6" },
 	[VK_ICON_PLUS]        = { "plus", 1.8f, "PM12 5v14M5 12h14" },
 	/* Claude's own, for the microphone tile and the "is recording" card: a capsule on a stand. */
 	[VK_ICON_MIC]         = { "mic", 1.7f, "R9 3.5 6 11 3|PM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3M8.5 20.5h7" },
-	[VK_ICON_HOUSE]       = { "house", 1.7f, "PM3.5 11.5L12 4.5l8.5 7M6 10v9.5h12V10M10 19.5v-5h4v5" },
+	[VK_ICON_HOUSE]       = { "house", 1.7f, PATH_HOME },
 	/* Claude's own, for Activity (the task manager, 2026-11-14): a pulse line in a rounded frame. */
 	[VK_ICON_ACTIVITY]    = { "activity", 1.7f, "R3.5 4.5 17 15 2.5|PM6 12.5h2.5l1.5-3.5 2.5 6.5 2-4.5 1 1.5H18" },
 };

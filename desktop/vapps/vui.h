@@ -84,9 +84,11 @@ int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint
 /* A pushed button: text centred. kind 0 normal, 1 accent (main action), 2 danger. Returns 1 when clicked. */
 int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, int enabled);
 /* A pill of n parts (labels), part `sel` lit (-1: none). Returns the part clicked, or -1. */
-int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled);
+int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled, uint32_t track);
 /* An on/off switch at (x, y), 44 x 24 logical. Returns 1 when clicked (the caller changes its value). */
 int vui_toggle(struct vui *ui, int x, int y, int on, int enabled);
+/* Outlined action tile. The caller draws the icon and labels. */
+int vui_tile(struct vui *ui, struct vui_rect r, int radius);
 /* A row that can be clicked (selection lists): hover fill, `selected` fill. Returns 1 when clicked. */
 int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius);
 /* The app menu button: three dots in a column, always at the top right of the top bar (maintainer, 2026-11-24: the same in every

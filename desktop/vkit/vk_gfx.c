@@ -37,16 +37,25 @@ void vk_fill(struct vk_canvas *c, uint32_t col)
 }
 
 /* A rounded rectangle's coverage at the pixel (px, py). */
-static inline float rr_cover(int px, int py, float cx, float cy, float hx, float hy, float r)
+static inline float rr_cover(int px, int py, float cx, float cy, float hx, float hy, float r, int soft)
 {
 	float qx = fabsf((float)px + 0.5f - cx) - (hx - r), qy = fabsf((float)py + 0.5f - cy) - (hy - r);
+	/* Cubic corners meet the straight sides with zero curvature. Only edge
+	   pixels in the four corners need a cube root. */
+	if (soft) {
+		if (qx <= 0 || qy <= 0) return clampf(r + 0.5f - fmaxf(qx, qy), 0, 1);
+		float v = qx*qx*qx + qy*qy*qy, lo = r - 0.5f, hi = r + 0.5f;
+		if (v <= lo*lo*lo) return 1;
+		if (v >= hi*hi*hi) return 0;
+		return hi - cbrtf(v);
+	}
 	float d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
 	return clampf(0.5f - d, 0, 1);
 }
 
 /* Draw the rounded rectangle in `col` (its alpha times the coverage); with `ring` > 0 only what is NOT inside the same
    shape made `ring` smaller on every side (the border). */
-static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, float r, float ring, uint32_t col)
+static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, float r, float ring, uint32_t col, int soft)
 {
 	if (w <= 0 || h <= 0) return;
 	float hx = w / 2, hy = h / 2, cx = x + hx, cy = y + hy;
@@ -79,8 +88,8 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 				continue;
 			}
 			if (px >= sa && px <= sb) { px = sb; continue; }
-			float cov = rr_cover(px, py, cx, cy, hx, hy, r);
-			if (ring > 0) cov -= (ihx > 0 && ihy > 0) ? rr_cover(px, py, cx, cy, ihx, ihy, ir) : 0;
+			float cov = rr_cover(px, py, cx, cy, hx, hy, r, soft);
+			if (ring > 0) cov -= (ihx > 0 && ihy > 0) ? rr_cover(px, py, cx, cy, ihx, ihy, ir, soft) : 0;
 			if (cov > 0) row[px] = vk_blend(row[px], col, (unsigned)(cov * 255.0f + 0.5f));
 		}
 	}
@@ -88,13 +97,18 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 
 void vk_rrect(struct vk_canvas *c, float x, float y, float w, float h, float r, uint32_t col)
 {
-	rr_draw(c, x, y, w, h, r, 0, col);
+	rr_draw(c, x, y, w, h, r, 0, col, 0);
 }
 
 void vk_rrect_border(struct vk_canvas *c, float x, float y, float w, float h, float r, float bw, uint32_t fill, uint32_t border)
 {
-	rr_draw(c, x, y, w, h, r, 0, fill);
-	if (bw > 0) rr_draw(c, x, y, w, h, r, bw, border);
+	rr_draw(c, x, y, w, h, r, 0, fill, 0);
+	if (bw > 0) rr_draw(c, x, y, w, h, r, bw, border, 0);
+}
+
+void vk_soft_rect(struct vk_canvas *c, int x, int y, int w, int h, int r, uint32_t col)
+{
+	rr_draw(c, x, y, w, h, r, 0, col, 1);
 }
 
 void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col)

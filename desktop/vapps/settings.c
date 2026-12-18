@@ -759,7 +759,7 @@ static void draw_apps(int x, int y, int w)
 				static const int val[3] = { 1, 2, 0 };
 				int sel = ns == 1 ? 0 : ns == 2 ? 1 : ns == 0 ? 2 : -1;
 				int pw = S(&ui, 168), ph = S(&ui, 28);
-				int k = vui_choice(&ui, R(ic + (netw - pw) / 2, ry + (rowh - ph) / 2, pw, ph), lab, 3, sel, 1);
+				int k = vui_choice(&ui, R(ic + (netw - pw) / 2, ry + (rowh - ph) / 2, pw, ph), lab, 3, sel, 1, C_TILE);
 				if (k >= 0 && k != sel) allow = val[k];
 			}
 			if (allow >= 0) {
@@ -1319,7 +1319,7 @@ static void prep_start(const struct pic *q)
 /* Two or more choices side by side; returns the one clicked or -1. */
 static int choice(int x, int y, int w, const char *const *names, int n, int current, int enabled)
 {
-	return vui_choice(&ui, R(x, y, w, S(&ui, 32)), names, n, current, enabled);
+	return vui_choice(&ui, R(x, y, w, S(&ui, 32)), names, n, current, enabled, C_TILE);
 }
 
 /* ---- The look redesign (maintainer, 2026-12-15): colours, windows and animations -------------------------------------------- */

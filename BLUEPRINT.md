@@ -1,3 +1,3 @@
 # Development notes
 
-Open compatible Files drops in empty windows and preserve occupied documents
+Apply soft curves to Snipping and shared choices and refine six outline icons

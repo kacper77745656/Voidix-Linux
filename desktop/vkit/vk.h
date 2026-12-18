@@ -46,6 +46,8 @@ static inline int vk_bottom(const struct vk_canvas *c) { return c->clip_on && c-
 void vk_clear(struct vk_canvas *c);
 /* Every pixel the colour `col` (opaque, 0xffRRGGBB): the background of an app's picture. */
 void vk_fill(struct vk_canvas *c, uint32_t col);
+/* Symmetric cubic corners for controls. */
+void vk_soft_rect(struct vk_canvas *c, int x, int y, int w, int h, int r, uint32_t col);
 /* A rectangle with rounded corners (radius r, 0 for square corners). The rectangle may be at fractions of a pixel. */
 void vk_rrect(struct vk_canvas *c, float x, float y, float w, float h, float r, uint32_t col);
 /* The same with a border `bw` wide inside the shape: the border colour first, then the fill inside it. */

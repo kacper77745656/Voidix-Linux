@@ -290,11 +290,22 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	return clicked;
 }
 
-/* (2026-11-27, Settings > Apps: On / Local / Off) A pill split into n equal parts; the chosen part is lit. */
-int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled)
+int vui_tile(struct vui *ui, struct vui_rect r, int radius)
+{
+	int id = reg(ui, r), hover, held, clicked;
+	state(ui, id, r, &hover, &held, &clicked);
+	int x = VX(ui, r.x), y = VY(ui, r.y), inset = S(ui, 1);
+	vk_soft_rect(ui->cv, x, y, r.w, r.h, radius, VK_RGB(0x343539));
+	vk_soft_rect(ui->cv, x + inset, y + inset, r.w - 2*inset, r.h - 2*inset, radius - inset,
+	             held ? accent_dim : hover ? C_TILE : C_PANEL);
+	return clicked;
+}
+
+int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int n, int sel, int enabled, uint32_t track)
 {
 	int picked = -1;
-	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)S(ui, 8), enabled ? C_TILE : C_PANEL);
+	int radius = r.h * 5 / 12;
+	vk_soft_rect(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, radius, enabled ? track : C_PANEL);
 	for (int i = 0; i < n; i++) {
 		struct vui_rect p = { r.x + r.w * i / n, r.y, r.w * (i + 1) / n - r.w * i / n, r.h };
 		int id = reg(ui, p), hover, held, clicked;
@@ -302,10 +313,10 @@ int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int
 		if (!enabled) hover = held = clicked = 0;
 		if (i == sel || hover) {
 			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : VK_RGB(LOOK_BORDER);
-			int in = S(ui, 2);
-			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)S(ui, 6), fill);
+			int in = S(ui, 3);
+			vk_soft_rect(ui->cv, VX(ui, p.x + in), VY(ui, p.y + in), p.w - 2 * in, p.h - 2 * in, radius - in, fill);
 		}
-		int px = S(ui, 12);
+		int px = S(ui, r.h >= S(ui, 36) ? 13 : 12);
 		int tw = vk_text_width(ui->font, VK_SEMIBOLD, px, labels[i]);
 		if (tw > p.w - S(ui, 6)) tw = p.w - S(ui, 6);
 		vui_text(ui, p.x + (p.w - tw) / 2, p.y, p.h, labels[i], px, !enabled ? C_OFF : i == sel ? C_TEXT : C_TEXT2, VK_SEMIBOLD, p.w - S(ui, 6));

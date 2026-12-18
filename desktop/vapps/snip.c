@@ -452,12 +452,11 @@ static void draw_area(struct vk_canvas *c)
 
 static void tile(struct vui_rect r, int icon, const char *title, const char *sub, int *clicked)
 {
-	vk_rrect(ui.cv, r.x, r.y, r.w, r.h, S_(LOOK_INSET), C_PANEL);
-	if (vui_row(&ui, r, 0, (float)S_(LOOK_INSET))) *clicked = 1;
-	vk_rrect_border(ui.cv, (float)r.x, (float)r.y, (float)r.w, (float)r.h, (float)S_(LOOK_INSET), 1, VK_RGBA(0x000000, 0), C_BORDER);
-	vk_icon(ui.cv, icon, r.x + S_(18), r.y + S_(18), S_(28), C_LIGHT);
-	vui_text(&ui, r.x + S_(18), r.y + S_(52), S_(20), title, S_(15), C_TEXT, VK_SEMIBOLD, r.w - S_(36));
-	vui_text(&ui, r.x + S_(18), r.y + S_(72), S_(18), sub, S_(12), C_TEXT2, VK_REGULAR, r.w - S_(36));
+	if (vui_tile(&ui, r, S_(25))) *clicked = 1;
+	int pad = S_(19), width = r.w - 2 * pad;
+	vk_icon(ui.cv, icon, r.x + S_(18), r.y + S_(15), S_(29), C_LIGHT);
+	vui_text(&ui, r.x + pad, r.y + S_(49), S_(22), title, S_(16), C_TEXT, VK_SEMIBOLD, width);
+	vui_text(&ui, r.x + pad, r.y + S_(71), S_(20), sub, S_(13), C_TEXT2, VK_REGULAR, width);
 }
 
 static void draw_menu(struct vk_canvas *c)
@@ -467,11 +466,10 @@ static void draw_menu(struct vk_canvas *c)
 	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
 	if (W > S_(LOOK_WIDTH(340))) { W = S_(LOOK_WIDTH(340)); M = (c->w - W) / 2; }
 	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vk_rrect(c,0,0,c->w,S_(LOOK_TOP),0,C_PANEL);
 	vui_top_row(&ui, R(0, 0, c->w, S_(LOOK_TOP)));
 	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(15), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
-	vui_text(&ui, M, S_(58), S_(26), "Capture screen", S_(18), C_TEXT, VK_SEMIBOLD, W);
-	vui_text(&ui, M, S_(85), S_(20), "Area shortcut    Windows + Shift + S", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, M, S_(57), S_(32), "Capture screen", S_(23), C_TEXT, VK_SEMIBOLD, W);
+	vui_text(&ui, M, S_(86), S_(20), "Area shortcut    Windows + Shift + S", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {
 		long long left = fire_at - vwin_now_ms();
 		char msg[80];
@@ -480,17 +478,20 @@ static void draw_menu(struct vk_canvas *c)
 		vui_text(&ui, M, S_(130), S_(40), msg, S_(22), C_TEXT, VK_SEMIBOLD, W);
 		if (mode == M_WAIT && vui_button(&ui, R(M, S_(186), S_(110), S_(34)), "Cancel", 0, 1)) { mode = M_MENU; vwin_wake_at(win, 0); }
 	} else {
-		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(112);
+		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(117);
+		gap = W - 2 * tw;
 		int go_area = 0, go_full = 0;
 		tile(R(M, ty, tw, th), VK_ICON_SNIP, "Area", "Drag to select", &go_area);
-		tile(R(M + tw + gap, ty, tw, th), VK_ICON_IMAGE, "Full screen", "Capture the whole display", &go_full);
-		int dy = ty + th + S_(24);
-		vui_text(&ui, M, dy, S_(34), "Delay", S_(13), C_TEXT2, VK_REGULAR, S_(60));
+		const char *sub = "Capture the whole display";
+		if (vk_text_width(ui.font, VK_REGULAR, S_(13), sub) > tw - S_(38)) sub = "Entire display";
+		tile(R(M + tw + gap, ty, tw, th), VK_ICON_IMAGE, "Full screen", sub, &go_full);
+		int dy = ty + th + S_(20);
+		vui_text(&ui, M, dy, S_(36), "Delay", S_(14), C_TEXT, VK_REGULAR, S_(60));
 		static const int delays[] = { 0, 3, 5, 10 };
 		static const char *const labels[] = { "None", "3 s", "5 s", "10 s" };
 		int sel = 0;
 		while (sel < 3 && delays[sel] != delay_secs) sel++;
-		int picked = vui_choice(&ui, R(M + S_(64), dy, W - S_(64), S_(34)), labels, 4, sel, 1);
+		int picked = vui_choice(&ui, R(M + S_(64), dy, W - S_(64), S_(36)), labels, 4, sel, 1, C_PANEL);
 		if (picked >= 0) delay_secs = delays[picked];
 		if (go_area || go_full) {
 			status[0] = 0;
@@ -499,9 +500,9 @@ static void draw_menu(struct vk_canvas *c)
 			else { mode = M_ASK; fire_at = 0; request_picture(pending_kind, 0); }
 		}
 	}
-	if (!status[0] && mode == M_MENU && c->h >= S_(336))
-		vui_text(&ui,M,S_(286),S_(22),"Copied to clipboard and saved in Screenshots",S_(13),C_TEXT2,VK_REGULAR,W);
-	if (status[0]) vui_text(&ui, M, c->h - S_(46), S_(26), status, S_(13), status_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
+	if (!status[0] && mode == M_MENU)
+		vui_text(&ui,M,S_(291),S_(22),"Copied to clipboard and saved in Screenshots",S_(13),C_TEXT2,VK_REGULAR,W);
+	if (status[0]) vui_text(&ui, M, S_(289), S_(26), status, S_(13), status_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
 	vui_end(&ui);
 }
 
