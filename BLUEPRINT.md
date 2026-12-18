@@ -1,3 +1,3 @@
 # Development notes
 
-Slim and fold the office ribbons and finish the m62 desktop redesign
+Record verified m62 publication and installation for the next restart
