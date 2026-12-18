@@ -1,3 +1,3 @@
 # Development notes
 
-Record selective outlines and compare softer Inter letterforms for Voidix
+Keep Inter letterforms consistent across weights in the typography study
