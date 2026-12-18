@@ -1,0 +1,60 @@
+# How Voidix apps work together
+
+A person who knows one Voidix computer should be able to use another without hunting for familiar actions. Use these guidelines when designing an app or reviewing a change. The checks below describe the intended experience. The last section tracks gaps in the current desktop.
+
+## Keep the user oriented
+
+Keep Home and Quick Settings easy to find in each supported layout. Try the same task with a left-aligned bar, a centred bar and pills. The colours, wallpaper and animation settings can change. The route to the task and the meaning of each control stay familiar.
+
+Keep the window controls together at the upper left in the order Close, Maximise or Restore, Minimise. Leave space to drag the window. Give the work itself as much space as the task allows.
+
+| Where | What someone should recognise immediately |
+| --- | --- |
+| Writer, Spreadsheet, Database | The current document, File and the active ribbon tab. Switching tabs keeps file actions available. |
+| Settings | The current category in the sidebar, its task tabs and the search field. A search result leads to the control itself. |
+| Files | The current location, the selected items and the destination of a file operation. |
+| Image Viewer, PDF Viewer | The file being viewed, how to fit it to the window and how to see it at actual size. |
+| Terminal, Snipping, Activity | The active session, capture mode or selected process. Keep the header compact. |
+
+Check the smallest supported window and the normal laptop scale. A primary action that disappears at the minimum width is a navigation problem.
+
+## Give familiar actions a stable meaning
+
+The focused control gets the action. Pasting into Writer's Find field edits the query. Pasting into the page edits the document. A dialog owns input while it is open. A single key press should have one effect.
+
+| Intent | Convention | Check |
+| --- | --- | --- |
+| Switch windows | Alt+Tab, Shift for reverse | Esc cancels the switch and keeps the original window active. |
+| Arrange a window | Super with arrow keys | Left and Right snap, Up maximises, Down restores before minimising. |
+| Find | Ctrl+F | Focus search in the current app. Make its scope clear, such as a folder, sheet or Settings. |
+| Step through matches | Enter and Shift+Enter in document Find | Bring the match into view. In a list of destinations, arrows choose and Enter opens the selected result. |
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V where supported | A visible command and its shortcut act on the same selection. Terminal uses Ctrl+Shift+C and Ctrl+Shift+V so programs receive their own keys. |
+| Undo and redo | Ctrl+Z, then Ctrl+Shift+Z or Ctrl+Y | One undo reverses one paste, including any text that it replaced. |
+| Open, save, save as | Ctrl+O, Ctrl+S, Ctrl+Shift+S in document apps | Changing ribbon tabs leaves these actions available. |
+| Cancel | Esc | Dismiss the active menu, dialog, search or gesture. If there is nothing to cancel, keep the window open. |
+| Close | Ctrl+W in document apps or Alt+F4 for the window | The close button and keyboard routes protect unsaved work equally. |
+
+## Let work travel between apps
+
+Use Snipping and Writer as the reference task. Take a capture, dismiss Snipping, put the caret in a document and paste. The picture appears there. The user can immediately continue typing. No trip to the Screenshots folder is needed.
+
+- Use the receiving app's existing handling for the content. A pasted PNG and a picture inserted through Files should render, save and export the same way.
+- Check that the destination can accept the content before removing a selection. If a limit prevents insertion, explain the limit and leave the work in place.
+- Check the saved result. Reopen it without the source app running and verify the content and its position. For Writer, compare the embedded PNG with the original.
+- Keep the destination's permissions intact. Test with the access that the real app has.
+
+## Make recovery part of the task
+
+When an action succeeds, show its result where the person was working. When it fails, name the action and explain what they can do next. For example, if a picture exceeds Writer's remaining space, explain the 24 MiB document limit and suggest a smaller picture.
+
+Try closing a changed document, cancelling, then continuing to edit. Also try opening another document over it, declining a file replacement, saving to an unwritable location and exporting to a format that loses content. Check the document, selection, filename and unsaved state after each cancellation or failure.
+
+## Current gaps and evidence
+
+- [Escape and close checks](../tests/vcomp-headless/escape.sh) cover both viewers and Snipping. An area capture started from the Snipping window returns there on Esc. A capture started directly by Super+Shift+S ends when cancelled.
+- On m61, Writer ignored a PNG offer. The source fix is covered by [the Snipping and Writer test](../tests/vcomp-headless/snip-writer.sh). Run it normally for redo and with `button` for the Paste button after undo. Both check the saved bytes. Reopening and physical laptop checks are separate.
+- The viewers currently send someone who launches them empty to Files. They lack an Open action in that window.
+- Writer has its own file dialogs. Spreadsheet and Database share `vdocapp`. Check recovery in all three before consolidating them.
+- Files supports dragging inside its window. The compositor currently cancels drags between apps. Keep this separate from clipboard support.
+
+See the [m60 app review](app-review-m60.md) and [m61 Writer and Settings notes](writer-settings-m61.md) for earlier checks.

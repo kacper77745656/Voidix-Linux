@@ -604,7 +604,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w; (void)ch; (void)mods;
-	if (mode == M_MENU && ((mods & VW_CTRL && code == KEY_W) || code == KEY_ESC)) { vwin_quit(w); return; }
+	if (mode == M_MENU && (mods & VW_CTRL) && code == KEY_W) { vwin_quit(w); return; }
 	if (mode == M_AREA || mode == M_ASK || mode == M_WAIT) {
 		if (code == KEY_ESC) {
 			if (mode == M_AREA) finish_area(0);

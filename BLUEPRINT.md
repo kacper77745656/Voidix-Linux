@@ -1,3 +1,3 @@
 # Development notes
 
-Paste Snipping PNGs directly into Writer through vwin
+Document shared Voidix interactions and keep idle windows open on Escape

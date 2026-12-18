@@ -18,7 +18,7 @@ fi
 cat > "$d/script" <<SCRIPT
 1000 click 826 456
 1520 clipsave $d/clipboard.png
-1700 key 1
+1700 chord 29 17
 3250 type baseline
 3500 chord 29 30
 3750 chord 29 47

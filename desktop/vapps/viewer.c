@@ -292,7 +292,7 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	struct viewer *v = w->user;
 	int step = w->scale * 40;
-	if (code == KEY_ESC || (code == KEY_W && (mods & VW_CTRL))) vwin_quit(w);
+	if (code == KEY_W && (mods & VW_CTRL)) vwin_quit(w);
 	else if (ch == '-' || code == KEY_KPMINUS) act(w, SMALLER);
 	else if (ch == '+' || ch == '=' || code == KEY_KPPLUS) act(w, LARGER);
 	else if (code == KEY_0 || code == KEY_F) act(w, FIT);
