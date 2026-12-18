@@ -1,3 +1,3 @@
 # Development notes
 
-m61: Add paged Writer documents, embedded tables and pictures, and direct Settings search
+Record verified m61 publication for m57
