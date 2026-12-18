@@ -1,0 +1,10 @@
+make -j"$JOBS" CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" build/plain/mistral
+install -Dm755 build/plain/mistral "$DEST/usr/bin/mistral"
+mkdir -p "$DEST/usr/share/apps"
+cat > "$DEST/usr/share/apps/mistral.app" <<'APP'
+name     = Mistral
+command  = /usr/bin/mistral
+icon     = vk:wind
+windows  = one
+titlebar = app
+APP

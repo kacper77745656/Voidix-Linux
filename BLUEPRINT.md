@@ -1,3 +1,3 @@
 # Development notes
 
-Restore the four-square Home menu icon and keep the house in Files
+Ship Mistral preview with a wind icon and restore four-square Home in m63

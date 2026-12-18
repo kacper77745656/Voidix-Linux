@@ -26,6 +26,7 @@ static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_CLOSE]       = { "close", 1.8f, "PM6.5 6.5l11 11M17.5 6.5l-11 11" },
 	[VK_ICON_SEARCH]      = { "search", 1.8f, "C11 11 6.5|PM16 16l4.5 4.5" },
 	[VK_ICON_BROWSER]     = { "browser", 1.7f, "C12 12 8.5|PM3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.5-3.5-8.5s1-6 3.5-8.5z" },
+	[VK_ICON_WIND]        = { "wind", 1.7f, "PM4 8.5H11a2.6 2.6 0 1 0-2.5-3.3M2 12H18.2a3.1 3.1 0 1 0-3-3.9M6 15.5H14a2.7 2.7 0 1 1-2.6 3.4" },
 	[VK_ICON_FILES]       = { "files", 1.7f, PATH_FILES },
 	[VK_ICON_FOLDER]      = { "folder", 1.7f, PATH_FILES },
 	[VK_ICON_CUT]         = { "cut", 1.7f, "C6 17.5 3|C18 17.5 3|PM8 15l9-12M16 15L7 3" },
