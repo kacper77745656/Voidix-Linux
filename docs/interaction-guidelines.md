@@ -24,6 +24,10 @@ Use [A, Soft curves](balanced-organic.png) as the visual reference. Give each co
 
 In Snipping, compare Area and Full screen side by side. Their tiles should have equal widths and matching insets. Align the icons and text across the pair. Check that the selected delay has equal space above and below it. Repeat at the smallest window size and at laptop scale.
 
+## Check icons at toolbar size
+
+Use [row 01, Refined outlines](icon-styles.png) as the reference. Keep stroke weight visually consistent and use rounded ends and joins. Compare each icon at 44 and 20 logical pixels. At the smaller size, check that the folder tab, the Trash handle and the gap inside the Home doorway remain clear. Check the shape in a single colour before adding an accent.
+
 ## Give familiar actions a stable meaning
 
 The focused control gets the action. Pasting into Writer's Find field edits the query. Pasting into the page edits the document. A dialog owns input while it is open. A single key press should have one effect.

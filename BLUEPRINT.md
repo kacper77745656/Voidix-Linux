@@ -1,3 +1,3 @@
 # Development notes
 
-Compare outline, selective fill and solid Voidix icon studies
+Choose refined outline icons and document toolbar readability checks
