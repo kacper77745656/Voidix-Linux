@@ -1,0 +1,129 @@
+# Voidix release history
+
+Historical downloads have been withdrawn. Release commits are retained below.
+
+- 2026-12-18 m64: Voidix Mistral redesign, display scaling and cookie choice
+- 2026-12-18 m63: Mistral browser preview and four-square Home
+- 2026-12-18 Publish m62 with compact ribbons and redesigned desktop controls
+- 2026-12-18 m61: Writer A4 pages, tables, pictures and Settings search for m57
+- 2026-12-18 m60: redesigned native apps and spreadsheet Find, combined update from m57
+- 2026-12-18 m59: cooler charcoal desktop, Home scrolling and display fix from m57
+- 2026-12-18 m58: disable panel self-refresh and smooth Home scrolling
+- 2026-12-18 m57: unified charcoal desktop and m56 unlock screen for m55
+- 2026-12-18 m56: restore the password underline and dots at startup and on wake
+- 2026-12-17 m55: near-black desktop, Smoke and a minimal password screen
+- 2026-12-17 m54: Graphite desktop, original landscapes and matching unlock
+- 2026-12-16 Kit m53: chromium 158-10 (window buttons on the left)
+- 2026-12-15 Kit m52: voidix-desktop 0.83 (dark edges on the pills and menus)
+- 2026-12-15 Kit m51: voidix-desktop 0.82 (Settings dragged by its whole top)
+- 2026-12-15 Kit m50: voidix-desktop 0.81 (window buttons close, maximise, minimise)
+- 2026-12-15 Kit m49: voidix-desktop 0.80 (drag off maximised, drop at top maximises)
+- 2026-12-15 Kit m48: voidix-desktop 0.79
+- 2026-12-15 Kit m47: the look redesign (voidix-desktop 0.78-2; m46 did not build)
+- 2026-12-15 Kit m46: the look redesign (voidix-desktop 0.78)
+- 2026-12-15 Kit m45: voidix-core 0.42 (clock and DNS fix)
+- 2026-12-11 Kit m44: m43 plus libjpeg-turbo
+- 2026-12-11 Kit m43: viewers (poppler, openjpeg, lcms2), palette wallpapers, Writer find/replace, Spreadsheet functions, dim time
+- 2026-12-11 Kit m42 USB support
+- 2026-12-10 Kit m41: keyboard light stays on, Codex's efficiency work (voidix-core 0.40, voidix-desktop 0.75, vx 0.6)
+- 2026-12-10 Kit m40: keyboard light slider, Files box select (voidix-core 0.39, voidix-desktop 0.74)
+- 2026-12-07 Kit m39 launcher integration
+- 2026-12-07 Kit m38: openssl 3.5.10-2 (perl build tool, no zlib), python 3.15.0-3 with ssl; replaces m37
+- 2026-12-07 Kit m37: openssl 3.5.10 (new), python 3.15.0-3 with ssl
+- 2026-12-06 Kit m34: voidix-desktop 0.70 (review items 6, 7, 8)
+- 2026-12-06 Kit m33: voidix-core 0.36 (scroll-back), voidix-desktop 0.69 (own font code and deflate, memory fixes, rows-only redraws)
+- 2026-12-06 Kit m32: voidix-core 0.35 (10 boot logs), voidix-desktop 0.68 (review fixes 1, 2, 4, 10 and m28's changes)
+- 2026-12-06 Kit m31: Chromium (keeps extensions and settings), includes m29
+- 2026-11-25 Kit m22: voidix-desktop 0.64 (Files drag and drop; also 0.63's three-dot menu and Writer light/dark)
+- 2026-11-24 Kit m19: voidix-desktop 0.62
+- 2026-11-24 Kit m18: voidix-desktop 0.61
+- 2026-11-24 Kit m17: voidix-desktop 0.60, Database revised like Microsoft Access
+- 2026-11-24 Kit m16
+- 2026-11-23 Kit m15z: brightness 1% steps, App icons slider, X11 test window removed (voidix-core 0.30, voidix-desktop 0.58)
+- 2026-11-23 Kit m15y: voidix-desktop 0.57, measuring removed
+- 2026-11-23 Kit m15x: git-lfs 3.8.1
+- 2026-11-23 Kit m15w: git 2.56.1 on Voidix (with perl scripts, HTTPS through curl/Mbed TLS, no Rust, no git-lfs)
+- 2026-11-23 kit m15v: Writer's Open picks with Files (voidix-desktop 0.56)
+- 2026-11-23 kit m15u: tiled screen buffers (switchable) and corner holes (voidix-desktop 0.55)
+- 2026-11-22 kit m15t: Activity scrolls by moving, opaque regions, round-corner covers (voidix-desktop 0.54)
+- 2026-11-22 kit m15s: temporary measuring (voidix-desktop 0.53)
+- 2026-11-22 Kit m15r: voidix-desktop 0.52 (GPU fixes) and voidix-core 0.29; replaces m15q
+- 2026-11-22 Kit m15q: back to the m15o apps, keeps the power-off fix; replaces m15p
+- 2026-11-22 Kit m15p: voidix-core 0.29 (fast power off) and voidix-desktop 0.50 (cheaper scrolling); replaces m15o
+- 2026-11-22 Kit m15o: voidix-desktop 0.49 (Smoke darker, Night sharper) and voidix-core 0.28; replaces m15n
+- 2026-11-22 Kit m15n: voidix-desktop 0.48 (sharp Smoke and Night only) and voidix-core 0.28; replaces m15m
+- 2026-11-22 Kit m15m: voidix-desktop 0.47 (the seven dark wallpapers) and voidix-core 0.28; replaces m15l
+- 2026-11-22 Kit m15l: voidix-desktop 0.46 (Personalisation: pill or bar, size, background, wallpapers; own JPEG reader) and core 0.28; replaces m15k
+- 2026-11-22 Kit m15k: voidix-core 0.28 / desktop 0.45 (Wi-Fi search 2 minutes, then off until switched on); replaces m15j
+- 2026-11-22 Kit m15j: voidix-core 0.27 (vdhcp no longer spins with the link down; radio off in airplane mode; Wi-Fi search time limit), voidix-desktop 0.44
+- 2026-11-21 Kit m15i: LibreWolf removed, Chromium -4 (half-speed touchpad, Google/AI features off), desktop 0.43; replaces m15h
+- 2026-11-21 Kit m15h: Chromium -3 (New window from the pill, files to the running copy; replaces m15g)
+- 2026-11-21 Kit m15g: Chromium -2 (window name chromium, warning bar hidden)
+- 2026-11-21 Kit m15f: voidix-desktop 0.42 (Chromium's pointer picture no longer ends it) and vx 0.5 (cleanup never deletes the running version)
+- 2026-11-21 Kit m15e: the Chromium library check runs the loader directly (ldd cannot find it on Voidix)
+- 2026-11-21 Kit m15d: small kit on top of m15c; the Chromium recipe says why its library check stops
+- 2026-11-21 Kit m15c: m15b plus the Chromium file inside the kit (archive.archlinux.org unreachable from the laptop)
+- 2026-11-21 Kit m15b: m15a plus perl for building nss (m15a stopped there)
+- 2026-11-21 Build kit m15a: stop unless kit m14b is installed (go.sh only runs the newest kit)
+- 2026-11-21 Build kit m15a: Chromium (Arch's build, uBlock Origin Lite, locked privacy policies), 12 new libraries, zlib 1.4, core 0.26, desktop 0.41; Mistral and WebKit removed
+- 2026-11-21 Build kit m14b: Linux 7.3.5 with USB-C display drivers, mirrored TV (desktop 0.40), TV sound (core 0.25); m14a replaced
+- 2026-11-20 Build kit m14a: Linux 7.3.5 boot file for the SSD install (old one kept)
+- 2026-11-20 Build kit m13e: mistral 0.4 (tests and crash reports for the pages that crash)
+- 2026-11-20 Build kit m13d: /dev/tty in the app sandbox (voidix-core 0.24), the GPU inside it (mistral 0.3)
+- 2026-11-20 Build kit m13c: m13b with bubblewrap's build needs fixed
+- 2026-11-20 Build kit m13b: Mistral 0.2 (the main-loop fix); m13a marked do not install
+- 2026-11-20 Build kit m13a: Mistral kit 1 and WebKit's page sandbox
+- 2026-11-15 Kit m12c: WebKit's build root also gets libyaml for Ruby
+- 2026-11-15 Build kit m12c: m12b plus Ruby with YAML (libyaml) for WebKit's generators
+- 2026-11-15 Build kit m12b: m12a with the woff2 and GStreamer build-needs fixes
+- 2026-11-15 Build kit m12a: WPE WebKit 2.54.2 and its libraries (the engine for Mistral), with WebKit's test browser
+- 2026-11-15 tools-2026.11.15/libmem.sh: memory per library inside Voidix's own desktop programs
+- 2026-11-15 Build kit m11h: voidix-core 0.23, voidix-desktop 0.36 (menu grab fix, frame watch fix, Power Saver 60 fps, 85 % processor cap)
+- 2026-11-15 Build kit m11g: voidix-core 0.22, voidix-desktop 0.35, LibreWolf 159.0-7 (graphics cache line, freeze only when minimised, Power Saver 60 fps, lighter background, row-wise app updates)
+- 2026-11-14 Build kit m11f: voidix-core 0.21 and voidix-desktop 0.34 (the Terminal app with tabs and copy/paste; includes m11e)
+- 2026-11-14 Build kit m11e: voidix-desktop 0.33 (Activity: open a line to see its processes and memory split; fastest core clock)
+- 2026-11-14 Build kit m11d: GPU for sandboxed apps (render node), no window copies in vcomp, exact graphics memory in Activity, boot file without the Windows SSD's host memory buffer (SSD)
+- 2026-11-14 Build kit m11c: voidix-desktop 0.31 (Activity's system memory lines)
+- 2026-11-14 Build kit m11b: boot file with PROC_PAGE_MONITOR (Activity's memory column), SSD
+- 2026-11-14 Build kit m11a: Activity (task manager), the compositor's frame watch, boot file with per-process disk accounting (SSD)
+- 2026-11-14 Prepare SSD installation bundle
+- 2026-11-13 Boot file m10c: vunlock 0.20 built by Voidix's own GCC (m10a's crashed after the password)
+- 2026-11-13 Build kit m10b: m10a again with python-pyparsing for the Vulkan loader
+- 2026-11-12 Build kit m10a: everything since m9b, XWayland, new boot file
+- 2026-11-08 Build kit m9b: code review fixes (voidix-core 0.11 prebuilt, voidix-desktop 0.19 and LibreWolf 159.0-5 recipes, new boot file)
+- 2026-11-08 Artifacts: build kit update m9a (milestone 9: sandboxing; voidix-core 0.10, voidix-desktop 0.18, LibreWolf 159.0-4)
+- 2026-11-08 Artifacts: build kit update m8s (voidix-desktop 0.17, desktop at boot)
+- 2026-11-08 Artifacts: build kit update m8r (voidix-desktop 0.16: dmabuf feedback, apps draw with the GPU)
+- 2026-11-08 Artifacts: build kit update m8q (voidix-desktop 0.15: darker buttons, Bluetooth tile text)
+- 2026-11-08 Artifacts: build kit update m8p (voidix-desktop 0.14, darker matte buttons)
+- 2026-11-08 Artifacts: build kit update m8o (voidix-desktop 0.13 thin strip and own top rows, LibreWolf 159.0-3)
+- 2026-11-08 Artifacts: build kit update m8n (LibreWolf 159.0-2 without its own window buttons)
+- 2026-11-08 Artifacts: build kit update m8m (voidix-desktop 0.12: per-axis scroll stop, debug log)
+- 2026-11-08 Artifacts: build kit update m8l (voidix-desktop 0.11, viewporter: LibreWolf page size on the 2x screen)
+- 2026-11-08 Artifacts: build kit update m8k (voidix-desktop 0.10, GTK 3 stack, LibreWolf 159.0; steps 4c, 5, 6)
+- 2026-11-07 Artifacts: build kit update m8j (voidix-desktop 0.9, everything drawn by the GPU, step 4b)
+- 2026-11-07 Artifacts: build kit update m8i (voidix-desktop 0.8 with the compositor's GPU test path, step 4a)
+- 2026-11-07 Artifacts: build kit update m8h (Mesa 26.2.5-2 without LLVM at run time)
+- 2026-11-05 Artifacts: build kit update m8g (Python 3.15.0-2 with libffi, then Mesa)
+- 2026-11-01 Artifacts: build kit update m8f (glslang and Mesa recipes, go.sh and next.sh scripts)
+- 2026-10-31 Artifacts: build kit update m8e (SPIRV-Headers 1.4.363.0, SPIRV-Tools 2026.4~rc2 recipes)
+- 2026-10-24 Artifacts: build kit update m8d (Mesa prerequisite recipes, build-set.sh)
+- 2026-10-19 Artifacts: build kit m8a (recipes, build.conf, 49 packages) for the on-Voidix build test
+- 2026-10-18 update-2026.10.18-m8b: vx 0.3 (sync once, clear errors)
+- 2026-10-18 update-2026.10.18-m8a: build tools for Voidix as one tar (LFS)
+- 2026-10-18 update-2026.10.18-m7s8b: voidix-desktop 0.7 (flat acceleration, buttons act on press, 1 s launch wait)
+- 2026-10-18 update-2026.10.18-m7s8: voidix-desktop 0.6 (adds the test window vtestwin and two home-menu entries) instead of 0.5
+- 2026-10-18 update-2026.10.18-m7s8: libffi, expat, libwayland, freetype, harfbuzz, inter-font, voidix-core 0.9, voidix-desktop 0.5 (whole desktop for the laptop round)
+- 2026-10-17 update-2026.10.17-m7s3: libevdev, mtdev, libudev-zero, libinput, voidix-core 0.7, voidix-desktop 0.1 (vcomp, test mode)
+- 2026-10-17 kernel-2026.10.17-m6d: boot file with the ACPI embedded controller driver and five more normally-on settings
+- 2026-10-17 m6c: voidix-core 0.6 (vpower, lock screen, level bar)
+- 2026-10-16 Milestone 6 part 2a: boot file with sound + voidix-core 0.5, firmware 2026.10.16, alsa-lib, alsa-ucm-conf, alsa-utils
+- 2026-10-16 Keep the milestone 5 boot file as a plain git file (it predates the .EFI LFS pattern)
+- 2026-10-16 voidix-core 0.4: vdns reports an unreachable server once instead of per lookup
+- 2026-10-16 Milestone 6 part 1: boot file without Bluetooth, voidix-core 0.4 (Wi-Fi, DHCP, encrypted DNS, secure time)
+- 2026-10-16 Boot file with PAT and the restored kernel defaults, voidix-core 0.3
+- 2026-10-16 Milestone 5 follow-up boot file and voidix-core 0.2 (in-place update test)
+- 2026-10-15 Store future boot files (.EFI) in LFS
+- 2026-10-15 Milestone 5 boot file (kernel + vunlock + firmware) for the first encrypted USB test
+- 2026-10-15 Base system packages 2026-10-15 (milestone 4)
+- 2026-10-14 Toolchain 2026.10.14 build results (milestone 1)
