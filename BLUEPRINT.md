@@ -1,3 +1,3 @@
 # Development notes
 
-Compare soft depth and tactile selection against the symmetrical Snipping design
+Keep the original soft curves and isolate button separation in a preview
