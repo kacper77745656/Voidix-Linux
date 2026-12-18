@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="voidix_drop_v1">
+  <interface name="voidix_drop_v1" version="1">
+    <description summary="open a file from Files">
+      Files retains its pointer grab and local folder targets. The compositor
+      matches the app under the pointer by process identity. A path is sent
+      only after release, using the same access rules as Open with.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="ready">
+      <arg name="empty" type="uint"/>
+    </request>
+    <request name="begin">
+      <arg name="serial" type="uint"/>
+      <arg name="app" type="string"/>
+      <arg name="alternate" type="string"/>
+    </request>
+    <request name="cancel"/>
+    <request name="deliver">
+      <arg name="token" type="uint"/>
+      <arg name="app" type="string"/>
+      <arg name="path" type="string"/>
+    </request>
+    <event name="highlight">
+      <arg name="on" type="uint"/>
+    </event>
+    <event name="destination">
+      <description summary="sent before the button release">
+        Empty app means incompatible. Zero token means launch a new window.
+      </description>
+      <arg name="app" type="string"/>
+      <arg name="token" type="uint"/>
+    </event>
+    <event name="open">
+      <arg name="path" type="string"/>
+    </event>
+    <event name="fallback">
+      <description summary="target closed or became occupied while preparing the file"/>
+      <arg name="app" type="string"/>
+      <arg name="path" type="string"/>
+    </event>
+  </interface>
+</protocol>

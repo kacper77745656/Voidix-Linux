@@ -375,6 +375,16 @@ void da_launch(const char *id, const char *file)
 static int open_lfd = -1;
 static char open_sock[sizeof ((struct sockaddr_un *)0)->sun_path];   /* (the longest a socket's path can be) */
 
+int da_drop_file(struct vwin *w, const char *path)
+{
+	(void)w;
+	int empty = !da_modal() && !da.file_path[0] && !da.modified && da.sp->blank();
+	if (!path) return empty;
+	if (empty) da_open_path(path);
+	else da_launch(da.sp->app_id, path);
+	return 0;
+}
+
 static void open_conn(struct vwin *w, int lfd, void *ud)
 {
 	(void)w; (void)ud;

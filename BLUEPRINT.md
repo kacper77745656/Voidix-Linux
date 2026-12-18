@@ -1,3 +1,3 @@
 # Development notes
 
-Record restrained colour across Voidix apps
+Open compatible Files drops in empty windows and preserve occupied documents

@@ -1584,6 +1584,15 @@ static int doc_blank(void)
 	return 1;
 }
 
+static int drop_file(struct vwin *w, const char *path)
+{
+	int empty = modal == M_NONE && !doc->modified && doc->len == 1 && doc_blank();
+	if (!path) return empty;
+	if (!empty) launch_with("writer", path);
+	else if (!open_path(path)) { update_title(); vwin_redraw(w); }
+	return 0;
+}
+
 static void open_conn(struct vwin *w, int lfd, void *ud)
 {
 	(void)w; (void)ud;
@@ -2492,7 +2501,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	}
 }
 
-static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+static const struct vwin_ops ops = { .drop = drop_file, .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus, .close = on_close };
 
 int main(int argc, char **argv)

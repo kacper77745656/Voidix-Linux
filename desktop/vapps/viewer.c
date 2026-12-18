@@ -16,7 +16,7 @@ struct layout {
 struct viewer {
 	struct view_document doc;
 	char message[240];
-	const char *name;
+	char name[256];
 	int fit, drag, last_x, last_y, page;
 	double scale, pan_x, pan_y;
 	struct layout drawn;
@@ -156,7 +156,7 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 			snprintf(buf,sizeof buf,"%d/%d",v->page+1,v->doc.pages);
 		text(w,c,buf,tx*s,8*s,32*s,room,VK_RGB(LOOK_MUTED));
 		int start = tx*s + vk_text_width(w->font,VK_REGULAR,13*s,buf) + 24*s;
-		if (v->name && w->w-start > 110*s) {
+		if (v->name[0] && w->w-start > 110*s) {
 			vk_rrect(c,start-12*s,14*s,s,20*s,0,VK_RGB(LOOK_LINE));
 			vk_text(c,w->font,VK_SEMIBOLD,14*s,start,0,g.top,v->name,VK_RGB(LOOK_TEXT),w->w-start-16*s);
 		}
@@ -307,18 +307,34 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	else if (code == KEY_RIGHT) pan(w, step, 0);
 }
 
+static void load_file(struct viewer *v, const char *file, char *title, size_t size)
+{
+	const char *base = strrchr(file, '/');
+	snprintf(v->name, sizeof v->name, "%s", base ? base + 1 : file);
+	snprintf(title, size, "%s — %s", v->name, viewer_name);
+	v->message[0] = 0;
+	if (view_open(&v->doc, file, v->message, sizeof v->message))
+		view_close(&v->doc);   /* release a failed PDF load before another drop */
+}
+
+static int drop_file(struct vwin *w, const char *path)
+{
+	struct viewer *v = w->user;
+	if (!path || v->doc.backend) return !v->doc.backend;
+	char title[300];
+	load_file(v, path, title, sizeof title);
+	vwin_set_title(w, title);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .btn_hover = -1, .btn_down = -1, .drawn_hover = -1, .drawn_down = -1 };
 	const char *file = argc == 2 ? argv[1] : NULL;
 	char title[300];
-	if (file) {
-		const char *base = strrchr(file, '/');
-		v.name = base ? base + 1 : file;
-		snprintf(title, sizeof title, "%s — %s", v.name, viewer_name);
-		view_open(&v.doc, file, v.message, sizeof v.message);
-	} else snprintf(title, sizeof title, "%s", viewer_name);
-	static const struct vwin_ops ops = { .draw = draw, .pointer = pointer, .scroll = scroll, .key = key };
+	if (file) load_file(&v, file, title, sizeof title);
+	else snprintf(title, sizeof title, "%s", viewer_name);
+	static const struct vwin_ops ops = { .drop = drop_file, .draw = draw, .pointer = pointer, .scroll = scroll, .key = key };
 	struct vwin *w = vwin_create(title, viewer_id, LOOK_WIDTH(620), 620, 444, 270, &ops, &v);
 	if (w) {
 		vwin_run(w);

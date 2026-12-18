@@ -57,6 +57,20 @@ Use Snipping and Writer as the reference task. Take a capture, dismiss Snipping,
 - Check the saved result. Reopen it without the source app running and verify the content and its position. For Writer, compare the embedded PNG with the original.
 - Keep the destination's permissions intact. Test with the access that the real app has.
 
+### Drop a file to open it
+
+Drag one file by its name or icon from Files over a visible app window. Compatible native windows show an accent outline. Release to open the file or press Esc to cancel. Leave the original in place. A clean, untitled, empty window can take the file. Keep existing documents and unfinished edits open by starting another window.
+
+| Destination | Accepted files |
+| --- | --- |
+| Writer | TXT, VXD |
+| Spreadsheet | VXS |
+| Database | VXB |
+| Image Viewer | PNG, JPG, JPEG, WebP |
+| PDF Viewer | PDF |
+
+Files uses its normal Open with rules for access, including the Downloads copy for sandboxed readers. Browser file types go through the Chromium launcher when dropped on Chromium. Dropping a picture on Writer does not insert it. Use Paste or Insert > Picture for that.
+
 ## Make recovery part of the task
 
 When an action succeeds, show its result where the person was working. When it fails, name the action and explain what they can do next. For example, if a picture exceeds Writer's remaining space, explain the 24 MiB document limit and suggest a smaller picture.
@@ -67,8 +81,8 @@ Try closing a changed document, cancelling, then continuing to edit. Also try op
 
 - [Escape and close checks](../tests/vcomp-headless/escape.sh) cover both viewers and Snipping. An area capture started from the Snipping window returns there on Esc. A capture started directly by Super+Shift+S ends when cancelled.
 - On m61, Writer ignored a PNG offer. The source fix is covered by [the Snipping and Writer test](../tests/vcomp-headless/snip-writer.sh). Run it normally for redo and with `button` for the Paste button after undo. Both check the saved bytes. Reopening and physical laptop checks are separate.
-- The viewers currently send someone who launches them empty to Files. They lack an Open action in that window.
+- Empty viewers explain which files to drop. A keyboard Open action in these windows is still missing.
 - Writer has its own file dialogs. Spreadsheet and Database share `vdocapp`. Check recovery in all three before consolidating them.
-- Files supports dragging inside its window. The compositor currently cancels drags between apps. Keep this separate from clipboard support.
+- [File drop checks](../tests/vcomp-headless/file-drop.py) use a private desktop with separate app identities. The Voidix protocol covers drops from Files. General Wayland drag sources remain unsupported.
 
 See the [m60 app review](app-review-m60.md) and [m61 Writer and Settings notes](writer-settings-m61.md) for earlier checks.

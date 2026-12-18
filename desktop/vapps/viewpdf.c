@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 const char viewer_name[] = "PDF Viewer", viewer_id[] = "pdf";
-const char viewer_empty[] = "Open a PDF from Files to view it here.";
+const char viewer_empty[] = "Drop a PDF here from Files.";
 
 typedef struct _PopplerDocument PopplerDocument;
 typedef struct _PopplerPage PopplerPage;

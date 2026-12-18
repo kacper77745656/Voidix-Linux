@@ -26,6 +26,9 @@ struct vwin_ops {
 	void (*resized)(struct vwin *w);                                         /* w->w, w->h changed (a draw follows) */
 	void (*focus)(struct vwin *w, int has);                                  /* keyboard focus came or went */
 	int (*close)(struct vwin *w);                                            /* the window was asked to close: 1 = quit now */
+	/* NULL asks whether this window can be reused. A path is a completed Files drop. */
+	int (*drop)(struct vwin *w, const char *path);
+	void (*fallback)(const char *app, const char *path); /* Files launches a new window */
 };
 
 struct vwin {
@@ -59,6 +62,11 @@ struct vwin *vwin_create(const char *title, const char *app_id, int logical_w, i
                          const struct vwin_ops *ops, void *user);
 /* Run until vwin_quit or a close that was agreed to. */
 void vwin_run(struct vwin *w);
+void vwin_drag_begin(struct vwin *w, const char *app, const char *alternate);
+void vwin_drag_cancel(struct vwin *w);
+/* NULL for a local drop, "" for an incompatible window. Valid during button-up. */
+const char *vwin_drag_target(struct vwin *w, uint32_t *token);
+void vwin_drag_deliver(struct vwin *w, uint32_t token, const char *app, const char *path);
 void vwin_quit(struct vwin *w);
 void vwin_next_frame(struct vwin *w);             /* one redraw at the compositor's pace, called inside draw */
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */

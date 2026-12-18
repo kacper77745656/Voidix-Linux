@@ -70,7 +70,7 @@ static void set_ptr_focus(struct srv *s, struct surface *sf, double sx, double s
 	srv_changed(s);
 }
 
-void seat_pointer_leave(struct srv *s) { set_ptr_focus(s, NULL, 0, 0); }
+void seat_pointer_leave(struct srv *s) { drop_cancel(s); set_ptr_focus(s, NULL, 0, 0); }
 
 void seat_repick(struct srv *s, uint32_t time_ms)
 {
@@ -108,6 +108,7 @@ void seat_set_kb_focus(struct srv *s, struct surface *sf)
 {
 	struct seat *st = &s->seat;
 	if (st->kb_focus == sf) return;
+	drop_cancel(s);
 	struct surface *old = st->kb_focus;
 	struct wl_resource *r;
 	if (old) {
@@ -201,6 +202,7 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 	double sx = 0, sy = 0;
 	struct surface *under;
 	if (st->buttons_down > 0 && st->ptr_focus) {
+		if (st->drop_from) drop_pick(s, 0);
 		under = st->ptr_focus;
 		to_surface(s, under, lx, ly, &sx, &sy);
 	} else {
@@ -233,6 +235,7 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 		return;
 	}
 	if (pressed) {
+		drop_cancel(s);
 		st->last_button = code;
 		st->press_x = st->px; st->press_y = st->py;
 		struct hit h = { .zone = Z_NONE };
@@ -273,6 +276,7 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 		if (st->suppress_release) {
 			if (st->buttons_down == 0) { st->suppress_release = 0; return; }
 		}
+		if (code == BTN_LEFT && st->drop_from) drop_pick(s, 1);
 		if (st->buttons_down > 0) st->buttons_down--;
 	}
 	struct surface *target = st->ptr_focus;
@@ -280,6 +284,7 @@ void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time
 	if (target) {
 		uint32_t serial = srv_next_serial(s);
 		struct wl_resource *r;
+		if (code == BTN_LEFT) st->left_serial = pressed ? serial : 0;
 		FOR_CLIENT(r, &st->pointers, target->client) {
 			wl_pointer_send_button(r, serial, time_ms, code, pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
 			ptr_frame(r);
@@ -397,6 +402,7 @@ int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms)
 	if (pressed && code == KEY_CAPSLOCK) st->mods_locked ^= 2;
 	if (pressed && code == KEY_NUMLOCK) st->mods_locked ^= 16;
 	int mods_changed = before != (st->mods_depressed | st->mods_locked);
+	if (pressed && code == KEY_ESC) drop_cancel(s);
 	if (wm_key(s, code, pressed)) { srv_flush(s); return 1; }      /* a window-management shortcut: the app does not see it */
 	struct surface *f = st->kb_focus;
 	if (!f) return 0;
@@ -746,6 +752,7 @@ static void mgr_bind(struct wl_client *client, void *data, uint32_t version, uin
 int seat_init(struct srv *s)
 {
 	struct seat *st = &s->seat;
+	if (drop_init(s)) return -1;
 	wl_list_init(&st->pointers);
 	wl_list_init(&st->keyboards);
 	wl_list_init(&st->data_devices);
@@ -771,6 +778,6 @@ void seat_finish(struct srv *s)
 void seat_surface_gone(struct srv *s, struct surface *sf)
 {
 	struct seat *st = &s->seat;
-	if (st->ptr_focus == sf) { st->ptr_focus = NULL; st->buttons_down = 0; }
+	if (st->ptr_focus == sf) { drop_cancel(s); st->ptr_focus = NULL; st->buttons_down = 0; }
 	if (st->kb_focus == sf) st->kb_focus = NULL;
 }

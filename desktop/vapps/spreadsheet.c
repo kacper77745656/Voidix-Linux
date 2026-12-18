@@ -1626,7 +1626,7 @@ static int on_close(struct vwin *w)
 	return da_close();
 }
 
-static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+static const struct vwin_ops ops = { .drop = da_drop_file, .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus, .close = on_close };
 
 /* ---- the document's side of vdocapp -------------------------------------------------------------------------------------- */
@@ -1652,7 +1652,7 @@ static int doc_load(const char *data, size_t n, char *err, size_t el)
 	refresh();
 	return 0;
 }
-static int doc_blank(void) { return sh->n == 0 && sh->ncharts == 0; }
+static int doc_blank(void) { return !editing && !fx_open && popup == P_NONE && sh->n == 0 && sh->ncharts == 0; }
 
 static const struct da_spec spec = {
 	.app_id = "spreadsheet", .name = "Spreadsheet", .sock_dir = "vsheet", .ext = ".vxs", .export_ext = ".xlsx",

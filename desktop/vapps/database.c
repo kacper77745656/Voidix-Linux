@@ -1612,7 +1612,7 @@ static int on_close(struct vwin *w)
 	return da_close();
 }
 
-static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+static const struct vwin_ops ops = { .drop = da_drop_file, .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus, .close = on_close };
 
 /* ---- the document's side of vdocapp -------------------------------------------------------------------------------------- */
@@ -1642,7 +1642,7 @@ static int doc_load(const char *data, size_t n, char *err, size_t el)
 }
 static int doc_blank(void)
 {
-	return db->nt == 1 && db->t[0].nrec == 0 && db->nv == 0 && db->t[0].nf == 1 && !strcmp(db->t[0].name, "Table 1");
+	return !editing && mode == M_DATA && popup == P_NONE && db->nt == 1 && db->t[0].nrec == 0 && db->nv == 0 && db->t[0].nf == 1 && !strcmp(db->t[0].name, "Table 1");
 }
 
 static const struct da_spec spec = {

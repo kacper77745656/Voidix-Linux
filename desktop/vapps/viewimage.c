@@ -19,7 +19,7 @@
 #endif
 
 const char viewer_name[] = "Image Viewer", viewer_id[] = "image";
-const char viewer_empty[] = "Open a PNG, JPEG or WebP image from Files.";
+const char viewer_empty[] = "Drop a PNG, JPEG or WebP image here from Files.";
 
 struct image {
 	cairo_surface_t *pixels;

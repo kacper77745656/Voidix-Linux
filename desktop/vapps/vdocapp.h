@@ -45,6 +45,7 @@ void da_setup(const struct da_spec *sp);
 void da_start(struct vwin *w, struct vui *ui);
 /* Open a document (a path from the command line or from Files). 0 or -1 (a message is shown). */
 int da_open_path(const char *path);
+int da_drop_file(struct vwin *w, const char *path);
 void da_cmd_open(void);                 /* Open: Files, showing only this app's documents */
 void da_cmd_save(int as);               /* Save (Save as when it has no file yet, or as = 1) */
 void da_cmd_export(void);

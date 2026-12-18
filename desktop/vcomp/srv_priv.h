@@ -378,7 +378,15 @@ struct wm {
 	struct text *text;
 };
 
+int drop_init(struct srv *s);
+void drop_pick(struct srv *s, int release);
+void drop_cancel(struct srv *s);
+
 struct seat {
+	struct wl_list drop_peers;
+	struct drop_peer *drop_from, *drop_hover;
+	char drop_app[64], drop_alt[64];
+	uint32_t left_serial;
 	struct wl_global *global;
 	struct wl_list pointers, keyboards, data_devices;   /* the apps' resources */
 	double px, py;                          /* pointer, logical */

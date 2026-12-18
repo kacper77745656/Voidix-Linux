@@ -615,6 +615,7 @@ static struct {
 	char result[1024];
 	char launch_id[64];
 	int launch_cls;
+	uint32_t drop_token;  /* keep the chosen viewer across a sandbox copy */
 	char buf[2048];
 	size_t blen;
 } job;
@@ -838,7 +839,7 @@ static void job_finish(void)
 			char target[1100];
 			if (job.launch_cls == 0) snprintf(target, sizeof target, "/home/app/Downloads/%s", base_of(job.result));
 			else snprintf(target, sizeof target, "%s", job.result);
-			launch_request(job.launch_id, target);
+			vwin_drag_deliver(win, job.drop_token, job.launch_id, target);
 		}
 	}
 	vwin_redraw(win);
@@ -910,20 +911,20 @@ static void launch_request(const char *id, const char *file)
    home folder as their own): it opens the file where it is. 0: sandboxed (it gets a copy in ~/Downloads). (1 is not used any more.) */
 static int app_class(int ai) { return apps[ai].utrusted ? 2 : 0; }
 
-static void open_with_app(const char *file, const char *id)
+static void open_target(const char *file, const char *id, uint32_t token)
 {
 	int ai = find_app(id);
 	if (ai < 0) { show_message("Cannot open the file", "The app \"%s\" is not installed.", id); return; }
 	if (has_ctrl(file)) { show_message("Cannot open the file", "The file's name has odd characters in it."); return; }
 	int cls = app_class(ai);
-	if (cls == 2) { launch_request(id, file); return; }
+	if (cls == 2) { vwin_drag_deliver(win, token, id, file); return; }
 	char dl[PATH_MAX];
 	pj(dl, sizeof dl, home, "Downloads");
 	if (fops_inside(dl, file)) {                                    /* already where the app can reach it */
 		char t[1100];
 		if (cls == 0) snprintf(t, sizeof t, "/home/app/Downloads%s", file + strlen(dl));
 		else snprintf(t, sizeof t, "%s", file);
-		launch_request(id, t);
+		vwin_drag_deliver(win, token, id, t);
 		return;
 	}
 	struct jobspec js = { .kind = J_OPENCOPY, .n = 1, .share = 1 };
@@ -932,7 +933,10 @@ static void open_with_app(const char *file, const char *id)
 	js.p[0] = strdup(file);
 	snprintf(js.dst, sizeof js.dst, "%s", dl);
 	if (job_start(&js, id, cls)) { free(js.p[0]); free(js.p); }
-	else say("Copying the file to Downloads for the app ...");
+	else {
+		job.drop_token = token;
+		say("Copying the file to Downloads for the app ...");
+	}
 }
 
 static int pick_shows(const char *name, int type)
@@ -984,7 +988,7 @@ static void open_row(int i)
 	if (r->type != FT_FILE) { say("This kind of file cannot be opened."); return; }
 	if (pick_sock[0]) { pick_send(row_path(r)); return; }
 	const char *id = opener_for(row_name(r));
-	if (id && find_app(id) >= 0) { open_with_app(row_path(r), id); return; }
+	if (id && find_app(id) >= 0) { open_target(row_path(r), id, 0); return; }
 	vk_set(&modal_target, "%s", row_path(r));
 	snprintf(modal_title, sizeof modal_title, "Open with");
 	snprintf(modal_text, sizeof modal_text, "Which app should open \"%s\"?", row_name(r));
@@ -1159,6 +1163,7 @@ static int drag_allowed(void) { return can_edit() && !pick_sock[0] && modal == M
 
 static void drag_end(void)
 {
+	if (drag_on) vwin_drag_cancel(win);
 	if (drag_list) free_list(drag_list, drag_n);
 	drag_list = NULL;
 	drag_n = drag_on = drag_scroll = ndrops = 0;
@@ -1178,6 +1183,10 @@ static void drag_begin(void)
 	drag_list = collect_selected(&drag_n);
 	if (!drag_list || !drag_n) { drag_end(); return; }
 	drag_on = 1;
+	/* Keep in-window moves and copies local. Only regular files have readers. */
+	const char *id = drag_n == 1 && rows[drag_row].type == FT_FILE ? opener_for(base_of(drag_list[0])) : NULL;
+	const char *alt = id && (!strcmp(id, "image") || !strcmp(id, "pdf")) ? "chromium" : "";
+	vwin_drag_begin(win, id ? id : "", alt);
 	if (dbg) fprintf(stderr, "drag %d\n", drag_n);
 }
 
@@ -1935,7 +1944,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 				char *target = strdup(modal_target), id[64];   /* (modal_target is exact-size: a path of any length) */
 				snprintf(id, sizeof id, "%s", apps[pick].id);
 				modal = M_NONE;
-				if (target) open_with_app(target, id); else say("Out of memory.");
+				if (target) open_target(target, id, 0); else say("Out of memory.");
 				free(target);
 			}
 		}
@@ -2017,7 +2026,14 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 	if (what == VW_PTR_UP && button == BTN_LEFT && (drag_on || drag_swallow)) {
 		/* the end of a drag: drop where the last picture had a place under the pointer; no click */
 		int z = drag_on ? drop_at(x, y) : -1;
-		if (z >= 0) drop_on(z, (win->mods & VW_CTRL) != 0);
+		uint32_t token;
+		const char *app = drag_on ? vwin_drag_target(win, &token) : NULL;
+		if (app && !*app) say(drag_n > 1 ? "Drag one file at a time to open it." : "That app cannot open this item.");
+		else if (app) {
+			const char *file = drag_list[0];
+			if (strlen(file) > 400) say("This path is too long to open. Try a shorter name.");
+			else open_target(file, app, token);
+		} else if (z >= 0) drop_on(z, (win->mods & VW_CTRL) != 0);
 		drag_end();
 		drag_swallow = 0;
 		vui_pointer(&ui, what, x, y, button);
@@ -2121,7 +2137,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	vwin_redraw(win);
 }
 
-static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
+static const struct vwin_ops ops = { .fallback = launch_request, .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };
 
 int main(int argc, char **argv)

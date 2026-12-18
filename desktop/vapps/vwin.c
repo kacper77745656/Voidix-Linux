@@ -16,6 +16,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "voidix-scroll-v1-client-protocol.h"
+#include "voidix-drop-v1-client-protocol.h"
 #include "look.h"
 #include <sys/inotify.h>
 
@@ -33,6 +34,10 @@ struct buf {
 struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; };
 
 struct priv {
+	struct voidix_drop_v1 *drop;
+	int highlight, clear_highlight, drop_empty, destination;
+	uint32_t press_serial, drop_token;
+	char drop_id[64];
 	struct vwin *pub;
 	struct wl_display *dpy;
 	struct wl_registry *reg;
@@ -201,7 +206,7 @@ static void do_draw(struct priv *p)
 	/* Only some rows (vwin_redraw_rows; review 2026-12-06: a caret blink in Writer drew and checked all 5 million pixels of a
 	   full-screen window twice a second): the buffer still holds the last picture, so the app's drawing is kept to those rows
 	   (the canvas's clip) and only they are looked at and sent. */
-	int part = !p->dirty && p->part && b->dmg.known;
+	int part = !p->highlight && !p->clear_highlight && !p->dirty && p->part && b->dmg.known;
 	int py0 = p->part_y0 < 0 ? 0 : p->part_y0, py1 = p->part_y1 > w->h ? w->h : p->part_y1;
 	if (part && py1 <= py0) { p->part = 0; return; }
 	if (part) { cv.clip_on = 1; cv.clip_y0 = py0; cv.clip_y1 = py1; }
@@ -211,11 +216,27 @@ static void do_draw(struct priv *p)
 	p->dirty = 0;
 	p->part = 0;
 	p->part_at = 0;
-	w->fresh = !b->dmg.known;
+	w->fresh = !b->dmg.known || p->highlight || p->clear_highlight;
 	w->touched_sure = 0;
 	p->ntouch = -1;
 	p->mv_set = 0;
 	if (w->ops->draw) w->ops->draw(w, &cv);
+	if (p->drop && w->ops->drop) {
+		int empty = w->ops->drop(w, NULL);
+		if (empty != p->drop_empty) voidix_drop_v1_ready(p->drop, empty);
+		p->drop_empty = empty;
+	}
+	if (p->highlight || p->clear_highlight) {
+		if (p->highlight) {
+			int d = 3 * w->scale;
+			vk_rrect_border(&cv, d, d, w->w-2*d, w->h-2*d, 10*w->scale, 2*w->scale,
+			                0, VK_RGB(p->look.accent));
+		}
+		p->clear_highlight = 0;
+		p->ntouch = -1;
+		p->mv_set = 0;
+		w->touched_sure = 0;
+	}
 	if (part) {                                     /* only those rows can have changed */
 		if (p->mv_set) { p->mv_set = 0; p->dirty = 1; }  /* (moving rows needs a whole picture: the next one) */
 		p->ntouch = 0;
@@ -395,7 +416,12 @@ static void p_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32
 	(void)ptr;
 	p->pub->ev_time = t;
 	p->serial = serial;
+	if (b == BTN_LEFT && st == WL_POINTER_BUTTON_STATE_PRESSED) p->press_serial = serial;
 	send_ptr(p, st == WL_POINTER_BUTTON_STATE_PRESSED ? VW_PTR_DOWN : VW_PTR_UP, (int)b);
+	if (b == BTN_LEFT && st == WL_POINTER_BUTTON_STATE_RELEASED) {
+		p->destination = 0;
+		p->press_serial = 0;
+	}
 	p->dirty = 1;                        /* (see deliver_key) */
 }
 static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis, wl_fixed_t v)
@@ -657,6 +683,71 @@ char *vwin_clip_get(struct vwin *w)
 	return clip_read(p, "text/plain;charset=utf-8", (1u << 25) - 1, &len);
 }
 
+/* ---- opening files dropped from Files ---- */
+static void drop_highlight(void *data, struct voidix_drop_v1 *drop, uint32_t on)
+{
+	(void)drop;
+	struct priv *p = data;
+	p->highlight = !!on;
+	p->clear_highlight = !on;
+	vwin_redraw(p->pub);
+}
+
+static void drop_destination(void *data, struct voidix_drop_v1 *drop, const char *app, uint32_t token)
+{
+	(void)drop;
+	struct priv *p = data;
+	p->destination = 1;
+	snprintf(p->drop_id, sizeof p->drop_id, "%s", app);
+	p->drop_token = token;
+}
+
+static void drop_open(void *data, struct voidix_drop_v1 *drop, const char *path)
+{
+	(void)drop;
+	struct priv *p = data;
+	p->drop_empty = 0;
+	if (p->pub->ops->drop) p->pub->ops->drop(p->pub, path);
+	vwin_redraw(p->pub);
+}
+
+static void drop_fallback(void *data, struct voidix_drop_v1 *drop, const char *app, const char *path)
+{
+	(void)drop;
+	struct priv *p = data;
+	if (p->pub->ops->fallback) p->pub->ops->fallback(app, path);
+}
+
+static const struct voidix_drop_v1_listener drop_listener = {
+	drop_highlight, drop_destination, drop_open, drop_fallback
+};
+
+void vwin_drag_begin(struct vwin *w, const char *app, const char *alternate)
+{
+	struct priv *p = w->priv;
+	if (p->drop) voidix_drop_v1_begin(p->drop, p->press_serial, app, alternate);
+}
+
+void vwin_drag_cancel(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	if (p->drop) voidix_drop_v1_cancel(p->drop);
+}
+
+const char *vwin_drag_target(struct vwin *w, uint32_t *token)
+{
+	struct priv *p = w->priv;
+	*token = p->drop_token;
+	return p->destination ? p->drop_id : NULL;
+}
+
+void vwin_drag_deliver(struct vwin *w, uint32_t token, const char *app, const char *path)
+{
+	struct priv *p = w->priv;
+	if (p->drop && token) voidix_drop_v1_deliver(p->drop, token, app, path);
+	else if (w->ops->fallback) w->ops->fallback(app, path);
+}
+
 /* ---- start-up ---------------------------------------------------------------------------------------------------------- */
 
 static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
@@ -668,6 +759,10 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 	else if (!strcmp(iface, "wl_seat")) p->seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 7 ? version : 7);
 	else if (!strcmp(iface, "wl_data_device_manager")) p->ddm = wl_registry_bind(reg, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
 	else if (!strcmp(iface, "zxdg_decoration_manager_v1")) p->dm = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+	else if (!strcmp(iface, "voidix_drop_v1") && (p->pub->ops->drop || p->pub->ops->fallback)) {
+		p->drop = wl_registry_bind(reg, name, &voidix_drop_v1_interface, 1);
+		voidix_drop_v1_add_listener(p->drop, &drop_listener, p);
+	}
 	else if (!strcmp(iface, "voidix_scroll_v1")) p->scroll = wl_registry_bind(reg, name, &voidix_scroll_v1_interface, 1);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
@@ -940,6 +1035,7 @@ void vwin_destroy(struct vwin *w)
 	struct priv *p = w->priv;
 	buf_free(&p->buf);
 	if (p->frame) wl_callback_destroy(p->frame);
+	if (p->drop) voidix_drop_v1_destroy(p->drop);
 	if (p->scroll) voidix_scroll_v1_destroy(p->scroll);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
 	xdg_toplevel_destroy(p->top);

@@ -2,7 +2,7 @@
 # (2026-11-25) Dragging in the Files app (desktop/vapps/files.c, "dragging things onto folders"). maintainer: "File dragging in
 # the files app doesnt work which means i cant sort things into folders"; he chose drops "everywhere": folder rows, the
 # sidebar places (Trash = move to the Trash), the pieces of the path; Ctrl at the drop copies (not tested: hh cannot hold a key).
-# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (220, 110) are hh's click coordinates.
+# Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (170, 110) are hh's click coordinates.
 # Home: Documents/{Sub/, a.txt, b.txt}, Downloads, Gallery, Projects, notes.txt, todo.txt. Steps:
 #   1 todo.txt dragged onto the Projects row               -> Projects/todo.txt
 #   2 notes.txt dragged onto Documents in the sidebar      -> Documents/notes.txt
@@ -11,11 +11,11 @@
 #   5 b.txt dragged onto the Trash in the sidebar          -> b.txt in the Trash
 #   6 notes.txt dragged onto Sub, Esc before letting go    -> nothing moves
 #   7 a plain click on a row after all that still selects it (the status bar says "1 of ...")
-# (2026-12-07) Presses are on the names (x 480): since box select, a press on the blank part of a row starts a box.
+# (2026-12-07) Presses are on the names (x 418): since box select, a press on the blank part of a row starts a box.
 # Usage: sh tests/files/drag.sh   (after bd.sh plain and bhh.sh plain, then bd.sh plain again)
 B=${B:-$HOME/vwork/plain}
 HH=$B/hh; VF=$B/desktop/vapps/vfiles
-T=$(mktemp -d /tmp/claude-0/drag.XXXXXX)
+T=$(mktemp -d /tmp/voidix-drag.XXXXXX)
 pass=0 fail=0
 ok() { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
@@ -27,16 +27,16 @@ drag() { echo "$5 down $1 $2"; echo "$(($5+100)) move $(($1+12)) $(($2+12))"; ec
 	echo "$(($5+300)) move $3 $4"; echo "$(($5+400)) move $3 $(($4+1))"; }
 {
 	echo "1500 click 1400 900"
-	drag 480 415 520 347 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
-	drag 480 381 320 224 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
+	drag 418 445 520 369 2000; echo "2500 up"                 # 1 todo.txt (row 5) onto Projects (row 3)
+	drag 418 407 320 224 3500; echo "3950 shot $T/mid.ppm"; echo "4000 up"   # 2 notes.txt (row 4) onto sidebar Documents
 	echo "5000 click 320 224"                                  # into Documents: Sub, a.txt, b.txt, notes.txt
 	echo "5600 chord 29 30"
-	drag 480 279 520 245 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
+	drag 418 293 520 255 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
 	echo "7200 click 900 700"                                  # (a click on nothing: nothing selected)
-	drag 480 279 540 130 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
-	drag 480 279 320 368 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
-	drag 480 279 520 245 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
-	echo "12000 click 520 279"
+	drag 418 293 505 130 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
+	drag 418 293 320 368 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
+	drag 418 293 520 255 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
+	echo "12000 click 520 293"
 	echo "12400 shot $T/end.ppm"
 	echo "12600 quit"
 } > $T/script
