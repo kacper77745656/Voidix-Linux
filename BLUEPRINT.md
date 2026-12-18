@@ -1,3 +1,3 @@
 # Development notes
 
-m60: redesign ten native apps, share office ribbons and search visible spreadsheet cells
+Record verified m60 publication and packaged shortcut tests
