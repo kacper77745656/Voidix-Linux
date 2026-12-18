@@ -1,3 +1,3 @@
 # Development notes
 
-Choose refined outline icons and document toolbar readability checks
+Record restrained colour across Voidix apps

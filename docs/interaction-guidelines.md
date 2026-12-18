@@ -28,6 +28,10 @@ In Snipping, compare Area and Full screen side by side. Their tiles should have 
 
 Use [row 01, Refined outlines](icon-styles.png) as the reference. Keep stroke weight visually consistent and use rounded ends and joins. Compare each icon at 44 and 20 logical pixels. At the smaller size, check that the folder tab, the Trash handle and the gap inside the Home doorway remain clear. Check the shape in a single colour before adding an accent.
 
+## Use colour to show what changed
+
+Keep surfaces neutral across apps. Use the system accent for focus, selections and primary actions. Pair status colours with a label or symbol. In Snipping, check that the selected delay still stands out by its shape and contrast when the accent changes.
+
 ## Give familiar actions a stable meaning
 
 The focused control gets the action. Pasting into Writer's Find field edits the query. Pasting into the page edits the document. A dialog owns input while it is open. A single key press should have one effect.
