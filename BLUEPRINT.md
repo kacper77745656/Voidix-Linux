@@ -1,3 +1,3 @@
 # Development notes
 
-Keep Inter’s original lowercase a across UI weights
+Compare outline, selective fill and solid Voidix icon studies
