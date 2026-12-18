@@ -1,3 +1,3 @@
 # Development notes
 
-Record m55 installation and verified m54 fallback pending restart
+m56: restore the password underline and dots at startup and on wake

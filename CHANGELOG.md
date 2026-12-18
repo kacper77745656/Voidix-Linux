@@ -1,3 +1,3 @@
 # Release notes
 
-m55: darken Voidix, bring back Smoke and simplify boot and lock screens
+m56: restore the password underline and dots at startup and on wake
