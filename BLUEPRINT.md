@@ -1,3 +1,3 @@
 # Development notes
 
-Keep Inter letterforms consistent across weights in the typography study
+Keep Inter’s original lowercase a across UI weights
