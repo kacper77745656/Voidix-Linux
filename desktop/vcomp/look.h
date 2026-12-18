@@ -120,6 +120,11 @@ uint32_t look_symbol_colour(uint32_t dot_colour);
 static inline int look_symbols_on(const struct look *l, int any_hover) { return l->symbols == LOOK_SYM_ALWAYS || (l->symbols == LOOK_SYM_HOVER && any_hover); }
 #define LOOK_SYM_THICK 1.5f
 int look_corner_radius(const struct look *l);      /* logical pixels: 0, 6, 10, 16 */
+struct look_recoil {
+	int peak;
+	long long start;
+};
+int look_rebound(struct look_recoil *r, long long now, int duration, int excess, int limit);
 int look_anim_ms(const struct look *l);            /* 0 when off */
 static inline int look_autohide(const struct look *l) { return l->autohide && l->opacity == 0; }
 /* The ready colours Settings offers for each colour (maintainer: swatches plus Custom), the default first. */

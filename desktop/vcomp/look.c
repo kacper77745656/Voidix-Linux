@@ -98,6 +98,27 @@ int look_corner_radius(const struct look *l)
 	return r[l->corners >= 0 && l->corners <= 3 ? l->corners : 2];
 }
 
+/* Displace only the picture beyond the list end. Each push adds to the
+   remaining displacement, then the next display frames ease it back to zero. */
+int look_rebound(struct look_recoil *r, long long now, int duration, int excess, int limit)
+{
+	long long elapsed = now - r->start;
+	int shift = 0;
+	if (duration && elapsed < duration) {
+		int left = duration - (int)elapsed;
+		shift = r->peak * left * left / (duration * duration);
+	}
+	if (duration && excess) {
+		shift -= excess / 3;
+		if (shift < -limit) shift = -limit;
+		if (shift > limit) shift = limit;
+		r->peak = shift;
+		r->start = now;
+	}
+	if (!shift) r->peak = 0;
+	return shift;
+}
+
 int look_anim_ms(const struct look *l)
 {
 	if (l->anim == LOOK_ANIM_OFF) return 0;

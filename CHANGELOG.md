@@ -1,3 +1,3 @@
 # Release notes
 
-m57: unify charcoal surfaces and spacing across the desktop, blur shell panels and trim Snipping memory
+m58: disable panel self-refresh on Galaxy Book5 Pro and add touchpad rebound to Home

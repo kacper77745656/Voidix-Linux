@@ -78,6 +78,7 @@ struct panel {
 	struct shell *sh;
 	int layer;
 	struct wl_surface *surf;
+	struct wl_callback *frame;
 	struct voidix_panel *vp;
 	int x, y, w, h;                    /* where it is and its size, logical */
 	int pend_x, pend_y, pend_animate, pend_move;
@@ -99,6 +100,7 @@ void panel_destroy(struct panel *p);
 void panel_resize(struct panel *p, int w, int h);
 void panel_move(struct panel *p, int x, int y, int animate);
 void panel_damage(struct panel *p);
+void panel_next_frame(struct panel *p);
 void panel_flush(struct panel *p);                 /* draw and commit now if it is dirty */
 void panel_flush_all(struct shell *sh);
 void panel_damage_all(struct shell *sh);
@@ -178,7 +180,9 @@ struct home {
 	struct panel *p;
 	int open;
 	char query[128];
-	int sel, scroll;
+	int sel, offset;                   /* displayed list origin in logical pixels, including rebound */
+	double scroll;
+	struct look_recoil recoil;
 	int *list, n, list_cap;            /* indices of the apps shown */
 	int hover_btn, down_btn;           /* power buttons 0..3 or -1 */
 	int down_row;
@@ -244,6 +248,7 @@ struct shell {
 	const char *font_dir, *apps_dir, *state_dir, *run_dir, *sys_dir, *power_path, *launch_path;
 
 	/* input */
+	int scroll_wheel;
 	struct panel *ptr_panel, *kbd_panel, *grab_panel;     /* grab_panel: the one panel that has the keyboard grab */
 	int mod_shift, mod_ctrl, mod_alt, mod_altgr, caps;
 	unsigned rep_code;

@@ -1,3 +1,3 @@
 # Development notes
 
-Record m57 installation and pending restart
+m58: disable panel self-refresh on Galaxy Book5 Pro and add touchpad rebound to Home

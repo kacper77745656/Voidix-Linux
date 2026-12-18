@@ -638,24 +638,14 @@ void vui_buf_free(char **buf, size_t *cap)
    Hit testing uses shy too. Wheel steps, dragging and animations Off stay exact. */
 static int recoil(struct vui *ui, int excess, int moved)
 {
-	if (!excess && !ui->recoil) return 0;
+	if (!excess && !ui->recoil.peak) return 0;
 	int duration = look_anim_ms(vwin_look(ui->win));
 	if (!duration || ui->win->scroll_wheel || ui->down || ui->had_input || moved) {
-		ui->recoil = 0;
+		ui->recoil.peak = 0;
 		return 0;
 	}
-	long long now = vwin_now_ms(), elapsed = now - ui->recoil_start;
-	if (elapsed >= duration) ui->recoil = 0;
-	int remaining = ui->recoil ? duration - (int)elapsed : 0;
-	int shift = ui->recoil * remaining * remaining / (duration * duration);
-	if (excess) {
-		int limit = S(ui, LOOK_INSET);
-		shift -= excess / 3;
-		ui->recoil = shift = shift < -limit ? -limit : shift > limit ? limit : shift;
-		ui->recoil_start = now;
-	}
+	int shift = look_rebound(&ui->recoil, vwin_now_ms(), duration, excess, S(ui, LOOK_INSET));
 	if (shift) vwin_next_frame(ui->win);
-	else ui->recoil = 0;
 	return shift;
 }
 

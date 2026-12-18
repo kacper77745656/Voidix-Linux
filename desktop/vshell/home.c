@@ -61,8 +61,9 @@ void home_refilter(struct shell *sh)
 	/* Anchor search and the power row while filtering. Empty slots have no hit target. */
 	h->rows = n < 1 ? 1 : n > MAX_ROWS ? MAX_ROWS : n;
 	if (h->sel >= h->n) h->sel = h->n ? h->n - 1 : 0;
-	if (h->scroll > h->n - h->rows) h->scroll = h->n > h->rows ? h->n - h->rows : 0;
-	if (h->scroll < 0) h->scroll = 0;
+	int max = h->n > h->rows ? (h->n - h->rows) * ROW_H : 0;
+	if (h->scroll > max) h->scroll = max;
+	h->recoil.peak = 0;
 }
 
 /* Above the pill (centred), or above the home button at the left when the bar has its apps on the left (Personalisation). */
@@ -77,8 +78,36 @@ static void place(struct shell *sh)
 
 static void keep_selected_visible(struct home *h)
 {
-	if (h->sel < h->scroll) h->scroll = h->sel;
-	if (h->sel >= h->scroll + h->rows) h->scroll = h->sel - h->rows + 1;
+	int top = h->sel * ROW_H;
+	int bottom = top + ROW_H - h->rows * ROW_H;
+	if (top < h->scroll) h->scroll = top;
+	if (bottom > h->scroll) h->scroll = bottom;
+	h->recoil.peak = 0;
+}
+
+static void draw_list(struct panel *p, struct vk_canvas *canvas)
+{
+	struct shell *sh = p->sh;
+	struct home *h = H(sh);
+	int sc = sh->scale;
+	int shift = 0;
+	if (h->recoil.peak)
+		shift = look_rebound(&h->recoil, now_ms(), look_anim_ms(&sh->look), 0, LOOK_INSET);
+	if (shift) panel_next_frame(p);
+	h->offset = (int)(h->scroll + 0.5) - shift;
+	/* Clip the two partial rows without copying the search field or footer. */
+	struct vk_canvas list = { canvas->w, h->rows * ROW_H * sc, vk_row(canvas, LIST_Y * sc), canvas->w };
+	int first = h->offset > 0 ? h->offset / ROW_H : 0;
+	for (int r = first; r < h->n; r++) {
+		int y = r * ROW_H - h->offset;
+		if (y >= h->rows * ROW_H) break;
+		struct app *app = &sh->apps[h->list[r]];
+		if (r == h->sel)
+			vk_rrect(&list, INNER_X * sc, y * sc, INNER_W * sc, ROW_H * sc, 8 * sc,
+			         h->down_row == r ? C_PRESSED : C_ACTIVE);
+		draw_app_icon(sh, &list, app, app->name, (INNER_X + 12) * sc, (y + 10) * sc, 20 * sc);
+		draw_text(sh, &list, VK_REGULAR, 14, INNER_X + 44, y, ROW_H, app->name, C_TEXT, INNER_W - 64);
+	}
 }
 
 /* ---- drawing ----------------------------------------------------------------------------------------------------------- */
@@ -106,18 +135,10 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	if (h->n == 0) {
 		draw_text(sh, c, VK_REGULAR, 14, (float)(INNER_X + 12), (float)LIST_Y, ROW_H, "No apps found", C_TEXT2, 250);
 	}
-	for (int r = 0; r < h->rows && h->scroll + r < h->n; r++) {
-		int idx = h->list[h->scroll + r];
-		struct app *a = &sh->apps[idx];
-		float y = (float)(LIST_Y + r * ROW_H);
-		int selected = h->scroll + r == h->sel;
-		if (selected) vk_rrect(c, (float)(INNER_X * sc), y * (float)sc, (float)(INNER_W * sc), (float)(ROW_H * sc), (float)(8 * sc), h->down_row == h->scroll + r ? C_PRESSED : C_ACTIVE);
-		draw_app_icon(sh, c, a, a->name, (INNER_X + 12) * sc, (int)(y + 10) * sc, 20 * sc);
-		draw_text(sh, c, VK_REGULAR, 14, (float)(INNER_X + 12 + 20 + 12), y, ROW_H, a->name, C_TEXT, (float)(INNER_W - 12 - 20 - 12 - 12 - 8));
-	}
+	draw_list(p, c);
 	if (h->n > h->rows) {                                   /* where the visible part is, a thin bar at the right edge */
 		float track = (float)(h->rows * ROW_H - 8), len = track * (float)h->rows / (float)h->n;
-		float top = (float)(LIST_Y + 4) + (track - len) * (float)h->scroll / (float)(h->n - h->rows);
+		float top = (float)(LIST_Y + 4) + (track - len) * (float)h->scroll / (float)((h->n - h->rows) * ROW_H);
 		vk_rrect(c, (float)((INNER_X + INNER_W - 5) * sc), top * (float)sc, (float)(3 * sc), len * (float)sc, (float)sc * 1.5f, C_BORDER);
 	}
 
@@ -139,7 +160,9 @@ static int row_at(struct shell *sh, int x, int y)
 {
 	struct home *h = H(sh);
 	if (x < INNER_X || x >= INNER_X + INNER_W || y < LIST_Y || y >= LIST_Y + h->rows * ROW_H) return -1;
-	int r = h->scroll + (y - LIST_Y) / ROW_H;
+	int pos = y - LIST_Y + h->offset;
+	if (pos < 0) return -1;
+	int r = pos / ROW_H;
 	return r < h->n ? r : -1;
 }
 
@@ -210,15 +233,14 @@ static void home_axis(struct panel *p, int x, int y, double v)
 	(void)x; (void)y;
 	struct shell *sh = p->data;
 	struct home *h = H(sh);
-	static double acc;
-	acc += v;
-	int steps = 0;
-	while (acc >= 10) { acc -= 10; steps++; }
-	while (acc <= -10) { acc += 10; steps--; }
-	if (!steps || h->n <= h->rows) return;
-	h->scroll += steps;
-	if (h->scroll < 0) h->scroll = 0;
-	if (h->scroll > h->n - h->rows) h->scroll = h->n - h->rows;
+	if (h->n <= h->rows || !v) return;
+	int max = (h->n - h->rows) * ROW_H;
+	double wanted = h->scroll + (sh->scroll_wheel ? v * ROW_H / 10 : v);
+	h->scroll = wanted < 0 ? 0 : wanted > max ? max : wanted;
+	int excess = (int)(wanted - h->scroll);
+	if (excess && !sh->scroll_wheel)
+		look_rebound(&h->recoil, now_ms(), look_anim_ms(&sh->look), excess, LOOK_INSET);
+	else h->recoil.peak = 0;
 	panel_damage(p);
 }
 
@@ -295,7 +317,8 @@ void home_open(struct shell *sh)
 	shell_close_menus(sh, h->p);
 	h->open = 1;
 	h->query[0] = 0;
-	h->sel = h->scroll = 0;
+	h->sel = 0;
+	h->scroll = 0;
 	h->hover_btn = h->down_btn = h->down_row = -1;
 	data_load_apps(sh);                              /* new app files show up without a restart */
 	home_refilter(sh);

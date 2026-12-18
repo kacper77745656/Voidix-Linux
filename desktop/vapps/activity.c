@@ -1054,7 +1054,7 @@ static int scroll_only(struct vwin *wv, struct vk_canvas *cv)
 	if (ui.click || ui.rclick || ui.press || ui.nkeys || ui.down || ui.active >= 0) return 0;
 	if ((last.mx >= 0 && !in_rect(a, last.mx, last.my)) || (ui.mx >= 0 && !in_rect(a, ui.mx, ui.my))) return 0;
 	int max = last.list_h > a.h ? last.list_h - a.h : 0, off = last.off;
-	if (ui.recoil) return 0;
+	if (ui.recoil.peak) return 0;
 	if (ui.scroll && ui.mx >= 0) {
 		off += ui.scroll;
 		if (max && !wv->scroll_wheel && (off < 0 || off > max)) return 0;

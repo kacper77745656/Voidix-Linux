@@ -79,6 +79,29 @@ struct panel *panel_new(struct shell *sh, int layer, const struct panel_ops *ops
 	return p;
 }
 
+static void frame_ready(void *data, struct wl_callback *cb, uint32_t time)
+{
+	(void)time;
+	struct panel *p = data;
+	wl_callback_destroy(cb);
+	p->frame = NULL;
+	panel_damage(p);
+}
+
+void panel_next_frame(struct panel *p)
+{
+	static const struct wl_callback_listener listener = { frame_ready };
+	if (p->frame) return;
+	p->frame = wl_surface_frame(p->surf);
+	if (p->frame) wl_callback_add_listener(p->frame, &listener, p);
+}
+
+static void cancel_frame(struct panel *p)
+{
+	if (p->frame) wl_callback_destroy(p->frame);
+	p->frame = NULL;
+}
+
 void panel_destroy(struct panel *p)
 {
 	if (!p) return;
@@ -86,6 +109,7 @@ void panel_destroy(struct panel *p)
 	if (sh->ptr_panel == p) sh->ptr_panel = NULL;
 	if (sh->kbd_panel == p) { sh->kbd_panel = NULL; sh->rep_code = 0; }
 	if (sh->grab_panel == p) sh->grab_panel = NULL;
+	cancel_frame(p);
 	voidix_panel_destroy(p->vp);
 	wl_surface_destroy(p->surf);
 	free_buffer(p);
@@ -142,7 +166,11 @@ void panel_flush(struct panel *p)
 	   changed: no picture (a new place still needs a commit to take effect). */
 	struct vk_box box[16];                     /* (vcomp takes 16 boxes a picture; more: all of it) */
 	int n = vk_dmg_find(&p->dmg, b->pix, p->bw, p->bh, NULL, -1, 0, box, 16);
-	if (n == 0) { if (moved) wl_surface_commit(p->surf); return; }
+	if (n == 0) {
+		/* Two animation frames can round to the same pixel. */
+		if (moved || p->frame) wl_surface_commit(p->surf);
+		return;
+	}
 	wl_surface_attach(p->surf, b->buf, 0, 0);
 	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, p->bw, p->bh);
 	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
@@ -187,6 +215,7 @@ void panel_hide(struct panel *p, unsigned effect)
 	if (!p->shown) return;
 	voidix_panel_hide(p->vp, effect);
 	p->shown = 0;
+	cancel_frame(p);
 	free_buffer(p);                     /* the compositor fades its own copy out, and forgets it when the panel is gone */
 }
 

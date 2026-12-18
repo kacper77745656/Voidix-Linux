@@ -166,7 +166,12 @@ static void ptr_axis(void *d, struct wl_pointer *ptr, uint32_t time, uint32_t ax
 }
 
 static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
-static void ptr_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }
+static void ptr_axis_source(void *d, struct wl_pointer *p, uint32_t source)
+{
+	(void)p;
+	struct shell *sh = d;
+	sh->scroll_wheel = source == WL_POINTER_AXIS_SOURCE_WHEEL;
+}
 static void ptr_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
 static void ptr_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; (void)a; (void)v; }
 
