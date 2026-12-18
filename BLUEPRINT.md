@@ -1,3 +1,3 @@
 # Development notes
 
-Document shared Voidix interactions and keep idle windows open on Escape
+Record balanced organic direction and compare two Snipping concepts
