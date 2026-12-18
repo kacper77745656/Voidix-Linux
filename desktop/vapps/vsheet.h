@@ -79,6 +79,8 @@ void vs_recalc(struct vsheet *s);
 void vs_used(const struct vsheet *s, int *rows, int *cols);                /* rows/cols in use (from A1), 0 if none */
 
 /* What a cell shows: its value written out with its number format (empty string for an empty cell). */
+/* Find the next visible matching value or formula in reading order, wrapping once. */
+const struct vs_cell *vs_find(const struct vsheet *s, const char *text, int r, int c, int backward, const char *hidden);
 void vs_display(const struct vs_cell *cl, char *out, size_t n);
 /* "A", "B", ... "ZZ"; "A1". */
 void vs_colname(int c, char *out);

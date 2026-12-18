@@ -3,9 +3,8 @@
  * trusted, runs as root like Writer, so it opens and saves where the Files app found the file. The sheet itself (cells,
  * formulas, files) is vsheet.c; the file dialogs and Open are vdocapp.c.
  *
- * The window, from the top: the toolbar (New, Open, Save, ☰ with Save as and Export; bold, italic; text and fill colour;
- * alignment; number format and decimals; sort A-Z / Z-A; filter; chart), the formula bar (the cell's name and what was typed
- * in it), the grid, and a status line (sum, average and count of the selected cells, or a message).
+ * File and Home share the document ribbon. Insert, Formulas and Data work on the selected range.
+ * The formula bar, grid and selection totals stay in place when switching tabs.
  *
  * Keys as in Excel: arrows move (Shift: select), Enter / Tab move on after typing, typing starts a new value, F2 or a double
  * click edits the one there, Delete empties, Esc cancels typing, Shift+F3 opens Insert Function. Ctrl+C / X / V copy, cut and paste (formulas move their
@@ -16,6 +15,7 @@
  *   vspreadsheet [--secs N] [FILE]       (for tests: VSHEET_ROOT, VSHEET_HOME, VSHEET_DEBUG)
  */
 #define _GNU_SOURCE
+#include "ribbon.h"
 #include "vdocapp.h"
 #include "vsheet.h"
 #include "vsformula.h"
@@ -34,7 +34,6 @@ static long long quit_at;
 
 /* ---- layout (logical px) ------------------------------------------------------------------------------------------------- */
 
-#define TB_ROW LOOK_TOP                /* a toolbar row */
 #define FB_H 38                  /* the formula bar */
 #define HDR_H 24                 /* the column letters */
 #define ROW_H 24
@@ -71,7 +70,8 @@ static int last_click_r = -1, last_click_c = -1;
 static int wheel_acc;
 static int tab_col = -1;                        /* where a run of Tab started: Enter goes back to that column (Excel) */
 
-enum { P_NONE, P_MENU, P_TCOL, P_FILL, P_NUM, P_CHART, P_FILTER };
+enum { P_NONE, P_MENU, P_TCOL, P_FILL, P_NUM, P_CHART, P_FILTER, P_FIND };
+static char find_text[256];
 static int popup;
 static struct vui_rect pop_anchor;
 static char filter_buf[200];
@@ -80,7 +80,7 @@ static int name_fid = -1;
 static char name_buf[40];
 
 enum { FX_ROWS = 6 };
-static int formulas_tab, fx_open, fx_fresh, fx_search_id = -1, fx_input_id = -1;
+static int fx_open, fx_fresh, fx_search_id = -1, fx_input_id = -1;
 static int fx_selected, fx_top, fx_total, fx_wheel;
 static char fx_search[96];
 static char *fx_input = vk_nothing;
@@ -858,22 +858,6 @@ static void fx_panel(struct vk_canvas *c)
 
 /* ---- the toolbar -------------------------------------------------------------------------------------------------------- */
 
-enum { G_FILE, G_CHAR, G_COLR, G_ALIGN, G_NUM, G_SORT, G_FILT, G_CHART, G_COUNT };
-static const int gw[G_COUNT] = { 180, 72, 72, 110, 196, 116, 76, 92 };
-
-static int tb_rows(int W, int *gx, int *gy)
-{
-	int s = win->scale, x = LOOK_DOTS_W * s, row = 0;   /* the first row starts after the window buttons */
-	for (int g = 0; g < G_COUNT; g++) {
-		int w = gw[g] * s;
-		int reserve = row ? 12 : BTN + 112;
-		if (x + w > W - reserve * s && x > (row ? 12 : LOOK_DOTS_W) * s) { row++; x = 12 * s; }
-		if (gx) { gx[g] = x; gy[g] = row; }
-		x += w + 12 * s;
-	}
-	return row + 1;
-}
-
 static int tool_btn(struct vui_rect r, int active, int enabled)
 {
 	int smx = ui.mx, smy = ui.my;
@@ -894,110 +878,150 @@ static void open_popup(int p, struct vui_rect r) { popup = popup == p ? P_NONE :
 
 static const char *const numfmt_name[4] = { "General", "Number", "Percent", "Pounds (\xc2\xa3)" };
 
+static void start_find(void)
+{
+	edit_commit();
+	popup = P_FIND;
+	vui_focus_next(&ui);
+}
+
+static void find_cell(int backward)
+{
+	if (!*find_text) return;
+	const struct vs_cell *cell = vs_find(sh, find_text, cur_r, cur_c, backward, hidden);
+	if (!cell) { da_say("No matching visible cell."); return; }
+	move_to(cell->r, cell->c, 0);
+	char address[16];
+	vs_refname(cell->r, cell->c, address);
+	da_say("Found in %s", address);
+}
+
 static void toolbar(struct vk_canvas *c)
 {
-	int s = win->scale, gx[G_COUNT], gy[G_COUNT];
-	tb_rows(win->w, gx, gy);
-	vk_rrect(c, 0, 0, (float)c->w, (float)G.tb_h, 0, C_PANEL);
-	vui_top_row(&ui, R(0, 0, c->w, s_(TB_ROW)));       /* the window buttons; the row's free part moves the window */
-	int bw = s_(BTN);
-	struct vui_rect tab = R(c->w - s_(BTN + 106), s_(6), s_(92), bw);
-	if (tool_btn(tab, formulas_tab, 1)) {
-		formulas_tab = !formulas_tab;
-		vwin_redraw(win);
+	int s = win->scale, bw = s_(BTN);
+	static int tab = 1;
+	static const char *const tasks[] = { "File", "Home", "Insert", "Formulas", "Data" };
+	int action = rb_header(&ui,da.sp->name,da_base(da.file_path),da.modified || editing,nundo,nredo,tasks,
+	                       sizeof tasks / sizeof tasks[0],&tab,"Excel (.xlsx)");
+	if (action) {
+		edit_commit();
+		switch (action) {
+		case RB_SAVE: da_cmd_save(0); break;
+		case RB_UNDO: case RB_REDO: undo_redo(action == RB_REDO); break;
+		case RB_NEW: da_launch(da.sp->app_id,NULL); break;
+		case RB_OPEN: da_cmd_open(); break;
+		case RB_AS: da_cmd_save(1); break;
+		case RB_EXPORT: da_cmd_export(); break;
+		}
+	}
+	struct vui_rect menu = R(c->w-44*s,7*s,34*s,34*s);
+	if (vui_kebab(&ui,menu,popup == P_MENU)) open_popup(P_MENU,menu);
+	if (!tab) return;
+	if (tab == 2) {
+		rb_group(&ui,0,276,chart_sel >= 0 ? "Change chart type" : "Insert chart");
+		static const char *const kinds[] = { "Bar", "Line", "Pie" };
+		for (int i=0; i<3; i++)
+			if (rb_cmd(&ui,10+i*86,-1,84,VK_ICON_ACTIVITY,kinds[i],chart_sel>=0 && sh->chart[chart_sel].kind==i,1)) cmd_chart(i);
+		rb_group(&ui,276,166,"Formula");
+		if (rb_cmd(&ui,286,-1,146,VK_ICON_SHEET,"Insert function",0,1)) fx_start();
 		return;
 	}
-	label_btn(c, tab, "Formulas", formulas_tab, 0);
-	struct vui_rect menu = R(c->w - (BTN + 10) * s, 6 * s, bw, bw);
-	if (vui_kebab(&ui, menu, popup == P_MENU)) open_popup(P_MENU, menu);
-	if (formulas_tab) {
-		if (vui_button(&ui, R(s_(LOOK_DOTS_W), s_(6), s_(146), bw), "Insert Function", 0, 1)) fx_start();
-		if (vui_button(&ui, R(s_(LOOK_DOTS_W + 154), s_(6), s_(98), bw), "AutoSum", 0, 1)) cmd_autosum();
-		vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
+	if (tab == 3) {
+		rb_group(&ui,0,242,"Functions");
+		if (rb_cmd(&ui,10,-1,130,VK_ICON_SHEET,"Insert function",0,1)) fx_start();
+		if (rb_cmd(&ui,142,-1,90,VK_ICON_PLUS,"AutoSum",0,1)) cmd_autosum();
+		rb_group(&ui,242,150,"Copy formulas");
+		if (rb_cmd(&ui,252,0,130,VK_ICON_DOWNLOAD,"Fill down",0,1)) cmd_fill(0);
+		if (rb_cmd(&ui,252,1,130,VK_ICON_COPY,"Fill right",0,1)) cmd_fill(1);
 		return;
 	}
+	int wide = c->w/s >= 820;
+	if (tab == 1) {
 	const struct vs_fmt *f = cur_fmt();
-#define GY(g) (gy[g] * TB_ROW * s + 6 * s)
-	{
-		int x = gx[G_FILE], y = GY(G_FILE);
-		static const char *const lab[3] = { "New", "Open", "Save" };
-		static const int w[3] = { 52, 58, 58 };
-		for (int i = 0; i < 3; i++) {
-			if (vui_button(&ui, R(x, y, w[i] * s, bw), lab[i], i == 2 && da.modified ? 1 : 0, i != 2 || da.modified)) {
+		int left = wide ? 158 : 0;
+		if (wide) {
+			rb_group(&ui,0,left,"Clipboard");
+			if (rb_cmd(&ui,6,-1,64,VK_ICON_PASTE,"Paste",0,1)) cmd_paste();
+			if (rb_cmd(&ui,72,0,80,VK_ICON_CUT,"Cut",0,1)) cmd_copy(1);
+			if (rb_cmd(&ui,72,1,80,VK_ICON_COPY,"Copy",0,1)) cmd_copy(0);
+		}
+		rb_group(&ui,left,94,"Font");
+		rb_group(&ui,left+94,134,"Alignment");
+		rb_group(&ui,left+228,216,"Number");
+		{
+			int x = (left+10)*s, y = 86*s;
+			static const char *const lab[2] = { "B", "I" };
+			for (int i = 0; i < 2; i++) {
+				struct vui_rect r = R(x, y, bw, bw);
+				int fl = i ? VS_ITALIC : VS_BOLD, on = (f->flags & fl) != 0;
+				if (tool_btn(r, on, 1)) { edit_commit(); each_selected(f_flag, on ? -fl : fl, 1); }
+				int st = i ? VK_ITALIC : VK_SEMIBOLD, tw = vk_text_width(ui.font, st, 16 * s, lab[i]);
+				vk_text(c, ui.font, st, 16 * s, r.x + (r.w - tw) / 2, r.y, r.h, lab[i], C_TEXT, tw + 4);
+				x += bw + 4 * s;
+			}
+		}
+		{
+			int x = (left+10)*s, y = 123*s;
+			struct vui_rect r = R(x, y, bw, bw);
+			if (tool_btn(r, popup == P_TCOL, 1)) open_popup(P_TCOL, r);
+			int tw = vk_text_width(ui.font, VK_SEMIBOLD, 15 * s, "A");
+			vk_text(c, ui.font, VK_SEMIBOLD, 15 * s, r.x + (r.w - tw) / 2, r.y - 3 * s, r.h, "A", C_TEXT, tw + 4);
+			vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 10 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), VK_RGB(f->col ? vs_palette[f->col] : LOOK_TEXT));
+			r = R(x + bw + 4 * s, y, bw, bw);
+			if (tool_btn(r, popup == P_FILL, 1)) open_popup(P_FILL, r);
+			vk_rrect_border(c, (float)(r.x + 9 * s), (float)(r.y + 9 * s), (float)(r.w - 18 * s), (float)(r.h - 18 * s), (float)(4 * s), (float)s,
+			                f->fill ? VK_RGB(vs_fills[(f->fill - 1) % VS_NCOLOURS]) : VK_RGBA(0, 0), C_TEXT);
+		}
+		{
+			int x = (left+106)*s, y = 86*s;
+			for (int i = 0; i < 3; i++) {
+				struct vui_rect r = R(x, y, bw, bw);
+				if (tool_btn(r, f->align == i + 1, 1)) { edit_commit(); each_selected(f_align, f->align == i + 1 ? VA_AUTO : i + 1, 1); }
+				for (int k = 0; k < 4; k++) {                    /* lines of text: left, centre, right */
+					int l = (k % 2 ? 10 : 16) * s, lx = i == 0 ? r.x + 9 * s : i == 1 ? r.x + (r.w - l) / 2 : r.x + r.w - 9 * s - l;
+					vk_rrect(c, (float)lx, (float)(r.y + 10 * s + k * 4 * s), (float)l, (float)(3 * s) / 2, 0, C_TEXT);
+				}
+				x += bw + 4 * s;
+			}
+		}
+		{
+			int x = (left+238)*s, y = 86*s;
+			struct vui_rect r = R(x, y, 112 * s, bw);
+			if (tool_btn(r, popup == P_NUM, 1)) open_popup(P_NUM, r);
+			vk_text(c, ui.font, VK_REGULAR, 13 * s, r.x + 10 * s, r.y, r.h, numfmt_name[f->num & 3], C_TEXT, r.w - 30 * s);
+			vk_line(c, (float)(r.x + r.w - 18 * s), (float)(r.y + 15 * s), (float)(r.x + r.w - 14 * s), (float)(r.y + 19 * s), (float)s * 1.5f, C_TEXT);
+			vk_line(c, (float)(r.x + r.w - 14 * s), (float)(r.y + 19 * s), (float)(r.x + r.w - 10 * s), (float)(r.y + 15 * s), (float)s * 1.5f, C_TEXT);
+			x += 116 * s;
+
+			for (int i = 0; i < 2; i++) {
+				struct vui_rect d = R(x, y, 38 * s, bw);
+				if (tool_btn(d, 0, 1)) { edit_commit(); each_selected(f_dec, i ? 1 : -1, 1); }
+				label_btn(c, d, i ? "+.0" : "-.0", 0, 0);
+				x += 40 * s;
+			}
+		}
+		{
+			if (rb_cmd(&ui,left+106,1,110,VK_ICON_NONE,"Automatic",f->align==VA_AUTO,1)) {
 				edit_commit();
-				if (i == 0) da_launch("spreadsheet", NULL);
-				else if (i == 1) da_cmd_open();
-				else da_cmd_save(0);
+				each_selected(f_align,VA_AUTO,1);
 			}
-			x += (w[i] + 4) * s;
-		}
-	}
-	{
-		int x = gx[G_CHAR], y = GY(G_CHAR);
-		static const char *const lab[2] = { "B", "I" };
-		for (int i = 0; i < 2; i++) {
-			struct vui_rect r = R(x, y, bw, bw);
-			int fl = i ? VS_ITALIC : VS_BOLD, on = (f->flags & fl) != 0;
-			if (tool_btn(r, on, 1)) { edit_commit(); each_selected(f_flag, on ? -fl : fl, 1); }
-			int st = i ? VK_ITALIC : VK_SEMIBOLD, tw = vk_text_width(ui.font, st, 16 * s, lab[i]);
-			vk_text(c, ui.font, st, 16 * s, r.x + (r.w - tw) / 2, r.y, r.h, lab[i], C_TEXT, tw + 4);
-			x += bw + 4 * s;
-		}
-	}
-	{
-		int x = gx[G_COLR], y = GY(G_COLR);
-		struct vui_rect r = R(x, y, bw, bw);
-		if (tool_btn(r, popup == P_TCOL, 1)) open_popup(P_TCOL, r);
-		int tw = vk_text_width(ui.font, VK_SEMIBOLD, 15 * s, "A");
-		vk_text(c, ui.font, VK_SEMIBOLD, 15 * s, r.x + (r.w - tw) / 2, r.y - 3 * s, r.h, "A", C_TEXT, tw + 4);
-		vk_rrect(c, (float)(r.x + 9 * s), (float)(r.y + r.h - 10 * s), (float)(r.w - 18 * s), (float)(4 * s), (float)(2 * s), VK_RGB(f->col ? vs_palette[f->col] : LOOK_TEXT));
-		r = R(x + bw + 4 * s, y, bw, bw);
-		if (tool_btn(r, popup == P_FILL, 1)) open_popup(P_FILL, r);
-		vk_rrect_border(c, (float)(r.x + 9 * s), (float)(r.y + 9 * s), (float)(r.w - 18 * s), (float)(r.h - 18 * s), (float)(4 * s), (float)s,
-		                f->fill ? VK_RGB(vs_fills[(f->fill - 1) % VS_NCOLOURS]) : VK_RGBA(0, 0), C_TEXT);
-	}
-	{
-		int x = gx[G_ALIGN], y = GY(G_ALIGN);
-		for (int i = 0; i < 3; i++) {
-			struct vui_rect r = R(x, y, bw, bw);
-			if (tool_btn(r, f->align == i + 1, 1)) { edit_commit(); each_selected(f_align, f->align == i + 1 ? VA_AUTO : i + 1, 1); }
-			for (int k = 0; k < 4; k++) {                    /* lines of text: left, centre, right */
-				int l = (k % 2 ? 10 : 16) * s, lx = i == 0 ? r.x + 9 * s : i == 1 ? r.x + (r.w - l) / 2 : r.x + r.w - 9 * s - l;
-				vk_rrect(c, (float)lx, (float)(r.y + 10 * s + k * 4 * s), (float)l, (float)(3 * s) / 2, 0, C_TEXT);
+			if (rb_cmd(&ui,left+238,1,94,VK_ICON_NONE,"Percent",f->num==VN_PERCENT,1)) {
+				edit_commit();
+				each_selected(f_num,VN_PERCENT,1);
 			}
-			x += bw + 4 * s;
+			if (rb_cmd(&ui,left+332,1,100,VK_ICON_NONE,"Currency",f->num==VN_POUNDS,1)) {
+				edit_commit();
+				each_selected(f_num,VN_POUNDS,1);
+			}
 		}
 	}
+	int start = tab == 1 ? (wide ? 602 : 444) : 0;
+	rb_group(&ui,start,192,"Sort and filter");
+	if (rb_cmd(&ui,start+6,0,92,VK_ICON_UP,"A to Z",0,1)) cmd_sort(0);
+	if (rb_cmd(&ui,start+6,1,92,VK_ICON_DOWNLOAD,"Z to A",0,1)) cmd_sort(1);
 	{
-		int x = gx[G_NUM], y = GY(G_NUM);
-		struct vui_rect r = R(x, y, 112 * s, bw);
-		if (tool_btn(r, popup == P_NUM, 1)) open_popup(P_NUM, r);
-		vk_text(c, ui.font, VK_REGULAR, 13 * s, r.x + 10 * s, r.y, r.h, numfmt_name[f->num & 3], C_TEXT, r.w - 30 * s);
-		vk_line(c, (float)(r.x + r.w - 18 * s), (float)(r.y + 15 * s), (float)(r.x + r.w - 14 * s), (float)(r.y + 19 * s), (float)s * 1.5f, C_TEXT);
-		vk_line(c, (float)(r.x + r.w - 14 * s), (float)(r.y + 19 * s), (float)(r.x + r.w - 10 * s), (float)(r.y + 15 * s), (float)s * 1.5f, C_TEXT);
-		x += 116 * s;
-		static const char *const dl[2] = { ".0\xe2\x86\x90", ".00" };
-		for (int i = 0; i < 2; i++) {
-			struct vui_rect d = R(x, y, 38 * s, bw);
-			if (tool_btn(d, 0, 1)) { edit_commit(); each_selected(f_dec, i ? 1 : -1, 1); }
-			label_btn(c, d, i ? "+.0" : "-.0", 0, 0);
-			(void)dl;
-			x += 40 * s;
-		}
-	}
-	{
-		int x = gx[G_SORT], y = GY(G_SORT);
-		struct vui_rect r = R(x, y, 56 * s, bw);
-		if (tool_btn(r, 0, 1)) cmd_sort(0);
-		label_btn(c, r, "A\xe2\x86\x92Z", 0, 0);
-		r = R(x + 60 * s, y, 56 * s, bw);
-		if (tool_btn(r, 0, 1)) cmd_sort(1);
-		label_btn(c, r, "Z\xe2\x86\x92" "A", 0, 0);
-	}
-	{
-		int x = gx[G_FILT], y = GY(G_FILT);
-		struct vui_rect r = R(x, y, 76 * s, bw);
-		if (tool_btn(r, popup == P_FILTER || any_filter, 1)) {
+		struct vui_rect r = rb_rect(&ui,start+100,86,84,71);
+		if (rb_cmd(&ui,start+100,-1,84,VK_ICON_SEARCH,"Filter",popup == P_FILTER || any_filter,1)) {
 			edit_commit();
 			filter_col = cur_c;
 			snprintf(filter_buf, sizeof filter_buf, "%s", sh->filter[cur_c] ? sh->filter[cur_c] : "");
@@ -1005,15 +1029,28 @@ static void toolbar(struct vk_canvas *c)
 			open_popup(P_FILTER, r);
 			if (popup == P_FILTER) vui_focus_next(&ui);
 		}
-		label_btn(c, r, "Filter", 0, 0);
+		}
+	if (tab == 4) {
+		rb_group(&ui,356,110,"Editing");
+		if (rb_cmd(&ui,366,-1,90,VK_ICON_SEARCH,"Find",popup == P_FIND,1)) start_find();
+		rb_group(&ui,192,164,"Selection");
+		if (rb_cmd(&ui,202,0,144,VK_ICON_SHEET,"Go to range",0,1)) go_to_start();
+		if (rb_cmd(&ui,202,1,144,VK_ICON_NONE,"Clear filters",0,any_filter)) {
+			edit_commit();
+			checkpoint();
+			for (int k=0; k<VS_COLS; k++) vs_set_filter(sh,k,NULL);
+			changed();
+		}
+	} else if (c->w/s >= start+306) {
+		rb_group(&ui,start+192,112,"Functions");
+		if (rb_cmd(&ui,start+202,-1,92,VK_ICON_PLUS,"AutoSum",0,1)) cmd_autosum();
 	}
-	{
-		int x = gx[G_CHART], y = GY(G_CHART);
-		struct vui_rect r = R(x, y, 92 * s, bw);
-		if (tool_btn(r, popup == P_CHART, 1)) open_popup(P_CHART, r);
-		label_btn(c, r, chart_sel >= 0 ? "Chart type" : "Chart", 0, 0);
+	if (tab == 1 && c->w/s >= start+420) {
+		start += 112;
+		rb_group(&ui,start+192,112,"Charts");
+		if (rb_cmd(&ui,start+202,-1,92,VK_ICON_ACTIVITY,chart_sel >= 0 ? "Chart type" : "Chart",popup==P_CHART,1))
+			open_popup(P_CHART,rb_rect(&ui,start+202,86,92,71));
 	}
-#undef GY
 	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
 }
 
@@ -1022,6 +1059,10 @@ static void toolbar(struct vk_canvas *c)
 static void pop_geom(int *px, int *py, int *pw, int *ph, int *n)
 {
 	int s = win->scale;
+	if (popup == P_FIND) {
+		*pw = 412*s; *ph = 90*s; *px = win->w - *pw - 12*s; *py = 84*s; *n = 0;
+		return;
+	}
 	*n = popup == P_MENU ? 5 : popup == P_NUM ? 4 : popup == P_CHART ? 3 : 0;
 	if (popup == P_TCOL || popup == P_FILL) { *pw = 4 * 30 * s + 5 * 6 * s; *ph = (popup == P_FILL ? 3 : 2) * 30 * s + (popup == P_FILL ? 4 : 3) * 6 * s; }
 	else if (popup == P_FILTER) { *pw = 320 * s; *ph = 150 * s; }
@@ -1038,6 +1079,21 @@ static void draw_popup(struct vk_canvas *c)
 	int s = win->scale, px, py, pw, ph, n;
 	pop_geom(&px, &py, &pw, &ph, &n);
 	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
+	if (popup == P_FIND) {
+		vui_text(&ui,px+12*s,py+4*s,30*s,"Find in visible cells and formulas",13*s,C_TEXT,VK_SEMIBOLD,360*s);
+		int id = ui.nid, y = py+40*s;
+		int key = vui_field(&ui,R(px+12*s,y,180*s,34*s),find_text,sizeof find_text,0,"Find  (Ctrl+F)");
+		int prev = vui_button(&ui,R(px+200*s,y,92*s,34*s),"Previous",0,*find_text);
+		int next = vui_button(&ui,R(px+298*s,y,64*s,34*s),"Next",1,*find_text);
+		if (vui_button(&ui,R(px+368*s,y,34*s,34*s),"×",0,1) || key == -1) {
+			popup = P_NONE;
+			vui_focus(&ui,-1);
+		} else if (prev || next || key == 1) {
+			find_cell(prev);
+			vui_focus(&ui,id);
+		}
+		return;
+	}
 	if (popup == P_TCOL || popup == P_FILL) {
 		int sw = 30 * s, fill = popup == P_FILL, pick = -1;
 		const struct vs_fmt *f = cur_fmt();
@@ -1289,8 +1345,7 @@ static void status_line(struct vk_canvas *c)
 
 static void relayout(void)
 {
-	int rows = formulas_tab ? 1 : tb_rows(win->w, NULL, NULL);
-	G.tb_h = rows * s_(TB_ROW) + s_(2);
+	G.tb_h = s_(RIBBON_H);
 	G.fb_y = G.tb_h;
 	G.grid_x = 0;
 	G.grid_y = G.fb_y + s_(FB_H);
@@ -1322,7 +1377,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (was != P_NONE && popup == was && ui.press && !opened_now && !in_popup(ui.click_x, ui.click_y)) popup = P_NONE;
 	}
 	da_draw_modal(c);
-	if (ui.focus >= 0 && ui.focus != name_fid && popup != P_FILTER && !da_modal() && !fx_open) ui.focus = -1;
+	if (ui.focus >= 0 && ui.focus != name_fid && popup != P_FILTER && popup != P_FIND && !da_modal() && !fx_open) ui.focus = -1;
 	vui_end(&ui);
 	da_update_title();
 	if (da.status_until) vwin_wake_sooner(win, da.status_until);
@@ -1443,12 +1498,15 @@ static void key_nav(unsigned code, int shift, int ctrl)
 	move_to(r, c, shift);
 }
 
+static int on_close(struct vwin *w);
+
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w;
 	int ctrl = mods & VW_CTRL, shift = mods & VW_SHIFT;
 	if (da.dbg) fprintf(stderr, "key %u ch %u mods %d\n", code, ch, mods);
 	if (da_key(code, ch, mods)) return;
+	if (ctrl && code == KEY_W) { if (on_close(w)) vwin_quit(w); return; }
 	if (fx_open) {
 		if (code == KEY_ESC) { fx_close(); return; }
 		if (code == KEY_TAB && fx_search_id >= 0) {
@@ -1467,6 +1525,14 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		vwin_redraw(win);
 		return;
 	}
+	if (ctrl && code == KEY_F) { start_find(); return; }
+	if (popup == P_FIND) {
+		if (code == KEY_ESC) { popup = P_NONE; vui_focus(&ui,-1); }
+		else if (code == KEY_ENTER || code == KEY_KPENTER) find_cell(shift);
+		else vui_key(&ui,code,ch,mods);
+		vwin_redraw(win);
+		return;
+	}
 	if (shift && code == KEY_F3) { fx_start(); return; }
 	if (popup == P_FILTER && ui.focus >= 0) { vui_key(&ui, code, ch, mods); vwin_redraw(win); return; }
 	if (popup != P_NONE) { popup = P_NONE; vwin_redraw(win); if (code == KEY_ESC) return; }
@@ -1482,7 +1548,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		case KEY_S: edit_commit(); if (shift || da.modified) da_cmd_save(shift); return;
 		case KEY_O: edit_commit(); da_cmd_open(); return;
 		case KEY_N: da_launch("spreadsheet", NULL); return;
-		case KEY_Z: edit_cancel(); undo_redo(0); return;
+		case KEY_Z: edit_cancel(); undo_redo(shift); return;
 		case KEY_Y: edit_cancel(); undo_redo(1); return;
 		case KEY_C: cmd_copy(0); return;
 		case KEY_X: cmd_copy(1); return;

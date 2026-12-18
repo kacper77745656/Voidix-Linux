@@ -16,6 +16,7 @@ struct layout {
 struct viewer {
 	struct view_document doc;
 	char message[240];
+	const char *name;
 	int fit, drag, last_x, last_y, page;
 	double scale, pan_x, pan_y;
 	struct layout drawn;
@@ -130,6 +131,10 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 	int s = w->scale;
 	vk_rrect(c, 0, 0, w->w, g.top, 0, VK_RGB(LOOK_PANEL));
 	vwin_dots_draw(w, c, 0, g.top, v->dot_hover, v->dot_down);
+	if (!v->doc.backend) {
+		vk_text(c,w->font,VK_SEMIBOLD,15*s,LOOK_DOTS_W*s,0,g.top,viewer_name,VK_RGB(LOOK_TEXT),w->w-100*s);
+		return;
+	}
 	for (int i = 0; i < BUTTONS; i++) {
 		if (i <= NEXT && v->doc.pages <= 1) continue;
 		int x = button_x(v, i) * s, width = buttons[i].width * s;
@@ -143,10 +148,18 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 	}
 	if (v->doc.backend) {
 		char buf[72];
-		if (v->doc.pages > 1) snprintf(buf, sizeof buf, "%d / %d   %.0f%%", v->page + 1, v->doc.pages, g.scale * 100);
+		if (v->doc.pages > 1) snprintf(buf, sizeof buf, "Page %d of %d    %.0f%%", v->page + 1, v->doc.pages, g.scale * 100);
 		else snprintf(buf, sizeof buf, "%.0f%%", g.scale * 100);
 		int tx = button_x(v, ACTUAL) + buttons[ACTUAL].width + 14;
-		text(w, c, buf, tx * s, 8 * s, 32 * s, w->w - (tx + 10) * s, VK_RGB(LOOK_MUTED));
+		int room = w->w - (tx+12)*s;
+		if (room < vk_text_width(w->font,VK_REGULAR,13*s,buf) && v->doc.pages > 1)
+			snprintf(buf,sizeof buf,"%d/%d",v->page+1,v->doc.pages);
+		text(w,c,buf,tx*s,8*s,32*s,room,VK_RGB(LOOK_MUTED));
+		int start = tx*s + vk_text_width(w->font,VK_REGULAR,13*s,buf) + 24*s;
+		if (v->name && w->w-start > 110*s) {
+			vk_rrect(c,start-12*s,14*s,s,20*s,0,VK_RGB(LOOK_LINE));
+			vk_text(c,w->font,VK_SEMIBOLD,14*s,start,0,g.top,v->name,VK_RGB(LOOK_TEXT),w->w-start-16*s);
+		}
 	}
 }
 
@@ -282,9 +295,9 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	if (code == KEY_ESC || (code == KEY_W && (mods & VW_CTRL))) vwin_quit(w);
 	else if (ch == '-' || code == KEY_KPMINUS) act(w, SMALLER);
 	else if (ch == '+' || ch == '=' || code == KEY_KPPLUS) act(w, LARGER);
-	else if (code == KEY_0) act(w, FIT);
+	else if (code == KEY_0 || code == KEY_F) act(w, FIT);
 	else if (code == KEY_1) act(w, ACTUAL);
-	else if (code == KEY_PAGEUP) act(w, PREV);
+	else if (code == KEY_PAGEUP || (code == KEY_SPACE && (mods & VW_SHIFT))) act(w, PREV);
 	else if (code == KEY_PAGEDOWN || code == KEY_SPACE) act(w, NEXT);
 	else if (code == KEY_HOME) page(w, 0);
 	else if (code == KEY_END) page(w, v->doc.pages - 1);
@@ -301,7 +314,8 @@ int main(int argc, char **argv)
 	char title[300];
 	if (file) {
 		const char *base = strrchr(file, '/');
-		snprintf(title, sizeof title, "%s — %s", base ? base + 1 : file, viewer_name);
+		v.name = base ? base + 1 : file;
+		snprintf(title, sizeof title, "%s — %s", v.name, viewer_name);
 		view_open(&v.doc, file, v.message, sizeof v.message);
 	} else snprintf(title, sizeof title, "%s", viewer_name);
 	static const struct vwin_ops ops = { .draw = draw, .pointer = pointer, .scroll = scroll, .key = key };

@@ -332,8 +332,9 @@ static void draw_chrome(struct vk_canvas *c, int focused)
 		int active = i == cur, hov = hover_kind == P_TAB && hover_arg == i;
 		if (active) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)(t.h + S(6)), (float)S(8), rgb(BG));
 		else if (hov) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)t.h, (float)S(8), rgb(C_TAB));
+		if (active && t.w > S(20)) fill(c,t.x+S(8),S(ROW_H)-S(3),t.w-S(16),S(3),LOOK_LIGHT);
 		char label[32];
-		snprintf(label, sizeof label, "Terminal %d", tabs[i]->num);
+		snprintf(label, sizeof label, t.w < S(118) ? "%d" : "Terminal %d", tabs[i]->num);
 		struct rect x = tab_close_rect(i);
 		vk_text(c, win->font, active ? VK_SEMIBOLD : VK_REGULAR, S(13), t.x + S(12), t.y, t.h, label, rgb(active ? C_TXT : C_TABTXT), x.x - t.x - S(16));
 		int xh = hover_kind == P_CLOSE && hover_arg == i;
@@ -604,6 +605,15 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int m)
 	if (!ntabs) return;
 	struct tab *tb = tabs[cur];
 	int shift = m & VW_SHIFT, ctrl = m & VW_CTRL, alt = m & VW_ALT;
+	if (ctrl && shift && code == KEY_T) { new_tab(NULL); vwin_redraw(win); return; }
+	if (ctrl && shift && code == KEY_W) { close_tab(cur); return; }
+	if (ctrl && code == KEY_TAB) {
+		cur = (cur + (shift ? ntabs-1 : 1)) % ntabs;
+		sel = 0;
+		term_mark_all(&tabs[cur]->t);
+		vwin_redraw(win);
+		return;
+	}
 	if (ctrl && shift && code == KEY_C) { copy_selection(); return; }
 	if (ctrl && shift && code == KEY_V) { paste(); return; }
 	if (shift && (code == KEY_PAGEUP || code == KEY_PAGEDOWN)) {

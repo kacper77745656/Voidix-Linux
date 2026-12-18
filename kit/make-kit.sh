@@ -57,7 +57,15 @@ trap 'rm -rf "${K:?}"' EXIT
 mkdir -p "$K/recipes" "$K/devices"
 cp "$R/kit/go.sh" "$R/kit/build-set.sh" "$R/kit/boot-part.sh" "$K/"
 cp -a "$R/devices/galaxybook5pro" "$K/devices/"
-for r in $ROUND; do cp -a "$R/recipes/$r" "$K/recipes/$r"; done
+for r in $ROUND; do
+	if [ "$r" = voidix-desktop ]; then
+		# make dist leaves older archives beside the recipe on a long-lived checkout.
+		mkdir "$K/recipes/$r"
+		cp -a "$R/recipes/$r/info" "$R/recipes/$r/build" "$R/recipes/$r/$(field "$r" source)" "$K/recipes/$r/"
+	else
+		cp -a "$R/recipes/$r" "$K/recipes/$r"
+	fi
+done
 # next.sh from the template: the round's list, the removals and the note.
 {
 	echo '#!/bin/sh'

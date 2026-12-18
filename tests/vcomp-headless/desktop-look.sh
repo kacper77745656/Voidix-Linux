@@ -8,10 +8,12 @@ T=$(mktemp -d /tmp/desktop-look.XXXXXX)
 echo "Desktop pictures in $T"
 for app in settings files activity writer spreadsheet database terminal snip image pdf; do
 	d=$T/$app
+	height=900
 	mkdir -p "$d/sock" "$d/home" "$d/root" "$d/look"
-	printf 'palette 3\nanim scale\nspeed slow\n' > "$d/look/look"
+	printf 'palette 4\nanim scale\nspeed slow\n' > "$d/look/look"
 	set --
 	if [ "$app" = settings ]; then
+		height=540
 		set -- --page 4
 		printf '800 move 710 300\n1100 shot %s/start.ppm\n1200 finger -16\n1260 shot %s/stretch.ppm\n2050 shot %s/back.ppm\n' "$d" "$d" "$d" > "$d/script"
 	else
@@ -24,7 +26,7 @@ for app in settings files activity writer spreadsheet database terminal snip ima
 	else
 		echo '2350 quit' >> "$d/script"
 	fi
-	HH_OPENMAX=1 HH_LOOK=$d/look VCOMP_APPS_DIR="$R/desktop/apps" "$B/hh" "$d/sock" /usr/share/fonts/inter "$d/script" 1440 900 >"$d/hh.log" 2>&1 &
+	HH_OPENMAX=1 HH_LOOK=$d/look VCOMP_APPS_DIR="$R/desktop/apps" "$B/hh" "$d/sock" /usr/share/fonts/inter "$d/script" 1440 "$height" >"$d/hh.log" 2>&1 &
 	hp=$!
 	for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$d/sock/wayland-0" ] && break; sleep 0.05; done
 	(cd "$d/home" && exec env -i PATH=/usr/bin:/bin HOME="$d/home" VSETTINGS_ROOT="$d/root" VSETTINGS_POWER="$d/none" VSETTINGS_WIFI="$d/none" VFILES_ROOT="$d/root" VWIN_LOOK_DIR="$d/look" XDG_RUNTIME_DIR="$d/sock" WAYLAND_DISPLAY=wayland-0 timeout 7 "$B/desktop/vapps/v$app" "$@") >"$d/app.log" 2>&1 &

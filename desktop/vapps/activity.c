@@ -747,11 +747,12 @@ static void fmt_rate(char *o, size_t n, double b)               /* per second */
 /* ---- sorting --------------------------------------------------------------------------------------------------------------- */
 
 enum { COL_NAME, COL_CPU, COL_MEM, COL_DISK, COL_NET };
-static int sort_col = COL_CPU;
+static int sort_col = COL_CPU, reversed;
 
 static int cmp_rows(const void *pa, const void *pb)
 {
 	const struct row *a = &rows[*(const int *)pa], *b = &rows[*(const int *)pb];
+	if (reversed) { const struct row *tmp = a; a = b; b = tmp; }
 	double x = 0, y = 0;
 	switch (sort_col) {
 	case COL_NAME: return strcasecmp(a->name, b->name);
@@ -873,9 +874,9 @@ static void header(struct cols c, int y)
 	int ws[5] = { c.cpu - c.name, c.mem - c.cpu, c.disk - c.mem, c.net - c.disk, c.end - c.net };
 	for (int k = 0; k < 5; k++) {
 		struct vui_rect r = R(xs[k] - S(&ui, 6), y, ws[k], S(&ui, 30));
-		if (vui_row(&ui, r, 0, (float)S(&ui, 6))) { sort_col = k; list_off = 0; }
+		if (vui_row(&ui, r, 0, (float)S(&ui, 6))) { reversed = sort_col == k && !reversed; sort_col = k; list_off = 0; vwin_redraw(win); }
 		char lab[64];
-		snprintf(lab, sizeof lab, "%s%s", t[k], sort_col == k ? (k == COL_NAME ? "  \xe2\x86\x91" : "  \xe2\x86\x93") : "");
+		snprintf(lab, sizeof lab, "%s%s", t[k], sort_col == k ? ((k == COL_NAME) != reversed ? "  \xe2\x86\x91" : "  \xe2\x86\x93") : "");
 		vui_text(&ui, xs[k], y, S(&ui, 30), lab, S(&ui, 12), sort_col == k ? C_LIGHT : C_TEXT2, VK_SEMIBOLD, ws[k] - S(&ui, 8));
 	}
 }
@@ -1206,9 +1207,14 @@ static void draw_whole(struct vk_canvas *cv)
 	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, 7);
 	/* the window buttons on the title's line, as near the corner as Terminal's (maintainer, 2026-12-15: they were 37 px down);
 	   its free part moves the window */
+	vk_rrect(cv,0,0,cv->w,S(&ui,LOOK_TOP),0,C_PANEL);
 	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, LOOK_TOP)));
-	vui_text(&ui, S(&ui, LOOK_DOTS_W), y, S(&ui, 34), "Activity", S(&ui, 20), C_TEXT, VK_SEMIBOLD, cv->w - S(&ui, LOOK_DOTS_W) - pad);
-	y += S(&ui, 46);
+	vui_text(&ui, S(&ui, LOOK_DOTS_W), y, S(&ui, 34), "Activity", S(&ui, 15), C_TEXT, VK_SEMIBOLD, cv->w - S(&ui, LOOK_DOTS_W) - pad);
+	if (vui_button(&ui,R(cv->w-pad-S(&ui,122),y,S(&ui,122),S(&ui,34)),"Refresh  (F5)",0,1)) {
+		next_at = vwin_now_ms();
+		schedule_timer(win);
+	}
+	y += S(&ui, 54);
 	int bottom;
 	draw_tiles(x, y, w, &bottom);
 	y = bottom + S(&ui, 6);
@@ -1247,6 +1253,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	(void)w;
 	if ((mods & VW_CTRL) && code == KEY_W) { vwin_quit(win); return; }
 	full_due = 1;
+	if (code == KEY_F5 || ((mods & VW_CTRL) && code == KEY_R)) { next_at = vwin_now_ms(); schedule_timer(w); return; }
 	if (code == KEY_ESC && confirm_key[0]) { confirm_key[0] = 0; note[0] = 0; vwin_redraw(win); return; }
 	vui_key(&ui, code, ch, mods);
 }

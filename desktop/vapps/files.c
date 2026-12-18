@@ -1473,8 +1473,9 @@ static int tbtn(int *left, int top, const char *label, int icon, int enabled)
 	int space = compact ? 0 : S(&ui, 24);
 	int width = vk_text_width(ui.font, VK_REGULAR, size, label) + 2 * pad + space;
 	struct vui_rect rect = R(*left, top, width, S(&ui, 36));
-	int clicked = vui_row(&ui, rect, 0, (float)S(&ui, 8));
-	uint32_t colour = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? C_DANGER : C_TEXT;
+	int primary = enabled && (icon == VK_ICON_PLUS || icon == VK_ICON_PASTE || icon == VK_ICON_BACK);
+	int clicked = vui_row(&ui, rect, primary, (float)S(&ui, 8));
+	uint32_t colour = !enabled ? C_OFF : primary ? C_LIGHT : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? C_DANGER : C_TEXT;
 	if (space) vk_icon(ui.cv, icon, rect.x + pad, top + S(&ui, 9), S(&ui, 18), colour);
 	vui_text(&ui, rect.x + pad + space, top, rect.h, label, size, colour, VK_REGULAR, width - 2 * pad - space);
 	*left += width + S(&ui, 4);
@@ -1665,6 +1666,8 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	   down); the free part of the whole head (both rows above the column heads) moves the window */
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 92)), S(&ui, LOOK_TOP));
 
+	vui_text(&ui,S(&ui,LOOK_DOTS_W),0,S(&ui,LOOK_TOP),"Files",S(&ui,15),C_TEXT,VK_SEMIBOLD,sw-S(&ui,LOOK_DOTS_W));
+	vk_rrect(c,x0,0,c->w-x0,S(&ui,LOOK_TOP),0,C_PANEL);
 	/* top row: back, up, where we are, search */
 	int ty = S(&ui, 8), th = S(&ui, 32);
 	int bx = x0 + S(&ui, 10);
@@ -1677,7 +1680,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int saved_focus = ui.focus;
 		if (blocked && saved_focus == -2) ui.focus = -3;           /* a dialog's field is to get the focus, not this one */
 		search_fid = ui.nid;
-		int r = vui_field(&ui, R(fx, ty, fw, th), search_buf, sizeof search_buf, 0, "Search by name");
+		int r = vui_field(&ui, R(fx, ty, fw, th), search_buf, sizeof search_buf, 0, "Search  (Ctrl+F)");
 		if (ui.focus == -3) ui.focus = saved_focus;
 		if (r == -1) { search_buf[0] = 0; vui_focus(&ui, -1); search_due = vwin_now_ms(); }
 		else if (r == 1) search_due = vwin_now_ms();
@@ -1702,7 +1705,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (tbtn(&ax, ay, "Paste", VK_ICON_PASTE, view == V_FOLDER && nclip > 0 && !busy)) do_action(A_PASTE);
 		toolbar_gap(&ax, ay);
 		if (tbtn(&ax, ay, "Rename", VK_ICON_RENAME, ns == 1 && !busy)) do_action(A_RENAME);
-		if (tbtn(&ax, ay, "Move to the Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(A_TRASH);
+		if (tbtn(&ax, ay, "Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(A_TRASH);
+	}
+	if (ns && c->w - ax > S(&ui,150)) {
+		char count[40];
+		snprintf(count,sizeof count,"%d selected",ns);
+		vui_text(&ui,c->w-S(&ui,136),ay,S(&ui,36),count,S(&ui,13),C_LIGHT,VK_SEMIBOLD,S(&ui,124));
 	}
 	int head_y = S(&ui, 96);
 	vui_divider(&ui, x0, head_y - S(&ui, 2), c->w - x0);

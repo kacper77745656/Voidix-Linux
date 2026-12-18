@@ -1,3 +1,3 @@
 # Development notes
 
-Record verified m59 publication
+m60: redesign ten native apps, share office ribbons and search visible spreadsheet cells

@@ -841,6 +841,33 @@ void vs_set_filter(struct vsheet *s, int c, const char *text)
 	s->filter[c] = text && text[0] ? strdup(text) : NULL;
 }
 
+const struct vs_cell *vs_find(const struct vsheet *s, const char *text, int r, int c, int backward, const char *hidden)
+{
+	if (!*text) return NULL;
+	/* Sparse cells are in insertion order. Rank by distance from the cursor
+	   without allocating an index or scanning the empty grid. */
+	const struct vs_cell *best = NULL;
+	int distance = VS_ROWS * VS_COLS + 1;
+	for (int i = 0; i < s->n; i++) {
+		const struct vs_cell *cl = s->cells[i];
+		if (!cl->src || !*cl->src || (hidden && hidden[cl->r])) continue;
+		int step = (cl->r - r) * VS_COLS + cl->c - c;
+		if (backward) step = -step;
+		if (step <= 0) step += VS_ROWS * VS_COLS;
+		if (step >= distance) continue;
+		if (!strcasestr(cl->src, text)) {
+			char shown[384];
+			const char *value = cl->str;
+			if (cl->kind == VC_NUM) { vs_display(cl, shown, sizeof shown); value = shown; }
+			if (!value || !strcasestr(value, text)) continue;
+		}
+		best = cl;
+		distance = step;
+		if (step == 1) break;
+	}
+	return best;
+}
+
 int vs_row_hidden(const struct vsheet *s, int r)
 {
 	if (r == 0) return 0;                                 /* row 1: the headings */

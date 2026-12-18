@@ -467,10 +467,11 @@ static void draw_menu(struct vk_canvas *c)
 	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
 	if (W > S_(LOOK_WIDTH(340))) { W = S_(LOOK_WIDTH(340)); M = (c->w - W) / 2; }
 	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_area(&ui, R(0, 0, c->w, S_(70)), S_(LOOK_TOP));
-	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
-	vui_text(&ui, M, S_(54), S_(20), "Choose what to capture.", S_(13), C_TEXT2, VK_REGULAR, W);
-	vui_text(&ui, M, S_(74), S_(20), "Windows + Shift + S captures an area.", S_(13), C_TEXT2, VK_REGULAR, W);
+	vk_rrect(c,0,0,c->w,S_(LOOK_TOP),0,C_PANEL);
+	vui_top_row(&ui, R(0, 0, c->w, S_(LOOK_TOP)));
+	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(15), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
+	vui_text(&ui, M, S_(58), S_(26), "Capture screen", S_(18), C_TEXT, VK_SEMIBOLD, W);
+	vui_text(&ui, M, S_(85), S_(20), "Area shortcut    Windows + Shift + S", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {
 		long long left = fire_at - vwin_now_ms();
 		char msg[80];
@@ -481,8 +482,8 @@ static void draw_menu(struct vk_canvas *c)
 	} else {
 		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(112);
 		int go_area = 0, go_full = 0;
-		tile(R(M, ty, tw, th), VK_ICON_SNIP, "Area", "Drag a box on the screen", &go_area);
-		tile(R(M + tw + gap, ty, tw, th), VK_ICON_IMAGE, "Full screen", "Everything you see", &go_full);
+		tile(R(M, ty, tw, th), VK_ICON_SNIP, "Area", "Drag to select", &go_area);
+		tile(R(M + tw + gap, ty, tw, th), VK_ICON_IMAGE, "Full screen", "Capture the whole display", &go_full);
 		int dy = ty + th + S_(24);
 		vui_text(&ui, M, dy, S_(34), "Delay", S_(13), C_TEXT2, VK_REGULAR, S_(60));
 		static const int delays[] = { 0, 3, 5, 10 };
@@ -498,6 +499,8 @@ static void draw_menu(struct vk_canvas *c)
 			else { mode = M_ASK; fire_at = 0; request_picture(pending_kind, 0); }
 		}
 	}
+	if (!status[0] && mode == M_MENU && c->h >= S_(336))
+		vui_text(&ui,M,S_(286),S_(22),"Copied to clipboard and saved in Screenshots",S_(13),C_TEXT2,VK_REGULAR,W);
 	if (status[0]) vui_text(&ui, M, c->h - S_(46), S_(26), status, S_(13), status_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
 	vui_end(&ui);
 }
@@ -601,6 +604,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w; (void)ch; (void)mods;
+	if (mode == M_MENU && ((mods & VW_CTRL && code == KEY_W) || code == KEY_ESC)) { vwin_quit(w); return; }
 	if (mode == M_AREA || mode == M_ASK || mode == M_WAIT) {
 		if (code == KEY_ESC) {
 			if (mode == M_AREA) finish_area(0);

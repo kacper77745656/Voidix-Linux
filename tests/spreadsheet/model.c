@@ -183,6 +183,24 @@ int main(void)
 	assert(xlsx && len > 22 && !memcmp(xlsx, "PK\3\4", 4));
 	free(xlsx);
 	vs_free(s);
+	s = vs_new();
+	assert(s);
+	set(s, 8, 1, "March");
+	set(s, 2, 3, "march budget");
+	set(s, 2, 0, "=SUM(200,42)");
+	vs_recalc(s);
+	char hidden[VS_ROWS] = {0};
+	assert(vs_find(s, "MARCH", 0, 0, 0, hidden) == vs_get(s, 2, 3));
+	assert(vs_find(s, "march", 2, 3, 1, hidden) == vs_get(s, 8, 1));
+	assert(vs_find(s, "march", 8, 1, 0, hidden) == vs_get(s, 2, 3));
+	assert(vs_find(s, "sum(", 2, 0, 0, hidden) == vs_get(s, 2, 0));
+	assert(vs_find(s, "242", 0, 0, 0, hidden) == vs_get(s, 2, 0));
+	hidden[2] = 1;
+	assert(vs_find(s, "march", 0, 0, 0, hidden) == vs_get(s, 8, 1));
+	assert(!vs_find(s, "242", 0, 0, 0, hidden));
+	assert(!vs_find(s, "", 0, 0, 0, hidden));
+	vs_free(s);
+	puts("Find in visible cells, formulas and calculated values passed");
 	puts("Spreadsheet ranges, formula evaluation, fills, filter handling, and save/export passed");
 	return 0;
 }
