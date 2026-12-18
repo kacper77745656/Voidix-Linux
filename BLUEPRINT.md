@@ -1,3 +1,3 @@
 # Development notes
 
-Explore the three desktop bar layouts in an isolated interactive preview
+Preview and apply desktop bar layouts directly in Settings

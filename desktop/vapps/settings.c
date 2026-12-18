@@ -1083,6 +1083,7 @@ static int read_int(const char *p, int def)
    process can do nothing with what it reads but write the picture cut and sized for the screen into LOOK_DIR/wallpaper. */
 
 static struct look look;
+static int bar_wall = -2;
 static int look_loaded, look_dirty;
 static long long look_written;
 /* The pictures that can be the wallpaper: all of them in Gallery (3 folders deep) and Downloads, newest first (maintainer,
@@ -1113,7 +1114,7 @@ static void look_changed(void)
 {
 	look_dirty = 1;
 	long long now = vwin_now_ms();
-	if (now - look_written >= 150) look_flush();
+	if (!ui.down || now - look_written >= 150) look_flush();
 	else vwin_wake_sooner(win, look_written + 150);
 }
 
@@ -1310,6 +1311,7 @@ static void prep_done(struct vwin *w, int fd, void *ud)
 	prep_pid = -1;
 	const char *nw = path("%s/wallpaper.new", LOOK_DIR);
 	if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && !strncmp(prep_out, "ok", 2) && rename(nw, path("%s/wallpaper", LOOK_DIR)) == 0) {
+		bar_wall = -2;
 		snprintf(look.wallpaper, sizeof look.wallpaper, "picture");
 		snprintf(look.picture, sizeof look.picture, "%s", prep_path);
 		look_dirty = 1;
@@ -1575,69 +1577,130 @@ static int draw_look_more(int x, int y, int w)
 	return y;
 }
 
+/* Keep one crop for the active wallpaper. The preview never captures the desktop. */
+static struct vk_canvas bar_art;
+static struct vui_rect reveal_strip;
+
+static void bar_background(int x, int y, int w, int h)
+{
+	int id = look_wallpaper_kind(look.wallpaper);
+	if (bar_wall != id || bar_art.w != w || bar_art.h != h) {
+		free(bar_art.pix);
+		bar_wall = id;
+		bar_art = (struct vk_canvas){ .w=w, .h=h, .pix=calloc((size_t)w*h,4) };
+		if (!bar_art.pix) return;
+		int aw, ah;
+		uint32_t *pixels = look_picture_read(id < 0 ? path("%s/wallpaper",LOOK_DIR) :
+		                                    path(LOOK_ART_DIR "/%s.thumb",look.wallpaper),&aw,&ah);
+		vk_soft_rect(&bar_art,0,0,w,h,S(&ui,22),VK_RGB(0xffffff));
+		int ch = pixels ? aw*h/w : 0;
+		if (pixels && ch > ah) ch = ah;
+		for (int j=0; j<h; j++) {
+			uint32_t *row = vk_row(&bar_art,j);
+			int sy = pixels ? (ah-ch)/2 + j*ch/h : 0;
+			for (int i=0; i<w; i++) {
+				uint32_t colour = pixels ? pixels[sy*aw + i*aw/w] : C_PANEL;
+				row[i] = vk_blend(C_BG,VK_RGB(colour),row[i] >> 24);
+			}
+		}
+		free(pixels);
+	}
+	if (bar_art.pix) vk_blit(ui.cv,&bar_art,VX(&ui,x),VY(&ui,y));
+}
+
+static void bar_sample(int x, int y, int w, int h)
+{
+	int s = ui.s, bh = look.size*s*3/4;
+	int by = y+h-bh-(look.bar ? 0 : 10*s), cy = by+bh/2;
+	int end = x+w-15*s, step = bh*4/5;
+	int left = look.bar && look.left;
+	int count = !left && 5*step+12*s > w-310*s ? 3 : 5;
+	if (!left && count*step+12*s > w-310*s) end = x+w-8*s;
+	int start = left ? x+12*s+step/2 : x+w/2-(count/2)*step;
+	int is = bh*look.icons/220;
+	uint32_t ink = VK_RGB(look.pilltext), back = VK_RGBA(look.pill,look.opacity*255/100);
+	if (look_autohide(&look)) {
+		int showing = vui_over(&ui,R(x,y+h-10*s,w,10*s));
+		reveal_strip = R(x,y+h-10*s+ui.shy,w,10*s);
+		vk_soft_rect(ui.cv,VX(&ui,x),VY(&ui,y),w,h,22*s,C_PANEL);
+		vui_text(&ui,x+20*s,y+12*s,28*s,"Maximised window",14*s,C_TEXT2,VK_SEMIBOLD,w-40*s);
+		if (!showing) return;
+	} else bar_background(x,y,w,h);
+	int compact = w < 540*s;
+	int status_w = (compact ? 74 : 134)*s;
+	if (look.bar) {
+		/* Clip the top corners so the bar runs straight across the picture. */
+		struct vk_canvas strip = *ui.cv;
+		strip.clip_y0 = vk_top(ui.cv) > VY(&ui,by) ? vk_top(ui.cv) : VY(&ui,by);
+		strip.clip_y1 = vk_bottom(ui.cv);
+		strip.clip_on = 1;
+		vk_soft_rect(&strip,VX(&ui,x),VY(&ui,by-22*s),w,bh+22*s,22*s,back);
+	} else {
+		vk_rrect(ui.cv,VX(&ui,start-step/2-6*s),VY(&ui,by),count*step+12*s,bh,bh/2,back);
+		vk_rrect(ui.cv,VX(&ui,end-status_w),VY(&ui,by),status_w,bh,bh/2,back);
+	}
+	static const int apps[] = { VK_ICON_HOME,VK_ICON_FILES,VK_ICON_SETTINGS,VK_ICON_TEXT,VK_ICON_TERMINAL };
+	for (int i=0; i<count; i++) vk_icon(ui.cv,apps[i],VX(&ui,start+i*step-is/2),VY(&ui,cy-is/2),is,ink);
+	vk_rrect(ui.cv,VX(&ui,start+2*step-5*s),VY(&ui,by+bh-4*s),10*s,2*s,s,C_LIGHT);
+	static const int status[] = { VK_ICON_WIFI,VK_ICON_VOLUME,VK_ICON_BATTERY };
+	for (int i=0; i<3; i++) vk_icon(ui.cv,status[i],VX(&ui,end-status_w+(compact?7:14)*s+i*22*s),VY(&ui,cy-8*s),16*s,ink);
+	if (!compact) vui_text(&ui,end-48*s,by,bh,"10:24",12*s,ink,VK_SEMIBOLD,42*s);
+}
+
+static int draw_bar(int x, int y, int w)
+{
+	int s = ui.s, h = w < 540*s ? 120*s : 166*s;
+	int choice_y = y+h+12*s;
+	mark_setting("Desktop bar",choice_y);
+	mark_setting("App alignment",choice_y);
+	static const char *const layouts[] = { "Pills", "Centred bar", "Left bar" };
+	int current = look.bar ? 1+look.left : 0;
+	int picked = vui_choice(&ui,R(x,choice_y,w,40*s),layouts,3,current,1,C_PANEL);
+	if (picked >= 0 && picked != current) {
+		look.bar = picked != 0;
+		if (look.bar) look.left = picked == 2;
+		look_changed();
+	}
+	int top = choice_y+56*s;
+	vk_soft_rect(ui.cv,VX(&ui,x),VY(&ui,top),w,210*s,23*s,C_PANEL);
+	int *values[] = { &look.size,&look.icons,&look.opacity };
+	static const int mins[] = { LOOK_SIZE_MIN,LOOK_ICONS_MIN,0 };
+	static const int maxs[] = { LOOK_SIZE_MAX,LOOK_ICONS_MAX,100 };
+	static const char *const labels[] = { "Bar height","App icon size","Opacity" };
+	static const char *const targets[] = { "Bar size","App icons","Opacity" };
+	for (int i=0; i<3; i++) {
+		int ry = top+i*46*s, v = *values[i]-mins[i];
+		mark_setting(targets[i],ry);
+		vui_text(&ui,x+21*s,ry,46*s,labels[i],15*s,C_TEXT,VK_SEMIBOLD,132*s);
+		if (vui_slider(&ui,R(x+146*s,ry+6*s,w-232*s,34*s),&v,maxs[i]-mins[i])) {
+			*values[i] = v+mins[i];
+			look_changed();
+		}
+		char value[24];
+		snprintf(value,sizeof value,"%d%s",*values[i],i ? "%" : " px");
+		int tw = vk_text_width(ui.font,VK_SEMIBOLD,14*s,value);
+		vui_text(&ui,x+w-21*s-tw,ry,46*s,value,14*s,C_LIGHT,VK_SEMIBOLD,tw);
+		vui_divider(&ui,x+21*s,ry+46*s,w-42*s);
+	}
+	mark_setting("Auto-hide",top+138*s);
+	int can = look.opacity == 0;
+	vui_text(&ui,x+21*s,top+149*s,24*s,"Hide behind maximised windows",15*s,C_TEXT,VK_SEMIBOLD,w-100*s);
+	vui_text(&ui,x+21*s,top+173*s,22*s,can ? "Point at the bottom to show the bar." :
+	         "Set opacity to 0% to enable this.",13*s,C_TEXT2,VK_REGULAR,w-100*s);
+	if (vui_toggle(&ui,x+w-65*s,top+162*s,look.autohide && can,can)) {
+		look.autohide = !look.autohide;
+		look_changed();
+	}
+	bar_sample(x,y,w,h);
+	return top+234*s;
+}
+
 static void draw_look(int x, int y, int w)
 {
 	if (!look_loaded) { look_read(path(LOOK_DIR), &look); look_loaded = 1; }
 	if (pick >= 0 && pick < npics && prep_pid < 0) { prep_start(&pics[pick]); pick = -1; }
 	if (task[PG_LOOK] == 0) {
-		int rowh = S(&ui, 72), lw = w - S(&ui, 32);
-		/* the pill or the bar */
-		mark_setting("Desktop bar", y);
-		card(x, y, w, 6 * rowh);
-		int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
-		vui_text(&ui, x + S(&ui, 16), y + 0, rowh, "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
-		static const char *const styles[] = { "Pills", "Bar" };
-		int c = choice(bx, y + (rowh - S(&ui, 32)) / 2, bw2, styles, 2, look.bar, 1);
-		if (c >= 0) { look.bar = c; look_changed(); }
-		vui_divider(&ui, x + S(&ui, 16), y + rowh, lw);
-		mark_setting("App alignment", y + rowh);
-		int ay = y + rowh;
-		vui_text(&ui, x + S(&ui, 16), ay + 0, rowh, "Apps on the bar", S(&ui, 15), look.bar ? C_TEXT : C_TEXT2, VK_SEMIBOLD, lw);
-		static const char *const aligns[] = { "Centre", "Left" };
-		c = choice(bx, ay + (rowh - S(&ui, 32)) / 2, bw2, aligns, 2, look.left, look.bar);
-		if (c >= 0) { look.left = c; look_changed(); }
-		vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, lw);
-		mark_setting("Bar size", y + 2 * rowh);
-		int sy = y + 2 * rowh;
-		char t[64];
-		snprintf(t, sizeof t, "Bar size  %d", look.size);
-		vui_text(&ui, x + S(&ui, 16), sy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
-		int v = look.size - LOOK_SIZE_MIN;
-		if (vui_slider(&ui, R(x + S(&ui, 8), sy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, LOOK_SIZE_MAX - LOOK_SIZE_MIN) && v + LOOK_SIZE_MIN != look.size) {
-			look.size = v + LOOK_SIZE_MIN;
-			look_changed();
-		}
-		vui_divider(&ui, x + S(&ui, 16), y + 3 * rowh, lw);
-		mark_setting("App icons", y + 3 * rowh);
-		int iy = y + 3 * rowh;
-		snprintf(t, sizeof t, "App icons  %d%%", look.icons);
-		vui_text(&ui, x + S(&ui, 16), iy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
-		v = look.icons - LOOK_ICONS_MIN;
-		if (vui_slider(&ui, R(x + S(&ui, 8), iy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, LOOK_ICONS_MAX - LOOK_ICONS_MIN) && v + LOOK_ICONS_MIN != look.icons) {
-			look.icons = v + LOOK_ICONS_MIN;
-			look_changed();
-		}
-		vui_divider(&ui, x + S(&ui, 16), y + 4 * rowh, lw);
-		mark_setting("Opacity", y + 4 * rowh);
-		int oy = y + 4 * rowh;
-		snprintf(t, sizeof t, "Opacity  %d%%", look.opacity);
-		vui_text(&ui, x + S(&ui, 16), oy + S(&ui, 10), S(&ui, 24), t, S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
-		v = look.opacity;
-		if (vui_slider(&ui, R(x + S(&ui, 8), oy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, 100) && v != look.opacity) {
-			look.opacity = v;
-			look_changed();
-		}
-		vui_divider(&ui, x + S(&ui, 16), y + 5 * rowh, lw);
-		mark_setting("Auto-hide", y + 5 * rowh);
-		int hy = y + 5 * rowh, can = look.opacity == 0;   /* auto-hide (maintainer, 2026-12-15): only with the background fully see-through */
-		vui_text(&ui, x + S(&ui, 16), hy + S(&ui, 14), S(&ui, 24), "Hide behind maximised windows", S(&ui, 15), can ? C_TEXT : C_TEXT2, VK_SEMIBOLD, lw);
-		vui_text(&ui, x + S(&ui, 16), hy + S(&ui, 38), S(&ui, 20), can ? "Point at the bottom to show it."
-		         : "Requires 0% opacity", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
-		if (vui_toggle(&ui, x + w - S(&ui, 16) - S(&ui, 44), hy + (rowh - S(&ui, 24)) / 2, look.autohide && can, can)) {
-			look.autohide = !look.autohide;
-			look_changed();
-		}
-		y += 6 * rowh + S(&ui, 24);
+		y = draw_bar(x,y,w);
 	} else if (task[PG_LOOK] < 3) {
 		y = draw_look_more(x, y, w);
 	} else {
@@ -1952,8 +2015,8 @@ static const struct setting index_items[] = {
 	{ PG_DISPLAY,0,"Brightness","screen" }, { PG_DISPLAY,0,"Screen dimming","idle timeout" },
 	{ PG_DISPLAY,0,"Volume","speaker audio" }, { PG_DISPLAY,0,"Mute","speaker audio" },
 	{ PG_DISPLAY,0,"Microphone","mic recording privacy input" },
-	{ PG_LOOK,0,"Desktop bar","style pill taskbar dock" }, { PG_LOOK,0,"App alignment","centre left bar" },
-	{ PG_LOOK,0,"Bar size","height" }, { PG_LOOK,0,"App icons","size scale" },
+	{ PG_LOOK,0,"Desktop bar","style pill taskbar dock" }, { PG_LOOK,0,"App alignment","centre centred left bar layout" },
+	{ PG_LOOK,0,"Bar size","height" }, { PG_LOOK,0,"App icons","icon size scale" },
 	{ PG_LOOK,0,"Opacity","transparent transparency background bar" }, { PG_LOOK,0,"Auto-hide","hide bar" },
 	{ PG_LOOK,1,"Pill or bar","colour color tint" }, { PG_LOOK,1,"Bar text and icons","bar colour color" },
 	{ PG_LOOK,1,"Accent","colour color" }, { PG_LOOK,1,"Menus and panels","colour color" },
@@ -1975,6 +2038,10 @@ static int search_id, results_off, result_index, follow_result;
 
 static void navigate(int dest, int tab, const char *label)
 {
+	if (dest != PG_LOOK || tab != 0) {
+		free(bar_art.pix);
+		bar_art = (struct vk_canvas){0};
+	}
 	if (task[dest] != tab) scroll_off[dest] = page_h[dest] = 0;
 	reveal = 1;
 	page = dest;
@@ -2110,6 +2177,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		results_off = result_index = 0;
 		if (clear != (*search != 0)) vwin_redraw(win);
 	}
+	reveal_strip = R(0,0,0,0);
 	draw_sidebar(sw,c->h);
 	/* the page, in a scroll area */
 	struct vui_rect area = R(sw + S(&ui, 1), 0, c->w - sw - S(&ui, 1), c->h);
@@ -2157,7 +2225,12 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 
 /* ---- window callbacks ------------------------------------------------------------------------------------------------- */
 
-static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
+static void on_pointer(struct vwin *w, int what, int x, int y, int button) {
+	int over = vui_over(&ui,reveal_strip);
+	vui_pointer(&ui, what, x, y, button);
+	if (over != vui_over(&ui,reveal_strip)) vwin_redraw(w);
+	if (what == VW_PTR_UP || what == VW_PTR_LEAVE) look_flush();
+}
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
@@ -2219,6 +2292,7 @@ int main(int argc, char **argv)
 	vwin_redraw(win);
 	vwin_run(win);
 	look_flush();
+	free(bar_art.pix);
 	vwin_destroy(win);
 	return 0;
 }
