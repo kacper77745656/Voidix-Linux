@@ -1,3 +1,3 @@
 # Development notes
 
-m58: disable panel self-refresh on Galaxy Book5 Pro and add touchpad rebound to Home
+m59: cool the charcoal palette and carry forward m58 for m57 systems

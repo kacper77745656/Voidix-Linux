@@ -180,6 +180,10 @@ int look_read(const char *dir, struct look *l)
 	fclose(f);
 	/* Older Settings saved defaults as hex too. Once saved again, even an exact
 	   match to an old colour (or a new choice of Fold) is a personal choice. */
+	if (palette == 3) {
+		if (l->pill == 0x1d1d1f) l->pill = LOOK_PILL_DEFAULT;
+		if (l->menus == 0x1d1d1f) l->menus = LOOK_MENUS_DEFAULT;
+	}
 	if (palette < 3) {
 		if (l->opacity == 100) l->opacity = LOOK_OPACITY;
 		if (l->pill == 0x0c0d10) l->pill = LOOK_PILL_DEFAULT;
@@ -233,7 +237,7 @@ int look_write(const char *dir, const struct look *l)
 	static const char *const anim[4] = { "flow", "scale", "fade", "off" }, *const speed[3] = { "slow", "normal", "fast" };
 	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n"
 	                 "buttons %s\nanim %s\nspeed %s\nminimise %s\nmaximise %s\ncorners %d\nautohide %d\nsymbols %s\nopenmax %d\n"
-	                 "palette 3\npill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
+	                 "palette 4\npill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
 	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper, l->dark ? "dark" : "light",
 	                 l->buttons == LOOK_BTN_MAGENTA ? "magenta" : "cobalt", anim[l->anim >= 0 && l->anim < 4 ? l->anim : 0],
 	                 speed[l->speed >= 0 && l->speed < 3 ? l->speed : 1], l->min_shared ? "shared" : "icon", l->max_gap ? "gap" : "full",

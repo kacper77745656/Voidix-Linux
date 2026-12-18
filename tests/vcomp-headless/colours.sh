@@ -56,13 +56,13 @@ def picture(name):
 a, b = picture("a"), picture("filter")
 assert a[:2] == b[:2] and a[2] != b[2]
 P
-n=$(count $T/def/a.ppm 1f1f21 820 900); [ $n -gt 1000 ] && ok "default: the pill in 1f1f21 ($n px)" || bad "default: pill 1f1f21 $n px"
-n=$(count $T/def/a.ppm 1f1f21 400 820); [ $n -gt 20000 ] && ok "default: the start menu in 1f1f21 ($n px)" || bad "default: menu 1f1f21 $n px"
+n=$(count $T/def/a.ppm 17171a 820 900); [ $n -gt 1000 ] && ok "default: the pill in 17171a ($n px)" || bad "default: pill 17171a $n px"
+n=$(count $T/def/a.ppm 1a1b1e 400 820); [ $n -gt 20000 ] && ok "default: the start menu in 1a1b1e ($n px)" || bad "default: menu 1a1b1e $n px"
 run own 'pill 2a1418\naccent d6338f\nmenus 141d30\n' 'pill 0f2422\naccent d6338f\nmenus 141d30\n'
-n=$(count $T/own/a.ppm 2b161a 820 900); o=$(count $T/own/a.ppm 1f1f21 820 900)
-[ $n -gt 1000 ] && [ $o = 0 ] && ok "own: the pill in 2b161a ($n px, none of 1f1f21)" || bad "own: pill 2b161a $n px, 1f1f21 $o px"
-n=$(count $T/own/a.ppm 161f30 400 820); o=$(count $T/own/a.ppm 1f1f21 400 820)
-[ $n -gt 20000 ] && [ $o = 0 ] && ok "own: the start menu in 161f30 ($n px, none of 1f1f21)" || bad "own: menu 161f30 $n px, 1f1f21 $o px"
+n=$(count $T/own/a.ppm 2b161a 820 900); o=$(count $T/own/a.ppm 17171a 820 900)
+[ $n -gt 1000 ] && [ $o = 0 ] && ok "own: the pill in 2b161a ($n px, none of 17171a)" || bad "own: pill 2b161a $n px, 17171a $o px"
+n=$(count $T/own/a.ppm 161f30 400 820); o=$(count $T/own/a.ppm 1a1b1e 400 820)
+[ $n -gt 20000 ] && [ $o = 0 ] && ok "own: the start menu in 161f30 ($n px, none of 1a1b1e)" || bad "own: menu 161f30 $n px, 1a1b1e $o px"
 n=$(count $T/own/b.ppm 122523 820 900); [ $n -gt 1000 ] && ok "look changed while running: the pill drawn again in 122523 ($n px)" || bad "changed: pill 122523 $n px"
 echo "$pass passed, $fail failed  (files in $T)"
 [ $fail = 0 ]

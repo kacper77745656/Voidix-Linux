@@ -9,7 +9,7 @@
  *   size 40..80            (the height of the pill or bar in logical pixels; 56 is the mock-up's)
  *   icons 60..160          (the app icons in the pill or bar, in % of their normal size for that height; 100 is normal)
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
- *   palette 3              (m57 colours, explicit wallpaper choice)
+ *   palette 4              (m59 colours, explicit wallpaper choice)
  *   wallpaper ID           (smoke, one of the built-in ones below, or picture)
  *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
@@ -80,16 +80,16 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 /* Width of a new floating window for a given height. Maximise, snap and
    user resize still own the actual geometry. */
 #define LOOK_WIDTH(height) (((height) * 1618 + 500) / 1000)
-#define LOOK_BG 0x0d0d0f
-#define LOOK_PANEL 0x1d1d1f
-#define LOOK_TILE 0x2c2c2e
-#define LOOK_FIELD LOOK_TILE
+#define LOOK_BG 0x0d0d10
+#define LOOK_PANEL 0x18191c
+#define LOOK_TILE 0x242629
+#define LOOK_FIELD 0x1a1b1d
 /* vkit blends these over the actual fill. GPU-only solid colours below
    are the same strokes precomposed on the surface and elevated surface. */
 #define LOOK_HAIRLINE 0x14ffffffu   /* 8% white */
 #define LOOK_DIVIDER 0x0dffffffu    /* 5% white */
-#define LOOK_LINE 0x2f2f31
-#define LOOK_BORDER 0x3d3d3f
+#define LOOK_LINE 0x2b2c30
+#define LOOK_BORDER 0x3b3e43
 #define LOOK_TEXT 0xf5f5f7
 #define LOOK_MUTED 0xa1a1a6
 #define LOOK_DISABLED 0x6e6e73
@@ -97,7 +97,7 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 #define LOOK_LIGHT 0x91afd1
 #define LOOK_DANGER 0x933f46       /* destructive button fill */
 #define LOOK_ERROR 0xffa6a6        /* error text and icons on charcoal */
-#define LOOK_PILL_DEFAULT     LOOK_PANEL
+#define LOOK_PILL_DEFAULT     0x151518
 #define LOOK_PILLTEXT_DEFAULT LOOK_TEXT
 #define LOOK_ACCENT_DEFAULT   0x39597e
 #define LOOK_MENUS_DEFAULT    LOOK_PANEL

@@ -552,7 +552,8 @@ void shell_colours(const struct look *l)
 	c->border = mix(l->menus, 0xffffff, 0.20f);
 	c->edge = LOOK_HAIRLINE;
 	c->quiet = LOOK_DIVIDER;
-	c->tile = c->field = l->menus == LOOK_MENUS_DEFAULT ? VK_RGB(LOOK_TILE) : mix(l->menus, 0xffffff, 0.07f);
+	c->tile = l->menus == LOOK_MENUS_DEFAULT ? VK_RGB(LOOK_TILE) : mix(l->menus, 0xffffff, 0.07f);
+	c->field = l->menus == LOOK_MENUS_DEFAULT ? VK_RGB(LOOK_FIELD) : c->tile;
 	c->tile_off = VK_RGB(l->menus);
 	c->accent = VK_RGB(l->accent);
 	c->active = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_SELECTED) : mix(l->menus, l->accent, 0.42f);

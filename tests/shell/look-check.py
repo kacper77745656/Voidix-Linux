@@ -3,7 +3,7 @@
 import re, sys
 T = sys.argv[1]
 W, H, S = 1440, 900, 1      # hh draws the scene in logical pixels, in the top left of its picture
-PILL, BORDER, BLACK = (29, 29, 31), (47, 47, 49), (48, 48, 48)   # BLACK: hh's empty screen (grey 48)
+PILL, BORDER, BLACK = (21, 21, 24), (39, 39, 42), (48, 48, 48)   # BLACK: hh's empty screen (grey 48)
 
 def load(name):
     with open(f"{T}/{name}.ppm", "rb") as f:
@@ -49,7 +49,7 @@ bright_mid = sum(1 for x in range(W // 2 - 100, W // 2 + 100) if sum(px(c, x, ro
 ok(bright_left > 0 and bright_mid == 0, "c: apps on the left: the home icon is drawn near the left edge, nothing in the middle (%d, %d lit pixels)" % (bright_left, bright_mid))
 
 c2 = load("c2")
-MENU = (31, 31, 33)
+MENU = (26, 27, 30)
 ok(near(px(c2, 20, H - 72 - 13 - 20), MENU, 2) and not near(px(c2, 20, H - 72 - 6), MENU, 2) and not near(px(c2, W // 2 + 300, H - 72 - 13 - 20), MENU, 2),
    "c: the home menu opens at the left, its bottom 13 above the 72-high bar (%s inside, %s below)" % (px(c2, 20, H - 72 - 13 - 20), px(c2, 20, H - 72 - 6)))
 
