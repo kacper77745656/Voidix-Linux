@@ -1,0 +1,45 @@
+# Writer and Settings in m61
+
+## Writer
+
+Open an existing document and choose **Insert**. Start a 2 × 2 or 3 × 3 table.
+Tab and Shift+Tab move between cells. Tab in the last cell adds a row. Enter in the
+last cell moves out of the table. Up and Down move vertically within a column.
+Use **Add row** and **Delete row** from inside the table.
+
+**Picture** opens Files for PNG and baseline JPEG. Writer embeds a copy. Moving the
+original file later is safe. The picture follows the text and fits the available width,
+up to 420 logical pixels high. The editor currently has no resize handles or text wrap
+around pictures. A document can hold 64 image files totalling 24 MiB. The editor keeps
+the original bytes available for undo until the document closes. Saving and reopening
+reclaims the space from deleted pictures.
+
+Writer flows text across A4 pages with one-inch margins. **Ctrl+Enter** starts a page
+outside a table. In a window narrower than the text area, Writer wraps to fit. For a
+better idea of the exported layout, maximise the window. Word may lay out text
+differently, especially when Inter is missing.
+
+Save the editable original as **.vxd**. Documents with tables, pictures or manual page
+breaks use VXD2 and require m61 or newer. Other documents still save as VXD1. Plain
+text turns tables into tab-separated cells and replaces each picture with [Image].
+**File → Export to Word** writes editable Word tables, inline media and page breaks.
+Writer cannot read .docx files yet.
+
+## Settings
+
+Use **Ctrl+F** or click the sidebar field. Try *opacity*, *wallpaper*, *microphone*,
+*flight mode* or *sleep after*. Click a result or use the arrow keys and Enter. Settings
+opens the matching tab, scrolls into view and marks the control. Escape clears the search.
+
+## Implementation and tests
+
+The document model stores a row as consecutive single-paragraph cells. Editing across
+cell boundaries can turn an incomplete row into text. A page break is a paragraph flag.
+VXD2 adds layout records, numbered binary image records and inline references. The
+exporter builds a Word table and a media relationship for each referenced picture.
+Decoding runs in a short-lived child process. Settings searches a static list and uses
+the controls' drawn positions to account for expanded sections.
+
+Run `sh tests/writer/rich.sh` for file and Word package checks. After the headless build,
+run `sh tests/vcomp-headless/writer-settings.sh` for both apps and `sh tests/writer/open-pick.sh`
+for the normal Open workflow. All three use temporary files.

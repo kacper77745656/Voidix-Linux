@@ -33,6 +33,11 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <grp.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 
 #define APPS_GID 20000
 #define MAX_FILE (64u << 20)
@@ -158,8 +163,12 @@ static const int head_before[3] = { 18, 14, 10 };
 
 /* ---- layout: paragraphs into lines ------------------------------------------------------------------------------------- */
 
-enum { PK_WORD, PK_SPACE, PK_TAB };
-struct skey { int fstyle, px, under, col; };
+enum { PK_WORD, PK_SPACE, PK_TAB, PK_IMAGE };
+/* A4 at 96 logical pixels per inch, matching the section in wdocx. */
+enum { PAGE_W = 794, PAGE_H = 1123, MARGIN = 96, GAP = 20, BODY_H = PAGE_H - 2*MARGIN };
+static int page_pitch(void) { return R_(PAGE_H+GAP); }
+static int pages = 1;
+struct skey { int fstyle, px, under, col, image, height; };
 struct piece {
 	int s, e;                  /* bytes, from the start of the paragraph */
 	int x, w;                  /* from the left of the text (alignment and indent included) */
@@ -179,7 +188,7 @@ struct playout {
 	struct piece *pieces;
 	int npieces;
 	int before, h;             /* space above; the whole height of the paragraph with the spaces */
-	int indent, avail;
+	int indent, avail, row_h;
 };
 static struct playout *lay;
 static int nlay, lay_w, lay_scale;
@@ -188,7 +197,8 @@ static int *ytop, ytop_cap, total_h;
 
 static struct skey skey_of(const struct wd_para *p, struct wd_style st)
 {
-	struct skey k;
+	struct skey k = {0};
+	k.image = st.image;
 	int pt = st.size, bold = st.flags & WD_BOLD;
 	if (p->head >= 1 && p->head <= 3) { pt = head_pt[p->head - 1]; bold = 1; }
 	k.fstyle = (bold ? VK_SEMIBOLD : 0) | ((st.flags & WD_ITALIC) ? VK_ITALIC : 0);
@@ -220,7 +230,7 @@ static uint64_t para_hash(int pi)
 	uint64_t h = 1469598103934665603ULL;
 	h = fnv(h, doc->buf + ps, pe - ps);
 	h = fnv(h, doc->sty + ps, (pe - ps + 1) * sizeof *doc->sty);
-	h = fnv(h, &doc->para[pi].align, 4);
+	h = fnv(h, &doc->para[pi].align, 8);
 	int extra[3] = { lay_w, win->scale, pi == 0 };
 	return fnv(h, extra, sizeof extra);
 }
@@ -258,6 +268,10 @@ static void end_line(struct lbuild *b, int lp0, int is_last, const struct wd_par
 	ln.p0 = lp0; ln.p1 = L->npieces;
 	int asc = 0, desc = 0;
 	for (int i = lp0; i < L->npieces; i++) {
+		if (L->pieces[i].kind == PK_IMAGE) {
+			if (L->pieces[i].k.height > asc) asc = L->pieces[i].k.height;
+			continue;
+		}
 		int a, d;
 		vk_text_metrics(win->font, L->pieces[i].k.fstyle, L->pieces[i].k.px, &a, &d);
 		if (a > asc) asc = a;
@@ -267,7 +281,7 @@ static void end_line(struct lbuild *b, int lp0, int is_last, const struct wd_par
 	else { vk_text_metrics(win->font, mark->fstyle, mark->px, &asc, &desc); ln.s = ln.e = pe_rel; }
 	/* where the visible text ends: trailing spaces hang over the edge */
 	int last = L->npieces - 1;
-	while (last >= lp0 && L->pieces[last].kind != PK_WORD) last--;
+	while (last >= lp0 && L->pieces[last].kind != PK_WORD && L->pieces[last].kind != PK_IMAGE) last--;
 	int vis = last >= lp0 ? L->pieces[last].x + L->pieces[last].w : 0;
 	int shift = 0;
 	if (last >= lp0) {
@@ -336,6 +350,11 @@ static void layout_para(int pi, struct playout *L)
 	memset(L, 0, sizeof *L);
 	L->indent = P->list ? 32 * sc : 0;
 	L->avail = lay_w - L->indent;
+	if (P->cols) {
+		int left = lay_w*P->cell/P->cols;
+		L->indent += left + 8*sc;
+		L->avail = lay_w*(P->cell+1)/P->cols - L->indent - 8*sc;
+	}
 	if (L->avail < 40 * sc) L->avail = 40 * sc;
 	struct skey mark = skey_of(P, doc->sty[pe]);
 	/* the tokens: runs of letters, of spaces, single tabs, each in one look */
@@ -343,10 +362,10 @@ static void layout_para(int pi, struct playout *L)
 	int ntk = 0, ctk = 0;
 	for (int i = ps; i < pe;) {
 		unsigned char c = (unsigned char)doc->buf[i];
-		int kind = c == ' ' ? PK_SPACE : c == '\t' ? PK_TAB : PK_WORD;
+		int kind = doc->sty[i].image ? PK_IMAGE : c == ' ' ? PK_SPACE : c == '\t' ? PK_TAB : PK_WORD;
 		struct skey k = skey_of(P, doc->sty[i]);
 		int l = wd_u8len((const unsigned char *)doc->buf + i, (size_t)(pe - i)), j = i + (l ? l : 1);
-		while (kind != PK_TAB && j < pe) {
+		while (kind != PK_TAB && kind != PK_IMAGE && j < pe && !doc->sty[j].image) {
 			unsigned char c2 = (unsigned char)doc->buf[j];
 			int k2 = c2 == ' ' ? PK_SPACE : c2 == '\t' ? PK_TAB : PK_WORD;
 			struct skey kk = skey_of(P, doc->sty[j]);
@@ -360,13 +379,31 @@ static void layout_para(int pi, struct playout *L)
 		tk[ntk++] = (struct tok){ i - ps, j - ps, kind, 0, k };
 		i = j;
 	}
-	for (int i = 0; i < ntk; i++) tk[i].w = tk[i].kind == PK_TAB ? 0 : measure_rel(&tk[i].k, tk[i].s, tk[i].e);
+	for (int i = 0; i < ntk; i++) {
+		if (tk[i].kind == PK_IMAGE) {
+			int w,h;
+			wd_image_size(&doc->images[tk[i].k.image-1], L->avail/sc, &w, &h);
+			tk[i].w = w*sc;
+			tk[i].k.height = h*sc;
+		} else if (tk[i].kind != PK_TAB) tk[i].w = measure_rel(&tk[i].k, tk[i].s, tk[i].e);
+	}
 
 	struct lbuild b = { L, 0, 0 };
 	int x = 0, has_word = 0, lp0 = 0, y = pi > 0 && P->head ? head_before[P->head - 1] * sc : 0;
 	L->before = y;
 	for (int i = 0; i < ntk;) {
 		struct tok *t = &tk[i];
+		if (t->kind == PK_IMAGE) {
+			if (x && x+t->w > L->avail) {
+				end_line(&b,lp0,0,P,pe_rel,&mark,y);
+				y += L->lines[L->nlines-1].h;
+				lp0 = L->npieces;
+				x = 0;
+			}
+			add_piece(&b,t,t->s,t->e,x,t->w);
+			x += t->w; has_word = 1; i++;
+			continue;
+		}
 		if (t->kind != PK_WORD) {
 			int w = t->w;
 			if (t->kind == PK_TAB) { int stop = TABSTOP; w = stop - x % stop; }
@@ -420,15 +457,53 @@ static void geom(void)
 	G.dr_y = G.tb_h + (find_mode == FIND_REPLACE ? 80 : find_mode == FIND_TEXT ? 40 : 0) * s;
 	G.dr_h = H - G.dr_y - G.status_h;
 	if (G.dr_h < 40 * s) G.dr_h = 40 * s;
-	G.paper_w = 816 * s;
-	if (G.paper_w > W - 32 * s) G.paper_w = W - 32 * s;
-	if (G.paper_w < 160 * s) G.paper_w = 160 * s;
-	G.paper_x = (W - G.paper_w) / 2;
-	int margin = 60 * s;
-	if (margin > G.paper_w / 8) margin = G.paper_w / 8;
-	G.text_x = G.paper_x + margin;
-	G.text_w = G.paper_w - 2 * margin;
+	G.paper_w = PAGE_W*s;
+	G.paper_x = (W - G.paper_w)/2;
+	G.text_w = G.paper_w - 2*MARGIN*s;
+	if (G.text_w > W - 16*s) G.text_w = W - 16*s;
+	G.text_x = (W - G.text_w)/2;
 	lay_w = G.text_w;
+}
+
+static int fit_page(int y, int h)
+{
+	int offset = y % page_pitch();
+	return offset && offset+h > R_(BODY_H) ? y+page_pitch()-offset : y;
+}
+
+/* Recompute positions from intrinsic line heights. Cached lines never accumulate gaps. */
+static void paginate(void)
+{
+	int y = 0;
+	for (int i=0; i<nlay;) {
+		int cols = doc->para[i].cols, count = cols ? cols : 1;
+		if (doc->para[i].page && y) y = (y/page_pitch()+1)*page_pitch();
+		int natural = 0;
+		for (int j=0; j<count; j++) if (lay[i+j].h > natural) natural = lay[i+j].h;
+		if (cols && natural+R_(12) <= R_(BODY_H)) y = fit_page(y,natural+R_(12));
+		int bottom = y;
+		for (int j=0; j<count; j++) {
+			struct playout *L = lay+i+j;
+			ytop[i+j] = y;
+			int line = y+L->before+(cols ? R_(6) : 0);
+			int space = L->h-L->before;
+			for (int k=0; k<L->nlines; k++) {
+				struct lline *ln = L->lines+k;
+				line = fit_page(line,ln->h);
+				ln->y = line-y;
+				line += ln->h;
+				space -= ln->h;
+			}
+			line += space+(cols ? R_(6) : 0);
+			if (line > bottom) bottom = line;
+		}
+		for (int j=0; j<count; j++) lay[i+j].row_h = bottom-y;
+		y = bottom;
+		i += count;
+	}
+	ytop[nlay] = y;
+	pages = 1 + (y ? y-1 : 0)/page_pitch();
+	total_h = pages*page_pitch();
 }
 
 /* Bring the layout up to date. The paragraphs that did not change (same hash) at the start and at the end are kept. */
@@ -457,10 +532,7 @@ static void relayout(void)
 	free(hn);
 	int *ny = grow_arr(ytop, &ytop_cap, n + 1, sizeof *ny);
 	if (ny) ytop = ny;
-	int y = 0;
-	for (int i = 0; i < n; i++) { ytop[i] = y; y += lay[i].h; }
-	ytop[n] = y;
-	total_h = y;
+	paginate();
 	lay_ver = doc->version;
 	lay_scale = win->scale;
 	if (dbg) fprintf(stderr, "layout: %d paragraphs, %d reused at the start, %d at the end, %lld ms\n", n, pre, suf, vwin_now_ms() - t0);
@@ -473,8 +545,8 @@ static int caret_eol;                                 /* the caret at a line bre
 static int want_x = -1;                               /* where the caret wants to be horizontally while it moves up and down */
 static int scroll_y;
 
-static int pad_top(void) { return R_(40); }
-static int content_h(void) { return pad_top() + total_h + R_(80); }
+static int pad_top(void) { return R_(GAP+MARGIN); }
+static int content_h(void) { return total_h + R_(GAP); }
 static int max_scroll(void) { int m = content_h() - G.dr_h; return m > 0 ? m : 0; }
 static size_t sel_lo(void) { return caret < anchor_ ? caret : anchor_; }
 static size_t sel_hi(void) { return caret < anchor_ ? anchor_ : caret; }
@@ -532,7 +604,7 @@ static int rel_at_x(int pi, int li, int x, int *eol)
 	for (int k = ln->p0; k < ln->p1; k++) {
 		struct piece *pc = &L->pieces[k];
 		if (x >= pc->x + pc->w) continue;
-		if (pc->kind == PK_TAB) return x < pc->x + pc->w / 2 ? pc->s : pc->e;
+		if (pc->kind == PK_TAB || pc->kind == PK_IMAGE) return x < pc->x + pc->w / 2 ? pc->s : pc->e;
 		if (pc->kind == PK_SPACE) { int n = pc->e - pc->s; return pc->s + ((x - pc->x) * n * 2 / (pc->w ? pc->w : 1) + 1) / 2; }
 		int prev = pc->s, prevw = 0;
 		for (int i = pc->s; i < pc->e;) {
@@ -546,13 +618,21 @@ static int rel_at_x(int pi, int li, int x, int *eol)
 	}
 	if (li < L->nlines - 1) {                         /* past the end of a wrapped line: after its last word, before the spaces that hang */
 		int k = ln->p1 - 1;
-		while (k > ln->p0 && L->pieces[k].kind != PK_WORD) k--;
+		while (k > ln->p0 && L->pieces[k].kind != PK_WORD && L->pieces[k].kind != PK_IMAGE) k--;
 		return L->pieces[k].e;
 	}
 	return ln->e;
 }
 
-static void line_at_y(int cy, int *pi, int *li)
+static int cell_at_x(int p, int x)
+{
+	int cols = doc->para[p].cols;
+	if (!cols) return p;
+	int col = x < 0 ? 0 : x >= lay_w ? cols-1 : x*cols/lay_w;
+	return p + col - doc->para[p].cell;
+}
+
+static void line_at_y(int cy, int x, int *pi, int *li)
 {
 	int lo = 0, hi = nlay - 1;
 	if (cy < 0) cy = 0;
@@ -560,6 +640,7 @@ static void line_at_y(int cy, int *pi, int *li)
 		int mid = (lo + hi + 1) / 2;
 		if (ytop[mid] <= cy) lo = mid; else hi = mid - 1;
 	}
+	lo = cell_at_x(lo,x);
 	struct playout *L = &lay[lo];
 	int l = 0, ry = cy - ytop[lo];
 	for (int i = 0; i < L->nlines; i++) if (L->lines[i].y <= ry) l = i;
@@ -572,7 +653,7 @@ static size_t off_at_point(int x, int y, int *eol)
 {
 	relayout();
 	int pi, li;
-	line_at_y(y - content_origin_y(), &pi, &li);
+	line_at_y(y - content_origin_y(), x-G.text_x, &pi, &li);
 	int rel = rel_at_x(pi, li, x - G.text_x, eol);
 	return (size_t)doc->para[pi].start + (size_t)rel;
 }
@@ -676,9 +757,66 @@ static void insert_text(const char *t, size_t n, int key)
 	ensure_visible();
 }
 
+/* A document ending inside a table still needs an exit on Enter. */
+static int after_table(void)
+{
+	if (wd_insert(doc,doc->len-1,"\n",1,&WD_DEFAULT_STYLE,0)==1) return 1;
+	say("The document is too big to add more.");
+	return 0;
+}
+
+static void insert_table(int rows, int cols)
+{
+	int p = wd_para_of(doc,caret);
+	size_t pos = caret;
+	checkpoint(0);
+	if (doc->para[p].cols) {
+		cols = doc->para[p].cols;
+		p += cols-doc->para[p].cell;
+		if (p >= doc->npara && !after_table()) return;
+		pos = doc->para[p].start;
+		rows = 1;
+	}
+	int start = wd_table(doc,pos,rows,cols);
+	if (start < 0) { say("Cannot add a table here."); return; }
+	txt_ok = 0;
+	set_caret(start,0,0);
+	want_x = -1;
+	ensure_visible();
+}
+
+static int table_step(int back, int extend_table)
+{
+	int p = wd_para_of(doc,caret);
+	if (!doc->para[p].cols) return 0;
+	int next = p+(back ? -1 : 1);
+	if (!back && extend_table && (next == doc->npara || !doc->para[next].cols)) insert_table(1,doc->para[p].cols);
+	else if (next>=0) {
+		if (next==doc->npara) {
+			checkpoint(0);
+			if (!after_table()) return 1;
+		}
+		set_caret(doc->para[next].start,0,0);
+		want_x = -1;
+		ensure_visible();
+	}
+	return 1;
+}
+
+static void page_break(void)
+{
+	if (doc->para[wd_para_of(doc,caret)].cols) { say("Insert a page break outside the table."); return; }
+	checkpoint(0);
+	if (wd_break(doc,caret)) { say("Cannot add a page break."); return; }
+	txt_ok = 0;
+	set_caret(caret+1,0,0);
+	ensure_visible();
+}
+
 static void do_enter(void)
 {
 	int pi = wd_para_of(doc, caret);
+	if (table_step(0,0)) return;
 	if (!has_sel() && doc->para[pi].list && (size_t)doc->para[pi].start == wd_para_end(doc, pi)) {      /* Enter on an empty list item ends the list */
 		checkpoint(0);
 		wd_para_set(doc, pi, pi, WP_LIST, WL_NONE);
@@ -701,6 +839,7 @@ static void do_backspace(int ctrl)
 	}
 	if (!caret) return;
 	size_t from = ctrl ? wd_word_prev(doc, caret) : wd_prev(doc, caret);
+	if (wd_para_of(doc,from) != pi && (doc->para[pi].cols || doc->para[pi-1].cols)) return;
 	checkpoint(ctrl ? 0 : 2);
 	wd_delete(doc, from, caret);
 	caret = anchor_ = from;
@@ -714,6 +853,8 @@ static void do_delete(int ctrl)
 	if (has_sel()) { checkpoint(0); delete_selection(); touch(); ensure_visible(); return; }
 	if (caret >= doc->len - 1) return;
 	size_t to = ctrl ? wd_word_next(doc, caret) : wd_next(doc, caret);
+	int pi = wd_para_of(doc,caret);
+	if (wd_para_of(doc,to) != pi && (doc->para[pi].cols || doc->para[pi+1].cols)) return;
 	checkpoint(ctrl ? 0 : 3);
 	wd_delete(doc, caret, to);
 	pend_on = 0;
@@ -894,8 +1035,17 @@ static void move_vertical(int dir, int extend)
 	locate(caret, caret_eol, &pi, &li);
 	if (want_x < 0) want_x = x_in_line(pi, li, (int)(caret - (size_t)doc->para[pi].start));
 	int np = pi, nl = li + dir;
-	if (nl < 0) { np = pi - 1; if (np < 0) { set_caret(0, extend, 0); ensure_visible(); return; } nl = lay[np].nlines - 1; }
-	else if (nl >= lay[pi].nlines) { np = pi + 1; if (np >= nlay) { set_caret(doc->len - 1, extend, 0); ensure_visible(); return; } nl = 0; }
+	if (nl < 0 || nl >= lay[pi].nlines) {
+		const struct wd_para *a = doc->para+pi;
+		np = pi - a->cell + (dir < 0 ? -1 : a->cols ? a->cols : 1);
+		if (np < 0 || np >= nlay) {
+			set_caret(np < 0 ? 0 : doc->len-1,extend,0);
+			ensure_visible();
+			return;
+		}
+		np = cell_at_x(np,want_x);
+		nl = dir < 0 ? lay[np].nlines-1 : 0;
+	}
 	int eol;
 	int rel = rel_at_x(np, nl, want_x, &eol);
 	int wx = want_x;
@@ -912,10 +1062,10 @@ static void move_page(int dir, int extend)
 	int step = G.dr_h - R_(60), eol;
 	if (want_x < 0) want_x = x - G.text_x;
 	int wx = want_x;
-	int ty = y + h / 2 + dir * step;
+	int ty = y + h / 2 + dir * step - content_origin_y();
 	scroll_y += dir * step;
 	int pi, li;
-	line_at_y(ty - content_origin_y() + dir * step - dir * step, &pi, &li);
+	line_at_y(ty, wx, &pi, &li);
 	size_t off = (size_t)doc->para[pi].start + (size_t)rel_at_x(pi, li, wx, &eol);
 	set_caret(off, extend, eol);
 	want_x = wx;
@@ -995,6 +1145,92 @@ static void update_title(void)
 	if (strcmp(t, last)) { cp(last, sizeof last, t); vwin_set_title(win, t); }
 }
 
+/* Decode outside the privileged editor. Only the requested pixel buffer and
+ * dimensions cross back. Keep scaled pictures only while they are visible. */
+struct preview { struct vk_image image; int visible, failed; };
+static struct preview previews[WD_IMAGES];
+
+static int decode_picture(const unsigned char *data, size_t len, int w, int h, int *width, int *height, uint32_t *pixels)
+{
+	size_t size = 8 + (size_t)w*h*4;
+	uint32_t *shared = mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+	if (shared == MAP_FAILED) return -1;
+	pid_t pid = fork();
+	if (!pid) {
+		close_range(0,~0u,0);
+		if (getuid()==0 && (setgroups(0,NULL) || setgid(65534) || setuid(65534))) _exit(1);
+		if (prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)) _exit(1);
+		struct rlimit limit = { 5,5 };
+		setrlimit(RLIMIT_CPU,&limit);
+		char err[128];
+		struct vk_image *im = data[0]==0xff ? vk_jpeg_decode(data,len,8192,err,sizeof err) :
+		                                     vk_png_decode_big(data,len,err,sizeof err);
+		if (!im) _exit(1);
+		shared[0] = im->w; shared[1] = im->h;
+		if (pixels) {
+			struct vk_image *scaled = vk_image_scaled(im,w,h);
+			if (!scaled) _exit(1);
+			memcpy(shared+2,scaled->pix,size-8);
+		}
+		_exit(0);
+	}
+	int status, ok = 0;
+	if (pid>0) {
+		pid_t done;
+		do done = waitpid(pid,&status,0); while (done < 0 && errno == EINTR);
+		ok = done == pid && WIFEXITED(status) && !WEXITSTATUS(status) &&
+		     shared[0] && shared[0]<=8192 && shared[1] && shared[1]<=8192;
+		if (ok) {
+			if (pixels) memcpy(pixels,shared+2,size-8);
+			else { *width = shared[0]; *height = shared[1]; }
+		}
+	}
+	munmap(shared,size);
+	return ok ? 0 : -1;
+}
+
+static void draw_picture(struct vk_canvas *c, int id, int x, int y, int w, int h)
+{
+	struct preview *p = &previews[id-1];
+	const struct wd_image *src = &doc->images[id-1];
+	p->visible = 1;
+	if (p->image.w != w || p->image.h != h) {
+		free(p->image.pix);
+		p->image = (struct vk_image){w,h,malloc((size_t)w*h*4)};
+		p->failed = !p->image.pix || decode_picture(src->data,src->len,w,h,NULL,NULL,p->image.pix);
+	}
+	if (p->failed) vk_rrect(c,x,y,w,h,0,C_OFF);
+	else vk_image_draw(c,&p->image,x,y);
+}
+
+static void insert_picture(const char *path)
+{
+	char err[200];
+	size_t len;
+	char *data = read_file(path,&len,err,sizeof err);
+	if (!data) { show_message("Cannot insert picture","%s",err); return; }
+	int w,h;
+	if (len > WD_MEDIA_MAX-doc->media_bytes)
+		show_message("Picture too large","Embedded images can use up to 24 MiB per document.");
+	else if (len<8 || decode_picture((unsigned char *)data,len,0,0,&w,&h,NULL))
+		show_message("Cannot insert picture","Choose a supported PNG or baseline JPEG.");
+	else {
+		checkpoint(0);
+		if (wd_picture(doc,caret,data,len,w,h)) say("Cannot add more pictures.");
+		else { txt_ok = 0; set_caret(caret+3,0,0); ensure_visible(); }
+	}
+	free(data);
+}
+
+static void clear_previews(int all)
+{
+	for (int i=0; i<WD_IMAGES; i++) {
+		struct preview *p = &previews[i];
+		if (all || !p->visible) { free(p->image.pix); *p = (struct preview){0}; }
+		p->visible = 0;
+	}
+}
+
 static int open_path(const char *path)
 {
 	char err[300], abs[PATH_MAX];
@@ -1012,7 +1248,7 @@ static int open_path(const char *path)
 	size_t n;
 	char *data = read_file(path, &n, err, sizeof err);
 	if (!data) { show_message("Cannot open the file", "%s: %s", base_of(path), err); return -1; }
-	int kind = ext_is(path, ".vxd") ? WF_VXD : ext_is(path, ".txt") ? WF_TXT : (n >= 4 && !memcmp(data, "VXD1", 4)) ? WF_VXD : WF_TXT;
+	int kind = ext_is(path, ".vxd") ? WF_VXD : ext_is(path, ".txt") ? WF_TXT : (n >= 4 && !memcmp(data, "VXD", 3)) ? WF_VXD : WF_TXT;
 	if (kind == WF_TXT && memchr(data, 0, n < 4096 ? n : 4096)) {
 		free(data);
 		show_message("Cannot open the file", "%s does not look like a text file.", base_of(path));
@@ -1024,6 +1260,11 @@ static int open_path(const char *path)
 		return -1;
 	}
 	free(data);
+	clear_previews(1);
+	free(rclip.text); free(rclip.sty);
+	rclip.text = NULL; rclip.sty = NULL; rclip.n = 0;
+	for (int i=0; i<nlay; i++) lay[i].hash = 0;
+	lay_ver = ~0u;
 	set_path(&file_path, path);
 	file_kind = kind;
 	txt_ok = 0;
@@ -1066,6 +1307,12 @@ static void do_write(const char *path, int kind)
 	size_t n;
 	char *data = wd_save(doc, kind, &n), err[300];
 	if (!data) { show_message("Cannot save", "Out of memory."); after_quit = 0; return; }
+	if (n > MAX_FILE) {
+		free(data);
+		show_message("Cannot save", "This file would exceed Writer's 64 MiB limit.");
+		after_quit = 0;
+		return;
+	}
 	if (write_atomic(path, data, n, err, sizeof err)) {
 		free(data);
 		show_message("Cannot save", "%s: %s", base_of(path), err);
@@ -1123,7 +1370,7 @@ static void finish_target(const char *path)
 	if (kind == WF_TXT && !txt_ok && wd_has_format(doc)) {
 		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Plain text keeps no formatting");
-		snprintf(modal_text, sizeof modal_text, "A .txt file cannot keep bold, italic, sizes, colours, headings, lists or alignment. Save as a Writer document (.vxd) instead, or as plain text?");
+		snprintf(modal_text, sizeof modal_text, "Plain text loses images, table layout, page breaks and formatting. Save as a Writer document (.vxd) instead, or as plain text?");
 		modal = M_TXTWARN;
 		return;
 	}
@@ -1269,34 +1516,38 @@ static void launch_app(const char *id) { launch_with(id, NULL); }
    file to open: Files then lists only folders, .vxd and .txt files, and when a document is opened there it sends
    "open PATH" here and closes. This window opens the document itself if it is still an empty, unsaved one (it is replaced, so
    no blank window is left); otherwise the document gets a new Writer window. Only root (Files runs as root) may talk to it. */
-static int open_lfd = -1;
+static int open_lfd = -1, picture_lfd = -1;
+static char picture_sock[sizeof ((struct sockaddr_un *)0)->sun_path];
 static char open_sock[sizeof ((struct sockaddr_un *)0)->sun_path];   /* (the longest a socket's path can be) */
 
 static void open_conn(struct vwin *w, int fd, void *ud);
 
-static int open_socket(void)
+static int open_socket(int picture)
 {
-	if (open_lfd >= 0) return 0;
+	int *listener = picture ? &picture_lfd : &open_lfd;
+	char *name = picture ? picture_sock : open_sock;
+	if (*listener >= 0) return 0;
 	char dir[PATH_MAX];
 	snprintf(dir, sizeof dir, "%s/run/vwriter", root);
 	if (mkdir(dir, 0700) && errno != EEXIST) return -1;
 	struct stat st;
 	if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != getuid()) return -1;
-	int n = snprintf(open_sock, sizeof open_sock, "%s/open-%d", dir, (int)getpid());
+	int n = snprintf(name, sizeof open_sock, "%s/%s-%d", dir, picture ? "picture" : "open", (int)getpid());
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
-	if (n < 0 || (size_t)n >= sizeof a.sun_path) { open_sock[0] = 0; return -1; }
-	memcpy(a.sun_path, open_sock, (size_t)n + 1);
+	if (n < 0 || (size_t)n >= sizeof a.sun_path) { name[0] = 0; return -1; }
+	memcpy(a.sun_path,name,(size_t)n+1);
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (fd < 0) return -1;
-	unlink(open_sock);
-	if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 4)) { close(fd); unlink(open_sock); open_sock[0] = 0; return -1; }
-	open_lfd = fd;
+	unlink(name);
+	if (bind(fd,(struct sockaddr *)&a,sizeof a) || listen(fd,4)) { close(fd); unlink(name); return -1; }
+	*listener = fd;
 	vwin_watch_fd(win, fd, open_conn, NULL);
 	return 0;
 }
 
 static void open_socket_gone(void)
 {
+	if (picture_lfd >= 0) { close(picture_lfd); unlink(picture_sock); }
 	if (open_lfd < 0) return;
 	close(open_lfd);
 	open_lfd = -1;
@@ -1307,7 +1558,7 @@ static void open_socket_gone(void)
    replaces. */
 static int doc_blank(void)
 {
-	if (file_path[0]) return 0;
+	if (file_path[0] || wd_has_format(doc)) return 0;
 	for (size_t i = 0; i < doc->len; i++) if (!isspace((unsigned char)doc->buf[i])) return 0;
 	return 1;
 }
@@ -1334,6 +1585,13 @@ static void open_conn(struct vwin *w, int lfd, void *ud)
 	if (!nl || strncmp(line, "open /", 6)) { close(c); return; }
 	*nl = 0;
 	const char *path = line + 5;
+	if (lfd == picture_lfd) {
+		(void)!write(c,"ok\n",3);
+		close(c);
+		if (modal == M_NONE) insert_picture(path);
+		else say("Close the dialog before inserting a picture.");
+		return;
+	}
 	if (dbg) fprintf(stderr, "vwriter: Files picked %s (%s)\n", path, doc_blank() ? "opened here" : "a new window");
 	if (doc_blank()) {
 		if (open_path(path) == 0) { update_title(); vwin_redraw(win); }
@@ -1344,7 +1602,7 @@ static void open_conn(struct vwin *w, int lfd, void *ud)
 
 static void cmd_open(void)
 {
-	if (open_socket()) { if (dbg) fprintf(stderr, "vwriter: no socket for Open (%s)\n", strerror(errno)); launch_app("files"); return; }
+	if (open_socket(0)) { if (dbg) fprintf(stderr, "vwriter: no socket for Open (%s)\n", strerror(errno)); launch_app("files"); return; }
 	launch_with("files", open_sock);
 }
 
@@ -1410,8 +1668,8 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	(void)blocked;
 	int s = win->scale, bw = BTN*s;
 	static int tab = 1;
-	static const char *const tabs[] = { "File", "Home", "Layout", "Review" };
-	int action = rb_header(&ui,"Writer",base_of(file_path),doc->modified,doc->nundo,doc->nredo,tabs,4,&tab,"Word (.docx)");
+	static const char *const tabs[] = { "File", "Home", "Insert", "Layout", "Review" };
+	int action = rb_header(&ui,"Writer",base_of(file_path),doc->modified,doc->nundo,doc->nredo,tabs,5,&tab,"Word (.docx)");
 	switch (action) {
 	case RB_SAVE: cmd_save(0); break;
 	case RB_UNDO: case RB_REDO: history_step(action == RB_REDO); break;
@@ -1426,7 +1684,32 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	struct info in = look();
 	int head = in.head != 0;
 	int wide = c->w >= 970*s;
-	if (tab == 3) {
+	if (tab == 2) {
+		int p = wd_para_of(doc,caret);
+		int in_table = doc->para[p].cols;
+		rb_group(&ui,0,124,"Pages");
+		if (rb_cmd(&ui,8,-1,108,VK_ICON_TEXT,"Page break",0,!in_table)) page_break();
+		rb_group(&ui,124,310,"Tables");
+		if (rb_cmd(&ui,134,-1,86,VK_ICON_SHEET,"2 × 2",0,!in_table)) insert_table(2,2);
+		if (rb_cmd(&ui,222,-1,86,VK_ICON_SHEET,"3 × 3",0,!in_table)) insert_table(3,3);
+		if (rb_cmd(&ui,310,0,118,VK_ICON_PLUS,"Add row",0,in_table)) insert_table(1,in_table);
+		if (rb_cmd(&ui,310,1,118,VK_ICON_TRASH,"Delete row",0,in_table)) {
+			int first = p-doc->para[p].cell;
+			size_t pos = doc->para[first].start;
+			int next = first+in_table;
+			checkpoint(0);
+			wd_delete(doc,pos,next < doc->npara ? (size_t)doc->para[next].start : doc->len-1);
+			set_caret(pos,0,0);
+			ensure_visible();
+		}
+		rb_group(&ui,434,134,"Illustrations");
+		if (rb_cmd(&ui,444,-1,114,VK_ICON_IMAGE,"Picture",0,1)) {
+			if (open_socket(1)) say("Cannot start the picture picker.");
+			else launch_with("files",picture_sock);
+		}
+		return;
+	}
+	if (tab == 4) {
 		rb_group(&ui,0,240,"Editing");
 		if (rb_cmd(&ui,10,-1,68,VK_ICON_SEARCH,"Find",0,1)) find_open(FIND_TEXT);
 		if (rb_cmd(&ui,80,-1,76,VK_ICON_RENAME,"Replace",0,1)) find_open(FIND_REPLACE);
@@ -1537,7 +1820,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		}
 	}
 	int styles = para+170;
-	int cols = c->w/s >= styles+(tab == 2 ? 590 : 410) ? 4 : 2;
+	int cols = c->w/s >= styles+(tab == 3 ? 590 : 410) ? 4 : 2;
 	int sw = cols == 4 ? 98 : 106;
 	rb_group(&ui,styles,sw*cols+16,"Styles");
 	static const char *const names[] = { "Normal", "Heading 1", "Heading 2", "Heading 3" };
@@ -1547,7 +1830,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		rb_label(&ui,r,names[i],i ? 19-2*i : 14,i ? VK_SEMIBOLD : VK_REGULAR,in.head == i ? C_LIGHT : C_TEXT);
 	}
 	int end = styles+sw*cols+16;
-	if (tab == 2) {
+	if (tab == 3) {
 		static const int spacing[] = {100,115,150,200};
 		static const char *const labels[] = {"Single","1.15","1.5","Double"};
 		rb_group(&ui,end,178,"Line spacing");
@@ -1579,17 +1862,35 @@ static void draw_doc(struct vk_canvas *c, int focused)
 	int m = max_scroll();
 	if (scroll_y > m) scroll_y = m;
 	if (scroll_y < 0) scroll_y = 0;
-	vk_rrect(c, (float)G.paper_x, (float)dr.y, (float)G.paper_w, (float)dr.h, 0, C_PAPER);
-	vk_rrect(c, (float)(G.paper_x - s), (float)dr.y, 1, (float)dr.h, 0, C_BORDER);
-	vk_rrect(c, (float)(G.paper_x + G.paper_w), (float)dr.y, 1, (float)dr.h, 0, C_BORDER);
 	int oy = content_origin_y(), top = dr.y, bot = dr.y + dr.h;
+	for (int i=scroll_y/page_pitch(); i<pages; i++) {
+		int y = oy-R_(MARGIN)+i*page_pitch();
+		if (y >= bot) break;
+		vk_rrect(c,G.paper_x,y,G.paper_w,R_(PAGE_H),0,C_PAPER);
+	}
 	int p0, l0;
-	line_at_y(top - oy, &p0, &l0);
+	line_at_y(top - oy, 0, &p0, &l0);
 	size_t lo = sel_lo(), hi = sel_hi();
 	for (int pi = p0; pi < nlay; pi++) {
 		struct playout *L = &lay[pi];
 		int py = oy + ytop[pi];
 		if (py > bot) break;
+		const struct wd_para *para = doc->para+pi;
+		if (para->cols) {
+			int x = G.text_x + lay_w*para->cell/para->cols;
+			int right = G.text_x + lay_w*(para->cell+1)/para->cols;
+			uint32_t rule = VK_RGB(dark ? 0x566477 : 0x9eacbf);
+			for (int start = ytop[pi]; start < ytop[pi]+L->row_h; start = (start/page_pitch()+1)*page_pitch()) {
+				int end = start-start%page_pitch()+R_(BODY_H);
+				if (end > ytop[pi]+L->row_h) end = ytop[pi]+L->row_h;
+				if (end <= start || oy+end < top) continue;
+				if (oy+start >= bot) break;
+				vk_rrect(c,x,oy+start,right-x,s,0,rule);
+				vk_rrect(c,x,oy+end-s,right-x,s,0,rule);
+				vk_rrect(c,x,oy+start,s,end-start,0,rule);
+				if (para->cell+1 == para->cols) vk_rrect(c,right-s,oy+start,s,end-start,0,rule);
+			}
+		}
 		size_t ps = (size_t)doc->para[pi].start;
 		for (int li = 0; li < L->nlines; li++) {
 			struct lline *ln = &L->lines[li];
@@ -1617,7 +1918,11 @@ static void draw_doc(struct vk_canvas *c, int focused)
 				struct piece *pc = &L->pieces[k];
 				int x = G.text_x + pc->x;
 				uint32_t col = ink(pc->k.col);
-				if (pc->kind == PK_WORD) {
+				if (pc->kind == PK_IMAGE) {
+					draw_picture(c,pc->k.image,x,baseline-pc->k.height,pc->w,pc->k.height);
+					if (lo <= ps+pc->s && hi >= ps+pc->e)
+						vk_rrect(c,x,baseline-pc->k.height,pc->w,pc->k.height,0,VK_RGBA(C_ACCENT,0x66));
+				} else if (pc->kind == PK_WORD) {
 					char b[TOK_MAX + 8];
 					int n = pc->e - pc->s;
 					if (n > TOK_MAX) n = TOK_MAX;
@@ -1641,6 +1946,7 @@ static void draw_doc(struct vk_canvas *c, int focused)
 			}
 		}
 	}
+	clear_previews(0);
 	/* the caret */
 	if (focused && !has_sel() && modal == M_NONE) {
 		int x, y, h;
@@ -1674,7 +1980,15 @@ static void status_bar(struct vk_canvas *c)
 	vui_text(&ui, 16 * s, y, G.status_h, left, 13 * s, status[0] ? C_LIGHT : C_TEXT2, VK_REGULAR, c->w / 2);
 	if (wc_ver != doc->version) { wc_cache = wd_words(doc); wc_ver = doc->version; }
 	char right[64];
-	snprintf(right, sizeof right, "%zu word%s", wc_cache, wc_cache == 1 ? "" : "s");
+	/* A visible insertion point wins over the centre of the viewport. */
+	int current = 1 + (scroll_y + G.dr_h/2)/page_pitch();
+	if (lay_ver == doc->version) {
+		int cx, cy, ch;
+		caret_point(caret,caret_eol,&cx,&cy,&ch);
+		if (cy < y && cy+ch > G.dr_y) current = 1 + (cy-content_origin_y())/page_pitch();
+	}
+	if (current > pages) current = pages;
+	snprintf(right, sizeof right, "Page %d of %d     %zu word%s", current, pages, wc_cache, wc_cache == 1 ? "" : "s");
 	int tw = vk_text_width(ui.font, VK_REGULAR, 13 * s, right);
 	vui_text(&ui, c->w - 16 * s - tw, y, G.status_h, right, 13 * s, C_TEXT2, VK_REGULAR, tw + 4);
 }
@@ -2098,6 +2412,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	relayout();
 	if (ctrl) {
 		switch (code) {
+		case KEY_ENTER: case KEY_KPENTER: page_break(); return;
 		case KEY_S: if (shift || doc->modified) cmd_save(shift); return;
 		case KEY_N: launch_app("writer"); return;
 		case KEY_O: cmd_open(); return;
@@ -2145,7 +2460,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	case KEY_BACKSPACE: do_backspace(0); return;
 	case KEY_DELETE: do_delete(0); return;
 	case KEY_ENTER: case KEY_KPENTER: do_enter(); return;
-	case KEY_TAB: insert_text("\t", 1, 1); return;
+	case KEY_TAB: if (!table_step(shift,1)) insert_text("\t", 1, 1); return;
 	case KEY_ESC: if (has_sel()) set_caret(caret, 0, caret_eol); return;
 	default: break;
 	}
@@ -2194,6 +2509,7 @@ int main(int argc, char **argv)
 	if (dbg) fprintf(stderr, "vwriter: leaving\n");
 	open_socket_gone();
 	vwin_destroy(win);
+	clear_previews(1);
 	wd_free(doc);
 	return 0;
 }

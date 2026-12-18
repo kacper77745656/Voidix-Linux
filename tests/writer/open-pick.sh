@@ -13,9 +13,9 @@
 #   spaces   only spaces and Enter typed: no writing, so it opens in the same window.
 #   gone     Writer is ended while Files is open: Files asks for a Writer with the document itself, then ends.
 # Usage: sh tests/writer/open-pick.sh   (after bd.sh plain and bhh.sh plain, then bd.sh plain again)
-B=${B:-/home/claude/build/work-plain}
+B=${B:-$HOME/vwork/plain}
 HH=$B/hh; VW=$B/desktop/vapps/vwriter; VF=$B/desktop/vapps/vfiles
-T=$(mktemp -d /tmp/claude-0/openpick.XXXXXX)
+T=$(mktemp -d /tmp/openpick.XXXXXX)
 pass=0 fail=0
 ok() { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
@@ -74,7 +74,10 @@ run() {   # NAME TYPED-TEXT [kill]
 	if [ -n "$FP" ] && [ -n "$st" ] && [ "$st" != Z ]; then echo running > $O/files.state; kill $FP; else echo ended > $O/files.state; fi
 	kill $LP $WP 2>/dev/null
 }
-titles() { sed -n "/^hh: window/p" $1; }      # (the window list printed by "info")
+last_title() {
+	# The final info dump includes surfaces, frames and bar state after the title.
+	awk '/^hh: window / {title=$0} /^hh: [0-9]+ windows,/ {n=$2} END {if (n==1) print title}' "$1"
+}
 run blank ""
 O=$T/blank
 L=$(sed -n 's/^listed //p' $O/files.log | tr '\n' ' ')
@@ -83,16 +86,16 @@ echo "$L" | grep -q "a.vxd" && echo "$L" | grep -q "b.txt" && echo "$L" | grep -
 grep -q "launch files $O/root/run/vwriter/open-" $O/launch.log && ok "blank: Open starts Files with Writer's socket" || bad "blank: launch log: $(cat $O/launch.log)"
 grep -q "Files picked $O/home/Documents/a.vxd (opened here)" $O/vw.log && ok "blank: the document opens in the blank window" || bad "blank: Writer log: $(tail -3 $O/vw.log)"
 [ "$(grep -c "launch writer" $O/launch.log)" = 0 ] && ok "blank: no other Writer is started" || bad "blank: $(grep "launch writer" $O/launch.log)"
-[ "$(tail -n 3 $O/hh.log | grep -c "^hh: window 'a.vxd - Writer'")" = 1 ] && ! tail -n 3 $O/hh.log | grep -q "^hh: window 'Files'" \
-	&& ok "blank: at the end one window: 'a.vxd - Writer'" || bad "blank: windows at the end: $(tail -n 3 $O/hh.log | tr '\n' ' ')"
+last_title "$O/hh.log" | grep -q "^hh: window 'a.vxd - Writer'" \
+	&& ok "blank: at the end one window: 'a.vxd - Writer'" || bad "blank: unexpected final window"
 [ "$(cat $O/files.state)" = ended ] && ok "blank: Files ended" || bad "blank: Files is $(cat $O/files.state)"
 run writing "hello"
 O=$T/writing
 grep -q "Files picked $O/home/Documents/a.vxd (a new window)" $O/vw.log && grep -q "^launch writer $O/home/Documents/a.vxd\$" $O/launch.log \
 	&& ok "writing: a new Writer is asked for with the document" || bad "writing: Writer log $(tail -2 $O/vw.log); launch log $(cat $O/launch.log | tr '\n' ' ')"
 [ "$(cat $O/files.state)" = ended ] && ok "writing: Files ended" || bad "writing: Files is $(cat $O/files.state)"
-tail -n 3 $O/hh.log | grep -q "^hh: window 'Untitled \* - Writer'" && ! tail -n 3 $O/hh.log | grep -q "^hh: window 'Files'" \
-	&& ok "writing: this window keeps its text ('Untitled *')" || bad "writing: windows at the end: $(tail -n 3 $O/hh.log | tr '\n' ' ')"
+last_title "$O/hh.log" | grep -q "^hh: window 'Untitled \* - Writer'" \
+	&& ok "writing: this window keeps its text ('Untitled *')" || bad "writing: unexpected final window"
 run spaces "   "
 O=$T/spaces
 grep -q "(opened here)" $O/vw.log && ok "spaces: only spaces and an empty line count as blank" || bad "spaces: Writer log $(tail -2 $O/vw.log)"

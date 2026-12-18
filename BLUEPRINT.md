@@ -1,3 +1,3 @@
 # Development notes
 
-Record verified m60 publication and packaged shortcut tests
+m61: Add paged Writer documents, embedded tables and pictures, and direct Settings search

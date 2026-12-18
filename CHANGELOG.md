@@ -1,3 +1,3 @@
 # Release notes
 
-m60: redesign ten native apps, share office ribbons and search visible spreadsheet cells
+m61: Add paged Writer documents, embedded tables and pictures, and direct Settings search

@@ -71,7 +71,7 @@ static char *pick_sock = vk_nothing;
 static int pick_quit_after_launch;
 /* Which app asked (2026-11-24: the Spreadsheet and the Database have the same Open): known by the folder of its socket. */
 static const struct { const char *dir, *app, *ext1, *ext2; } pickers[] = {
-	{ "/run/vwriter/", "writer", ".vxd", ".txt" }, { "/run/vsheet/", "spreadsheet", ".vxs", NULL }, { "/run/vbase/", "database", ".vxb", NULL },
+	{ "/run/vwriter/", "writer", ".vxd", ".txt" }, { "/run/vwriter/picture-", "writer", ".png", ".jpg" }, { "/run/vsheet/", "spreadsheet", ".vxs", NULL }, { "/run/vbase/", "database", ".vxb", NULL },
 };
 static int pick_kind;                     /* index in pickers[] */
 static int pick_shows(const char *name, int type);
@@ -940,6 +940,7 @@ static int pick_shows(const char *name, int type)
 	if (!pick_sock[0] || type == FT_DIR) return 1;
 	size_t n = strlen(name);
 	const char *e1 = pickers[pick_kind].ext1, *e2 = pickers[pick_kind].ext2;
+	if (!strcmp(e1,".png") && type == FT_FILE && n > 5 && !strcasecmp(name+n-5,".jpeg")) return 1;
 	return type == FT_FILE && n > 4 && (!strcasecmp(name + n - 4, e1) || (e2 && !strcasecmp(name + n - 4, e2)));
 }
 
@@ -963,6 +964,7 @@ static void pick_send(const char *file)
 	if (fd >= 0) close(fd);
 	if (dbg) fprintf(stderr, "pick %s: %s\n", file, ok ? "sent to Writer" : "Writer did not answer");
 	if (ok) { vwin_quit(win); return; }
+	if (!strcmp(pickers[pick_kind].ext1,".png")) { say("Writer is no longer available."); return; }
 	pick_quit_after_launch = 1;
 	launch_request(pickers[pick_kind].app, file);      /* (one of our own apps: it opens the file where it is) */
 }
@@ -1666,7 +1668,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	   down); the free part of the whole head (both rows above the column heads) moves the window */
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 92)), S(&ui, LOOK_TOP));
 
-	vui_text(&ui,S(&ui,LOOK_DOTS_W),0,S(&ui,LOOK_TOP),"Files",S(&ui,15),C_TEXT,VK_SEMIBOLD,sw-S(&ui,LOOK_DOTS_W));
+	vui_text(&ui,S(&ui,LOOK_DOTS_W),0,S(&ui,LOOK_TOP),pick_sock[0] && !strcmp(pickers[pick_kind].ext1,".png") ? "Insert picture" : "Files",S(&ui,15),C_TEXT,VK_SEMIBOLD,sw-S(&ui,LOOK_DOTS_W));
 	vk_rrect(c,x0,0,c->w-x0,S(&ui,LOOK_TOP),0,C_PANEL);
 	/* top row: back, up, where we are, search */
 	int ty = S(&ui, 8), th = S(&ui, 32);

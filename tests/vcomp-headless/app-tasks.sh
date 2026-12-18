@@ -11,7 +11,7 @@ for app in writer spreadsheet database settings; do
 	printf 'palette 4\nanim off\n' > "$d/look/look"
 	set --
 	case $app in
-	writer) width=600; height=420; tx=170; ax=330; ay=105 ;;
+	writer) width=600; height=420; tx=246; ax=330; ay=105 ;;
 	spreadsheet) width=640; height=420; tx=244; ax=70; ay=111 ;;
 	database) width=880; height=520; tx=169; ax=292; ay=115 ;;
 	settings) width=780; height=540; tx=446; ax=571; ay=70; set -- --page 4 ;;

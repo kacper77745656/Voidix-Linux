@@ -5,6 +5,7 @@
  * Writer; a computer without Inter shows Word's stand-in. Only the export: Writer does not read .docx. */
 #include "wdocx.h"
 #include "vzip.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,6 +16,8 @@ static const char content_types[] =
 	"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
 	"<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
 	"<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+	"<Default Extension=\"png\" ContentType=\"image/png\"/>"
+	"<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
 	"<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
 	"<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
 	"<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>"
@@ -31,7 +34,29 @@ static const char doc_rels[] =
 	"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
 	"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
 	"<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
-	"</Relationships>";
+	;
+
+static const char *extension(const struct wd_image *im) { return im->data[0] == 0xff ? "jpg" : "png"; }
+
+static void picture(struct vbuf *doc, const struct wd_image *im, int id, int serial, int cols)
+{
+	int width, height;
+	wd_image_size(im, cols ? 602/cols-16 : 602, &width, &height);
+	int x = width*9525, y = height*9525;
+	vbuf_printf(doc,
+		"<w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" "
+		"xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" "
+		"xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+		"<wp:extent cx=\"%d\" cy=\"%d\"/><wp:docPr id=\"%d\" name=\"Picture %d\"/>"
+		"<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
+		"<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
+		"<pic:nvPicPr><pic:cNvPr id=\"0\" name=\"image%d.%s\"/><pic:cNvPicPr/></pic:nvPicPr>"
+		"<pic:blipFill><a:blip r:embed=\"img%d\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+		"<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%d\" cy=\"%d\"/></a:xfrm>"
+		"<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
+		"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+		x,y,serial,serial,id,extension(im),id,x,y);
+}
 
 static int same(struct wd_style a, struct wd_style b) { return a.flags == b.flags && a.size == b.size && a.col == b.col; }
 
@@ -61,7 +86,10 @@ static void run(struct vbuf *b, const struct wdoc *d, size_t from, size_t to, st
 
 unsigned char *wd_docx(const struct wdoc *d, const uint32_t pal[WD_NCOLOURS], const int head_pt[3], size_t *n)
 {
-	struct vbuf doc = { 0 }, num = { 0 }, sty = { 0 };
+	struct vbuf doc = { 0 }, num = { 0 }, sty = { 0 }, rels = { 0 };
+	vbuf_puts(&rels,doc_rels);
+	unsigned char used[WD_IMAGES+1] = {0};
+	int serial = 0;
 	/* the document */
 	vbuf_puts(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document " W_NS "><w:body>");
 	int nlists = 0;                                       /* numbered lists so far: each gets its own numbering (num id 2 + k) */
@@ -69,8 +97,24 @@ unsigned char *wd_docx(const struct wdoc *d, const uint32_t pal[WD_NCOLOURS], co
 	for (int p = 0; p < d->npara; p++) {
 		const struct wd_para *pa = &d->para[p];
 		size_t s = (size_t)pa->start, e = wd_para_end(d, p);
+		if (pa->cols) {
+			if (!pa->cell) {
+				if (p == 0 || d->para[p-1].cols != pa->cols) {
+					vbuf_puts(&doc,"<w:tbl><w:tblPr><w:tblW w:w=\"9026\" w:type=\"dxa\"/><w:tblBorders>");
+					static const char *edges[] = {"top","left","bottom","right","insideH","insideV"};
+					for (int i=0; i<6; i++)
+						vbuf_printf(&doc,"<w:%s w:val=\"single\" w:sz=\"4\" w:color=\"8493A5\"/>",edges[i]);
+					vbuf_puts(&doc,"</w:tblBorders></w:tblPr><w:tblGrid>");
+					for (int i=0; i<pa->cols; i++) vbuf_printf(&doc,"<w:gridCol w:w=\"%d\"/>",9026/pa->cols);
+					vbuf_puts(&doc,"</w:tblGrid>");
+				}
+				vbuf_puts(&doc,"<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+			}
+			vbuf_printf(&doc,"<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/></w:tcPr>",9026/pa->cols);
+		}
 		vbuf_puts(&doc, "<w:p><w:pPr>");
 		if (pa->head >= 1 && pa->head <= 3) vbuf_printf(&doc, "<w:pStyle w:val=\"Heading%d\"/>", pa->head);
+		if (pa->page) vbuf_puts(&doc,"<w:pageBreakBefore/>");
 		if (pa->list == WL_BULLET) vbuf_puts(&doc, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>");
 		else if (pa->list == WL_NUMBER) {
 			if (p == 0 || d->para[p - 1].list != WL_NUMBER) nlists++;
@@ -80,13 +124,29 @@ unsigned char *wd_docx(const struct wdoc *d, const uint32_t pal[WD_NCOLOURS], co
 		vbuf_printf(&doc, "<w:jc w:val=\"%s\"/>", jc[pa->align < 4 ? pa->align : 0]);
 		vbuf_puts(&doc, "</w:pPr>");
 		int head = pa->head >= 1 && pa->head <= 3;
-		size_t r0 = s;
-		for (size_t i = s; i <= e; i++)
-			if (i == e || !same(d->sty[i], d->sty[r0])) {
-				if (i > r0) run(&doc, d, r0, i, d->sty[r0], head, pal);
-				r0 = i;
+		for (size_t i=s; i<e;) {
+			int id = d->sty[i].image;
+			if (id) {
+				const struct wd_image *im = d->images+id-1;
+				if (!used[id]) vbuf_printf(&rels,"<Relationship Id=\"img%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image%d.%s\"/>",id,id,extension(im));
+				used[id] = 1;
+				picture(&doc,im,id,++serial,pa->cols);
+				i += 3;
+			} else {
+				size_t j=i+1;
+				while (j<e && !d->sty[j].image && same(d->sty[i],d->sty[j])) j++;
+				run(&doc,d,i,j,d->sty[i],head,pal);
+				i=j;
 			}
+		}
 		vbuf_puts(&doc, "</w:p>");
+		if (pa->cols) {
+			vbuf_puts(&doc,"</w:tc>");
+			if (pa->cell+1 == pa->cols) {
+				vbuf_puts(&doc,"</w:tr>");
+				if (p+1 == d->npara || d->para[p+1].cols != pa->cols) vbuf_puts(&doc,"</w:tbl>");
+			}
+		}
 	}
 	vbuf_puts(&doc, "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
 	                "<w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>"
@@ -119,17 +179,25 @@ unsigned char *wd_docx(const struct wdoc *d, const uint32_t pal[WD_NCOLOURS], co
 		            h, h, h - 1, head_pt[h - 1] * 2, head_pt[h - 1] * 2);
 	vbuf_puts(&sty, "</w:styles>");
 	unsigned char *out = NULL;
-	if (!doc.failed && !num.failed && !sty.failed) {
+	vbuf_puts(&rels,"</Relationships>");
+	if (!doc.failed && !num.failed && !sty.failed && !rels.failed) {
 		struct vzip z;
 		vzip_init(&z);
 		vzip_add(&z, "[Content_Types].xml", content_types, sizeof content_types - 1);
 		vzip_add(&z, "_rels/.rels", root_rels, sizeof root_rels - 1);
-		vzip_add(&z, "word/_rels/document.xml.rels", doc_rels, sizeof doc_rels - 1);
+		vzip_add(&z, "word/_rels/document.xml.rels", rels.p, rels.len);
+		for (int i=1; i<=WD_IMAGES; i++) if (used[i]) {
+			const struct wd_image *im = &d->images[i-1];
+			char name[48];
+			snprintf(name,sizeof name,"word/media/image%d.%s",i,extension(im));
+			vzip_add(&z,name,im->data,im->len);
+		}
 		vzip_add(&z, "word/document.xml", doc.p, doc.len);
 		vzip_add(&z, "word/styles.xml", sty.p, sty.len);
 		vzip_add(&z, "word/numbering.xml", num.p, num.len);
 		out = vzip_finish(&z, n);
 	}
+	free(rels.p);
 	free(doc.p);
 	free(num.p);
 	free(sty.p);

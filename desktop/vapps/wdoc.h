@@ -1,6 +1,6 @@
 /* wdoc: the document of the word processor Writer (milestone 9b), without any window. The text, the look of every letter
  * (bold, italic, underline, size, colour), the look of every paragraph (alignment, line spacing, list, heading), editing,
- * undo, and the two file formats: .vxd (Writer's own, plain text you can read) and .txt.
+ * undo, and the two file formats: .vxd (Writer's own, with binary data for embedded pictures) and .txt.
  *
  * The text is one UTF-8 buffer in which every paragraph ends with a newline, the last one too, so there is always at least
  * one paragraph and the buffer never ends without a newline. A position (offset) is a byte offset and is always the start of
@@ -27,13 +27,21 @@
 #define WD_MAX_SIZE 96
 
 enum { WD_BOLD = 1, WD_ITALIC = 2, WD_UNDER = 4 };
-struct wd_style { uint8_t flags, size, col; };            /* size in points, col: index of the colour (0 is the normal text colour) */
+struct wd_style { uint8_t flags, size, col, image; };            /* size in points, col: index of the colour (0 is the normal text colour) */
 
 enum { WA_LEFT, WA_CENTER, WA_RIGHT, WA_JUSTIFY };
 enum { WL_NONE, WL_BULLET, WL_NUMBER };
 #define WD_DEF_SPACING 115                                /* percent: 100, 115, 150 or 200 */
-struct wd_para { int start; uint8_t align, spacing, list, head; };   /* head: 0 normal, 1..3 headings */
+struct wd_para { int start; uint8_t align, spacing, list, head; uint8_t cols, cell, page, reserved; };   /* head: 0 normal, 1..3 headings */
 
+/* Each table cell is an editable paragraph. Complete rows are contiguous.
+ * An inline U+FFFC carries a 1-based image index. Undo snapshots share the
+ * immutable encoded bytes, and saves include only referenced images. */
+#define WD_IMAGES 64
+#define WD_MAX_PICTURES 4096    /* including repeated placements */
+#define WD_MEDIA_MAX (24u << 20)
+#define WD_OBJECT "\xef\xbf\xbc"
+struct wd_image { unsigned char *data; size_t len; int width, height; };
 struct wsnap;
 struct wdoc {
 	char *buf;
@@ -46,9 +54,15 @@ struct wdoc {
 	struct wsnap *undo[WD_UNDO_MAX], *redo[WD_UNDO_MAX];
 	int nundo, nredo, undo_key;
 	size_t undo_bytes;
+	struct wd_image images[WD_IMAGES];
+	size_t media_bytes;
 };
 
 struct wdoc *wd_new(void);
+int wd_table(struct wdoc *d, size_t pos, int rows, int cols);
+void wd_image_size(const struct wd_image *im, int available, int *w, int *h);
+int wd_picture(struct wdoc *d, size_t pos, const void *bytes, size_t len, int width, int height);
+int wd_break(struct wdoc *d, size_t pos);
 void wd_free(struct wdoc *d);
 extern const struct wd_style WD_DEFAULT_STYLE;
 

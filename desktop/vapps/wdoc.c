@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0 };
+const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0, 0 };
 
 struct wsnap {
 	char *buf;
@@ -17,7 +17,7 @@ struct wsnap {
 	size_t caret, anchor, bytes;
 };
 
-static int same_style(struct wd_style a, struct wd_style b) { return a.flags == b.flags && a.size == b.size && a.col == b.col; }
+static int same_style(struct wd_style a, struct wd_style b) { return a.flags == b.flags && a.size == b.size && a.col == b.col && a.image == b.image; }
 
 /* ---- characters ------------------------------------------------------------------------------------------------------- */
 
@@ -69,6 +69,7 @@ static size_t clean(const char *src, size_t n, const struct wd_style *ss, int pe
 		const unsigned char *s = (const unsigned char *)src + i;
 		struct wd_style st = per_byte ? ss[i] : one;
 		int l = wd_u8len(s, n - i);
+		if (l != 3 || memcmp(s, WD_OBJECT, 3)) st.image = 0;
 		if (!l) { EMIT(0xef); EMIT(0xbf); EMIT(0xbd); i++; continue; }
 		if (l == 1) {
 			unsigned c = s[0];
@@ -153,10 +154,16 @@ struct wdoc *wd_new(void)
 	return d;
 }
 
+static void free_media(struct wdoc *d)
+{
+	for (int i = 0; i < WD_IMAGES; i++) free(d->images[i].data);
+}
+
 void wd_free(struct wdoc *d)
 {
 	if (!d) return;
 	drop_stacks(d);
+	free_media(d);
 	free(d->buf); free(d->sty); free(d->para);
 	free(d);
 }
@@ -247,8 +254,10 @@ void wd_word_at(const struct wdoc *d, size_t pos, size_t *from, size_t *to)
 struct wd_style wd_style_at(const struct wdoc *d, size_t pos)
 {
 	if (pos >= d->len) pos = d->len - 1;
-	if (pos > 0 && d->buf[pos - 1] != '\n') return d->sty[wd_prev(d, pos)];
-	return d->sty[pos];
+	if (pos > 0 && d->buf[pos - 1] != '\n') pos = wd_prev(d, pos);
+	struct wd_style st = d->sty[pos];
+	st.image = 0;
+	return st;
 }
 
 char *wd_text(const struct wdoc *d, size_t from, size_t to, size_t *n)
@@ -269,7 +278,7 @@ size_t wd_words(const struct wdoc *d)
 	int in = 0;
 	for (size_t i = 0; i < d->len; i++) {
 		char c = d->buf[i];
-		int sp = c == ' ' || c == '\t' || c == '\n';
+		int sp = d->sty[i].image || c == ' ' || c == '\t' || c == '\n';
 		if (!sp && !in) n++;
 		in = !sp;
 	}
@@ -281,12 +290,30 @@ int wd_has_format(const struct wdoc *d)
 	for (size_t i = 0; i < d->len; i++) if (!same_style(d->sty[i], WD_DEFAULT_STYLE)) return 1;
 	for (int i = 0; i < d->npara; i++) {
 		const struct wd_para *p = &d->para[i];
-		if (p->align != WA_LEFT || p->spacing != WD_DEF_SPACING || p->list != WL_NONE || p->head != 0) return 1;
+		if (p->align != WA_LEFT || p->spacing != WD_DEF_SPACING || p->list != WL_NONE || p->head != 0 || p->cols || p->page) return 1;
 	}
 	return 0;
 }
 
 /* ---- changing --------------------------------------------------------------------------------------------------------- */
+
+/* Flatten only a row whose cell boundaries were removed by a multi-cell edit. */
+static int check_rows(struct wdoc *d, int repair)
+{
+	for (int p = 0; p < d->npara;) {
+		struct wd_para *a = d->para+p;
+		int n = a->cols;
+		if (!n && !a->cell) { p++; continue; }
+		int valid = n >= 2 && n <= 8 && p+n <= d->npara;
+		for (int k = 0; valid && k < n; k++)
+			valid = a[k].cols == n && a[k].cell == k && !a[k].page;
+		if (valid) { p += n; continue; }
+		if (!repair) return -1;
+		a->cols = a->cell = 0;
+		p++;
+	}
+	return 0;
+}
 
 int wd_insert(struct wdoc *d, size_t pos, const char *text, size_t n, const struct wd_style *sty, int per_byte)
 {
@@ -298,6 +325,15 @@ int wd_insert(struct wdoc *d, size_t pos, const char *text, size_t n, const stru
 	if (!cb || !cs) { free(cb); free(cs); return -1; }
 	size_t m = clean(text, n, sty, per_byte, per_byte ? WD_DEFAULT_STYLE : *sty, cb, cs, 1);
 	if (!m) { free(cb); free(cs); return 0; }
+	for (size_t i=0; i<m; i++)
+		if (cs[i].image && (cs[i].image > WD_IMAGES || !d->images[cs[i].image-1].data)) cs[i].image = 0;
+	/* Count repeated images only when inserting objects, never on normal typing. */
+	int pictures = 0;
+	for (size_t i=0; i<m; i++) if (cs[i].image) pictures++;
+	if (pictures) {
+		for (size_t i=0; i<d->len; i++) if (d->sty[i].image) pictures++;
+		if (pictures > 3*WD_MAX_PICTURES) { free(cb); free(cs); return -1; }
+	}
 	int k = 0;
 	for (size_t i = 0; i < m; i++) if (cb[i] == '\n') k++;
 	if (d->len + m > WD_MAX_TEXT || d->npara + k > WD_MAX_PARAS || grow(d, d->len + m + 1) || grow_para(d, d->npara + k)) {
@@ -316,6 +352,7 @@ int wd_insert(struct wdoc *d, size_t pos, const char *text, size_t n, const stru
 		for (int i = p + 1 + k; i < d->npara + k; i++) d->para[i].start += (int)m;
 		struct wd_para base = d->para[p];
 		if (at_heading_end) base.head = 0;
+		base.page = base.cols = base.cell = 0;
 		int idx = p;
 		for (size_t i = 0; i < m; i++) {
 			if (cb[i] != '\n') continue;
@@ -324,6 +361,7 @@ int wd_insert(struct wdoc *d, size_t pos, const char *text, size_t n, const stru
 			d->para[idx].start = (int)(pos + i + 1);
 		}
 		d->npara += k;
+		if (d->para[p].cols) check_rows(d, 1);
 	} else {
 		for (int i = p + 1; i < d->npara; i++) d->para[i].start += (int)m;
 	}
@@ -342,11 +380,14 @@ size_t wd_delete(struct wdoc *d, size_t from, size_t to)
 	if (m > 0) {
 		if (from == (size_t)d->para[pf].start) {                 /* nothing of the first paragraph is left: the later look wins */
 			int st = d->para[pf].start;
+			int page = d->para[pf].page;
 			d->para[pf] = d->para[pt];
+			d->para[pf].page = page && !d->para[pf].cols;
 			d->para[pf].start = st;
 		}
 		memmove(d->para + pf + 1, d->para + pt + 1, (size_t)(d->npara - pt - 1) * sizeof *d->para);
 		d->npara -= m;
+		check_rows(d, 1);
 	}
 	for (int i = pf + 1; i < d->npara; i++) d->para[i].start -= (int)cut;
 	memmove(d->buf + from, d->buf + to, d->len - to);
@@ -355,6 +396,78 @@ size_t wd_delete(struct wdoc *d, size_t from, size_t to)
 	d->version++;
 	d->modified = 1;
 	return cut;
+}
+
+int wd_table(struct wdoc *d, size_t pos, int rows, int cols)
+{
+	if (pos >= d->len || cols < 2 || cols > 8 || rows < 1 || rows > 20) return -1;
+	int p = wd_para_of(d, pos);
+	if (d->para[p].cols && (d->para[p].cell || pos != (size_t)d->para[p].start)) return -1;
+	/* A manual break belongs before the table, never after it. */
+	int split = pos != (size_t)d->para[p].start || d->para[p].page;
+	int count = rows * cols + split;
+	char lines[161];
+	memset(lines, '\n', count);
+	struct wd_para old = d->para[p];
+	if (wd_insert(d, pos, lines, count, &WD_DEFAULT_STYLE, 0) < 0) return -1;
+	for (int i = split; i < count; i++) {
+		struct wd_para *a = d->para + p + i;
+		*a = (struct wd_para){ .start = a->start, .spacing = WD_DEF_SPACING, .cols = cols, .cell = (i-split)%cols };
+	}
+	if (!split) {
+		old.start = d->para[p+count].start;
+		d->para[p+count] = old;
+		for (int k=1; k<old.cols; k++) {
+			d->para[p+count+k].cols = old.cols;
+			d->para[p+count+k].cell = k;
+		}
+	}
+	return d->para[p+split].start;
+}
+
+int wd_break(struct wdoc *d, size_t pos)
+{
+	if (pos >= d->len) return -1;
+	int p = wd_para_of(d,pos);
+	if (d->para[p].cols || wd_insert(d,pos,"\n",1,&WD_DEFAULT_STYLE,0) != 1) return -1;
+	d->para[p+1].page = 1;
+	return 0;
+}
+
+static int add_image(struct wdoc *d, int id, const void *data, size_t n, int w, int h)
+{
+	if (id < 1 || id > WD_IMAGES || n < 8 || n > WD_MEDIA_MAX-d->media_bytes ||
+	    w < 1 || w > 8192 || h < 1 || h > 8192) return -1;
+	if (memcmp(data,"\x89PNG\r\n\x1a\n",8) && memcmp(data,"\xff\xd8\xff",3)) return -1;
+	struct wd_image *im = &d->images[id-1];
+	if (im->data || !(im->data = malloc(n))) return -1;
+	memcpy(im->data,data,n);
+	im->width = w; im->height = h; im->len = n;
+	d->media_bytes += n;
+	return 0;
+}
+
+void wd_image_size(const struct wd_image *im, int available, int *w, int *h)
+{
+	*w = im->width < available ? im->width : available;
+	*h = *w * im->height / im->width;
+	if (*h > 420) { *h = 420; *w = *h * im->width / im->height; }
+	if (*w < 1) *w = 1;
+	if (*h < 1) *h = 1;
+}
+
+int wd_picture(struct wdoc *d, size_t pos, const void *data, size_t n, int w, int h)
+{
+	int i = 0;
+	while (i < WD_IMAGES && d->images[i].data) i++;
+	if (add_image(d,i+1,data,n,w,h)) return -1;
+	struct wd_style st = WD_DEFAULT_STYLE;
+	st.image = i+1;
+	if (wd_insert(d,pos,WD_OBJECT,3,&st,0) == 3) return 0;
+	free(d->images[i].data);
+	d->images[i] = (struct wd_image){0};
+	d->media_bytes -= n;
+	return -1;
 }
 
 void wd_apply(struct wdoc *d, size_t from, size_t to, int what, int val)
@@ -587,7 +700,7 @@ int wd_replace(struct wdoc *d, const char *find, const char *replace, int match_
 			out += copy;
 			if (at == SIZE_MAX) break;
 			memcpy(buf + out, replace, rn);
-			for (size_t j = 0; j < rn; j++) style[out + j] = d->sty[at];
+			for (size_t j = 0; j < rn; j++) { style[out + j] = d->sty[at]; style[out + j].image = 0; }
 			out += rn;
 			if (first == SIZE_MAX) first = out;
 			pos = at + qn;
@@ -640,12 +753,29 @@ static void mb_printf(struct mb *m, const char *fmt, ...)
 static char *save_vxd(const struct wdoc *d, size_t *n)
 {
 	struct mb m = { 0 };
-	mb_put(&m, "VXD1\n", 5);
+	int rich = 0;
+	unsigned char used[WD_IMAGES+1] = {0};
+	for (int i=0; i<d->npara; i++) if (d->para[i].cols || d->para[i].page) rich = 1;
+	if (d->media_bytes)
+		for (size_t i=0; i<d->len; i++) if (d->sty[i].image) used[d->sty[i].image] = rich = 1;
+	mb_put(&m, rich ? "VXD2\n" : "VXD1\n", 5);
+	for (int i=1; i<=WD_IMAGES; i++) if (used[i]) {
+		const struct wd_image *im = &d->images[i-1];
+		mb_printf(&m,"image %d %d %d %zu\n",i,im->width,im->height,im->len);
+		mb_put(&m,(const char *)im->data,im->len);
+		mb_put(&m,"\n",1);
+	}
 	for (int p = 0; p < d->npara; p++) {
 		size_t s = (size_t)d->para[p].start, e = wd_para_end(d, p);
 		struct wd_style mk = d->sty[e];
 		mb_printf(&m, "p %d %d %d %d %d %d %d\n", d->para[p].align, d->para[p].spacing, d->para[p].list, d->para[p].head, mk.flags, mk.size, mk.col);
+		if (rich) mb_printf(&m,"layout %d %d %d\n",d->para[p].cols,d->para[p].cell,d->para[p].page);
 		for (size_t i = s; i < e;) {
+			if (d->sty[i].image) {
+				mb_printf(&m,"picture %d\n",d->sty[i].image);
+				i += 3;
+				continue;
+			}
 			size_t j = i + 1;
 			while (j < e && (same_style(d->sty[j], d->sty[i]) || ((unsigned char)d->buf[j] & 0xc0) == 0x80)) j++;
 			mb_printf(&m, "r %d %d %d ", d->sty[i].flags, d->sty[i].size, d->sty[i].col);
@@ -677,8 +807,11 @@ static char *save_txt(const struct wdoc *d, size_t *n)
 		if (d->para[p].list == WL_BULLET) { mb_put(&m, "\xe2\x80\xa2 ", 4); num = 0; }
 		else if (d->para[p].list == WL_NUMBER) { mb_printf(&m, "%d. ", ++num); }
 		else num = 0;
-		mb_put(&m, d->buf + s, e - s);
-		mb_put(&m, "\n", 1);
+		for (size_t i=s; i<e;) {
+			if (d->sty[i].image) { mb_put(&m,"[Image]",7); i+=3; }
+			else { size_t j=i+1; while (j<e && !d->sty[j].image) j++; mb_put(&m,d->buf+i,j-i); i=j; }
+		}
+		mb_put(&m, d->para[p].cell+1 < d->para[p].cols ? "\t" : "\n", 1);
 	}
 	if (m.bad) { free(m.p); return NULL; }
 	*n = m.n;
@@ -716,13 +849,14 @@ static int add_newline(struct wdoc *t, struct wd_style st)
 static void finish_load(struct wdoc *d, struct wdoc *t)
 {
 	drop_stacks(d);
+	free_media(d);
 	free(d->buf); free(d->sty); free(d->para);
 	t->version = d->version + 1;
 	t->modified = 0;
 	*d = *t;
 }
 
-static void discard(struct wdoc *t) { free(t->buf); free(t->sty); free(t->para); }
+static void discard(struct wdoc *t) { free_media(t); free(t->buf); free(t->sty); free(t->para); }
 
 static int load_txt(struct wdoc *d, const char *data, size_t n, char *err, size_t el)
 {
@@ -769,7 +903,7 @@ static int load_vxd(struct wdoc *d, const char *data, size_t n, char *err, size_
 {
 	struct wdoc t = { 0 };
 	const char *p = data, *end = data + n;
-	int lineno = 0, open = 0;
+	int lineno = 0, open = 0, rich = 0, pictures = 0;
 	struct wd_para cur = { 0 };
 	struct wd_style mark = WD_DEFAULT_STYLE;
 	char *tmp = NULL;
@@ -781,12 +915,38 @@ static int load_vxd(struct wdoc *d, const char *data, size_t n, char *err, size_
 		if (le > p && le[-1] == '\r') le--;
 		lineno++;
 		if (lineno == 1) {
+			if (le-p == 4 && !memcmp(p,"VXD2",4)) { rich = 1; p = next; continue; }
 			if (le - p == 4 && !memcmp(p, "VXD1", 4)) { p = next; continue; }
 			if (le - p >= 3 && !memcmp(p, "VXD", 3)) FAIL("This document was made by a newer version of Writer.");
-			FAIL("This is not a Writer document (it does not start with VXD1).");
+			FAIL("This is not a Writer document (it does not start with VXD1 or VXD2).");
 		}
 		if (le == p || *p == '#') { p = next; continue; }
-		if (*p == 'p' && p + 1 < le && p[1] == ' ') {
+		if (rich && le-p >= 6 && !memcmp(p,"image ",6)) {
+			const char *s = p+6;
+			int id,w,h;
+			if (open || pint(&s,le,&id) || pint(&s,le,&w) || pint(&s,le,&h) || s==le) FAIL("Bad image header.");
+			size_t len = 0;
+			for (; s<le; s++) {
+				if (*s<'0' || *s>'9' || len > WD_MEDIA_MAX) FAIL("Bad image length.");
+				len = len*10 + (*s-'0');
+			}
+			if (len >= (size_t)(end-next) || next[len]!='\n' || add_image(&t,id,next,len,w,h)) FAIL("Invalid embedded image.");
+			next += len+1;
+		} else if (rich && open && le-p >= 7 && !memcmp(p,"layout ",7)) {
+			const char *s = p+7;
+			int cols,cell,page;
+			if (pint(&s,le,&cols) || pint(&s,le,&cell) || pint(&s,le,&page) || s!=le || cols>8 || cell>7 || page>1)
+				FAIL("Invalid layout.");
+			struct wd_para *a = &t.para[t.npara-1];
+			a->cols = cols; a->cell = cell; a->page = page;
+		} else if (rich && open && le-p >= 8 && !memcmp(p,"picture ",8)) {
+			const char *s = p+8;
+			int id;
+			if (pint(&s,le,&id) || s!=le || id<1 || id>WD_IMAGES || !t.images[id-1].data) FAIL("Missing image.");
+			struct wd_style st = WD_DEFAULT_STYLE;
+			st.image = id;
+			if (++pictures > WD_MAX_PICTURES || add_text(&t,WD_OBJECT,3,st,0)) FAIL("Document too large.");
+		} else if (*p == 'p' && p + 1 < le && p[1] == ' ') {
 			const char *s = p + 2;
 			int a, sp, li, he, f, sz, c;
 			if (pint(&s, le, &a) || pint(&s, le, &sp) || pint(&s, le, &li) || pint(&s, le, &he) || pint(&s, le, &f) || pint(&s, le, &sz) ||
@@ -824,6 +984,7 @@ static int load_vxd(struct wdoc *d, const char *data, size_t n, char *err, size_
 	}
 	if (!lineno) FAIL("The file is empty.");
 	if (!open) FAIL("The document has no paragraphs.");
+	if (check_rows(&t,0)) FAIL("Incomplete table row.");
 	if (add_newline(&t, mark)) FAIL("The document is too big for Writer.");
 #undef FAIL
 	free(tmp);
