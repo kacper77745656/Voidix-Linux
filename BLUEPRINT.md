@@ -1,3 +1,3 @@
 # Development notes
 
-Record verified m61 publication for m57
+Record m61 installation on the laptop
