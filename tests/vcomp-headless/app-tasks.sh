@@ -1,5 +1,5 @@
 #!/bin/sh
-# Probe real ribbon and Settings tabs at small sizes. All app state is private.
+# Probe real ribbon and Settings navigation at small sizes. All app state is private.
 set -eu
 B=${B:-$HOME/vwork/plain}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -10,16 +10,17 @@ for app in writer spreadsheet database settings; do
 	mkdir -p "$d/sock" "$d/home" "$d/root" "$d/look"
 	printf 'palette 4\nanim off\n' > "$d/look/look"
 	set --
+	ty=65
 	case $app in
 	writer) width=600; height=420; tx=246; ax=330; ay=105 ;;
 	spreadsheet) width=640; height=420; tx=244; ax=70; ay=111 ;;
 	database) width=880; height=520; tx=169; ax=292; ay=115 ;;
-	settings) width=780; height=540; tx=446; ax=571; ay=70; set -- --page 4 ;;
+	settings) width=780; height=540; tx=80; ty=364; ax=80; ay=406; set -- --page 4 ;;
 	esac
 	cat > "$d/script" <<SCRIPT
 650 move 4 330
 800 shot $d/start.ppm
-950 click $tx 65
+950 click $tx $ty
 1100 move 4 330
 1250 shot $d/tab.ppm
 1400 click $ax $ay
@@ -67,7 +68,7 @@ def pixels(name):
 a,b,c = map(pixels, ('start','tab','action'))
 def diff(x,y,start,end):
     return sum(i != j for i,j in zip(x[start*w:end*w],y[start*w:end*w]))
-assert diff(a,b,85,183)>500, app+' task tab did not change'
+assert diff(a,b,85,183)>500, app+' task did not change'
 if app=='writer':
     assert diff(b,c,86,158)>1200, 'Heading 1 not applied'
 elif app=='database':

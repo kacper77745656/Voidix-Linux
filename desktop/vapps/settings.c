@@ -59,10 +59,28 @@ static struct vwin *win;
 static struct vui ui;
 
 enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_ABOUT, PG_COUNT };
-static const char *const page_name[PG_COUNT] = { "Apps", "Wi-Fi", "Display and sound", "Power and security", "Personalisation", "About" };
-static const int page_icon[PG_COUNT] = { VK_ICON_APP, VK_ICON_WIFI, VK_ICON_BRIGHTNESS, VK_ICON_BATTERY, VK_ICON_IMAGE, VK_ICON_INFO };
-static const int page_order[PG_COUNT] = { PG_APPS, PG_WIFI, PG_DISPLAY, PG_LOOK, PG_POWER, PG_ABOUT };   /* in the sidebar */
-static int page;
+/* Retain the page numbers used by --page and by the underlying settings handlers. */
+struct destination { int page, tab, icon; const char *group, *name; };
+static const struct destination sidebar[] = {
+	{ PG_DISPLAY, 0, VK_ICON_BRIGHTNESS, "Device", "Display and sound" },
+	{ PG_WIFI,    0, VK_ICON_WIFI,       "Device", "Wi-Fi" },
+	{ PG_POWER,   0, VK_ICON_BATTERY,    "Device", "Power" },
+	{ PG_LOOK,    0, VK_ICON_BAR,        "Personalisation", "Desktop bar" },
+	{ PG_LOOK,    1, VK_ICON_COLOURS,    "Personalisation", "Colours" },
+	{ PG_LOOK,    2, VK_ICON_WINDOWS,    "Personalisation", "Windows" },
+	{ PG_LOOK,    3, VK_ICON_IMAGE,      "Personalisation", "Wallpaper" },
+	{ PG_APPS,    0, VK_ICON_APP,        "System", "Apps" },
+	{ PG_POWER,   1, VK_ICON_LOCK,       "System", "Security" },
+	{ PG_ABOUT,   0, VK_ICON_INFO,       "System", "About" },
+};
+#define DEST_COUNT ((int)(sizeof sidebar / sizeof *sidebar))
+static int destination(int pg, int tab)
+{
+	for (int i = 0; i < DEST_COUNT; i++)
+		if (sidebar[i].page == pg && sidebar[i].tab == tab) return i;
+	return 0;
+}
+static int page = PG_DISPLAY, side_off, reveal = 1;
 static int task[PG_COUNT];
 static int scroll_off[PG_COUNT], page_h[PG_COUNT];
 
@@ -673,7 +691,6 @@ static void change_disk_password(void)
 
 /* ---- drawing ----------------------------------------------------------------------------------------------------------- */
 
-#define SIDEBAR LOOK_SIDEBAR
 #define PAD LOOK_MARGIN
 
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
@@ -711,44 +728,50 @@ static void card(int x, int y, int w, int h) { vk_rrect_border(ui.cv, VX(&ui, x)
 
 static void draw_apps(int x, int y, int w)
 {
-	y = heading(x, y, w, "Apps", "Local allows home network access only. Changes apply on next launch.");
+	y = heading(x, y, w, "Apps", "Local means home network only. Applies next launch.");
 	mark_setting("App permissions", y);
 	if (!napps) { vui_text(&ui, x, y, S(&ui, 24), "No apps found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w); return; }
-	int rowh = S(&ui, 64), colw = S(&ui, 120), netw = S(&ui, 190);
+	int compact = w < S(&ui,620);
+	int rowh = S(&ui,compact ? 144 : 64), netw = S(&ui,190);
+	int colw = compact ? (w - netw)/2 : S(&ui,120);
 	int ic = x + w - 2 * colw - netw;   /* internet column (wider since 2026-11-27: On / Local / Off) */
-	card(x, y, w, napps * rowh + S(&ui, 40));
+	card(x, y, w, napps * rowh + (compact ? 0 : S(&ui,40)));
 	int hy = y + S(&ui, 8);
-	vui_text(&ui, x + S(&ui, 16), hy, S(&ui, 24), "App", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, S(&ui, 200));
+	if (!compact) vui_text(&ui, x + S(&ui, 16), hy, S(&ui, 24), "App", S(&ui, 12), C_TEXT2, VK_SEMIBOLD, S(&ui, 200));
 	const char *cols[3] = { "Internet", "Background", "Trusted" };
-	for (int c = 0; c < 3; c++) {
-		int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), cols[c]);
-		int cx = c ? ic + netw + (c - 1) * colw : ic, cw = c ? colw : netw;
-		vui_text(&ui, cx + (cw - tw) / 2, hy, S(&ui, 24), cols[c], S(&ui, 12), C_TEXT2, VK_SEMIBOLD, cw);
-	}
-	y += S(&ui, 40);
+	if (!compact) y += S(&ui,40);
 	for (int i = 0; i < napps; i++) {
 		struct app *a = &apps[i];
 		int ry = y + i * rowh;
 		if (i) vui_divider(&ui, x + S(&ui, 16), ry, w - S(&ui, 32));
+		if (compact) hy = ry + S(&ui,55);
+		if (compact || i == 0) {
+			for (int c = 0; c < 3; c++) {
+				int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), cols[c]);
+				int cx = c ? ic + netw + (c - 1) * colw : ic, cw = c ? colw : netw;
+				vui_text(&ui, cx + (cw - tw) / 2, hy, S(&ui, 24), cols[c], S(&ui, 12), C_TEXT2, VK_SEMIBOLD, cw);
+			}
+		}
 		int isz = S(&ui, 32);
-		if (a->vk_icon != VK_ICON_NONE) vk_icon(ui.cv, a->vk_icon, VX(&ui, x + S(&ui, 16)), VY(&ui, ry + (rowh - isz) / 2), isz, C_LIGHT);
+		if (a->vk_icon != VK_ICON_NONE) vk_icon(ui.cv, a->vk_icon, VX(&ui, x + S(&ui, 16)), VY(&ui, ry + S(&ui,16)), isz, C_LIGHT);
 		else {
-			vk_rrect(ui.cv, (float)VX(&ui, x + S(&ui, 16)), (float)VY(&ui, ry + (rowh - isz) / 2), (float)isz, (float)isz, (float)S(&ui, 8), C_PANEL);
+			vk_rrect(ui.cv, (float)VX(&ui, x + S(&ui, 16)), (float)VY(&ui, ry + S(&ui,16)), (float)isz, (float)isz, (float)S(&ui, 8), C_PANEL);
 			char l[2] = { (char)toupper((unsigned char)a->name[0]), 0 };
 			int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 16), l);
-			vui_text(&ui, x + S(&ui, 16) + (isz - tw) / 2, ry + (rowh - isz) / 2, isz, l, S(&ui, 16), C_LIGHT, VK_SEMIBOLD, isz);
+			vui_text(&ui, x + S(&ui, 16) + (isz - tw) / 2, ry + S(&ui,16), isz, l, S(&ui, 16), C_LIGHT, VK_SEMIBOLD, isz);
 		}
-		int tx = x + S(&ui, 16) + isz + S(&ui, 12), tmax = ic - tx - S(&ui, 8);
+		int tx = x + S(&ui, 16) + isz + S(&ui, 12), tmax = (compact ? x + w : ic) - tx - S(&ui, 8);
 		int trusted = a->trusted;
 		vui_text(&ui, tx, ry + S(&ui, 10), S(&ui, 24), a->name, S(&ui, 15), C_TEXT, VK_SEMIBOLD, tmax);
 		vui_text(&ui, tx, ry + S(&ui, 32), S(&ui, 20), a->pkg_trusted ? "Voidix app" : trusted ? "Trusted: runs without the sandbox" : "Runs in the sandbox",
 		         S(&ui, 12), C_TEXT2, VK_REGULAR, tmax);
-		int ty = ry + (rowh - S(&ui, 24)) / 2;
+		int controls = ry + (compact ? S(&ui,80) : 0);
+		int ty = controls + S(&ui,20);
 		/* internet */
 		if (a->pkg_trusted) {
 			const char *t = "Always";
 			int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 13), t);
-			vui_text(&ui, ic + (netw - tw) / 2, ry, rowh, t, S(&ui, 13), C_TEXT2, VK_REGULAR, netw);
+			vui_text(&ui, ic + (netw - tw) / 2, controls, S(&ui,64), t, S(&ui, 13), C_TEXT2, VK_REGULAR, netw);
 		} else {
 			int ns = a->net, allow = -1;
 			if (trusted) {                              /* a trusted app has the internet unless it was switched off; no "local" */
@@ -759,7 +782,7 @@ static void draw_apps(int x, int y, int w)
 				static const int val[3] = { 1, 2, 0 };
 				int sel = ns == 1 ? 0 : ns == 2 ? 1 : ns == 0 ? 2 : -1;
 				int pw = S(&ui, 168), ph = S(&ui, 28);
-				int k = vui_choice(&ui, R(ic + (netw - pw) / 2, ry + (rowh - ph) / 2, pw, ph), lab, 3, sel, 1, C_TILE);
+				int k = vui_choice(&ui, R(ic + (netw - pw) / 2, controls + (S(&ui,64) - ph) / 2, pw, ph), lab, 3, sel, 1, C_TILE);
 				if (k >= 0 && k != sel) allow = val[k];
 			}
 			if (allow >= 0) {
@@ -825,7 +848,7 @@ static void draw_apps(int x, int y, int w)
 		char m[260];
 		snprintf(m, sizeof m, "Its internet is now %s, from its next start.", net_word(netask_allow));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 36), S(&ui, 20), m, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
-		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 56), S(&ui, 20), "To change it now the app has to be ended; unsaved work in it is lost.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 56), S(&ui, 20), "Ending the app now will discard unsaved work.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
 		if (vui_button(&ui, R(x + S(&ui, 16), y + S(&ui, 84), S(&ui, 110), S(&ui, 32)), "Next start", 0, 1)) { snprintf(apps_note, sizeof apps_note, "%s: internet %s from its next start.", nm, net_word(netask_allow)); netask_id[0] = 0; }
 		if (vui_button(&ui, R(x + S(&ui, 134), y + S(&ui, 84), S(&ui, 100), S(&ui, 32)), "End now", 2, 1)) {
 			if (app_end(netask_id)) snprintf(apps_note, sizeof apps_note, "%s was ended. Its internet is %s the next time you open it.", nm, net_word(netask_allow));
@@ -975,58 +998,73 @@ static int chips(int x, int y, int w, int current, const int *choices, const cha
 	return hit;
 }
 
+static void display_group(int x, int y, int w, int h, int icon, const char *name)
+{
+	vk_icon(ui.cv, icon, VX(&ui,x), VY(&ui,y-S(&ui,38)), S(&ui,24), C_LIGHT);
+	vui_text(&ui,x+S(&ui,34),y-S(&ui,40),S(&ui,28),name,S(&ui,18),C_TEXT,VK_SEMIBOLD,w-S(&ui,34));
+	vk_soft_rect(ui.cv,VX(&ui,x),VY(&ui,y),w,h,S(&ui,25),C_PANEL);
+}
+
+static int level(int x, int y, int w, const char *name, int *value, int max)
+{
+	int left = w / 3, right = S(&ui,58);
+	if (left > S(&ui,202)) left = S(&ui,202);
+	if (left < S(&ui,108)) left = S(&ui,108);
+	vui_text(&ui,x,y,S(&ui,30),name,S(&ui,16),C_TEXT,VK_SEMIBOLD,left);
+	if (max <= 0) {
+		vui_text(&ui,x+left,y,S(&ui,30),"Unavailable on this screen",S(&ui,13),C_TEXT2,VK_REGULAR,w-left);
+		return 0;
+	}
+	int changed = vui_slider(&ui,R(x+left,y,w-left-right,S(&ui,30)),value,max);
+	char text[24];
+	snprintf(text,sizeof text,"%d%%",(int)((100LL * *value + max/2)/max));
+	int tw = vk_text_width(ui.font,VK_SEMIBOLD,S(&ui,15),text);
+	vui_text(&ui,x+w-tw,y,S(&ui,30),text,S(&ui,15),C_LIGHT,VK_SEMIBOLD,tw);
+	return changed;
+}
+
 static void draw_display(int x, int y, int w)
 {
-	y = heading(x, y, w, "Display and sound", NULL);
-	int rowh = S(&ui, 72);
-	card(x, y, w, rowh);
-	mark_setting("Brightness", y);
-	/* brightness */
-	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Brightness", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	if (bright_steps > 0) {
-		int v = bright;
-		if (vui_slider(&ui, R(x + S(&ui, 8), y + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, bright_steps)) {
-			if (v < 1) v = 1;
-			bright = v;
-			power_send("brightness %d", v);
-		}
-	} else vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), "This screen's brightness cannot be changed.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
-	y += rowh + S(&ui, 16);
-	mark_setting("Screen dimming", y);
-	/* dimming when idle (maintainer, 2026-12-11: its own card under the brightness; vpower dims to 30% of the level) */
-	int dh = S(&ui, 84);
-	card(x, y, w, dh);
-	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Dim the screen after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	int c = chips(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_dim, dim_choices, dim_names, NCHOICES(dim_choices));
-	if (c >= 0) { idle_dim = dim_choices[c]; power_send("idle dim %d", idle_dim); }
-	y += dh + S(&ui, 8);
-	vui_text(&ui, x, y, S(&ui, 20), "Dims to 30% unless audio is playing.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
-	y += S(&ui, 36);
-	/* sound */
-	card(x, y, w, 3 * rowh);
-	/* volume */
-	mark_setting("Volume", y);
-	int vy = y;
-	char vl[40];
-	snprintf(vl, sizeof vl, "Volume  %d%%", muted ? 0 : volume);
-	vui_text(&ui, x + S(&ui, 16), vy + S(&ui, 10), S(&ui, 24), vl, S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	{
-		int v = volume;
-		if (vui_slider(&ui, R(x + S(&ui, 8), vy + S(&ui, 34), w - S(&ui, 16), S(&ui, 28)), &v, 100)) { volume = v; muted = 0; power_send("volume %d", v); }
+	int narrow = w < S(&ui,480), pad = S(&ui,narrow ? 14 : 24);
+	int left = x + pad, width = w - 2*pad;
+	y = heading(x,y-S(&ui,9),w,"Display and sound",NULL) + S(&ui,44);
+	display_group(x,y,w,S(&ui,214),VK_ICON_BRIGHTNESS,"Display");
+	mark_setting("Brightness",y);
+	int v = bright;
+	if (level(left,y+S(&ui,24),width,"Brightness",&v,bright_steps)) {
+		bright = v < 1 ? 1 : v;
+		power_send("brightness %d",bright);
 	}
-	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
-	mark_setting("Mute", y + rowh);
-	int my = y + rowh;
-	vui_text(&ui, x + S(&ui, 16), my + 0, rowh, "Mute", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	if (vui_toggle(&ui, x + w - S(&ui, 60), my + (rowh - S(&ui, 24)) / 2, muted, 1)) { muted = !muted; power_send("mute %d", muted); }
-	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
-	/* microphone (maintainer, 2026-11-09: switched on only by him, off at every start; only trusted apps can record, and a card says so) */
-	mark_setting("Microphone", y + 2 * rowh);
-	int my2 = y + 2 * rowh;
-	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 14), S(&ui, 24), "Microphone", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-	vui_text(&ui, x + S(&ui, 16), my2 + S(&ui, 38), S(&ui, 20), "Trusted apps only. Off at startup.", S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 100));
-	if (vui_toggle(&ui, x + w - S(&ui, 60), my2 + (rowh - S(&ui, 24)) / 2, mic, power_fd >= 0)) power_send("mic %d", !mic);
-	page_h[PG_DISPLAY] = y + 3 * rowh + S(&ui, 24);
+	vui_divider(&ui,left,y+S(&ui,77),width);
+	mark_setting("Screen dimming",y+S(&ui,77));
+	vui_text(&ui,left,y+S(&ui,94),S(&ui,26),"Dim the screen after",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
+	vui_text(&ui,left,y+S(&ui,120),S(&ui,22),narrow ? "Dims to 30% unless audio is playing." :
+	         "The screen dims to 30% unless audio is playing.",S(&ui,13),C_TEXT2,VK_REGULAR,width);
+	int sel = -1;
+	for (int i = 0; i < NCHOICES(dim_choices); i++) if (dim_choices[i] == idle_dim) sel = i;
+	int c = vui_choice(&ui,R(left,y+S(&ui,153),width,S(&ui,narrow ? 34 : 38)),
+	                   dim_names,NCHOICES(dim_choices),sel,1,C_TILE);
+	if (c >= 0 && c != sel) { idle_dim = dim_choices[c]; power_send("idle dim %d",idle_dim); }
+
+	y += S(&ui,284);
+	display_group(x,y,w,S(&ui,201),VK_ICON_VOLUME,"Sound");
+	mark_setting("Volume",y);
+	v = volume;
+	if (level(left,y+S(&ui,19),width,"Volume",&v,100)) {
+		volume = v; muted = 0; power_send("volume %d",v);
+	}
+	vui_divider(&ui,left,y+S(&ui,67),width);
+	mark_setting("Mute",y+S(&ui,67));
+	vui_text(&ui,left,y+S(&ui,67),S(&ui,58),"Mute",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
+	int tx = left + width - S(&ui,44);
+	if (vui_toggle(&ui,tx,y+S(&ui,84),muted,1)) { muted = !muted; power_send("mute %d",muted); }
+	vui_divider(&ui,left,y+S(&ui,125),width);
+	mark_setting("Microphone",y+S(&ui,125));
+	vui_text(&ui,left,y+S(&ui,140),S(&ui,24),"Microphone",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
+	vui_text(&ui,left,y+S(&ui,166),S(&ui,20),narrow ? "Trusted apps only. Off at startup." :
+	         "Only trusted apps can record. Off at startup.",S(&ui,13),C_TEXT2,VK_REGULAR,width-S(&ui,52));
+	if (vui_toggle(&ui,tx,y+S(&ui,151),mic,power_fd >= 0)) power_send("mic %d",!mic);
+	page_h[PG_DISPLAY] = y + S(&ui,230);
 }
 
 static int read_int(const char *p, int def)
@@ -1380,7 +1418,9 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 {
 	uint32_t *col = look_colour(i);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), title, S(&ui, 15), C_TEXT, VK_SEMIBOLD, S(&ui, 200));
-	vui_text(&ui, x + S(&ui, 200), y + S(&ui, 12), S(&ui, 24), note, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
+	int compact = w < S(&ui,520);
+	if (!compact)
+		vui_text(&ui, x + S(&ui, 200), y + S(&ui, 12), S(&ui, 24), note, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
 	int d = S(&ui, 28), gap = S(&ui, 8), sy = y + S(&ui, 44), sx = x + S(&ui, 16);
 	for (int k = 0; k < 10; k++) {
 		uint32_t c = look_swatches[i][k];
@@ -1395,13 +1435,14 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 3), C_OFF);   /* (a ring: dark ones show on the card) */
 		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 4), VK_RGB(c));
 	}
-	int bx = sx + 10 * (d + gap) + S(&ui, 8), bw = S(&ui, 84);
-	if (vui_button(&ui, R(bx, sy - S(&ui, 2), bw, S(&ui, 32)), custom_open == i ? "Close" : "Custom", custom_open == i, 1)) {
+	int bx = compact ? x + w - S(&ui,134) : sx + 10 * (d + gap) + S(&ui,8);
+	int by = compact ? y + S(&ui,24) : sy + d/2, bw = S(&ui,84);
+	if (vui_button(&ui, R(bx, by - S(&ui,16), bw, S(&ui, 32)), custom_open == i ? "Close" : "Custom", custom_open == i, 1)) {
 		custom_open = custom_open == i ? -1 : i;
 		if (custom_open == i) custom_from(*col);
 	}
-	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 11), C_OFF);
-	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 10), VK_RGB(*col));   /* the colour now */
+	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, by), (float)S(&ui, 11), C_OFF);
+	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, by), (float)S(&ui, 10), VK_RGB(*col));   /* the colour now */
 	int h = S(&ui, 88);
 	if (custom_open != i) return h;
 	int ly = y + h, sw = w - S(&ui, 140) - S(&ui, 16);
@@ -1442,7 +1483,7 @@ static int draw_look_more(int x, int y, int w)
 {
 	int rowh = S(&ui, 72);
 	if (task[PG_LOOK] == 1) {
-		y = section(x, y, w, "Colours");
+		mark_setting("Colours", y);
 		static const char *const titles[4] = { "Pill or bar", "Bar text and icons", "Accent", "Menus and panels" };
 		static const char *const notes[4] = {
 			"The pills or the bar at the bottom of the screen",
@@ -1541,7 +1582,7 @@ static void draw_look(int x, int y, int w)
 	if (task[PG_LOOK] == 0) {
 		int rowh = S(&ui, 72), lw = w - S(&ui, 32);
 		/* the pill or the bar */
-		y = section(x, y, w, "Desktop bar");
+		mark_setting("Desktop bar", y);
 		card(x, y, w, 6 * rowh);
 		int bx = x + w / 2, bw2 = w / 2 - S(&ui, 16);
 		vui_text(&ui, x + S(&ui, 16), y + 0, rowh, "Style", S(&ui, 15), C_TEXT, VK_SEMIBOLD, lw);
@@ -1903,8 +1944,6 @@ static void draw_about(int x, int y, int w)
 	page_h[PG_ABOUT] = y;
 }
 
-static const char *const personal[] = { "Bar", "Colours", "Windows", "Wallpaper" };
-static const char *const power[] = { "Power", "Security" };
 struct setting { int page, tab; const char *label, *keywords; };
 static const struct setting index_items[] = {
 	{ PG_APPS,0,"App permissions","internet local background trusted network access" },
@@ -1936,6 +1975,8 @@ static int search_id, results_off, result_index, follow_result;
 
 static void navigate(int dest, int tab, const char *label)
 {
+	if (task[dest] != tab) scroll_off[dest] = page_h[dest] = 0;
+	reveal = 1;
 	page = dest;
 	task[page] = tab;
 	target = label;
@@ -1951,11 +1992,12 @@ static void navigate(int dest, int tab, const char *label)
 
 static int matches_setting(const struct setting *item)
 {
+	const struct destination *d = &sidebar[destination(item->page,item->tab)];
 	char words[sizeof search], *rest = words, *word;
 	memcpy(words,search,sizeof words);
 	while ((word = strsep(&rest," "))) {
 		if (*word && !strcasestr(item->label,word) && !strcasestr(item->keywords,word) &&
-		    !strcasestr(page_name[item->page],word)) return 0;
+		    !strcasestr(d->name,word) && !strcasestr(d->group,word)) return 0;
 	}
 	return 1;
 }
@@ -1982,15 +2024,56 @@ static void results(struct vui_rect area, int x, int w, int enter)
 		if (vui_row(&ui,r,i==result_index,S(&ui,8))) chosen = i;
 		vui_text(&ui,x+S(&ui,14),y+S(&ui,4),S(&ui,24),hits[i]->label,S(&ui,15),C_TEXT,VK_SEMIBOLD,w-S(&ui,28));
 		const struct setting *hit = hits[i];
+		const struct destination *d = &sidebar[destination(hit->page,hit->tab)];
 		char location[96];
-		snprintf(location,sizeof location,"%s",page_name[hit->page]);
-		if (hit->page == PG_LOOK || hit->page == PG_POWER)
-			snprintf(location,sizeof location,"%s  /  %s",page_name[hit->page],
-			         hit->page == PG_LOOK ? personal[hit->tab] : power[hit->tab]);
+		snprintf(location,sizeof location,"%s  /  %s",d->group,d->name);
 		vui_text(&ui,x+S(&ui,14),y+S(&ui,27),S(&ui,20),location,S(&ui,12),C_TEXT2,VK_REGULAR,w-S(&ui,28));
 	}
 	vui_scroll_end(&ui);
 	if (chosen >= 0) navigate(hits[chosen]->page,hits[chosen]->tab,hits[chosen]->label);
+}
+
+/* Only the list moves. Its offset is independent of the content pane's touchpad rebound. */
+static void draw_sidebar(int sw, int height)
+{
+	int top = S(&ui,100), y = top, rows[DEST_COUNT], groups[DEST_COUNT] = {0};
+	int active = destination(page,task[page]);
+	for (int i = 0; i < DEST_COUNT; i++) {
+		if (!i || strcmp(sidebar[i].group,sidebar[i-1].group)) {
+			y += S(&ui,i ? 15 : 9);
+			groups[i] = y;
+			y += S(&ui,26);
+		}
+		rows[i] = y;
+		y += S(&ui,42);
+	}
+	struct vui_rect area = R(0,top,sw,height-top);
+	int total = y + S(&ui,3) - top, limit = total - area.h;
+	if (vui_over(&ui,area)) { side_off += ui.scroll; ui.scroll = 0; }
+	if (reveal) {
+		int first = groups[active] ? groups[active] : rows[active];
+		if (first - side_off < top) side_off = first - top;
+		if (rows[active] + S(&ui,42) - side_off > height) side_off = rows[active] + S(&ui,42) - height;
+		reveal = 0;
+	}
+	if (side_off > limit) side_off = limit;
+	if (side_off < 0) side_off = 0;
+	vui_scroll_part(&ui,area,top,height,side_off);
+	for (int i = 0; i < DEST_COUNT; i++) {
+		const struct destination *d = &sidebar[i];
+		if (groups[i]) vui_text(&ui,S(&ui,26),groups[i],S(&ui,24),d->group,S(&ui,13),C_TEXT2,VK_SEMIBOLD,sw-S(&ui,32));
+		struct vui_rect r = R(S(&ui,14),rows[i],sw-S(&ui,28),S(&ui,40));
+		int selected = active == i && !*search;
+		if (vui_row(&ui,r,selected,S(&ui,15))) navigate(d->page,d->tab,NULL);
+		vk_icon(ui.cv,d->icon,S(&ui,26),VY(&ui,r.y+S(&ui,9)),S(&ui,22),selected ? C_LIGHT : C_TEXT2);
+		vui_text(&ui,S(&ui,60),r.y,r.h,d->name,S(&ui,sw < S(&ui,240) ? 14 : 15),C_TEXT,
+		         selected ? VK_SEMIBOLD : VK_REGULAR,sw-S(&ui,76));
+	}
+	vui_scroll_end(&ui);
+	if (limit > 0) {
+		int th = area.h * area.h / total, ty = top + side_off * area.h / total;
+		vk_rrect(ui.cv,sw-S(&ui,7),ty,S(&ui,3),th,S(&ui,1),C_OFF);
+	}
 }
 
 static void draw(struct vwin *w, struct vk_canvas *c)
@@ -1998,7 +2081,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	(void)w;
 	vui_begin(&ui, c);
 	vk_fill(c, C_BG);
-	int sw = S(&ui, SIDEBAR);
+	int sw = S(&ui,c->w < S(&ui,900) ? LOOK_SIDEBAR : 250);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
 	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it (the
@@ -2006,64 +2089,43 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 52)), S(&ui, LOOK_TOP));
 	vui_text(&ui, S(&ui, LOOK_DOTS_W), 0, S(&ui, LOOK_TOP), "Settings", S(&ui, 15), C_TEXT, VK_SEMIBOLD, sw - S(&ui, LOOK_DOTS_W));
 	/* the sidebar */
-	int y = S(&ui, LOOK_TOP);
+	int y = S(&ui,57);
 	search_id = ui.nid;
 	char previous[sizeof search];
 	memcpy(previous, search, sizeof search);
 	int pending = ui.focus == -2;
 	if (pending) ui.focus = -1;
 	int clear = *search != 0;
-	int enter = vui_field(&ui,R(S(&ui,10),y,sw-S(&ui,clear ? 58 : 20),S(&ui,34)),search,sizeof search,0,"Search   Ctrl+F");
-	if (clear && vui_button(&ui,R(sw-S(&ui,44),y,S(&ui,34),S(&ui,34)),"×",0,1)) enter = -1;
+	int enter = vui_field(&ui,R(S(&ui,15),y,sw-S(&ui,clear ? 72 : 30),S(&ui,38)),search,sizeof search,0,"Search   Ctrl+F");
+	if (!*search && ui.focus != search_id && !pending) {
+		vk_soft_rect(c,S(&ui,15),y,sw-S(&ui,30),S(&ui,38),S(&ui,14),C_TILE);
+		vk_icon(c,VK_ICON_SEARCH,S(&ui,27),y+S(&ui,10),S(&ui,18),C_TEXT2);
+		vui_text(&ui,S(&ui,53),y,S(&ui,38),"Search",S(&ui,14),C_TEXT2,VK_REGULAR,sw-S(&ui,132));
+		vui_text(&ui,sw-S(&ui,72),y,S(&ui,38),"Ctrl+F",S(&ui,12),C_TEXT2,VK_REGULAR,S(&ui,55));
+	}
+	if (clear && vui_button(&ui,R(sw-S(&ui,53),y,S(&ui,38),S(&ui,38)),"×",0,1)) enter = -1;
 	if (pending && ui.focus < 0) ui.focus = -2;
 	if (enter < 0) { search[0] = 0; vui_focus(&ui,-1); }
 	if (strcmp(previous,search)) {
 		results_off = result_index = 0;
 		if (clear != (*search != 0)) vwin_redraw(win);
 	}
-	y += S(&ui,44);
-	for (int oi = 0; oi < PG_COUNT; oi++) {
-		int i = page_order[oi];
-		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
-		if (vui_row(&ui, r, page == i, (float)S(&ui, 10))) {
-			navigate(i,task[i],NULL);
-		}
-		vk_icon(c, page_icon[i], r.x + S(&ui, LOOK_INSET), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), page == i ? C_LIGHT : C_TEXT2);
-		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, page_name[i], S(&ui, 14), page == i ? C_LIGHT : C_TEXT, page == i ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
-		y += S(&ui, 48);
-	}
+	draw_sidebar(sw,c->h);
 	/* the page, in a scroll area */
 	struct vui_rect area = R(sw + S(&ui, 1), 0, c->w - sw - S(&ui, 1), c->h);
 
-	int cx = area.x + S(&ui, PAD), cw = area.w - 2 * S(&ui, PAD);
+	int margin = S(&ui,c->w < S(&ui,760) ? 16 : PAD);
+	int cx, cw = area.w - 2 * margin;
 	if (cw > S(&ui, 760)) cw = S(&ui, 760);
 	cx = area.x + (area.w - cw) / 2;
 	if (*search) { results(area,cx,cw,enter == 1); vui_end(&ui); return; }
 	int cy = S(&ui, PAD);
 	if (page == PG_LOOK || page == PG_POWER) {
-		const char *const *labels = page == PG_LOOK ? personal : power;
-		int n = page == PG_LOOK ? 4 : 2;
-		vui_text(&ui,cx,S(&ui,14),S(&ui,36),page_name[page],S(&ui,24),C_TEXT,VK_SEMIBOLD,cw);
-		int tw = cw/n < S(&ui,126) ? cw/n : S(&ui,126);
-		for (int i=0; i<n; i++) {
-			struct vui_rect r = R(cx+i*tw,S(&ui,56),tw,S(&ui,36));
-			if (vui_row(&ui,r,0,S(&ui,6)) && i != task[page]) {
-				target = NULL;
-				task[page] = i;
-				if (page == PG_LOOK && i == 3) pics_scan();
-				scroll_off[page] = 0;
-				vui_focus(&ui,-1);
-				vwin_redraw(win);
-			}
-			int active = task[page] == i;
-			int px = S(&ui,tw < S(&ui,96) ? 12 : 14);
-			int text = vk_text_width(ui.font,VK_SEMIBOLD,px,labels[i]);
-			vui_text(&ui,r.x+(tw-text)/2,r.y,r.h,labels[i],px,active ? C_TEXT : C_TEXT2,VK_SEMIBOLD,tw);
-			if (active) vk_rrect(c,r.x+S(&ui,6),r.y+r.h-S(&ui,3),tw-S(&ui,12),S(&ui,3),S(&ui,1),C_LIGHT);
-		}
-		area.y = S(&ui,94);
+		const char *title = sidebar[destination(page,task[page])].name;
+		vui_text(&ui,cx,S(&ui,22),S(&ui,36),title,S(&ui,26),C_TEXT,VK_SEMIBOLD,cw);
+		area.y = S(&ui,68);
 		area.h -= area.y;
-		cy = area.y + S(&ui,16);
+		cy = area.y + S(&ui,8);
 	}
 	vui_scroll_begin(&ui, area, page_h[page], &scroll_off[page]);
 	target_x = cx - S(&ui, 9);
@@ -2114,7 +2176,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	if (ui.focus < 0 && (mods & VW_CTRL) && code == KEY_W) { vwin_quit(win); return; }
 	vui_key(&ui, code, ch, mods);
 }
-static void on_resized(struct vwin *w) { ui.s = w->scale; }
+static void on_resized(struct vwin *w) { ui.s = w->scale; reveal = 1; }
 static long long quit_at;
 static void on_timer(struct vwin *w)
 {
@@ -2142,7 +2204,7 @@ int main(int argc, char **argv)
 	if (getenv("VSETTINGS_ROOT")) root = getenv("VSETTINGS_ROOT");
 	int shot = 0;
 	for (int i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "--page") && i + 1 < argc) page = atoi(argv[++i]) % PG_COUNT;
+		if (!strcmp(argv[i], "--page") && i + 1 < argc) page = (unsigned)atoi(argv[++i]) % PG_COUNT;
 		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--pick") && i + 1 < argc) pick = atoi(argv[++i]);
 	}

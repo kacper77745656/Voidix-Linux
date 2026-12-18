@@ -39,7 +39,7 @@ SCRIPT
 2550 shot $d/windows.ppm
 2710 click 58 65
 2900 type wallpaper
-3150 click 190 65
+3150 click 215 75
 3420 shot $d/cleared.ppm
 3600 click 60 65
 3850 type opacity
@@ -118,8 +118,8 @@ def rect(name,x,y,w,h):
     pixels = (t/(name+'.ppm')).read_bytes().split(b'\n',3)[3]
     return b''.join(pixels[(i*1000+x)*3:(i*1000+x+w)*3] for i in range(y,y+h))
 def marker(name):
-    col = rect('settings/'+name,243,94,1,446)
-    return [i for i in range(446) if col[i*3+2]>120]
+    col = rect('settings/'+name,277,68,1,472)
+    return [i for i in range(472) if col[i*3+2]>120]
 opacity, speed = marker('jump'), marker('windows')
 assert len(opacity)>=24 and len(speed)>=24 and speed[0]>opacity[0], (opacity,speed)
 assert marker('cleared')==speed and marker('mouse')==opacity, 'Clear or click on result failed'

@@ -1,3 +1,3 @@
 # Development notes
 
-Preview grouped navigation and display controls for Settings
+Group Settings destinations and keep search visible in compact windows

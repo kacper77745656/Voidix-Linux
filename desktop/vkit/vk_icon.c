@@ -18,6 +18,9 @@ struct def { const char *name; float stroke; const char *ops; };
 #define PATH_HOME "PM3 10.4L12 3L21 10.4M4.9 9V18.5a2 2 0 0 0 2 2H9.8V15.3a1.1 1.1 0 0 1 1.1-1.1h2.2a1.1 1.1 0 0 1 1.1 1.1V20.5h2.9a2 2 0 0 0 2-2V9"
 #define PATH_FILES "PM2.7 6.1a1.9 1.9 0 0 1 1.9-1.9h5.2a1.9 1.9 0 0 1 1.9 1.9h7.6a2 2 0 0 1 2 2v9.8a2 2 0 0 1-2 2H4.7a2 2 0 0 1-2-2zM2.7 9.2h18.6"
 static const struct def defs[VK_ICON_COUNT] = {
+	[VK_ICON_BAR]         = { "bar", 1.7f, "R3 5 18 14 3|PM7 15h10" },
+	[VK_ICON_COLOURS]     = { "colours", 1.7f, "C5 12 3.1|C12 12 3.1|C19 12 3.1" },
+	[VK_ICON_WINDOWS]     = { "windows", 1.7f, "R8 3 14 13 2.5|PM5 8a2.5 2.5 0 0 0-2.5 2.5v8a2.5 2.5 0 0 0 2.5 2.5h9a2.5 2.5 0 0 0 2.5-2.5" },
 	[VK_ICON_MINIMISE]    = { "minimise", 1.7f, "PM5 12h14" },
 	[VK_ICON_MAXIMISE]    = { "maximise", 1.7f, "R6 6 12 12 1.5" },
 	[VK_ICON_CLOSE]       = { "close", 1.8f, "PM6.5 6.5l11 11M17.5 6.5l-11 11" },

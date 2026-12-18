@@ -11,7 +11,7 @@ Keep the window controls together at the upper left in the order Close, Maximise
 | Where | What someone should recognise immediately |
 | --- | --- |
 | Writer, Spreadsheet, Database | The current document, File and the active ribbon tab. Switching tabs keeps file actions available. |
-| Settings | The current category in the sidebar, its task tabs and the search field. A search result leads to the control itself. |
+| Settings | Keep search pinned above Device, Personalisation and System. Highlight the current destination. A search result reveals both the destination and the control. |
 | Files | The current location, the selected items and the destination of a file operation. |
 | Image Viewer, PDF Viewer | The file being viewed, how to fit it to the window and how to see it at actual size. |
 | Terminal, Snipping, Activity | The active session, capture mode or selected process. Keep the header compact. |
@@ -79,6 +79,7 @@ Try closing a changed document, cancelling, then continuing to edit. Also try op
 
 ## Current gaps and evidence
 
+- [Settings navigation](../tests/vcomp-headless/settings-sidebar.sh) checks all ten destinations, pinned search and the narrow colour editor.
 - [Escape and close checks](../tests/vcomp-headless/escape.sh) cover both viewers and Snipping. An area capture started from the Snipping window returns there on Esc. A capture started directly by Super+Shift+S ends when cancelled.
 - On m61, Writer ignored a PNG offer. The source fix is covered by [the Snipping and Writer test](../tests/vcomp-headless/snip-writer.sh). Run it normally for redo and with `button` for the Paste button after undo. Both check the saved bytes. Reopening and physical laptop checks are separate.
 - Empty viewers explain which files to drop. A keyboard Open action in these windows is still missing.
