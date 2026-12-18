@@ -1,3 +1,3 @@
 # Development notes
 
-Choose symmetrical soft curves and outline icons for Voidix
+Compare soft depth and tactile selection against the symmetrical Snipping design
