@@ -1,3 +1,3 @@
 # Development notes
 
-Group Settings destinations and keep search visible in compact windows
+Explore the three desktop bar layouts in an isolated interactive preview
