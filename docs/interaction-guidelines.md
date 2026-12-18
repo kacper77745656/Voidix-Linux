@@ -18,6 +18,12 @@ Keep the window controls together at the upper left in the order Close, Maximise
 
 Check the smallest supported window and the normal laptop scale. A primary action that disappears at the minimum width is a navigation problem.
 
+## Keep shapes symmetrical
+
+Use [A, Soft curves](balanced-organic.png) as the visual reference. Give each control the same curve at all four corners. Use simple outline icons and keep the workspace quiet.
+
+In Snipping, compare Area and Full screen side by side. Their tiles should have equal widths and matching insets. Align the icons and text across the pair. Check that the selected delay has equal space above and below it. Repeat at the smallest window size and at laptop scale.
+
 ## Give familiar actions a stable meaning
 
 The focused control gets the action. Pasting into Writer's Find field edits the query. Pasting into the page edits the document. A dialog owns input while it is open. A single key press should have one effect.

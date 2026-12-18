@@ -1,3 +1,3 @@
 # Development notes
 
-Record balanced organic direction and compare two Snipping concepts
+Choose symmetrical soft curves and outline icons for Voidix
