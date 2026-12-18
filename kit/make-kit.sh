@@ -58,8 +58,8 @@ mkdir -p "$K/recipes" "$K/devices"
 cp "$R/kit/go.sh" "$R/kit/build-set.sh" "$R/kit/boot-part.sh" "$K/"
 cp -a "$R/devices/galaxybook5pro" "$K/devices/"
 for r in $ROUND; do
-	if [ "$r" = voidix-desktop ]; then
-		# make dist leaves older archives beside the recipe on a long-lived checkout.
+	if [ "$r" = voidix-desktop ] || [ "$r" = mistral ]; then
+		# Source exports leave older archives beside the recipe on a long-lived checkout.
 		mkdir "$K/recipes/$r"
 		cp -a "$R/recipes/$r/info" "$R/recipes/$r/build" "$R/recipes/$r/$(field "$r" source)" "$K/recipes/$r/"
 	else

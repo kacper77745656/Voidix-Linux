@@ -1,3 +1,3 @@
 # Development notes
 
-Ship Mistral preview with a wind icon and restore four-square Home in m63
+Ship Mistral 0.6 in m64 with native controls, display scaling and startup cookie choice

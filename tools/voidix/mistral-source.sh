@@ -1,7 +1,7 @@
 #!/bin/sh
 # Export only build inputs from the separate browser checkout. Run at the Voidix repo root.
 set -eu
-rev=d39857c394fc85cda365ef99e8a8e245e5615cd6
+rev=6f513ec6b5e4f49122b5023b062dbae9ffc37196
 dir=recipes/mistral
 file=$(sed -n 's/^source *= *//p' "$dir/info")
 tmp=$(mktemp "$dir/.source.XXXXXX")
