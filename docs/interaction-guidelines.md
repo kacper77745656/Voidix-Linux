@@ -26,7 +26,7 @@ In Snipping, compare Area and Full screen side by side. Their tiles should have 
 
 ## Check icons at toolbar size
 
-Use [row 01, Refined outlines](icon-styles.png) as the reference. Keep stroke weight visually consistent and use rounded ends and joins. Compare each icon at 44 and 20 logical pixels. At the smaller size, check that the folder tab, the Trash handle and the gap inside the Home doorway remain clear. Check the shape in a single colour before adding an accent.
+Use [row 01, Refined outlines](icon-styles.png) as the reference. Keep stroke weight visually consistent and use rounded ends and joins. Compare each icon at 44 and 20 logical pixels. At the smaller size, check that the folder tab, the Trash handle and the doorway on the Files Home icon remain clear. Use the original four squares for the desktop Home menu and its Settings preview. Check the shape in a single colour before adding an accent.
 
 ## Use colour to show what changed
 

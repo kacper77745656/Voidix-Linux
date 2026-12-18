@@ -1,3 +1,3 @@
 # Development notes
 
-Record verified m62 publication and installation for the next restart
+Restore the four-square Home menu icon and keep the house in Files
