@@ -1,3 +1,3 @@
 # Development notes
 
-Record Voidix design and personalisation direction
+Record predictable layouts and m61 usability checks
