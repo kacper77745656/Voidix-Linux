@@ -53,7 +53,7 @@ struct priv {
 	struct wl_data_device *dd;
 	struct wl_data_source *src;
 	struct wl_data_offer *offer;
-	int offer_text;
+	int offer_text, offer_png;
 	char *clip;                    /* the text we offer */
 	uint32_t serial;               /* newest input serial */
 	int comp_version;
@@ -505,7 +505,7 @@ static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
 static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
 
-/* ---- the clipboard (plain text) ---------------------------------------------------------------------------------------- */
+/* ---- the clipboard (text and PNG) ---------------------------------------------------------------------------------------- */
 
 static void src_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
 static void src_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
@@ -547,6 +547,7 @@ static void offer_offer(void *data, struct wl_data_offer *o, const char *mime)
 	struct priv *p = data;
 	(void)o;
 	if (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING")) p->offer_text = 1;
+	if (!strcmp(mime, "image/png")) p->offer_png = 1;
 }
 static void offer_src_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -556,7 +557,7 @@ static void dd_data_offer(void *data, struct wl_data_device *d, struct wl_data_o
 {
 	struct priv *p = data;
 	(void)d;
-	p->offer_text = 0;
+	p->offer_text = p->offer_png = 0;
 	wl_data_offer_add_listener(o, &offer_listener, p);
 }
 static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
@@ -570,7 +571,7 @@ static void dd_selection(void *data, struct wl_data_device *d, struct wl_data_of
 	(void)d;
 	if (p->offer) wl_data_offer_destroy(p->offer);
 	p->offer = o;
-	if (!o) p->offer_text = 0;
+	if (!o) p->offer_text = p->offer_png = 0;
 }
 static const struct wl_data_device_listener dd_listener = { dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
@@ -590,39 +591,70 @@ void vwin_clip_set(struct vwin *w, const char *utf8)
 	wl_display_flush(p->dpy);
 }
 
+/* Read one byte beyond the limit to distinguish an exact fit from a truncated transfer. */
+static char *clip_read(struct priv *p, const char *mime, size_t limit, size_t *len)
+{
+	*len = 0;
+	if (limit == SIZE_MAX) return NULL;
+	int fds[2];
+	if (pipe2(fds, O_CLOEXEC)) return NULL;
+	wl_data_offer_receive(p->offer, mime, fds[1]);
+	close(fds[1]);
+	wl_display_flush(p->dpy);
+	size_t cap = limit < 4096 ? limit + 1 : 4096, n = 0;
+	char *buf = malloc(cap);
+	long long end = vwin_now_ms() + 1500;
+	while (buf && n <= limit) {
+		if (n == cap) {
+			cap = cap > limit / 2 ? limit + 1 : cap * 2;
+			char *nb = realloc(buf, cap);
+			if (!nb) break;
+			buf = nb;
+		}
+		long long left = end - vwin_now_ms();
+		if (left <= 0) break;
+		struct pollfd pf = { fds[0], POLLIN, 0 };
+		int ready = poll(&pf, 1, (int)left);
+		if (ready < 0 && errno == EINTR) continue;
+		if (ready <= 0) break;
+		ssize_t r = read(fds[0], buf + n, cap - n);
+		if (r < 0 && errno == EINTR) continue;
+		if (r < 0) break;
+		if (!r) {
+			if (!n) break;
+			close(fds[0]);
+			buf[n] = 0;
+			*len = n;
+			return buf;
+		}
+		n += (size_t)r;
+	}
+	close(fds[0]);
+	free(buf);
+	if (n > limit) *len = n;
+	return NULL;
+}
+
+int vwin_clip_has_png(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	return !p->src && p->offer && p->offer_png;
+}
+
+unsigned char *vwin_clip_png(struct vwin *w, size_t limit, size_t *len)
+{
+	*len = 0;
+	if (!vwin_clip_has_png(w)) return NULL;
+	return (unsigned char *)clip_read(w->priv, "image/png", limit, len);
+}
+
 char *vwin_clip_get(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	if (p->src && p->clip) return strdup(p->clip);        /* our own: no round trip */
 	if (!p->offer || !p->offer_text) return NULL;
-	int fds[2];
-	if (pipe2(fds, O_CLOEXEC)) return NULL;
-	wl_data_offer_receive(p->offer, "text/plain;charset=utf-8", fds[1]);
-	close(fds[1]);
-	wl_display_flush(p->dpy);
-	size_t cap = 4096, n = 0;
-	char *buf = malloc(cap);
-	if (!buf) { close(fds[0]); return NULL; }
-	long long end = vwin_now_ms() + 1500;
-	for (;;) {
-		long long left = end - vwin_now_ms();
-		if (left <= 0) break;
-		struct pollfd pf = { fds[0], POLLIN, 0 };
-		if (poll(&pf, 1, (int)left) <= 0) break;
-		if (n + 4096 > cap) {
-			if (cap > (1u << 24)) break;
-			char *nb = realloc(buf, cap *= 2);
-			if (!nb) break;
-			buf = nb;
-		}
-		ssize_t r = read(fds[0], buf + n, cap - n - 1);
-		if (r <= 0) break;
-		n += (size_t)r;
-	}
-	close(fds[0]);
-	buf[n] = 0;
-	if (!n) { free(buf); return NULL; }
-	return buf;
+	size_t len;
+	return clip_read(p, "text/plain;charset=utf-8", (1u << 25) - 1, &len);
 }
 
 /* ---- start-up ---------------------------------------------------------------------------------------------------------- */

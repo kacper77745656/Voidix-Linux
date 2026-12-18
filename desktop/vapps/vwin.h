@@ -1,5 +1,5 @@
 /* vwin: a window for our own apps (milestone 9b). One xdg-toplevel with a software-drawn picture (vkit), the mouse,
- * the keyboard (with key repeat, which the compositor leaves to the app), scrolling, the clipboard (plain text) and a
+ * the keyboard (with key repeat, which the compositor leaves to the app), scrolling, the clipboard (text and PNG) and a
  * small event loop with one timer and a few extra file descriptors. Written on plain libwayland like any app.
  *
  * Everything the app sees is in PHYSICAL pixels (a window of 900 x 600 logical pixels on the 2x screen is 1800 x 1200 here);
@@ -104,6 +104,9 @@ void vwin_move(struct vwin *w);
 void vwin_resize(struct vwin *w, unsigned edges);
 void vwin_minimize(struct vwin *w);
 void vwin_toggle_maximize(struct vwin *w);
+/* Returns malloc'd bytes, or NULL on failure. An oversized offer sets *len to limit + 1. */
+int vwin_clip_has_png(struct vwin *w);
+unsigned char *vwin_clip_png(struct vwin *w, size_t limit, size_t *len);
 void vwin_clip_set(struct vwin *w, const char *utf8);
 char *vwin_clip_get(struct vwin *w);               /* the clipboard's text, malloc'd, or NULL */
 void vwin_destroy(struct vwin *w);

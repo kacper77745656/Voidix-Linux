@@ -1,3 +1,3 @@
 # Development notes
 
-Record predictable layouts and m61 usability checks
+Paste Snipping PNGs directly into Writer through vwin

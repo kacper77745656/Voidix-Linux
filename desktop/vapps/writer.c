@@ -876,8 +876,18 @@ static void copy_sel(void)
 	vwin_clip_set(win, t);
 }
 
+static void insert_picture_data(const unsigned char *data, size_t len, int replace);
+
 static void paste(void)
 {
+	if (vwin_clip_has_png(win)) {
+		size_t len, limit = WD_MEDIA_MAX - doc->media_bytes;
+		unsigned char *data = vwin_clip_png(win, limit, &len);
+		if (!data && len <= limit) say("Could not read the picture from the clipboard.");
+		else insert_picture_data(data, len, 1);
+		free(data);
+		return;
+	}
 	char *s = vwin_clip_get(win);
 	if (!s) return;
 	size_t n = strlen(s);
@@ -1203,22 +1213,33 @@ static void draw_picture(struct vk_canvas *c, int id, int x, int y, int w, int h
 	else vk_image_draw(c,&p->image,x,y);
 }
 
+static void insert_picture_data(const unsigned char *data, size_t len, int replace)
+{
+	int w,h;
+	if (len > WD_MEDIA_MAX-doc->media_bytes)
+		show_message("Picture too large","Embedded images can use up to 24 MiB per document.");
+	else if (len<8 || decode_picture(data,len,0,0,&w,&h,NULL))
+		show_message("Cannot insert picture","Choose a supported PNG or baseline JPEG.");
+	else {
+		checkpoint(0);
+		/* Insert after the selection first so failure leaves its contents intact. */
+		if (wd_picture(doc,replace ? sel_hi() : caret,data,len,w,h)) say("Cannot add more pictures.");
+		else {
+			if (replace) delete_selection();
+			txt_ok = 0;
+			set_caret(caret+3,0,0);
+			ensure_visible();
+		}
+	}
+}
+
 static void insert_picture(const char *path)
 {
 	char err[200];
 	size_t len;
 	char *data = read_file(path,&len,err,sizeof err);
 	if (!data) { show_message("Cannot insert picture","%s",err); return; }
-	int w,h;
-	if (len > WD_MEDIA_MAX-doc->media_bytes)
-		show_message("Picture too large","Embedded images can use up to 24 MiB per document.");
-	else if (len<8 || decode_picture((unsigned char *)data,len,0,0,&w,&h,NULL))
-		show_message("Cannot insert picture","Choose a supported PNG or baseline JPEG.");
-	else {
-		checkpoint(0);
-		if (wd_picture(doc,caret,data,len,w,h)) say("Cannot add more pictures.");
-		else { txt_ok = 0; set_caret(caret+3,0,0); ensure_visible(); }
-	}
+	insert_picture_data((const unsigned char *)data, len, 0);
 	free(data);
 }
 
