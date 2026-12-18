@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Voidix next to Arch on the laptop's 1 TB SSD (maintainer, 2026-11-13). Run as root from Arch on the laptop,
+# Legacy dual-boot layout. Run from Arch as root,
 # with the Voidix stick plugged in. One step at a time; each step checks what it needs and stops at anything unexpected.
 #
 #   sh ssd-install.sh check        read only: shows the disk and what would be done
@@ -10,19 +10,18 @@
 #                                  onto it file by file, and the stick's boot partition plus the new boot file onto
 #                                  the new boot partition (the stick is only read)
 #   sh ssd-install.sh bootentry    adds "Voidix" to the laptop's boot menu and keeps the boot order as it was
-#                                  (Windows stays first)
 #
-# Decisions (maintainer, 2026-11-13, one at a time): Voidix next to Arch on the 1 TB SSD, 200 GB, its own 512 MB boot
-# partition, a copy of the stick's system, password "voidix" for now, Windows stays the default.
+# Use the volume IDs and verified EFI digest for the target installation.
+
 set -eu
-DISK=${DISK:-/dev/nvme1n1}
+: "${DISK:?set the target disk}"
 ARCH_PARTNO=2
 ESP_MIB=${ESP_MIB:-512}
 LUKS_MIB=${LUKS_MIB:-204800}                      # 200 GiB
-: "${LUKS_UUID:?set LUKS_UUID for the target}"
-: "${ESP_ID:?set ESP_ID for the target}"
-: "${STICK_UUID:?set STICK_UUID for the target}"
-: "${BOOT_SHA256:?set BOOT_SHA256 for the target}"
+: "${LUKS_UUID:?set LUKS_UUID for this installation}"
+: "${ESP_ID:?set ESP_ID for this installation}"
+: "${STICK_UUID:?set STICK_UUID for this installation}"
+: "${BOOT_SHA256:?set BOOT_SHA256 for this installation}"
 ARCH_ROOT=${ARCH_ROOT:-/}                         # where Arch's btrfs is mounted (tests use another folder)
 MNT=${MNT:-/mnt/voidix-install}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -195,7 +194,7 @@ cmd_copy() {
 	fi
 	say "3/6 opening the stick (type the password)"
 	# Not --readonly: if the stick was not shut down cleanly, ext4 must replay its journal, which needs a writable
-	# device even for a read-only mount (maintainer first run, 2026-11-14: "cannot mount ... read-only"). The file
+	# device even for a read-only mount. The file
 	# system itself is mounted read only; only the journal replay writes, as Voidix would at its next start.
 	if [ -e /dev/mapper/voidix-stick ] && [ "$(cat /sys/block/$(basename "$(readlink -f /dev/mapper/voidix-stick)")/ro)" = 1 ]; then
 		cryptsetup close voidix-stick

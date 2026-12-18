@@ -141,9 +141,7 @@ static int buf_make(struct priv *p, struct buf *b, int w, int h)
 	return 0;
 }
 
-/* Which parts of the picture changed since the last one given to the compositor: vkit/vk_dmg.c (maintainer, 2026-11-15: the GPU
-   went to 28 % while the pointer moved over Activity: every change, even one line's highlight, was reported as "the whole
-   window"; rows then, since 2026-12-06 boxes of whole tiles in the changed rows). */
+/* Which parts of the picture changed since the last one given to the compositor: vkit/vk_dmg.c. */
 
 void vwin_touched(struct vwin *w, int y0, int y1)
 {

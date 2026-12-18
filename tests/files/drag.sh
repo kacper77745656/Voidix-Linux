@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-25) Dragging in the Files app (desktop/vapps/files.c, "dragging things onto folders"). maintainer: "File dragging in
-# the files app doesnt work which means i cant sort things into folders"; he chose drops "everywhere": folder rows, the
+# Drop targets include folder rows,
 # sidebar places (Trash = move to the Trash), the pieces of the path; Ctrl at the drop copies (not tested: hh cannot hold a key).
 # Headless compositor 2880 x 1800, scale 2; the window's logical pixels + (170, 110) are hh's click coordinates.
 # Home: Documents/{Sub/, a.txt, b.txt}, Downloads, Gallery, Projects, notes.txt, todo.txt. Steps:

@@ -1,5 +1,5 @@
 [ -n "$VX_HOST" ] && { echo "ffmpeg is built in normal mode only"; exit 1; }
-# Voidix's choices (maintainer, 2026-11-09): upstream FFmpeg for now, decoders only, to be replaced by our own decoder after 1.0.
+# Voidix's choices: upstream FFmpeg for now, decoders only, to be replaced by our own decoder after 1.0.
 # LGPL build (no GPL parts, no nonfree). Release 2 (2026-11-15, Mistral: "video and sound" in its first version): WebKit plays
 # media through GStreamer, whose FFmpeg plugin (gst-libav) decodes in software what the GPU does not (the GPU decodes through
 # GStreamer's VA-API plugin), so the open formats LibreWolf carried itself are here now; gst-libav also links libavformat and

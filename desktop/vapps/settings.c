@@ -1,4 +1,4 @@
-/* vsettings: the Settings app (milestone 9b, maintainer 2026-11-08). Runs as root and is one of our own (trusted) apps.
+/* vsettings: the Settings app. Runs as root and is one of our own (trusted) apps.
  *
  *   Apps                 per app: internet allowed, may run in the background, trusted (the files in /etc/voidix that
  *                        vapp, vcomp and vshell read: network, background, trusted)
@@ -777,7 +777,7 @@ static void draw_apps(int x, int y, int w)
 			if (trusted) {                              /* a trusted app has the internet unless it was switched off; no "local" */
 				int on = ns != 0;
 				if (vui_toggle(&ui, ic + (netw - S(&ui, 44)) / 2, ty, on, 1)) allow = !on;
-			} else {                                    /* the sandbox: On / Local only / Off (maintainer, 2026-11-27) */
+			} else {                                    /* the sandbox: On / Local only / Off */
 				static const char *const lab[3] = { "On", "Local", "Off" };
 				static const int val[3] = { 1, 2, 0 };
 				int sel = ns == 1 ? 0 : ns == 2 ? 1 : ns == 0 ? 2 : -1;
@@ -971,8 +971,7 @@ static void draw_wifi(int x, int y, int w)
 	page_h[PG_WIFI] = y + S(&ui, 24);
 }
 
-/* The times for the idle rows (Power and security) and for dimming (Display and sound; maintainer, 2026-12-11: short ones,
-   "Never" turns dimming off). Seconds, 0 = never. */
+/* The times for the idle rows (Power and security) and for dimming. Seconds, 0 = never. */
 static const int idle_choices[] = { 0, 60, 120, 300, 600, 900, 1800, 3600 };
 static const char *const idle_names[] = { "Never", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "1 hour" };
 static const int dim_choices[] = { 0, 30, 60, 120, 300, 600, 900 };
@@ -1075,7 +1074,7 @@ static int read_int(const char *p, int def)
 	return v;
 }
 
-/* ---- Personalisation (maintainer, 2026-11-22) --------------------------------------------------------------------------------- */
+/* ---- Personalisation --------------------------------------------------------------------------------- */
 /* The look file (vcomp/look.h) is written here and read by the shell and the compositor, which change at once. While a slider
    is dragged it is written at most every 150 ms (and once more at the end). A wallpaper from one of the user's pictures
    (PNG or JPEG in Gallery or Downloads) is decoded by a child process that gives up root first (user nobody, no new rights,
@@ -1086,8 +1085,7 @@ static struct look look;
 static int bar_wall = -2;
 static int look_loaded, look_dirty;
 static long long look_written;
-/* The pictures that can be the wallpaper: all of them in Gallery (3 folders deep) and Downloads, newest first (maintainer,
-   2026-12-06: no limit; before, the first 60 found, in folder order, so a big Gallery could hide the newest). name: the
+/* The pictures that can be the wallpaper: all of them in Gallery (3 folders deep) and Downloads, newest first. name: the
    end of path; where: "Gallery" or "Downloads". */
 struct pic { char *path; const char *name, *where; long long mtime; };
 static struct pic *pics;
@@ -1383,7 +1381,7 @@ static int choice(int x, int y, int w, const char *const *names, int n, int curr
 	return vui_choice(&ui, R(x, y, w, S(&ui, 32)), names, n, current, enabled, C_TILE);
 }
 
-/* ---- The look redesign (maintainer, 2026-12-15): colours, windows and animations -------------------------------------------- */
+/* ---- The look redesign: colours, windows and animations -------------------------------------------- */
 
 /* A row of a card: its name on the left, a choice on the right. Returns the part clicked, or -1. */
 static int row_choice(int x, int y, int w, int rowh, const char *title, const char *const *names, int n, int cur, int enabled)
@@ -1531,7 +1529,7 @@ static int draw_look_more(int x, int y, int w)
 		}
 		y += S(&ui, 32) + S(&ui, 24);
 		mark_setting("Writer paper", y);
-		/* Light or dark (maintainer, 2026-11-24); so far Writer's paper follows it */
+		/* Light or dark; so far Writer's paper follows it */
 
 		card(x, y, w, rowh);
 		{
@@ -1559,7 +1557,6 @@ static int draw_look_more(int x, int y, int w)
 		for (int j = 0; j < n; j++)
 			vk_line(ui.cv, dx + l[j][0] * sc, dy + l[j][1] * sc, dx + l[j][2] * sc, dy + l[j][3] * sc, LOOK_SYM_THICK * sc, VK_RGB(look_symbol_colour(dc)));
 	}
-	/* (maintainer, 2026-12-15: "Add a option to see window button icons"; and "opening a app automaticly fulls screens it") */
 	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
 	static const char *const syms[] = { "Off", "On hover", "Always" };
 	c = row_choice(x, y + rowh, w, rowh, "Button symbols", syms, 3, look.symbols, 1);
@@ -1805,7 +1802,7 @@ static void draw_power(int x, int y, int w)
 			vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), st, S(&ui, 12), C_TEXT2, VK_REGULAR, w);
 		} else vui_text(&ui, x + S(&ui, 16), y, rowh, "No battery found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w);
 		y += rowh + S(&ui, 24);
-		/* Power Saver (maintainer, 2026-11-09: switched on only here or in the quick panel; vpower remembers it) */
+		/* Power Saver */
 		y = section(x, y, w, "Power saver");
 		card(x, y, w, rowh);
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), "Enable power saver", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
@@ -1852,7 +1849,7 @@ static void draw_power(int x, int y, int w)
 	page_h[PG_POWER] = y;
 }
 
-/* ---- About (maintainer, 2026-11-24) ------------------------------------------------------------------------------------------ */
+/* ---- About ------------------------------------------------------------------------------------------ */
 /* "Voidix m16 (2026.11.24)": every kit's next.sh adds a line "GENERATION KIT DATE" to KITS_FILE once it has installed, so the
    kit of the running system is the line of the generation mounted at /usr (/proc/self/mountinfo). Generations made before
    kit m16 have no line. A service's version is its package's: the package whose file list (vx's db) holds its service file.
@@ -2174,8 +2171,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	int sw = S(&ui,c->w < S(&ui,900) ? LOOK_SIDEBAR : 250);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
-	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it (the
-	   look redesign, 2026-12-15; maintainer: it "cant be dragged by the top": only the sidebar's strip did) */
+	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it */
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 52)), S(&ui, LOOK_TOP));
 	vui_text(&ui, S(&ui, LOOK_DOTS_W), 0, S(&ui, LOOK_TOP), "Settings", S(&ui, 15), C_TEXT, VK_SEMIBOLD, sw - S(&ui, LOOK_DOTS_W));
 	/* the sidebar */

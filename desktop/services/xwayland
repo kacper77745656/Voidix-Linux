@@ -1,5 +1,4 @@
-# The X server for X11 apps (maintainer, 2026-11-12: started on demand, one shared X server, only for apps whose .app file says
-# x11 = yes). No X11 process runs until an X11 app connects: vinit listens on /run/xwayland/X0 (group x11: only those apps,
+# The X server for X11 apps. No X11 process runs until an X11 app connects: vinit listens on /run/xwayland/X0 (group x11: only those apps,
 # which vapp puts in the group, may connect; X11 programs find it as display :0 through the link in /tmp/.X11-unix) and
 # starts Xwayland, which ends by itself 10 s after the last X11 app has gone (-terminate 10); vinit then waits for the next.
 # Xwayland is a Wayland app of vcomp, which recognises it by its user and is its window manager (vcomp/xwayland.c).

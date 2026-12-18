@@ -1,4 +1,4 @@
-/* capture.c: screen pictures for the Snipping app (milestone 9b, maintainer 2026-10-17 and 2026-11-09). Only the compositor captures
+/* capture.c: screen pictures for the Snipping app. Only the compositor captures
    the screen: the Snipping app asks for a picture over the private protocol voidix-capture-v1, and no other program can.
 
    - bind: only the Snipping app (user root, control group apps/snipping); everybody else gets the error not_allowed. One

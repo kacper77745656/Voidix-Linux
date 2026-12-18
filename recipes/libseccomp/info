@@ -1,7 +1,7 @@
 name        = libseccomp
 version     = 2.6.1
 release     = 1
-description = libseccomp: system call filters; WebKit's page sandbox uses it to forbid web page processes the system calls they never need (Mistral, maintainer 2026-11-20)
+description = libseccomp: system call filters; WebKit's page sandbox uses it to forbid web page processes the system calls they never need
 license     = LGPL-2.1-only
 url         = https://github.com/seccomp/libseccomp
 source      = https://github.com/seccomp/libseccomp/releases/download/v2.6.1/libseccomp-2.6.1.tar.gz

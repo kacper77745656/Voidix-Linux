@@ -1,7 +1,7 @@
 name        = libcap
 version     = 2.78
 release     = 1
-description = libcap: Linux capabilities (which root powers a process keeps); bubblewrap needs it for Mistral's page sandbox (maintainer, 2026-11-20)
+description = libcap: Linux capabilities (which root powers a process keeps); bubblewrap needs it for Mistral's page sandbox
 license     = BSD-3-Clause OR GPL-2.0-only
 url         = https://sites.google.com/site/fullycapable/
 source      = https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz

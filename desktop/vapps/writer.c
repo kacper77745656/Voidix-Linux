@@ -115,7 +115,7 @@ static void say(const char *fmt, ...)
 /* ---- colours ----------------------------------------------------------------------------------------------------------- */
 
 static const uint32_t pal[WD_NCOLOURS] = { 0x1b1d22, 0x6b7280, 0xc0392b, 0xd97706, 0x2e7d32, 0x1d4ed8, 0x7e22ce, 0xbe185d };
-/* Writer's own Light/Dark (maintainer, 2026-11-24): a toggle in the three-dot menu, saved in ~/.config/voidix/writer-theme. Until it
+/* Writer's own Light/Dark: a toggle in the three-dot menu, saved in ~/.config/voidix/writer-theme. Until it
    is first used the page starts as Personalisation's theme (the look file, vcomp/look.h). Dark: dark grey page with the default
    colour (pal[0]) drawn white; the other colours and the saved file stay as they are. */
 static int dark;
@@ -1352,7 +1352,7 @@ static void do_write(const char *path, int kind)
 	if (after_quit) vwin_quit(win);
 }
 
-/* Export to Word (maintainer, 2026-11-24): a copy of the document as .docx; the document itself, its file and "saved" stay as
+/* Export to Word: a copy of the document as .docx; the document itself, its file and "saved" stay as
    they were. exporting is set while the Export dialog (and its "Replace the file?") is open. */
 static int exporting;
 
@@ -1529,7 +1529,7 @@ static void launch_with(const char *id, const char *file)
 
 static void launch_app(const char *id) { launch_with(id, NULL); }
 
-/* ---- Open: the Files app picks the document (maintainer, 2026-11-23) ------------------------------------------------------------
+/* ---- Open: the Files app picks the document ------------------------------------------------------------
    "When i click open files loads up and when i press a document to open it opens but the files app and the blank document
    remain, they should be closed unless the ducucument has writing on it then only files closes"; and the Files window opened
    for this shows only folders and documents Writer can open ("Show only documents").
@@ -1640,7 +1640,7 @@ static void cmd_open(void)
 
 #define BTN 34
 
-enum { P_NONE, P_COLOUR, P_SPACE, P_MENU };   /* P_MENU: the ☰ menu (Save as, Export; maintainer, 2026-11-24) */
+enum { P_NONE, P_COLOUR, P_SPACE, P_MENU };   /* P_MENU: the ☰ menu */
 static int popup;
 static struct vui_rect pop_anchor;
 

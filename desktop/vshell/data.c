@@ -339,7 +339,7 @@ struct win *window_latest_of(struct shell *sh, const char *app_id)
 	return best;
 }
 
-/* Asked to start, and no window yet (at most 20 s): another click starts nothing (maintainer, 2026-11-08: never two copies). */
+/* Asked to start, and no window yet (at most 20 s): another click starts nothing. */
 int app_starting(struct shell *sh, const char *app_id)
 {
 	struct app *a = app_by_id(sh, app_id);
@@ -413,8 +413,7 @@ static int read_text(const char *path, char *out, size_t n)
 }
 
 /* The charger plugged in or out (or the battery's state changed): the kernel sends a "change" device event for the
-   power_supply device at once, so the bolt comes and goes when it happens instead of at the next minute (maintainer,
-   2026-12-15: "when you unplug it it still stays with the lightning symbol for a while"). Only with the real /sys. */
+   power_supply device at once, so the bolt comes and goes when it happens instead of at the next minute. Only with the real /sys. */
 static void battery_watch(struct shell *sh)
 {
 	sh->ue_fd = -1;
@@ -607,7 +606,7 @@ void power_read(struct shell *sh)
 
 /* ---- starting an app ----------------------------------------------------------------------------------------------------- */
 
-/* ---- the internet question (milestone 9, maintainer 2026-11-08) ------------------------------------------------------------
+/* ---- the internet question ------------------------------------------------------------
    An app that is not on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus
    /etc/voidix/trusted) is asked about once, at its first start: "Allow internet for APP?". The answer goes to
    /etc/voidix/network ("ID allow" or "ID deny", the last line counts); vapp reads it when it makes the app's sandbox. */
@@ -677,7 +676,7 @@ int launch_app(struct shell *sh, struct app *a)
 }
 
 /* Ask vinit to start the app: "launch ID" on its socket, answered by "ok" or "error REASON". The answer is read later from
-   the main loop (launches_events), so the shell never waits for it (maintainer, 2026-11-08). Returns 0, or -1 if vinit cannot be
+   the main loop (launches_events), so the shell never waits for it. Returns 0, or -1 if vinit cannot be
    reached at all. A start that is still under way (no window yet) is not asked for again. */
 #define START_MS 20000
 int launch_app_now(struct shell *sh, struct app *a)
@@ -752,7 +751,7 @@ void launches_tick(struct shell *sh, long long now)
 
 /* ---- timers --------------------------------------------------------------------------------------------------------------- */
 
-/* ---- who is recording (maintainer, 2026-11-09) --------------------------------------------------------------------------------- */
+/* ---- who is recording --------------------------------------------------------------------------------- */
 
 /* vaudio (the sound mixer) lists the apps that are recording, one name per line ("-" = a program that is not an app), in
    /run/vaudio/recording. The shell watches that file (inotify: it costs nothing while nothing changes) and shows a card when

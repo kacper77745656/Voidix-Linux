@@ -20,7 +20,7 @@
 
 enum role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_PANEL };
 
-/* Windows (the look redesign, maintainer 2026-12-15): no title strip and no border; corners rounded by the look
+/* Windows: no title strip and no border; corners rounded by the look
    (look_corner_radius), the window buttons plain round dots on the left (look.h LOOK_DOT_*), drawn by the app in its own top
    row, or by us over the top-left corner of an app that has none. In logical pixels. */
 #define FR_RESIZE_MARGIN 6                  /* grab area for resizing, outside the window's edge */
@@ -144,7 +144,7 @@ struct surface {
 	int shm;                                /* the surface shows a shared-memory picture: in `tex` (with a GPU) or in `pix` */
 	uint32_t *pix;                          /* our copy of it, 0xAARRGGBB: only without a GPU (the headless tests). With a GPU
 	                                           the app's picture goes straight into `tex` at the commit and no copy is kept
-	                                           (maintainer, 2026-11-14: a full-screen copy was 21 MB for nothing) */
+	                                           */
 	uint8_t *amask;                         /* a shell panel's picture with alpha, with a GPU: one bit per pixel, 1 = not
 	                                           see-through (for clicks through its clear parts), rows of (bw+7)/8 bytes */
 	struct dbuf *dbuf;                      /* or the last committed picture in GPU memory (then shm is 0) */
@@ -647,7 +647,7 @@ void wm_render_dots(struct srv *s, struct window *w);
 int wm_super_drag(struct srv *s, struct hit *h);            /* Windows key held over a window: the press moves it */      /* the window buttons over its top-left corner, after the picture */
 void wm_render_overlays(struct srv *s);
 
-/* xwayland.c: X11 apps (maintainer, 2026-11-12). Xwayland is started by vinit on the first X11 connection and recognised here by
+/* xwayland.c: X11 apps. Xwayland is started by vinit on the first X11 connection and recognised here by
    the user it runs as; vcomp is its window manager. */
 int xwl_init(struct srv *s);
 void xwl_finish(struct srv *s);

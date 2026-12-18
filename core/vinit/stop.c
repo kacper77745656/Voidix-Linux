@@ -12,9 +12,7 @@
 #include <unistd.h>
 
 /* Wait until no other process is left, at most `tenths` tenths of a second; 1 when none is left. Every process outside the
-   kernel descends from process 1, so none is left exactly when we have no child left to collect (ECHILD). (Until 2026-11-22
-   this asked kill(-1, 0), which also counts the kernel's own threads: it never said "none left", and every power off and
-   restart waited the whole 5 s and then 1 s more; maintainer: "powering off takes a little while".) */
+   kernel descends from process 1, so none is left exactly when we have no child left to collect (ECHILD). */
 int stop_wait_gone(int tenths)
 {
 	struct timespec t0, t;

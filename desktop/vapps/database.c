@@ -1,10 +1,7 @@
-/* Database (2026-11-24, maintainer: "making lightweight versions of microsofts spreadsheets/databases"; his choices: tables with
- * typed columns, forms, search / filter / sort with saved views; saved as .vxb, a table exported as .csv). One of Voidix's own
+/* Database. One of Voidix's own
  * apps: trusted, runs as root like Writer. The data is vbase.c; the file dialogs and Open are vdocapp.c.
  *
- * Revised 2026-11-24 (maintainer: "the Database is nothing like Microsoft Access, I'd like it revised"; his choices: a close copy
- * of Access's look and layout, and a Design view for tables; no queries, relations, forms or reports designer yet; the field
- * properties "whatever": Description, Required, Default value).
+ * Revised 2026-11-24.
  *
  * The shared File and Home tabs lead into Create and View. Below the ribbon is the Navigation Pane
  * (the tables, and under them the saved views of the shown table); to its right a tab for each open table; the table itself;

@@ -1,5 +1,4 @@
-/* vsheet: the Spreadsheet's document (2026-11-24, maintainer: "lightweight versions of Microsoft's spreadsheets"; his choices:
- * basic formulas, cell formatting, sort and filter, charts; saved as our own .vxs, exported as .xlsx), without any window.
+/* vsheet: the Spreadsheet's document, without any window.
  *
  * One sheet of up to VS_ROWS x VS_COLS cells (A1 .. ZZ10000). A cell holds what was typed (`src`): a number ("12", "-3.5",
  * "12%", "£4.20"), text, or a formula starting with "=". Formulas support numbers, quoted text, cell references

@@ -1,5 +1,4 @@
-/* vterminal: Terminal, Voidix's terminal app on the desktop (maintainer, 2026-11-14: the rescue terminal cannot paste, because it
- * runs outside the desktop and the clipboard lives in the compositor). Decisions, asked one at a time: in the home menu only (no
+/* vterminal: Terminal, Voidix's terminal app on the desktop. Decisions, asked one at a time: in the home menu only (no
  * shortcut); runs as root, like the rescue terminal (kits, vx and mounting work), one of our own trusted apps; Ctrl+Shift+C copies
  * and Ctrl+Shift+V pastes (a right click pastes too), Ctrl+C keeps its terminal meaning; the Spleen font of the rescue terminal;
  * tabs along the top like a browser, with X on each and + for a new one; the window buttons in that row (the .app file says
@@ -187,7 +186,7 @@ fail:
 	return -1;
 }
 
-/* Closing a tab ends what runs in it at once (maintainer: no question). The shell's whole session gets SIGHUP, as when a terminal
+/* Closing a tab ends what runs in it at once. The shell's whole session gets SIGHUP, as when a terminal
    is closed, and SIGKILL if it is still there a moment later. */
 static void close_tab(int i)
 {
@@ -366,7 +365,7 @@ static void chrome_key(char *k, size_t n, int focused)
 	for (int i = 0; i < ntabs && o > 0 && (size_t)o < n; i++) o += snprintf(k + o, n - (size_t)o, " %d", tabs[i]->num);
 }
 
-/* Drawing only what changed (2026-11-22, maintainer: scrolling in Terminal cost over 10 % of the processor and the GPU). The
+/* Drawing only what changed. The
    picture keeps what was drawn last (vwin's `fresh` says when it does not), and `shown` keeps how every cell of it looks. A
    new picture updates the looks of changed rows; if the text moved up or down as a whole (scrolling back, or new lines at the
    bottom), the pixels are moved with one memmove and the compositor is told (vwin_moved: it moves its own copy on the GPU
@@ -737,8 +736,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 	if (what == VW_PTR_MOVE) {
 		hit(x, y, &k, &a);
 		if (k != hover_kind || a != hover_arg) { hover_kind = k; hover_arg = a; vwin_redraw(win); }
-		/* a press on a tab or button of the tab row dragged more than 6 px moves the window (maintainer, 2026-12-15:
-		   "grabbing a window by anywhere at the top should work"); let go where it was, it still clicks */
+		/* a press on a tab or button of the tab row dragged more than 6 px moves the window; let go where it was, it still clicks */
 		if ((pjob == P_BTN || pjob == P_CLOSE || pjob == P_PLUS || pjob == P_TAB) &&
 		    (x - press_x) * (x - press_x) + (y - press_y) * (y - press_y) > S(6) * S(6)) {
 			pjob = P_NONE;

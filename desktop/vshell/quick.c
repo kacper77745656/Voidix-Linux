@@ -1,5 +1,5 @@
-/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row (maintainer, 2026-11-09), the Power Saver and Mic
-   tiles above the brightness, keyboard light (maintainer, 2026-12-10) and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
+/* The quick panel: Wi-Fi, flight mode and Bluetooth tiles and, in a second row, the Power Saver and Mic
+   tiles above the brightness, keyboard light and volume sliders, 360 wide, above the right pill. Opens from the status group (Wi-Fi, volume and battery icons). The tiles and sliders send their changes to vpower.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>
@@ -22,7 +22,7 @@ static float tile_width(int row)
 #define SLIDER_Y0 214         /* 17 + 84 + 8 + 84 + 21 */
 #define TILE_ROW_STEP (TILE_H + LOOK_GAP)
 #define SL_BRIGHT 6           /* hover/press ids: the tiles are 0..5 (row * 3 + column), the sliders 6, 7 and 8 */
-#define SL_KBD 7              /* the keyboard light: under the screen's brightness (maintainer, 2026-12-10) */
+#define SL_KBD 7              /* the keyboard light: under the screen's brightness */
 #define SL_VOLUME 8
 #define SLIDERS 3
 #define ROW_H 40

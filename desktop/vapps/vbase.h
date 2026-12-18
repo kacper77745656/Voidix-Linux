@@ -1,5 +1,4 @@
-/* vbase: the Database's document (2026-11-24, maintainer: "lightweight versions of Microsoft's ... databases"; his choices:
- * tables with typed columns, forms, search / filter / sort with saved views; saved as our own .vxb, a table exported as .csv),
+/* vbase: the Database's document,
  * without any window.
  *
  * A database holds tables; a table has fields (columns) of a type and records (rows). Every value is kept as text in a

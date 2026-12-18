@@ -1,6 +1,6 @@
 #!/bin/sh
 # (2026-11-22) Terminal draws only what changed and scrolls on the GPU (desktop/vapps/terminal.c draw, vwin_moved,
-# voidix_scroll_v1 in vcomp: the band of text rows is kept turned round in the texture). maintainer: scrolling a maximised
+# voidix_scroll_v1 in vcomp: the band of text rows is kept turned round in the texture). scrolling a maximised
 # Terminal cost over 10 % of the processor and 40 % of the GPU. The same script runs three times in the headless compositor
 # at 2880 x 1800, scale 2:
 #   gpu   textures as on the laptop (HH_GPU_TEX=1), the app drawing as it normally does (moves sent to the compositor);

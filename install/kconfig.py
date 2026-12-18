@@ -1,5 +1,4 @@
-"""Voidix's own reader of the kernel's Kconfig files (maintainer, 2026-11-27: "Write our own Kconfig reader", instead of
-patching kconfiglib). It reads only what the installer needs to find the options a driver depends on: which options
+"""Read the kernel Kconfig options needed for driver selection. Determine which options
 exist, whether each has a prompt (can be set by a fragment), what each depends on (its own "depends on" lines, the
 if/menu/choice blocks around it, the prompt's "if"), what selects it, and its defaults. It does not compute values:
 install/parents.py takes those from the .config the kernel's own `make allnoconfig` writes, so the kernel's tools stay

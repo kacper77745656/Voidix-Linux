@@ -1,6 +1,6 @@
 #!/bin/sh
 # (2026-11-27) An app set to "Local" in Settings > Apps ("ID local" in /etc/voidix/network; core/vapp/vapp.c: local_only),
-# with the real pasta. maintainer choices: the private address ranges are the home network, and no name lookups.
+# with the real pasta. the choices: the private address ranges are the home network, and no name lookups.
 #   on a kernel WITH BPF (the new boot file):
 #     1 vapp starts it on its own network ("local only" in its log)
 #     2 no nameserver in its resolv.conf, and a name lookup fails

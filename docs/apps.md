@@ -1,4 +1,13 @@
-# Writer and Settings in m61
+# Application notes
+
+## Shortcuts
+
+- In Writer, apply a heading with one click or Ctrl+Alt+1, 2 or 3. Under Review, jump between headings. Try Ctrl+H to replace text.
+- In Spreadsheet, select a range and use Insert for a chart or Formulas for AutoSum. Ctrl+F searches visible rows, including formulas and their results. Enter advances, Shift+Enter goes back and Escape closes Find. Ctrl+G goes directly to a cell or range.
+- In Database, use Create to make a table, Design to set field types and defaults, and Form to enter records. Save applies a valid design and saves the file. View lets you return to all records after filtering.
+- In all three, File has New, Open, Save as and export. Ctrl+S saves, Ctrl+Shift+S saves a copy under a new name, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes and Ctrl+W closes with the app's normal unsaved-change check.
+- In Files, select several items to see the selection count. In Activity, click a column twice to reverse its order, or use F5 to refresh. In Terminal, Ctrl+Shift+T opens a tab, Ctrl+Tab cycles tabs and Ctrl+Shift+W ends the current session immediately.
+- In Snipping, choose a delay before selecting the capture mode. Escape cancels a countdown or selection. In either viewer, F fits the document and 1 shows actual size. Space and Shift+Space step through a PDF.
 
 ## Writer
 

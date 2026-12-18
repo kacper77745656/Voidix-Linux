@@ -1,7 +1,7 @@
 name        = nspr
 version     = 4.40
 release     = 1
-description = NSPR: Mozilla's portable runtime (threads, files, sockets), which NSS is built on; for Chromium (maintainer, 2026-11-21)
+description = NSPR: Mozilla's portable runtime (threads, files, sockets), which NSS is built on; for Chromium
 license     = MPL-2.0
 url         = https://firefox-source-docs.mozilla.org/nspr/
 # sha256 checked against Mozilla's SHA256SUMS file for the release (2026-11-21)

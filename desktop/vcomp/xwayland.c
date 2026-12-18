@@ -1,5 +1,4 @@
-/* xwayland.c: X11 apps (maintainer, 2026-11-12: XWayland started on demand, one shared X server, only for apps whose .app file
-   says "x11 = yes", X11 apps drawn sharp at the screen's real resolution).
+/* xwayland.c: X11 apps.
 
    How it fits together:
      - vinit listens on /run/xwayland/X0 and starts Xwayland (service "xwayland", its own user, no capabilities) when the
@@ -26,7 +25,7 @@
        vcomp writes at most one request's worth (16 MB with BIG-REQUESTS) to an X11 app.
      - X11 apps are told DISPLAY=:0 (vapp). With that X11 programs try the abstract socket "/tmp/.X11-unix/X0" before the
        file; an abstract name has no owner or rights, so any program on the host network could take it and pose as the X
-       server. vcomp takes it first and never listens on it (maintainer, 2026-11-12): a connection there is refused at once and
+       server. vcomp takes it first and never listens on it: a connection there is refused at once and
        X11 programs go on to the real socket.
    Not here: drag and drop, the PRIMARY selection (middle-click paste), X11 apps changing the pointer's shape.
    For tests: VCOMP_XWAYLAND_UID (the user Xwayland runs as) and VCOMP_XWAYLAND_DISPLAY (its socket). */

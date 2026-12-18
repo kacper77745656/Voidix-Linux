@@ -1,6 +1,5 @@
 /* voidix_scroll_v1 (protocol/voidix-scroll-v1.xml, 2026-11-22): an app says that rows of its next picture are the last
-   picture's rows moved, so the compositor moves its own copy instead of taking the whole picture again (maintainer: scrolling a
-   maximised Terminal kept the GPU at 40 %). The request only sets pending state of the surface; take_picture (srv.c) uses
+   picture's rows moved, so the compositor moves its own copy instead of taking the whole picture again. The request only sets pending state of the surface; take_picture (srv.c) uses
    it at the commit, or ignores it and takes the rows from the buffer. */
 #define _GNU_SOURCE
 #include "srv_priv.h"

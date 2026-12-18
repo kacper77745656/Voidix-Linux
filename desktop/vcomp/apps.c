@@ -1,4 +1,4 @@
-/* apps.c: the app rules of milestone 9 that need to know about windows (maintainer, 2026-11-08). Every app started from the
+/* apps.c: the app rules of milestone 9 that need to know about windows. Every app started from the
    desktop runs in its own control group /sys/fs/cgroup/apps/ID (made by vapp) and, unless it is one of Voidix's own, as
    its own user. The compositor knows which app a window belongs to from the user the kernel reports for the connection
    (vapp keeps the list of users, /var/lib/voidix/apps/uids), which an app cannot fake; for Voidix's own apps (root) it
@@ -7,8 +7,7 @@
    never frozen and never ended.
      - Freezing: an app whose windows are all minimised, or while the screen is away (lock screen, rescue terminal), is
        frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment one of its windows is restored (or the
-       screen comes back). A window that is only covered by other windows does not freeze its app (maintainer, 2026-11-15:
-       "frozen when minimised", fewer mistakes and bugs; before, a fully covered window froze its app too). Not frozen: an app that is playing sound, and apps listed in
+       screen comes back). A window that is only covered by other windows does not freeze its app. Not frozen: an app that is playing sound, and apps listed in
        /etc/voidix/background ("may run in background", set in the Settings app later; one app id per line).
      - Ending: when an app's last window closes, it gets 5 seconds; then its whole group is ended (cgroup.kill), so every
        process it started ends with it, helpers included.
@@ -29,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define GRACE_MS 5000          /* last window closed -> ended (maintainer: 5 seconds) */
+#define GRACE_MS 5000          /* last window closed -> ended */
 #define HIDE_MS 400            /* hidden this long before freezing (no freeze/thaw flicker while windows move) */
 
 struct app {
@@ -456,7 +455,7 @@ static void check_ended(void)
 	}
 }
 
-/* Nothing here runs on a timer when nothing is going on (maintainer, 2026-11-08: no needless wake-ups): the compositor calls this
+/* Nothing here runs on a timer when nothing is going on: the compositor calls this
    after every event, and apps_next_ms says when it must be called again without one (a hidden app's 400 ms, the 5 s after
    a last window, once a second while an app is kept awake only by its sound or has just ended). */
 static long long wake_at;                 /* 0 = no need to be called without an event */

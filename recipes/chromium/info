@@ -1,20 +1,17 @@
 name        = chromium
 version     = 158.0.8127.36
 release = 10
-description = Chromium 158, the open-source browser Google Chrome is made from (maintainer, 2026-11-21: "just chromium but as optimised as we can make it. no data sending, no location tracking, no history saving, only cookies and saved passwords"). Arch Linux's official build (it uses the system's libraries, so it is the lighter one), run on Voidix's Wayland desktop in Voidix's app sandbox with its own sandbox around every page. Voidix's settings are locked policies: nothing sent to Google (no sign-in, sync, usage reports, Safe Browsing lookups, translation, spell-check service, search suggestions, page preloading, component updates), no location, no history (and no bookmarks, form filling or cards): only cookies, sign-ins kept by sites, saved passwords, settings and extensions stay (maintainer, 2026-12-05). Search: DuckDuckGo's no-JavaScript page. Ads and trackers: uBlock Origin Lite, shipped in the package (not from Google's store). Dark, the web cache in memory only. Sound through ALSA to vaudio (an empty PulseAudio library stands in for the real one).
+description = Chromium browser with Voidix policies and uBlock Origin Lite
 license     = BSD-3-Clause AND LGPL-2.1-or-later AND MPL-2.0 AND GPL-3.0-or-later (uBlock Origin Lite) AND others (see the Chromium package's credits)
 url         = https://www.chromium.org/
 # Arch Linux's package from its permanent archive (the mirrors drop old versions). Checked 2026-11-21: the signature
 # (.sig next to it) is good, from DeepChirp's key CB5F 6914 0E78 1CBE E262 C4E2 1AB1 6E76 811A 0002, certified by five of
 # Arch's master keys in archlinux-keyring 20260909; the sha256 below is of that file.
 # The file itself travels inside the kit, next to this recipe (like the three git-archive tarballs; gitignored): on 2026-11-21
-# maintainer network could not reach archive.archlinux.org (and the server was not answering for the workspace either). The same
-# file, same sha256, was also on Arch's mirror https://geo.mirror.pkgbuild.com/extra/os/x86_64/ that day; mirrors drop it when
-# the next release comes, the archive keeps it: https://archive.archlinux.org/packages/c/chromium/chromium-158.0.8127.36-1-x86_64.pkg.tar.zst
+# Use the versioned Arch package with the checksum below.
 source      = chromium-158.0.8127.36-1-x86_64.pkg.tar.zst
 sha256      = 1c68f16da8341608b883a58551d04b6d37f286b190ce934e25c9abbdfcae4567
-# uBlock Origin Lite (Raymond Hill), the Chromium edition from the project's GitHub release, not Google's store (maintainer:
-# "Ship it ourselves (no Google)"); sha256 of the file downloaded on 2026-11-21. New versions come with Voidix's kits.
+# uBlock Origin Lite (Raymond Hill), the Chromium edition from the project's GitHub release, not Google's store; sha256 of the file downloaded on 2026-11-21. New versions come with Voidix's kits.
 source      = https://github.com/uBlockOrigin/uBOL-home/releases/download/2026.1116.1650/uBOLite_2026.1116.1650.chromium.zip
 sha256      = 67e084b34470c51c08fa9314b118b8cb73df3a72e90c6a3b536d041c92e61bbc
 # The libraries Chromium is linked against are in build-needs too: the build checks that every one of them is found with

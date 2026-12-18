@@ -1,7 +1,7 @@
 name        = libjpeg8
 version     = 3.2.1
 release     = 1
-description = libjpeg-turbo built with the libjpeg 8 interface (libjpeg.so.8, the one Chromium is built against); the library file only, next to libjpeg-turbo's own libjpeg.so.62; for Chromium (maintainer, 2026-11-21)
+description = libjpeg-turbo built with the libjpeg 8 interface (libjpeg.so.8, the one Chromium is built against); the library file only, next to libjpeg-turbo's own libjpeg.so.62; for Chromium
 license     = IJG AND BSD-3-Clause AND Zlib
 url         = https://libjpeg-turbo.org/
 # the same release file as the libjpeg-turbo package

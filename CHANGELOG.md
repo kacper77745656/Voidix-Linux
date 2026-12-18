@@ -1,3 +1,259 @@
-# Release notes
+# Voidix releases
 
-Ship Mistral 0.6 in m64 with native controls, display scaling and startup cookie choice
+Settings → About displays the kit name. Package versions track individual components.
+
+## m64 (2026-12-18)
+- Mistral uses Voidix window dots on the left, roomier tabs and navigation, and a centred wind icon above search [mistral].
+- Pages, text, controls and clicks follow the display scale [mistral].
+- Choose Session only or Keep cookies when you first open Mistral. Change this later under Settings > Privacy [mistral].
+
+## m63 (2026-12-18)
+- Open the Mistral browser preview from Home using its wind icon. Try tabs, the address bar, Google search and Settings. Sites requiring JavaScript may not work yet [mistral, voidix-desktop].
+- The four-square Home button returns to the desktop and the Settings preview. Files keeps its house icon [voidix-desktop].
+
+## m62 (2026-12-18)
+- Writer, Spreadsheet and Database give back 64 pixels of workspace. Click the active tab to fold the ribbon down to one row. Click any tab to reopen it [voidix-desktop].
+- Find settings in a grouped sidebar with pinned search. Display and sound shows percentages beside its sliders [voidix-desktop].
+- Preview Pills, Centred bar and Left bar over your wallpaper. Changes apply immediately [voidix-desktop].
+- Colours puts the accent first. Windows groups appearance, behaviour and motion. Wallpaper shows larger previews [voidix-desktop].
+- Home, Quick Settings, notifications, Files and Activity use softer corners and quieter outlines [voidix-desktop].
+- Terminal and Database mark the active tab with a rounded selection. Image and PDF viewers have simpler zoom controls [voidix-desktop].
+- Snipping has clearer capture choices. Paste a screenshot straight into Writer with Ctrl+V or Paste [voidix-desktop].
+- Drag a file from Files into a compatible app. An occupied document stays open and the dropped file opens separately [voidix-desktop].
+- Esc cancels a capture or leaves an idle viewer open. Ctrl+W closes the window [voidix-desktop].
+
+## m61 (2026-12-18)
+- Update directly from m57 with all changes from m58 through m60 and the same boot file as m60 [EFI, voidix-desktop].
+- Writer shows A4 pages, one-inch margins and a page count. Text flows onto new pages and Ctrl+Enter adds a page break [voidix-desktop].
+- Writer's Insert tab adds editable tables. Tab through cells, add rows or remove the current row [voidix-desktop].
+- Insert a PNG or baseline JPEG through Files. Writer embeds pictures in the document [voidix-desktop].
+- Writer saves pages, tables and pictures in VXD2 and exports them to Word. Older .vxd documents still open [voidix-desktop].
+- Settings keeps search in the sidebar. Ctrl+F, arrows and Enter take you straight to a highlighted control [voidix-desktop].
+- Personalisation has shorter labels and more compact window controls [voidix-desktop].
+
+## m60 (2026-12-18)
+- Update directly from m57 with the m58 display and Home scrolling fixes and the m59 charcoal colours [EFI, voidix-desktop].
+- Writer, Spreadsheet and Database share full-height ribbons, a filename, fixed Save, Undo and Redo controls, File actions and Ctrl+W [voidix-desktop].
+- Writer shows heading styles side by side. Use Ctrl+Alt+1 through 3 to apply them and Review to jump between headings [voidix-desktop].
+- Spreadsheet groups charts, formulas and data tools by task. Ctrl+F searches visible cells, formulas and results. Enter and Shift+Enter move between matches [voidix-desktop].
+- Database separates records from fields and gives the design grid more room. Save now writes valid design changes to the file in one step [voidix-desktop].
+- Settings splits Personalisation and Power and security into tabs that stay visible while scrolling [voidix-desktop].
+- Files highlights available actions and shows selection counts where space allows [voidix-desktop].
+- Activity refreshes on F5 or Ctrl+R and reverses the order when you click a column again [voidix-desktop].
+- Terminal marks the active tab. Ctrl+Shift+T opens a tab, Ctrl+Tab cycles tabs and Ctrl+Shift+W closes the session [voidix-desktop].
+- Snipping shows the capture destination and closes from its menu with Escape or Ctrl+W [voidix-desktop].
+- Image Viewer and PDF Viewer show filenames when space allows. F fits the view and Shift+Space goes back a PDF page [voidix-desktop].
+- Settings > About shows m60 [voidix-release].
+
+## m59 (2026-12-18)
+- Update directly from m57 with m58's screen flicker fix and smoother Home scrolling [EFI, voidix-desktop].
+- Apps, menus and the bar use cooler charcoal shades. Text fields now have a darker background than tiles [voidix-desktop].
+- Settings > About shows m59 [voidix-release].
+
+## m58 (2026-12-18)
+- Disable panel self-refresh on the Galaxy Book5 Pro to stop the screen dimming on redraw and the typing area flickering in Terminal [EFI].
+- Home now follows small touchpad movements and springs back at both ends, with search and power controls fixed in place [voidix-desktop].
+- Settings > About shows m58 [voidix-release].
+
+## m57 (2026-12-18)
+- One update from m55 includes the m56 password underline and dots at startup and on wake [voidix-core, EFI].
+- All ten desktop apps use charcoal surfaces, fine dividers and three text tones. Floating windows open in golden-ratio proportions [voidix-desktop].
+- The bar and shell panels use a blurred backdrop at 92% opacity by default. Lower bar opacity choices carry over [voidix-desktop].
+- Search and power controls stay in place as the app list narrows [voidix-desktop].
+- Files, Settings and Activity gently spring back at the ends of touchpad lists. Turning animations off disables this [voidix-desktop].
+- Image Viewer and PDF Viewer show hover and press feedback on toolbar buttons [voidix-desktop].
+- Snipping uses about 20 MiB less memory for a 2880×1800 area capture [voidix-desktop].
+
+## m56 (2026-12-18)
+- At startup and on wake, a thin line replaces the lock icon. Dots appear above it as you type [voidix-core, EFI].
+
+## m55 (2026-12-17)
+- The bar, menus, window buttons and native apps now use near-black charcoal and muted blue [voidix-desktop].
+- Smoke returns as the default and replaces the old Fold selection. Slant, Night, Mountains, Ridge and a simpler Fold are also available [voidix-desktop].
+- Boot and lock screens show a small lock and masked dots on near-black. The rescue console uses the darker colours too [voidix-core, EFI].
+
+## m54 (2026-12-17)
+- Graphite surfaces, soft blue selections and clearer labels throughout the shell and all ten native apps [voidix-desktop].
+- Window controls now line up across apps. Files has a flat icon toolbar, and Settings centres wide pages [voidix-desktop].
+- The full-width bar is the default. The quick panel now has two evenly filled rows [voidix-desktop].
+- Mountains, Fold and Coast replace the generated-in-code scenes. Personal pictures still work [voidix-desktop].
+- Lock, disk unlock and the rescue terminal use the same palette [voidix-core, EFI].
+
+## m53 (2026-12-16)
+- Chromium's window buttons are on the left, close, maximise, minimise, in the same order as Voidix's own windows (chromium 158.0.8127.36-10).
+
+## m52 (2026-12-15)
+- The pills or bar, the start menu, the quick panel, right-click menus, notification cards and window previews have a dark edge instead of a light one (voidix-desktop 0.83).
+
+## m51 (2026-12-15)
+- Settings can be dragged by the whole top of its window, also its page title, not only the strip above the sidebar (voidix-desktop 0.82).
+
+## m50 (2026-12-15)
+- The window buttons are close, maximise, minimise from left to right; the three colours stay where they were (voidix-desktop 0.81).
+
+## m49 (2026-12-15)
+- Dragging a maximised or snapped window by its top row puts it back to its own size under the pointer (voidix-desktop 0.80).
+- Dropping a window with the pointer at the top of the screen maximises it, also one that was maximised before the drag (voidix-desktop 0.80).
+
+## m48 (2026-12-15)
+- The window dots in Files and Activity sit as near the corner as Terminal's (voidix-desktop 0.79).
+- A window can be dragged from anywhere in its top area, also starting on a button or tab; a plain click still clicks, and text fields are left out (voidix-desktop 0.79).
+- Settings > Personalisation > Button symbols: Off, On hover or Always shows x, - and + on the window dots (voidix-desktop 0.79).
+- Settings > Personalisation > Open apps: new app windows open maximised (the default) or at their own size; put back, they take their own size, centred (voidix-desktop 0.79).
+
+## m47 (2026-12-15)
+- Same as m46 (below). m46 was never installed: its source carried old generated shell-protocol files, so the
+  compositor did not build (voidix-desktop 0.78-2).
+
+## m46 (2026-12-15, not installed)
+- The look redesign (voidix-desktop 0.78):
+  - Windows have no title strip and no border. Our apps put three plain dots (close, minimise, maximise) on the left of
+    their own top row; drag that row to move the window. Other apps get floating dots; move them with Windows key + drag.
+  - The dots are Blues (deep cobalt, sky blue, ice blue) or Bright (magenta, amber, turquoise), chosen in Settings.
+  - Terminal uses the same colours as the other apps.
+  - The battery icon is symmetric while charging, its bolt is smaller and simpler, and it goes as soon as the charger is out.
+  - Minimise, maximise and close animations: Flow (the window pours into its app icon), Scale, Fade or Off; Slow, Normal or Fast.
+  - With the pill or bar at Background 0% and "Hide behind maximised windows" on, maximised windows reach the bottom of
+    the screen; the pill or bar shows on hover or with the Windows key.
+  - Settings > Personalisation: colours for the pill or bar, its text and icons, the accent and menus and panels (10 ready
+    colours or Custom), window corners, maximise Full or Small gap, minimise into its app icon or one spot.
+
+## m45 (2026-12-15)
+- No more "no internet and wrong time" after the hardware clock resets (for example after a flat battery): Voidix never
+  starts with a time earlier than the last one it checked online, so secure DNS and the time check work again by
+  themselves (voidix-core 0.42).
+- The time check uses both of its time servers again; one of them had failed every time since it was added (voidix-core 0.42).
+
+## m44 (2026-12-11)
+- Same as m43 (below), plus libjpeg-turbo 3.2.1 (libjpeg.so.62, needed by Poppler and the Image Viewer). m43 was never
+  installed: its install stopped because that library was missing (poppler 26.12.0-2, voidix-desktop 0.77-2, libjpeg-turbo).
+
+## m43 (2026-12-11, not installed)
+- Image Viewer and PDF Viewer: Files opens PNG, JPEG and WebP pictures and PDFs in light native viewers instead
+  of Chromium (true 1:1 zoom, camera orientation; PDF pages, zoom and pan). New libraries: Poppler 26.12.0 (with
+  poppler-data), OpenJPEG 2.5.4, Little CMS 2.20 (voidix-desktop 0.77, poppler, openjpeg, lcms2).
+- The Smoke and Night wallpapers use about 10 MiB less graphics memory, with every pixel the same (voidix-desktop 0.77).
+- Writer: Find and Replace (Ctrl+F, Ctrl+H; Replace All undoes in one step) (voidix-desktop 0.77).
+- Spreadsheet: cell address box, Fill Down (Ctrl+D) / Fill Right (Ctrl+R), AutoSum (Alt+=), the fx Insert Function picker
+  (Shift+F3) and a Formulas tab, and 160 Excel functions such as XLOOKUP, SUMIFS, TEXTJOIN and PMT (voidix-desktop 0.77).
+- Settings > Display and sound: pick when the screen dims, or Never (30 s to 15 min; 2 min until changed)
+  (voidix-core 0.41, voidix-desktop 0.77).
+
+## m42 (2026-12-11)
+- Efficiency follow-up: Activity checks the system every 6 s while in the background (every 2 s when you use
+  it), and Terminal redraws only the rows that changed, about 27% less processor time for fast output (voidix-desktop 0.76).
+- Added USB and MTP support [libusb, libmtp].
+
+## m41 (2026-12-10)
+- The keyboard light no longer turns itself off after 15 s without input; it stays at its level until you change it with
+  the light key or the quick panel slider (voidix-core 0.40).
+- Efficiency work: the desktop redraws only the changed part of GPU-drawn windows such as Chromium; Files,
+  Spreadsheet, Snipping and other apps use less memory or skip needless work, encrypted DNS no longer keeps a processor
+  core busy when a connection stalls, the rescue terminal frees its screen memory when it hides, and `vx list` is about
+  10 times faster (voidix-desktop 0.75, voidix-core 0.40, vx 0.6).
+
+## m40 (2026-12-10)
+- The quick panel (bottom right) has a keyboard light slider under the screen brightness: off, 1, 2 or 3. The level you
+  pick comes back at every start; while the light is off for idle the slider shows the level it comes back at
+  (voidix-desktop 0.74, voidix-core 0.39).
+- Files: drag from a blank part of a row or from empty space to select several files with a box, like Windows Explorer;
+  Ctrl flips the files under the box, Shift adds to the selection, Esc cancels, and the list scrolls at the edges
+  (voidix-desktop 0.74).
+
+## m39 (2026-12-07)
+- Added a launcher entry for a local application.
+
+## m38 (2026-12-07)
+- Python can use HTTPS now: `pip` downloads packages, and Python programs can make secure connections (new package
+  openssl 3.5.10, the long-term-support line; python 3.15.0 release 3 is built with it). Voidix's own programs still use
+  Mbed TLS. (Kit m37 had the same aim but its openssl recipe did not build on the laptop; it was never installed.)
+
+## m36 (2026-12-07)
+- The keyboard light turns off after 15 s without a key, the mouse or the touchpad, and comes back at its level at the next
+  key press; a level changed with the light key in the meantime stays (about 1 W of the 4.9 W idle draw) (voidix-core 0.38).
+- The screen dims to 30% of your brightness after 2 minutes without input, and comes back at the next key, mouse or
+  touchpad input; not while a sound plays (a video) (voidix-core 0.38, voidix-desktop 0.73).
+- Voidix's own apps have slightly darker backgrounds (about 20% darker: windows, sidebars, text fields and Terminal)
+  (voidix-desktop 0.73).
+
+## m35 (2026-12-06)
+- A new boot file for longer battery life: the screen's self-refresh is back on in its older mode (PSR1; the newer mode
+  made the screen flicker), so the graphics part stops reading the whole picture from memory 120 times a second while
+  nothing changes; the USB-C ports may sleep, and with them the Thunderbolt controller; and the kernel can report the
+  processor's exact watts (boot file).
+- A window of an app that is not one of Voidix's own (Chromium, LibreWolf, ...) that other windows hide completely is
+  told it is hidden after 0.4 s and gets no frame signals: Chromium stops drawing (videos and animations too) until a
+  part of the window shows again (voidix-desktop 0.71).
+- USB devices that have no driver (the fingerprint reader, the Bluetooth chip) sleep instead of keeping the USB controller
+  awake (voidix-core 0.37).
+- Chromium's Memory Saver unloads tabs you have not looked at for a while sooner (Maximum), and the copy of its settings
+  that Voidix keeps is made only when Chromium changed them (it started three small programs every 30 s) (chromium).
+
+## m34 (2026-12-06)
+- Apps and the bar send the compositor only the 64 x 64 pixel squares that changed, not whole rows: a blinking cursor sends
+  about 5,000 pixels instead of 170,000 (voidix-desktop 0.70).
+- Window titles are laid out once, not on every frame, and nothing of a window is drawn outside the part of the screen
+  being redrawn (voidix-desktop 0.70).
+- A frame redraws up to 4 separate parts of the screen instead of one box around all changes: the clock and a cursor far
+  apart redraw about 14,000 pixels instead of 3.5 million (voidix-desktop 0.70).
+
+## m33 (2026-12-06)
+- A hover or a blinking cursor in Writer, Spreadsheet, Database, Files and Settings redraws only the rows that change, not
+  the whole window: much less work for the processor (voidix-desktop 0.69).
+- Text is drawn by Voidix's own font code, and PNG pictures, Snipping's screenshots and .docx / .xlsx files by Voidix's own
+  compression code, instead of FreeType, HarfBuzz and zlib. Text looks the same; each app uses about 3 to 4 MB less memory
+  (voidix-desktop 0.69).
+- Terminal's scroll-back keeps each line without its blank end: a full one (5000 lines) takes about 4 MB instead of 14 MB.
+  The console terminal too (2000 lines). After a reset (`reset`, ESC c) a scrolled-back view goes back to the live screen
+  (voidix-desktop 0.69, voidix-core 0.36).
+- Less memory in the compositor: a picture wallpaper is set without an extra 20 MB copy, and windows of other apps with see-
+  through parts no longer get a map of every pixel (voidix-desktop 0.69).
+- Files copies with the kernel's own copying (no buffer kept afterwards) (voidix-desktop 0.69).
+
+## m32 (2026-12-06)
+- m28's changes are back (generations 70 and 71, which had them, were rolled back): drag the seam between two snapped
+  windows; Settings > Apps internet On / Local / Off; Activity's Network column; apps on their own network cannot reach the
+  laptop's own addresses (voidix-desktop 0.68, voidix-core 0.35).
+- A minimised window of Voidix's own apps (Terminal, Files, Writer, ...) uses far less memory: the app and the compositor let
+  its picture go and keep a small copy for the pill's previews (about 40 MB less for a full-screen window). Bringing it back
+  waits a moment for the app to draw it again (voidix-desktop 0.68).
+- The compositor uses about 3 MB less memory and wakes up less: an app kept running in the background while hidden no
+  longer wakes it every second; the fade of a window uses a picture only as big as the window (voidix-desktop 0.68).
+- The shell shortens long titles with "…" the same way the apps do (voidix-desktop 0.68).
+- The logs of the last 10 startups are kept in /var/log/voidix (current.log, previous.log, previous-2.log ...
+  previous-9.log), so a startup that went wrong can be looked at later (voidix-core 0.35).
+
+## m31 (2026-12-06)
+- Chromium keeps your extensions (with their data) and your settings across restarts and reboots, as well as cookies and
+  saved passwords; history, tabs and typed addresses still never reach the disk. [chromium 158.0.8127.36-8]
+- Chromium no longer opens a "Profile error occurred" tab at every start. [chromium 158.0.8127.36-8]
+- Chromium searches with DuckDuckGo again and its other Voidix settings (no history, no Google services) apply again: as a
+  trusted app it runs outside the sandbox and did not see them. [kit: /etc/chromium link]
+- Includes m29's Chromium memory changes (m29 was not installed).
+
+## m30 (2026-12-01; new boot file)
+- NTFS drives (Windows disks and sticks) can be read and written: `mount -t ntfs3 /dev/sdX1 /mnt` (kernel ntfs3, built in; files
+  Windows compressed can be read too). Nothing mounts drives by itself yet. [boot file m30, voidix-release]
+
+## m29 (2026-11-27)
+- Chromium uses less memory: at most 4 renderer processes (more tabs share one), site isolation off, smaller caches (16 MB web cache, 8 MB GPU cache). Memory Saver was on already. [chromium 158.0.8127.36-7]
+
+## m28 (2026-11-27; new boot file)
+- Two windows snapped left and right: drag the seam between them to make one bigger and the other smaller; double click on
+  the seam puts it back in the middle (voidix-desktop 0.67).
+- Settings > Apps: a sandboxed app's internet is On, Local (your home network only: private addresses, no internet, no name
+  lookups) or Off (voidix-desktop 0.67, voidix-core 0.34).
+- Activity: a Network (down / up) column per app (voidix-desktop 0.67).
+- Apps on their own network can no longer reach programs listening on the laptop's own addresses (a kernel filter: the new
+  boot file has BPF), and they get IPv6 where the Wi-Fi has it (voidix-core 0.34, boot file m28).
+- `/usr/lib/os-release` and `/etc/os-release` say which Voidix this is (new package voidix-release, in every kit from now on).
+
+## Before 1.0 (kits m15 to m27, 2026-11-22 to 2026-11-25; the list is from the git log, not complete)
+- m27, m26: Chromium keeps its profile, tabs, sessions and history only in memory; nothing is written to disk.
+- m25: apps that have their own network start again, Chromium too (voidix-core 0.33).
+- m24: boot file with the TUN device, needed for the per-app network.
+- m22, m21: Files drag and drop; three-dot menu; Writer light and dark (voidix-desktop 0.63, 0.64).
+- m19 to m16: Database revised like Microsoft Access, dark columns; Spreadsheet dark; Settings > About shows the kit
+  (voidix-desktop 0.59 to 0.62).
+- m15: brightness in 1% steps, faster scrolling and power off, less work for the GPU, wallpapers Slant, Smoke and Night,
+  Writer's Open picks a document in Files (voidix-core 0.29, 0.30, voidix-desktop 0.47 to 0.58).

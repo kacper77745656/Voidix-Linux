@@ -1,4 +1,4 @@
-/* Our own small JPEG reader (maintainer, 2026-11-22: "our own decoder, as light as possible"), for wallpapers made from the
+/* Our own small JPEG reader, for wallpapers made from the
  * user's photos. Baseline and extended sequential JPEGs with Huffman coding and 8-bit samples (what cameras and phones
  * write): grey or YCbCr, any sampling up to 2 x 2, restart markers, the Exif orientation (a photo taken with the phone turned
  * comes out the right way up). Refused with a reason: progressive JPEGs, arithmetic coding, 12-bit samples, lossless, CMYK.

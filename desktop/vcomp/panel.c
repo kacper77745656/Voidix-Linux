@@ -489,8 +489,7 @@ int panel_hit(struct srv *s, double lx, double ly, struct hit *h)
 
 /* A button was pressed on `target` (NULL: nothing of an app). If a panel has the grab and the click is not
    on a surface of the shell, the grab ends (the keyboard goes back to the active window), the panel is told and the click is
-   consumed. The grab ends HERE, not when the shell answers (2026-11-15, maintainer: "clicking or typing does nothing and I have to
-   go into the emergency terminal and back"): the shell notes "not grabbed any more" when it is told `dismissed` and so never
+   consumed. The grab ends HERE, not when the shell answers: the shell notes "not grabbed any more" when it is told `dismissed` and so never
    sent `ungrab`; the hidden panel kept the grab, every later click was eaten here and the keys went to the hidden panel, until
    something else moved the focus (the rescue terminal and back, a window opening or closing). tests/shell/click-outside.sh. */
 int panel_click_outside(struct srv *s, const struct surface *target)
@@ -547,8 +546,7 @@ static void render_window_slot(struct srv *s, struct panel *p, int i, float alph
 	s->xf.on = 0;
 }
 
-/* The small copy kept of a minimised window whose picture is let go (wm_wake_tick, wm.c; review 2026-12-06, maintainer chose a
-   small copy over a title-only card): the window as render_window_slot draws it, at the largest size of vshell's preview
+/* The small copy kept of a minimised window whose picture is let go: the window as render_window_slot draws it, at the largest size of vshell's preview
    cards (vshell/preview.c: CARD_W 232 less 20, THUMB_H 124), about 0.4 MB at scale 2. */
 #define THUMB_MAX_W 212
 #define THUMB_MAX_H 124

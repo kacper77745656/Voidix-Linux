@@ -1,4 +1,4 @@
-/* vfiles: the Files app (milestone 9b, maintainer 2026-11-08). Runs as root and is one of our own (trusted) apps, so it sees the whole
+/* vfiles: the Files app. Runs as root and is one of our own (trusted) apps, so it sees the whole
  * home folder, including the hidden folders.
  *
  *   Places    Home, Documents, Downloads, Gallery and the Trash (the Trash folder itself is hidden in the home folder's list)
@@ -63,7 +63,7 @@ static int search_fid = -1, modal_fid = -1;      /* the widget numbers of the te
 static char *home = vk_nothing;           /* (vk_set texts: the memory they need, 2026-12-06) */
 static int dbg;                           /* VFILES_DEBUG: say what happens on stderr (for the tests) */
 static long long quit_at;
-/* Opened by Writer's Open (2026-11-23, maintainer: Files and the blank document should not stay behind; "Show only documents"):
+/* Opened by Writer's Open:
    the file to open given to Files is Writer's socket (writer.c, cmd_open). Then only folders and the documents Writer opens
    (.vxd, .txt) are listed, the Trash is not offered, and opening a document sends "open PATH" to that Writer, which opens it
    (in its own window if that is still blank), and Files closes. */
@@ -260,7 +260,7 @@ static const char *opener_for(const char *name)
 
 /* A row: a file of the folder, a search result or a file in the Trash. Its path, and the line under its name (search results
    and the Trash), are in rpool one after the other ("path\0line\0"); the name is the path's last part. Before 2026-12-06 each
-   row kept 1.8 KB of fixed text for them (maintainer chose text of the size it needs). */
+   row kept 1.8 KB of fixed text for them. */
 struct row { int at, name_at, sub_at; uint64_t size; time_t mtime; int type; int sel; };
 static struct row *rows;
 static int nrows, cap_rows;
@@ -1144,7 +1144,7 @@ static void do_action(int act)
 	vwin_redraw(win);
 }
 
-/* ---- dragging things onto folders, the sidebar and the path (2026-11-25; maintainer chose "everywhere") ----------------------
+/* ---- dragging things onto folders, the sidebar and the path ----------------------
    The left button goes down on a row and the pointer moves 8 px: that row is dragged (or the whole selection, when the
    row is part of it). Dropped on a folder row, a sidebar place or a piece of the path, it is moved there (Ctrl held at
    the drop: copied); dropped on the Trash it goes to the Trash. Every picture lists where things can be dropped (window
@@ -1293,7 +1293,7 @@ static void draw_drag_label(struct vk_canvas *c, int x, int y)
 	vui_text(&ui, x + pad, y, h, t, px, C_TEXT, VK_REGULAR, tw + S(&ui, 2));
 }
 
-/* ---- box select (2026-12-07; maintainer: "drag and select multable things", chose "Like Windows Explorer") ----------------
+/* ---- box select ----------------
    The left button goes down on the blank part of a row (past its icon and name: the Size and Modified columns, the space
    after the name) or on empty list space, and the pointer moves 8 px: a see-through box is drawn from there to the
    pointer, and every row it touches is selected. Ctrl held at the press: the rows in the box flip (added or taken out of
@@ -1673,8 +1673,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 
 	int sw = S(&ui, SIDEBAR), x0 = sw + S(&ui, 1);
 	draw_sidebar(c, sw);
-	/* the window buttons at the top of the sidebar, as near the corner as Terminal's (maintainer, 2026-12-15: they were 28 px
-	   down); the free part of the whole head (both rows above the column heads) moves the window */
+	/* the window buttons at the top of the sidebar, as near the corner as Terminal's; the free part of the whole head (both rows above the column heads) moves the window */
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 92)), S(&ui, LOOK_TOP));
 
 	vui_text(&ui,S(&ui,LOOK_DOTS_W),0,S(&ui,LOOK_TOP),pick_sock[0] && !strcmp(pickers[pick_kind].ext1,".png") ? "Insert picture" : "Files",S(&ui,15),C_TEXT,VK_SEMIBOLD,sw-S(&ui,LOOK_DOTS_W));

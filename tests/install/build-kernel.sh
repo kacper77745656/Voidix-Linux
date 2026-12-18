@@ -1,8 +1,7 @@
 #!/bin/sh
 # Test of installer part C without a reboot or hardware: makes a profile from a made-up lsmod (install/make-config.sh plus the
 # Intel set), builds the kernel and the boot file with install/build-kernel.sh in a folder of its own, and prints the time.
-# It checks that the build finishes, the file exists and has a sensible size; it cannot check that the file boots (that is the
-# test on maintainer PC).
+# It checks that the build finishes, the file exists and has a sensible size; it cannot check that the file boots.
 #   usage: sh tests/install/build-kernel.sh KERNEL-SOURCE KERNEL-TARBALL VUNLOCK [TOOLS-FOLDER]
 R=$(cd "$(dirname "$0")/../.." && pwd)
 KSRC=${1:?usage: sh tests/install/build-kernel.sh KERNEL-SOURCE KERNEL-TARBALL VUNLOCK [TOOLS-FOLDER]}

@@ -401,7 +401,7 @@ static int find_external(struct kms *k, struct found *f)
 		if (!modes || !cencs || xioctl(k->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.count_modes > nm || c.count_encoders > ne || !c.count_modes) {
 			free(modes); free(cencs); continue;
 		}
-		struct drm_mode_modeinfo *m = &modes[0];                   /* the screen's own best mode (maintainer: "the TV's best") */
+		struct drm_mode_modeinfo *m = &modes[0];                   /* the screen's own best mode */
 		for (uint32_t j = 0; j < c.count_modes; j++)
 			if (modes[j].type & DRM_MODE_TYPE_PREFERRED) { m = &modes[j]; break; }
 		uint32_t crtc = 0;

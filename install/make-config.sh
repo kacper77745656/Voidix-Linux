@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installer part B (maintainer, 2026-11-27): from the drivers the live kernel loaded on this PC to the options its own kernel needs.
+# Installer part B: from the drivers the live kernel loaded on this PC to the options its own kernel needs.
 #   usage: sh install/make-config.sh KERNEL-SOURCE LSMOD-FILE OUT-FRAGMENT [LIVE-CONFIG]
 # KERNEL-SOURCE   the unpacked kernel source (it is not changed; the work goes in a folder of its own)
 # LSMOD-FILE      what `lsmod` printed on the live system (the first line may be the header "Module Size Used by")

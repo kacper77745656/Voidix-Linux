@@ -1,5 +1,5 @@
 #!/bin/sh
-# (2026-12-10) The keyboard light slider in the quick panel (maintainer: under the screen's brightness, 4 stops showing 0-3), in the
+# (2026-12-10) The keyboard light slider in the quick panel, in the
 # headless compositor hh with the real vshell and the fake vpower of tests/settings/fakes.py (keyboard light at 2 of 3):
 #   - the panel is 360x346 (one row taller), and opening it asks vpower "kbdlight get";
 #   - the slider is drawn two thirds full (level 2 of 3);

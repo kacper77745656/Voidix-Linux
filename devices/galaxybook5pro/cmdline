@@ -1,8 +1,8 @@
 # Kernel command line for this device (added to kernel/cmdline).
-# Flicker while the picture changes after standing still (maintainer, 2026-11-24): dmesg said "Selective fetch area calculation
+# Flicker while the picture changes after standing still: dmesg said "Selective fetch area calculation
 # failed in pipe A" (eDP panel self refresh, PSR2). Not the compositor: full redraw and linear buffers changed nothing.
 # Fix (confirmed with boot file m20): PSR and Panel Replay off (the params are the built-in module intel_display_params).
 # PSR1 also caused a small brightness shift on redraw and flicker at the Terminal cursor.
-# maintainer confirmed both stopped with PSR disabled live on m57 (2026-12-18).
+# Both symptoms stopped with PSR disabled live on m57 (2026-12-18).
 intel_display_params.enable_psr=0
 intel_display_params.enable_panel_replay=0

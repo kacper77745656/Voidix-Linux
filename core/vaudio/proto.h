@@ -6,7 +6,7 @@
    counters only grow (they are positions in the ring modulo its size). The ring has one fixed format: 16-bit signed,
    2 channels, 48000 frames per second (the plug-in in the app converts anything else before it gets here).
 
-   Recording (maintainer, 2026-11-09) uses the same kind of connection and ring, the other way round: the app starts with
+   Recording uses the same kind of connection and ring, the other way round: the app starts with
    VA_HELLO_CAPTURE, vaudio writes the microphone's frames into the ring (`written` counts them) and the app reads them
    (`played` counts what it has taken). vaudio answers with an error unless the app is trusted and the microphone is
    switched on (vpower says so in VA_MIC_FLAG), and ends the recording (`gone`) when the microphone is switched off.

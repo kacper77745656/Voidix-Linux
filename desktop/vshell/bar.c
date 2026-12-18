@@ -1,6 +1,6 @@
 /* The bottom of the screen: the centre pill (home button, pinned apps, open apps) and the right pill (status group and clock).
    Sizes from the mock-up: 56 high, fully rounded, 12 from the screen edges. See shell.h.
-   Personalisation (maintainer, 2026-11-22; Settings writes the look, vcomp/look.h): instead of the pills, a bar across the bottom
+   Personalisation: instead of the pills, a bar across the bottom
    like Windows' (the apps centred or on the left, the status group and clock at the right); the height from 40 to 80, with
    everything inside it growing and shrinking with it; and how solid the background is (100% to 0%: only the background,
    icons and text stay solid). The bar is a third panel, full width, behind the centre and right panels, which then draw no
@@ -179,13 +179,13 @@ void bar_item_rect(struct shell *sh, int idx, int *x, int *y, int *w, int *h)
 
 /* ---- the right pill ---------------------------------------------------------------------------------------------------- */
 
-/* The lightning bolt shown left of the battery while it charges (maintainer, 2026-11-24; small and solid since 2026-12-15):
+/* The lightning bolt shown left of the battery while it charges:
    drawn at the battery's size, its shape is x 9..15 of the 24 units; this is its width plus a gap as wide as the one
    between the battery and its number, in logical pixels. */
 static int bolt_w(const struct barm *m) { return rnd((float)m->bat * 6.0f / 24.0f) + rnd(4 * m->k); }
 
 /* The battery's number as shown, and its width: the real text, not the widest ("100%"), so the space after it is the
-   same as before the first icon (maintainer, 2026-12-15: "the right side looks weird ... and not symmetrical"). */
+   same as before the first icon. */
 static void battery_text(const struct shell *sh, char *t, size_t n) { snprintf(t, n, "%d%%", sh->battery_pct); }
 
 static void measure_right(struct shell *sh)
@@ -392,8 +392,7 @@ static void mid_button(struct panel *p, int x, int y, unsigned button, int down)
 	struct bar *b = B(sh);
 	int h = mid_hit(sh, x, y);
 	if (button == BTN_LEFT && down) {
-		/* The left button acts the moment it is pressed (maintainer, 2026-10-18: on a clickpad, acting on release came
-		   100 to 200 ms later and the animations felt late). The release only ends the pressed look. */
+		/* The left button acts the moment it is pressed. The release only ends the pressed look. */
 		b->mid_down = h;
 		panel_damage(p);
 		preview_close(sh);
@@ -560,7 +559,7 @@ void shell_colours(const struct look *l)
 	c->light = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_LIGHT) : mix(l->accent, 0xffffff, 0.45f);
 }
 
-/* Auto-hide (maintainer, 2026-12-15: in Settings, with the pill or bar fully see-through): while a maximised window is on the
+/* Auto-hide: while a maximised window is on the
    screen (it then reaches the bottom edge, vcomp's wm.c) the pill or bar is hidden, and it comes back while the pointer is
    where it sits (the compositor's "reveal") or the start menu or another of its menus is open (the Windows key opens the
    start menu). Called once per turn of the main loop: it only compares a few numbers unless something changed. */

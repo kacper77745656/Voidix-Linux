@@ -10,8 +10,8 @@
      second after the last one stopped (writing silence meanwhile, so a pause between two sounds does not click).
    - One period (20 ms) at a time: every playing app's next 960 frames are added together, clipped, written out.
    - An app whose ring runs dry is marked `xrun` and stopped (like a real sound card that was not fed in time).
-   - A TV or monitor with sound on HDMI or DisplayPort (also over USB-C) takes over from the speakers while it is connected
-     (maintainer, 2026-11-20: "Switch to the TV automatically"): the card's "HDMI/DP,pcm=N Jack" says a screen with sound is
+   - A TV or monitor with sound on HDMI or DisplayPort (also over USB-C) takes over from the speakers while it is connected.
+     The card's "HDMI/DP,pcm=N Jack" says a screen with sound is
      there, and hw:C,N is opened instead of hw:C,0; while sound plays this is looked at twice a second, and a change moves
      the sound at once (unplugged: back to the speakers). If the TV's output cannot be opened, the speakers are used until
      it is plugged in again.
@@ -26,7 +26,7 @@
    time vaudio looks (review 2026-11-10: with the old way, a connection made by a child that had already ended looked
    like "not an app" and was allowed to record).
 
-   Recording (maintainer, 2026-11-09): the same socket takes VA_HELLO_CAPTURE. Only a trusted app (the files in
+   Recording: the same socket takes VA_HELLO_CAPTURE. Only a trusted app (the files in
    /usr/share/voidix/trusted.d and /etc/voidix/trusted, the same list vapp uses) and root's own programs
    (the terminal) may record, and only while vpower says the microphone is on (/run/vpower/mic holds 1); otherwise the
    connection is answered with an error (EACCES, ENODEV) and the app's recording fails. The microphone is opened only while

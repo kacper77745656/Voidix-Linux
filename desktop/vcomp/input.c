@@ -98,7 +98,7 @@ void input_watch_dispatch(struct input *in)
 
 static void configure(struct libinput_device *d)
 {
-	/* Touchpad choices (maintainer, 2026-10-17): tap to click on, natural
+	/* Touchpad choices: tap to click on, natural
 	   scrolling off, "disable while typing" off. */
 	if (libinput_device_config_tap_get_finger_count(d) > 0)
 		libinput_device_config_tap_set_enabled(d, LIBINPUT_CONFIG_TAP_ENABLED);
@@ -106,7 +106,7 @@ static void configure(struct libinput_device *d)
 		libinput_device_config_dwt_set_enabled(d, LIBINPUT_CONFIG_DWT_DISABLED);
 	if (libinput_device_config_scroll_has_natural_scroll(d))
 		libinput_device_config_scroll_set_natural_scroll_enabled(d, 0);
-	/* Pointer acceleration off (maintainer, 2026-10-18): the flat profile, speed left at libinput's default (0). */
+	/* Pointer acceleration off: the flat profile, speed left at libinput's default (0). */
 	if (libinput_device_config_accel_is_available(d) &&
 	    (libinput_device_config_accel_get_profiles(d) & LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT)) {
 		libinput_device_config_accel_set_profile(d, LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT);

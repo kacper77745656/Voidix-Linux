@@ -1,7 +1,7 @@
 name        = libjpeg-turbo
 version     = 3.2.1
 release     = 1
-description = libjpeg-turbo: JPEG pictures (with the processor's vector instructions); for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = libjpeg-turbo: JPEG pictures (with the processor's vector instructions)
 license     = IJG AND BSD-3-Clause AND Zlib
 url         = https://libjpeg-turbo.org/
 source      = https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz

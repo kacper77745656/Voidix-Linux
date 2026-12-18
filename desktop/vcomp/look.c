@@ -50,7 +50,7 @@ const uint32_t look_swatches[4][10] = {
 	{ LOOK_MENUS_DEFAULT, 0x101114, 0x1e2026, 0x24272f, 0x2b2b2e, 0x141d30, 0x1e1630, 0x132826, 0x2a181c, 0x3a3f4d },   /* menus and panels */
 };
 
-/* Cobalt/Sky/Ice and Magenta/Amber/Turquoise (maintainer, 2026-12-15). */
+/* Cobalt/Sky/Ice and Magenta/Amber/Turquoise. */
 static const uint32_t dot_sets[2][3] = {
 	{ 0x4a729e, 0x7192b5, 0xa3b7cc },
 	{ 0xd6338f, 0xf2a93b, 0x2ec4b6 },

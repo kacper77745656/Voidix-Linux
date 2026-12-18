@@ -1,7 +1,7 @@
 #!/bin/sh
 # On Voidix, as root, with Chromium installed (any release): checks the start script and keep-settings.py of THIS repo's
 # recipes/chromium/build with the real Chromium, headless, as Chromium's app user, in a private /tmp (a running Chromium is
-# not touched). maintainer, 2026-12-05: "i want extentions, settings, cookies and saved passwords to be kept, nothing else stays".
+# not touched).
 #   A: no "Profile error occurred" (Profile.ProfileError2 empty), History a real file in memory that records nothing (the
 #      policy), a test extension and its storage, a changed protected setting (home button), a local page visited 3 times;
 #      ended like Activity's End (TERM to the start script).

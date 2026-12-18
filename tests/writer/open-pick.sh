@@ -1,7 +1,5 @@
 #!/bin/sh
-# (2026-11-23) Writer's Open with the Files app (desktop/vapps/writer.c cmd_open, files.c pick mode). maintainer: "When i click
-# open files loads up and when i press a document to open it opens but the files app and the blank document remain, they
-# should be closed unless the ducucument has writing on it then only files closes"; the Files window opened by Writer shows
+# (2026-11-23) Writer's Open with the Files app (desktop/vapps/writer.c cmd_open, files.c pick mode). ; the Files window opened by Writer shows
 # only documents ("Show only documents").
 # In the headless compositor (2880 x 1800, scale 2) with a stand-in launch socket that really starts Files when Writer asks
 # for it (and only notes other starts). A home with Documents/{sub/, a.vxd, b.txt, pic.png}. Keys: Ctrl+O in Writer; in

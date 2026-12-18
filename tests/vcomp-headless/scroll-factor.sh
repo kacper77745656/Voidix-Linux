@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-21) Two-finger touchpad scrolling can be less for one app: its .app file says "scroll = 0.5" (maintainer: half speed in
-# Chromium only; the mouse wheel and every other app stay as they are). Three test windows under the headless compositor, the
+# (2026-11-21) Two-finger touchpad scrolling can be less for one app: its .app file says "scroll = 0.5". Three test windows under the headless compositor, the
 # same scroll sent to each (hh's "finger 40": five steps of 40 pixels), the "pointer axis" lines the client received added up:
 #   half   app id scrolltest-half  (scroll = 0.5)       must get half (100)
 #   full   app id scrolltest-full  (no scroll line)      must get all (200)

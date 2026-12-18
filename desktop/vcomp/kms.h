@@ -19,9 +19,7 @@ struct kcur {
 	int hidden;
 };
 
-/* The external screen: a TV or monitor on HDMI or USB-C, showing a copy of the laptop's picture (maintainer, 2026-11-20:
-   mirror only; the laptop picture stays as it is and the copy is scaled to fit, with bars where the shapes differ; the
-   screen runs at its own best mode). The copy is drawn by the GPU path (gpu_ext_*); this part finds the screen, sets its
+/* The external screen: a TV or monitor on HDMI or USB-C, showing a copy of the laptop's picture. The copy is drawn by the GPU path (gpu_ext_*); this part finds the screen, sets its
    mode and queues its page flips. */
 struct kms_ext {
 	int on;                /* a screen is connected and set up */

@@ -14,7 +14,7 @@ find "$L" -type d -exec chmod 755 {} +
 find "$L" -type f -exec chmod go+r {} +
 cp "$R/librewolf.png" "$DEST/usr/share/librewolf/librewolf.png"
 
-# Voidix's choices for LibreWolf (maintainer, 2026-11-08), added at the end of LibreWolf's own settings file so they win over
+# Voidix's choices for LibreWolf, added at the end of LibreWolf's own settings file so they win over
 # its defaults: no browsing history, no saved tabs or session restore ("goes against Voidix's ideas"), no bookmarks, the
 # web cache in memory only, cookies and logins kept. lockPref: cannot be changed in the settings; defaultPref: can.
 cat >> "$L/librewolf.cfg" <<'CFG'
@@ -37,7 +37,7 @@ lockPref("browser.sessionstore.max_resumed_crashes", 0);
 lockPref("browser.toolbars.bookmarks.visibility", "never");              // no bookmarks
 lockPref("browser.cache.disk.enable", false);                            // web cache in memory only
 lockPref("browser.cache.memory.enable", true);
-// Memory (maintainer, 2026-11-15: "turn both off", about 70 to 100 MB): no spare tab processes kept ready ("prealloc" in
+// Memory: no spare tab processes kept ready ("prealloc" in
 // about:memory, 3 of them) and no new-tab page loaded in advance; a new tab opens a little slower. defaultPref: about:config
 // can still turn them back on.
 defaultPref("dom.ipc.processPrelaunch.enabled", false);
@@ -59,16 +59,14 @@ export NO_AT_BRIDGE=1
 # Video on the GPU (VA-API): libva finds the Intel driver in /usr/lib/dri; the name is set so that no guessing happens.
 export LIBVA_DRIVERS_PATH=/usr/lib/dri
 export LIBVA_DRIVER_NAME=iHD
-# Window buttons: LibreWolf draws them itself, on the right of its tab row, and vcomp draws no title strip for it (maintainer,
-# 2026-11-08: buttons in the app's own top row, like Apple, on the right; the .app file below says "titlebar = app").
+# Window buttons: LibreWolf draws them itself, on the right of its tab row, and vcomp draws no title strip for it.
 # GTK reads gtk-decoration-layout from this folder: minimise, maximise, close on the right, nothing on the left.
 export XDG_CONFIG_DIRS=/usr/share/librewolf/xdg
-# The browser's own sandbox is on (maintainer, 2026-11-08: both sandboxes, the Voidix one around the browser and the browser's
-# own one around its web pages). If it ever breaks pages, touch /etc/voidix/librewolf-no-sandbox to switch it off.
+# The browser's own sandbox is on. If it ever breaks pages, touch /etc/voidix/librewolf-no-sandbox to switch it off.
 if [ -e /etc/voidix/librewolf-no-sandbox ]; then
 	export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1
 fi
-# Nothing of the last session is kept (maintainer, 2026-11-08): the history-and-bookmarks database and the saved tabs are
+# Nothing of the last session is kept: the history-and-bookmarks database and the saved tabs are
 # removed before every start. Cookies, sign-ins and settings stay. (Only one copy of LibreWolf runs at a time: vapp ends a
 # closing copy before it starts a new one.)
 for p in "$HOME"/.librewolf/*/; do

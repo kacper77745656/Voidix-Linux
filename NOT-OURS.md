@@ -1,13 +1,6 @@
-# What in Voidix is not ours
+# Third-party components
 
-maintainer asked (2026-11-09, full review) for "a list of every single piece of code/services/etc that isn't ours, so that later I
-know what to work on". This is that list, as of 2026-11-12 (voidix-core 0.18, voidix-desktop 0.27, vx 0.3, 114 recipes; brought up
-to date the same day for XWayland: 122 recipes, sections 4 and 4b).
-
-**Ours** means written for Voidix in this repository: vx, vinit, vapp, vunlock, vlog, vterm, vdiskpw, the network programs
-(vdhcp, vdns, vtime, vwifi, wifi), vpower, vaudio and its ALSA plug-in, the LUKS2 code, vcomp, vshell, vkit, vapps (Settings,
-Files, Writer, Snipping), the two Voidix Wayland protocols (voidix-shell-v1, voidix-capture-v1), the UK key table, the build,
-image and kit scripts, the recipes' build scripts, kernel patch 0001 and every test. Everything else is listed below.
+This inventory documents source origins, licenses and the original dependency review. Version and replacement estimates are historical. Check [recipes](recipes/) for current package metadata, including Chromium and Mistral.
 
 How to read the "Replace?" column (one person's rough effort, not a promise):
 - **small**: days. **medium**: weeks. **large**: months. **not realistic**: years of work or needs a company's knowledge.
@@ -66,11 +59,11 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | ca-certificates | 2026.09.25 | The list of trusted certificate authorities (Mozilla's list via curl.se) | MPL-2.0 | keep (it is data everyone shares) |
 | tzdata | 2026e | Time zones (Europe/London and the rest) | Public domain | small: ship only Europe/London |
 | Mbed TLS (with TF-PSA-Crypto) | 4.2.0 | All of Voidix's own crypto: disk unlock (vunlock, vterm, vdiskpw), Wi-Fi (vwifi), DNS over TLS (vdns), secure time (vtime), vx's checksums | Apache-2.0 | keep (decided: we don't write our own crypto) |
-| OpenSSL | 3.5.10 (LTS) | Python's `ssl` module only (pip, HTTPS from Python programs such as the local-app app); Voidix's own programs keep Mbed TLS. Folder `/usr/lib/ssl`, its `cert.pem` links to the ca-certificates bundle (added 2026-12-07, kit m38) | Apache-2.0 | keep while Python needs it |
+| OpenSSL | 3.5.10 (LTS) | Python's `ssl` module only (pip, HTTPS from Python programs); Voidix's own programs keep Mbed TLS. Folder `/usr/lib/ssl`, its `cert.pem` links to the ca-certificates bundle (added 2026-12-07, kit m38) | Apache-2.0 | keep while Python needs it |
 | Argon2 reference code | 20190702 | The disk password hash (LUKS2) in vunlock, vterm, vdiskpw | CC0 / Apache-2.0 | keep (crypto) |
 | alsa-lib, alsa-ucm-conf | 1.2.16.1 | vaudio talks to the sound card through alsa-lib; UCM files say how the laptop's speakers and microphones are routed; apps load our plug-in through alsa-lib | LGPL-2.1+ / BSD-3-Clause | medium for vaudio (raw ALSA calls + our own routing for this one laptop); apps still need alsa-lib |
 | alsa-utils | 1.2.16 | amixer, aplay, alsamixer... (checking sound) | GPL-2.0+ | small (tools only; could be dropped) |
-| passt (pasta) | 2026.10.02 | Gives an app that is allowed the internet a network of its own: vapp makes a network namespace, pasta puts a tap card in it and makes the real connections for the app from the host side (so the app sees a made-up address and hardware address and cannot reach the host's 127.0.0.1). Added 2026-11-25 (maintainer chose passt over our own relay and over kernel NAT) | GPL-2.0+ / BSD-3-Clause | medium (our own relay would also give per-app traffic counts and per-site rules; needs the TCP/UDP/DNS/ping relay written) |
+| passt (pasta) | 2026.10.02 | Gives an app that is allowed the internet a network of its own: vapp makes a network namespace, pasta puts a tap card in it and makes the real connections for the app from the host side (so the app sees a made-up address and hardware address and cannot reach the host's 127.0.0.1). Added 2026-11-25 | GPL-2.0+ / BSD-3-Clause | medium (our own relay would also give per-app traffic counts and per-site rules; needs the TCP/UDP/DNS/ping relay written) |
 | firmware-galaxybook5pro | 2026.10.16 | The firmware of section 2, packed for the installed system | see section 2 | see section 2 |
 
 ## 4. Libraries our own desktop programs use
@@ -119,7 +112,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 |---|---|---|---|
 | make, m4, pkgconf, bison, flex, gperf, nasm | see recipes | Build tools other projects' builds need | GPL / ISC / BSD |
 | cmake, meson, ninja | 4.4.4, 1.12.1, 1.13.2 | Build systems of Mesa, LLVM, GTK and others (our own code builds with plain make) | BSD-3-Clause / Apache-2.0 |
-| python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13); since kit m38 also built with OpenSSL so pip works (maintainer local-app app) | PSF / MIT / BSD |
+| python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13); since kit m38 also built with OpenSSL so pip works | PSF / MIT / BSD |
 | perl | 5.44.0 | Builds of other packages | GPL / Artistic |
 | LLVM + Clang | 22.1.8 | Mesa compiles its GPU shader library with them | Apache-2.0 with LLVM exception |
 | SPIRV-Headers, SPIRV-Tools (release candidate 2026.4~rc2), SPIRV-LLVM-Translator, glslang | see recipes | Mesa's shader tools | Apache-2.0 / MIT |
@@ -127,14 +120,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 
 None of these run on a finished Voidix unless someone builds packages there (the laptop does, with the kits).
 
-## 7. Only in Claude's workspace (never on Voidix)
-
-These help make and test Voidix but are not part of it: the workspace's Ubuntu 24.04 and its compilers; `cryptsetup`
-(writes the LUKS2 header of the test image, which our own luks-tool then checks and fills); `mkfs.ext4`, `e2fsck`,
-`dumpe2fs`, `sfdisk`, `mtools` (building the test image); QEMU (boot tests); Python for test scripts; `curl`/`git`
-for downloads and GitHub; the cross toolchain of milestone 1 (built from the same GCC, binutils and glibc sources).
-
-## 8. Ours, but following someone else's standard
+## 7. Ours, but following someone else's standard
 
 Written by us, so not in the lists above, but the rules come from elsewhere. Changing these would break compatibility,
 so they stay as they are:
@@ -146,13 +132,3 @@ so they stay as they are:
   **NTS** secure time with AES-SIV (vtime).
 - **ALSA** plug-in interface (vaudio's plug-in), **evdev** and **DRM/KMS** kernel interfaces, **cgroup2**, **UEFI** boot (the
   kernel's EFI stub), **ELF** (vx reads library names), **PNG** (vkit), **ext4** (through the kernel).
-
-## Where to start, if the goal is fewer outside parts
-
-The cheapest wins (small, and they remove whole packages or files): our own bitmap font instead of Spleen, a hand-written UK
-keymap, ~~our own inflate for PNG (zlib out of our programs)~~ (done 2026-12-06), dropping `file`, `alsa-utils` and `libva-utils` from the
-installed system, shipping only Europe/London from tzdata, and simple procps/dosfstools replacements. The next tier
-(medium): our own evdev/touchpad handling instead of libinput and friends, our own Wayland wire code for vcomp and vshell,
-~~a TrueType renderer and simple shaping for Inter instead of FreeType and HarfBuzz in our programs~~ (done 2026-12-06). The GTK/X11/FFmpeg group
-(section 5) only goes away if LibreWolf goes away or stops needing it. Kernel, firmware, Mesa, glibc, GCC and the crypto
-libraries stay.

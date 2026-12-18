@@ -1,7 +1,7 @@
 name        = minizip
 version     = 1.4
 release     = 1
-description = minizip: reading and writing ZIP files (the small library from zlib's contrib folder); for Chromium (maintainer, 2026-11-21)
+description = minizip: reading and writing ZIP files (the small library from zlib's contrib folder); for Chromium
 license     = Zlib
 url         = https://zlib.net/
 # zlib 1.4's release file (minizip is in its contrib/minizip; 1.4 fixed several of its vulnerabilities). PGP signature

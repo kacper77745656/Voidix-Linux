@@ -1,7 +1,7 @@
 name        = opus
 version     = 1.6.1
 release     = 1
-description = Opus: the audio codec of web calls and many web videos; for Chromium (maintainer, 2026-11-21)
+description = Opus: the audio codec of web calls and many web videos; for Chromium
 license     = BSD-3-Clause
 url         = https://opus-codec.org/
 # sha256 = Xiph's SHA256SUMS.txt for the release (as quoted by Arch's PKGBUILD, 2026-11-21)

@@ -359,7 +359,7 @@ result(d.get('home_open') == 0, 'the Windows key again closes it')
 
 fi0 = dump()['items'][0]
 goto(cx(fi0), cy(fi0))
-hold(True)                                   # the pill acts the moment the button is pressed (maintainer, 2026-10-18)
+hold(True)                                   # the pill acts the moment the button is pressed
 d = until(lambda d: d.get('home_open') == 1)
 result(d.get('home_open') == 1, 'the home button opens the menu on press, before the button is let go')
 hold(False)

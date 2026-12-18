@@ -48,8 +48,7 @@ static const struct def defs[VK_ICON_COUNT] = {
 	/* Claude's own: the speaker with a cross instead of the waves. */
 	[VK_ICON_VOLUME_MUTE] = { "volume-mute", 1.8f, "PM4 9.5h3.5L12 5.5v13l-4.5-4H4z|PM16 9.5l5 5M21 9.5l-5 5" },
 	[VK_ICON_BATTERY]     = { "battery", 1.7f, "R2.5 7.5 16.5 9 2.2|PM21 10.5v3" },
-	/* Claude's own: a lightning bolt, drawn left of the battery while it charges. Since 2026-12-15 (maintainer: "the size and
-	   shape of the lightning symbol is off, make it simpler and smaller") a small solid one, about as tall as the battery's
+	/* Claude's own: a lightning bolt, drawn left of the battery while it charges. Since 2026-12-15 a small solid one, about as tall as the battery's
 	   body (y 6..18, centred on it) and x 9..15. */
 	[VK_ICON_BOLT]        = { "bolt", 1.7f, "G13.6 6 9 12.9 11.9 12.9 10.4 18 15 11.1 12.1 11.1" },
 	/* Claude's own (2026-11-24): "i" in a circle, for Settings' About page. */

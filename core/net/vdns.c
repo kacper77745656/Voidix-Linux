@@ -782,7 +782,7 @@ int main(int argc, char **argv)
 		if ((up_state == UP_CONNECTING || up_state == UP_HANDSHAKE) && up_deadline <= t) up_failed("no answer");
 		/* A connection that went dead without a word (the Wi-Fi reconnected with a new address, a router forgot it): questions
 		   on it are never answered. Seen as: a question sent STALL_MS ago and nothing heard since. Drop it and ask again on a
-		   new one (maintainer "nothing loading" after reconnects, found in the review of 2026-11-08). */
+		   new one. */
 		if (up_state == UP_READY) {
 			int stalled = 0;
 			for (int i = 0; i < MAX_PENDING; i++)

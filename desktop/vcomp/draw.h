@@ -16,7 +16,7 @@ void draw_fill(struct canvas *c, struct rect r, uint32_t rgb);
    stretch over a screen of full_w x full_h. */
 void draw_background_small(struct canvas *c, int full_w, int full_h);
 /* A picture (0x00RRGGBB, pw x ph) made to fill a screen of sw x sh: the middle part with the screen's shape is cut out
-   ("Fill", maintainer choice), then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
+  , then made smaller if it is bigger than the screen (averaging). The result is at most sw x sh;
    NULL if out of memory. *ow, *oh: its size. */
 uint32_t *draw_fill_picture(const uint32_t *pix, int pw, int ph, int sw, int sh, int *ow, int *oh);
 /* draw_fill_picture would give the picture as it is (it already has the screen's shape and is not larger). */

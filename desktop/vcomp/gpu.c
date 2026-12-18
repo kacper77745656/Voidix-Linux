@@ -277,8 +277,7 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	g->ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
 	if (g->ctx == EGL_NO_CONTEXT) { g->ctx = NULL; snprintf(err, errn, "eglCreateContext failed (0x%x)", eglGetError()); goto fail; }
 
-	/* The screen's own (tiled) layouts first (maintainer, 2026-11-23: "Try tiled screen buffers"; the measuring log of kit m15s
-	   showed the default layout here is linear, 0x0, and a full-screen picture cost the GPU about 2 ms): the layouts the
+	/* The screen's own (tiled) layouts first: the layouts the
 	   screen's main plane takes for XRGB8888 (its IN_FORMATS), without the linear one; Mesa picks the best it can draw into.
 	   If anything about it fails (no list, no surface, the display refuses the first buffer) it goes on as before: the
 	   default layout, then the linear one. The file /etc/voidix/vcomp-linear-screen turns it off (the way back if the
@@ -932,8 +931,7 @@ void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image)
 
 /* The device number apps are told to draw with (linux-dmabuf feedback): the GPU's RENDER node (renderD128), not the screen
    node vcomp itself has open (card0). Sandboxed apps only have the render node in their /dev, and Mesa looks the number up
-   among the nodes it can see: told card0, it found nothing in a sandbox, EGL failed and LibreWolf drew on the CPU (found
-   2026-11-14 from maintainer about:support: GLXTEST_FAILED). The render node of the same GPU is found through sysfs
+   among the nodes it can see: told card0, it found nothing in a sandbox, EGL failed and LibreWolf drew on the CPU. The render node of the same GPU is found through sysfs
    (/sys/dev/char/MAJ:MIN/device/drm/renderDNNN/dev); without one the screen node is used, as before. */
 int gpu_device_id(struct gpu *g, unsigned long long *dev)
 {

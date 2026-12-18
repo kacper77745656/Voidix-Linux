@@ -1,7 +1,7 @@
 name        = double-conversion
 version     = 3.4.0
 release     = 1
-description = double-conversion: Google's exact number-to-text conversion (from V8); for Chromium (maintainer, 2026-11-21)
+description = double-conversion: Google's exact number-to-text conversion (from V8); for Chromium
 license     = BSD-3-Clause
 url         = https://github.com/google/double-conversion
 # Debian's copy of the upstream release archive (GitHub's archive downloads are blocked in Claude's workspace); the sha256

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- voidix-scroll-v1: scrolling on the GPU (2026-11-22, maintainer: scrolling a maximised Terminal kept the GPU at 40 %; every
-     step sent the compositor the whole picture again, about 20 MB). This file is ours (Voidix), not a copy of a published one.
+<!-- voidix-scroll-v1: scrolling on the GPU. This file is ours (Voidix), not a copy of a published one.
      Any client may use it, for its own surfaces only. -->
 <protocol name="voidix_scroll_v1">
 

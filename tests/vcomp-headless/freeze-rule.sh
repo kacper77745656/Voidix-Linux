@@ -1,5 +1,5 @@
 #!/bin/sh
-# (2026-11-15) The freezing rule (desktop/vcomp/apps.c), maintainer: "Apps are frozen when minimised" (fewer mistakes and bugs).
+# Verify that minimising an app freezes it and covering it leaves it running.
 # Two apps, each its own user (as vapp runs them), in the headless compositor with made-up app groups:
 #   - app "small" is fully covered by app "big"'s window: NOT frozen any more (before 2026-11-15 it was);
 #   - "big" minimised (Windows key + Down): "big" frozen, "small" (visible again) not;

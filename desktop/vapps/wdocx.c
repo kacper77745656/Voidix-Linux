@@ -1,5 +1,4 @@
-/* wdocx: Writer's export to Word (.docx, Office Open XML; maintainer, 2026-11-24: "export in a widely accepted file", his own
- * files stay .vxd). Everything Writer keeps goes across: bold, italic, underline, size, colour, alignment, line spacing,
+/* wdocx: Writer's export to Word. Everything Writer keeps goes across: bold, italic, underline, size, colour, alignment, line spacing,
  * bullet and numbered lists (a numbered list starts again at 1 after any other paragraph, as in Writer) and the three
  * headings (Word's own Heading 1-3 styles, at Writer's sizes, so Word's navigation pane sees them). The font is Inter, as in
  * Writer; a computer without Inter shows Word's stand-in. Only the export: Writer does not read .docx. */

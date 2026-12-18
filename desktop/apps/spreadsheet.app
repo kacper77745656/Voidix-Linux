@@ -1,4 +1,4 @@
-# Spreadsheet (2026-11-24, maintainer: a lightweight spreadsheet like Excel): formulas, cell formatting, sort and filter, charts;
+# Spreadsheet: formulas, cell formatting, sort and filter, charts;
 # saves .vxs, exports .xlsx. One of Voidix's own apps, so it is trusted (see apps/trusted) and runs as root, like Writer, so it
 # opens and saves a file wherever the Files app found it. Each document has a window of its own.
 name    = Spreadsheet

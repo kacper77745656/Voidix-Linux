@@ -2,7 +2,7 @@
 # Shaping with FreeType and the subset library (libharfbuzz-subset: fonts cut down to the characters a page uses), which
 # Chromium is built against (release 3, 2026-11-21); every other optional extra is off, including the new raster/vector/gpu
 # libraries and the command-line utilities. Release 2 (2026-11-15) had the ICU part (libharfbuzz-icu) for WebKit, which
-# went with Mistral (maintainer, 2026-11-21: "Remove it and WebKit"); without it ICU is no longer needed on Voidix.
+# went with Mistral; without it ICU is no longer needed on Voidix.
 meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
 	-Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
 	-Dpng=disabled -Dzlib=disabled -Dicu=disabled -Dgraphite=disabled \

@@ -4,7 +4,7 @@ release     = 1
 description = Xwayland: the X server that runs X11-only apps on the Voidix desktop (one shared server, started by vcomp when an app that needs X11 connects, ended when the last one closes); OpenGL through Mesa (glamor, GLX), built-in fonts only, no network listening
 license     = MIT
 url         = https://gitlab.freedesktop.org/xorg/xserver
-# The 26.1 release candidate 4 (maintainer, 2026-11-12: "26.1 release candidate"). Source: X.Org's release archive; its PGP
+# The 26.1 release candidate 4. Source: X.Org's release archive; its PGP
 # signature was checked on 2026-11-12 (Olivier Fourdan's key).
 source      = https://xorg.freedesktop.org/archive/individual/xserver/xwayland-26.0.99.904.tar.xz
 sha256      = 4057e542874377bbd7a070321522152827102783782b5b2100a11c42e83ad09c

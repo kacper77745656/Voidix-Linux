@@ -1,4 +1,4 @@
-/* The desktop's look (maintainer, 2026-11-22: Settings' Personalisation page): pill or bar at the bottom, the apps centred or on
+/* The desktop's look: pill or bar at the bottom, the apps centred or on
  * the left (bar only), the size of the pill or bar, how solid its background is, and the wallpaper. Kept in one small text
  * file, LOOK_DIR/look, written only by Settings (root); the shell (vshell) and the compositor (vcomp) read it at start and
  * again when it changes (inotify on LOOK_DIR). A wallpaper made from one of the user's pictures is LOOK_DIR/wallpaper, a
@@ -11,10 +11,10 @@
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
  *   palette 4              (m59 colours, explicit wallpaper choice)
  *   wallpaper ID           (smoke, one of the built-in ones below, or picture)
- *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
+ *   theme light|dark
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
  *
- * The redesign of 2026-12-15 (maintainer: no title strips, plain round window buttons, more to customise; BLUEPRINT):
+ * The redesign of 2026-12-15:
  *   buttons cobalt|magenta (the window buttons' colours: Cobalt/Sky/Ice or Magenta/Amber/Turquoise)
  *   anim flow|scale|fade|off   (minimise, maximise and close; flow pours a window into its icon in the pill or bar)
  *   speed slow|normal|fast
@@ -24,7 +24,7 @@
  *   autohide 0|1           (only with opacity 0: maximised windows reach the bottom edge, the pill or bar shows on hover/Super)
  *   pill RRGGBB, pilltext RRGGBB, accent RRGGBB, menus RRGGBB   (colours: the pill or bar, its text and icons, the accent
  *                          of every app and the shell, the menus and panels that open from the pill or bar)
- * Added the same day (maintainer, after trying it):
+ * Added the same day:
  *   symbols off|hover|always   (the window buttons' symbols: x, -, +; "hover": while the pointer is on one of the three)
  *   openmax 1|0            (an app's new main window opens maximised)
  *
@@ -103,7 +103,7 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 #define LOOK_MENUS_DEFAULT    LOOK_PANEL
 #define LOOK_MAX_GAP 8                 /* logical pixels around a maximised window with "maximise gap" */
 
-/* The window buttons (plain round dots, no symbols, on the left: close, maximise, minimise (maintainer 2026-12-15; the colours stay in their places)), in logical pixels:
+/* The window buttons, in logical pixels:
    the first dot's centre is LOOK_DOT_X from the window's left edge, the next ones LOOK_DOT_STEP further on; LOOK_DOTS_W is
    the room an app leaves for them at the left of its top row. Shared by the compositor (apps it draws them for) and vwin. */
 #define LOOK_DOT_D 13
@@ -127,7 +127,7 @@ struct look_recoil {
 int look_rebound(struct look_recoil *r, long long now, int duration, int excess, int limit);
 int look_anim_ms(const struct look *l);            /* 0 when off */
 static inline int look_autohide(const struct look *l) { return l->autohide && l->opacity == 0; }
-/* The ready colours Settings offers for each colour (maintainer: swatches plus Custom), the default first. */
+/* The ready colours Settings offers for each colour, the default first. */
 enum { LOOK_COL_PILL, LOOK_COL_PILLTEXT, LOOK_COL_ACCENT, LOOK_COL_MENUS };
 extern const uint32_t look_swatches[4][10];
 

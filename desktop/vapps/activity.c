@@ -1,4 +1,4 @@
-/* vactivity: Activity, Voidix's task manager (maintainer, 2026-11-14). Ctrl+Shift+Esc (vcomp) or the home menu. Runs as root and is
+/* vactivity: Activity, Voidix's task manager. Ctrl+Shift+Esc (vcomp) or the home menu. Runs as root and is
  * one of our own (trusted) apps, so it can read every process's numbers.
  *
  *   At the top, numbers only: CPU (whole laptop), memory used of total, disk read / write, network down / up, how busy the
@@ -14,7 +14,7 @@
  *   memory           the sum of the processes' Pss (smaps_rollup): shared libraries are split between their users, so the lines
  *                    add up (the kernel's memory controller is off, 2026-11-12, so there is no per-group count)
  *   disk             /proc/PID/io read_bytes and write_bytes (CONFIG_TASK_IO_ACCOUNTING, turned on for this, 2026-11-14)
- *   network per app  (maintainer, 2026-11-27: a "Network (down / up)" column) the byte counters of the cards in the app's own
+ *   network per app  the byte counters of the cards in the app's own
  *                    network namespaces (/proc/PID/net/dev, every card but lo, each namespace counted once): an app on its
  *                    own network (pasta's tap card) is counted exactly; an app with a process in the laptop's network
  *                    (/proc/1/ns/net: a trusted app, or pasta itself) and no card of its own shows "not counted"; an app
@@ -27,7 +27,7 @@
  *   vactivity --print   two samples 2 s apart, printed as text (for the terminal and the tests); no window.
  *   vactivity --details the same with each line's memory split and its processes.
  *
- * Clicking a line opens it (maintainer, 2026-11-14): what its memory is made of (own memory = Pss_Anon, program files = Pss_File,
+ * Clicking a line opens it: what its memory is made of (own memory = Pss_Anon, program files = Pss_File,
  * shared memory = Pss_Shmem, graphics = the GPU buffers its processes' graphics clients hold, fdinfo drm-resident-*, which are
  * not in the line's Memory but in System's Graphics memory), then each process with its CPU, memory and the same split.
  * The CPU tile also shows the fastest core's clock (cpufreq scaling_cur_freq).
@@ -126,7 +126,7 @@ struct row {
 	int svc_pid;                          /* a service's main process */
 	long long anon_kb, file_kb, shm_kb;   /* mem_kb split: own memory, program files, shared memory */
 	long long gpu_kb;                     /* the GPU buffers its processes opened (not in mem_kb: they are graphics memory) */
-	int open;                             /* clicked open: its processes are listed under it (maintainer, 2026-11-14) */
+	int open;                             /* clicked open: its processes are listed under it */
 	int net;                              /* NET_*: how its network is counted */
 	double down, up;                      /* bytes per second through its own cards (net == NET_OWN) */
 	unsigned long long net_rx, net_tx;    /* those cards' byte counters at the last sample */
@@ -427,7 +427,7 @@ static double gpu_busy(double dt)
 	return best > 100 ? 100 : best;
 }
 
-/* The memory no app or service owns (maintainer, 2026-11-14: the lines did not add up to the total; "split into a few"):
+/* The memory no app or service owns:
      Graphics memory  on this laptop the GPU uses normal RAM; the pictures of the windows, the screen's buffers and the apps' GPU
                       data are the graphics driver's, not any process's. = the kernel's own count of the memory the GPU
                       drivers hold (/proc/meminfo GPUActive, kernel 7.x; exact, since 2026-11-14: the estimate
@@ -491,8 +491,7 @@ static void sample_totals(double dt, int first)
 		tot.mem_used_kb = tot.mem_total_kb - (long long)field_ull(text, "MemAvailable");
 		mi_shmem = (long long)field_ull(text, "Shmem");
 		/* GPUReclaim is a cache (the kernel's TTM page pool) the kernel empties when RAM runs low, but MemAvailable does not
-		   count it as available: left out of "used" and shown on a line of its own (maintainer 2026-11-15: drop_caches took the total
-		   from 894 to 493 MB). */
+		   count it as available: left out of "used" and shown on a line of its own. */
 		if (strstr(text, "\nGPUActive:")) {
 			mi_gpu = (long long)field_ull(text, "GPUActive");
 			mi_gpu_cache = (long long)field_ull(text, "GPUReclaim");
@@ -536,8 +535,7 @@ static void sample_totals(double dt, int first)
 		if (!first && rx >= prev_net_rx && tx >= prev_net_tx) { tot.net_down = (double)(rx - prev_net_rx) / dt; tot.net_up = (double)(tx - prev_net_tx) / dt; }
 		prev_net_rx = rx; prev_net_tx = tx;
 	}
-	/* the fastest core's clock now: a high number while the processor is barely busy is it boosting (the heat question,
-	   maintainer 2026-11-14) */
+	/* the fastest core's clock now: a high number while the processor is barely busy is it boosting */
 	tot.fmax_ghz = 0;
 	for (int c = 0; c < 256; c++) {
 		char p[96], t[32];
@@ -1032,8 +1030,7 @@ static void draw_thumb(struct vk_canvas *cv, struct vui_rect area, int ty, int t
 	if (th > 0) vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
 }
 
-/* Scrolling the list alone (2026-11-22, maintainer: scrolling Activity cost about 90 % of a core and up to 100 pictures a second;
-   every picture drew the whole window, and the compositor took most of it again). The list's rows already in the picture are
+/* Scrolling the list alone. The list's rows already in the picture are
    moved (memmove here, and the compositor moves its own copy: vwin_moved, scrolling on the GPU), and only these are drawn
    again: the rows that came in, the rows around the pointer (the row under it lights up, the one it leaves goes dark) and the
    scroll bar. Everything else draws the whole window: a new sample (every 2 s), a click, a key, a held button, the focus, a
@@ -1205,7 +1202,7 @@ static void draw_whole(struct vk_canvas *cv)
 	int had_input = ui.had_input;
 	vk_fill(cv, C_BG);
 	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, 7);
-	/* the window buttons on the title's line, as near the corner as Terminal's (maintainer, 2026-12-15: they were 37 px down);
+	/* the window buttons on the title's line, as near the corner as Terminal's;
 	   its free part moves the window */
 	vk_rrect(cv,0,0,cv->w,S(&ui,LOOK_TOP),0,C_PANEL);
 	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, LOOK_TOP)));

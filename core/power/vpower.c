@@ -12,7 +12,7 @@
  *   (on again at every start).
  * - Sets the battery charge limit to 100% at start, and lets USB devices that have no driver sleep.
  * - Keyboard light: the shell's quick panel has a slider for its level ("kbdlight N"), kept across restarts (2026-12-10).
- *   It stays at its level: the 15 s idle timer was removed (maintainer, 2026-12-10).
+ *   It stays at its level: the 15 s idle timer was removed.
  * - Screen: dims to 30% of the user's level after the dim time without input (Settings; 2 minutes at first, 0 = never;
  *   not while a sound plays); back at the next input.
  * - Tells vterm what to show: the lock screen, and a small level bar.
@@ -27,11 +27,11 @@
  *   requests, and may set volume, mute, brightness, flight mode and the Wi-Fi
  *   switch, and ask for power off, restart, lock and sleep.
  *
- * - Power Saver (maintainer, 2026-11-09): a mode he switches on himself (the desktop shell's quick panel tile or Settings, over the
+ * - Power Saver: a mode selected manually (the desktop shell's quick panel tile or Settings, over the
  *   same socket), kept across restarts: processor energy preference "power", turbo off, every app's processor budget
  *   halved, PCIe and disk links saving as much as they can. Switching it off puts back what was there before.
  *
- * - Microphone (maintainer, 2026-11-09): the microphone key, a "mic N" line from the shell or Settings, and the shell's quick panel
+ * - Microphone: the microphone key, a "mic N" line from the shell or Settings, and the shell's quick panel
  *   tile switch the microphones on or off (off at every start, nothing remembered). The choice is also written to
  *   /run/vpower/mic ("1" or "0"): vaudio, the sound mixer, lets a trusted app record only while it says 1.
  *
@@ -149,7 +149,7 @@ static long long save_at;               /* when to write the state file (0 = not
 /* Idle timers (Settings, milestone 9b): lock the screen / go to sleep after this many seconds without a key, the mouse or
    the touchpad (0 = never). Saved with the other settings. Sleep waits while a sound is playing. */
 static int idle_lock_s, idle_sleep_s;
-static int idle_dim_s = 120;              /* dim the screen after this long (see "dimming"); 0 = never (maintainer, 2026-12-11) */
+static int idle_dim_s = 120;              /* dim the screen after this long (see "dimming"); 0 = never */
 static long long last_input;
 static long long idle_asked_at;           /* the desktop was asked "idle?" then and has not answered yet (0: not waiting) */
 static int idle_answered;                /* its answer has come (and is in last_input): the main loop decides */
@@ -340,13 +340,12 @@ static int wifi_cmd(const char *cmd)
 	return n >= 0 && strncmp(buf, "ok", 2) == 0 ? 0 : -1;
 }
 
-/* The network programs run only while Wi-Fi is on (maintainer, 2026-11-08: as few background programs as possible): when
+/* The network programs run only while Wi-Fi is on: when
    Wi-Fi is switched off or flight mode goes on, vwifi is paused (it disconnects) and then vwifi, vdhcp, vdns and vtime are
    stopped through vinit; they are started again when Wi-Fi comes back on. At start-up Wi-Fi is always on. */
 static int wifi_user_off;               /* the shell's Wi-Fi switch is off */
 static int net_running = 1;             /* the network programs are running */
-/* Searching has a time limit (maintainer, 2026-11-22: "searches for a certain amount of time then turns wifi off if it finds
-   nothing"; then "Search after 2 mins, stay off till turned on"): Wi-Fi that has been on for 2 minutes without being
+/* Searching has a time limit: Wi-Fi that has been on for 2 minutes without being
    connected is turned off exactly as the quick panel's switch does (the radio and the network programs), and the shell shows
    a card. It stays off until it is switched on again (the Wi-Fi tile or Settings); an unlock or the end of airplane mode does
    not turn it on. */
@@ -412,8 +411,7 @@ static void wifi_publish(int force)
 	shell_send("wifi %s", line);
 }
 
-/* The watch connection: vwifi says "changed" when its state changes, and only then is the shell told again (instead of
-   asking vwifi every 2 s; maintainer, 2026-11-08: no needless wake-ups). Made again when vwifi (re)starts. */
+/* The watch connection: vwifi says "changed" when its state changes, and only then is the shell told again. Made again when vwifi (re)starts. */
 static int wifi_watch_fd = -1;
 static long long wifi_watch_retry;
 
@@ -785,8 +783,7 @@ static void bright_key(int key)
 /* ---- keyboard light ------------------------------------------------------------------------------------------------ */
 
 /* The light is the kernel's "*::kbd_backlight" LED, the usual name on laptops. vpower sets it only from the quick panel's
-   slider and the saved level at start; it no longer turns it off when idle (maintainer, 2026-12-10, "remove the feature that
-   automatically turns off the keyboard after a certain amount of time"; it was added 2026-12-07 to save about 1 W). */
+   slider and the saved level at start; it no longer turns it off when idle. */
 static char kbd_path[600];              /* .../brightness of the keyboard light, "" = none (yet) */
 static long kbd_max;                    /* its max_brightness (3 on the Galaxy Book5 Pro: off, 1, 2, 3) */
 
@@ -818,7 +815,7 @@ static void kbd_find(void)
 	if (kbd_path[0]) shell_kbd();
 }
 
-/* The quick panel's slider (maintainer, 2026-12-10): "kbdlight N" sets the level now (0 = off), it is saved and comes back at
+/* The quick panel's slider: "kbdlight N" sets the level now (0 = off), it is saved and comes back at
    the next start. "kbdlight get" (the panel opening) only asks: the light key may have changed it. */
 static void kbd_set(long v)
 {
@@ -846,11 +843,10 @@ static void shell_kbd(void)
 /* ---- dimming ------------------------------------------------------------------------------------------------------ */
 
 /* After idle_dim_s without a key, the mouse or the touchpad the screen dims to 30% of the user's level; the next input
-   puts the level back (maintainer, 2026-12-07: "dim after 2 minutes then return after using keyboard/mouse/trackpad", "To 30%
-   of yours"). vpower reads only the keyboards, so the desktop is asked first how long the user has really done nothing
+   puts the level back. vpower reads only the keyboards, so the desktop is asked first how long the user has really done nothing
    (as for the lock), and while dimmed it is asked to say when the next input comes ("watch-input"; it answers "input").
    Not while a sound plays (a video): looked at again later, like the sleep timer. The saved level is not changed.
-   The time is picked in Settings (Display and sound), "Never" turns it off (maintainer, 2026-12-11). */
+   The time is picked in Settings (Display and sound), "Never" turns it off. */
 static int dim_test_ms;                 /* VPOWER_DIM_IDLE_MS in test mode: used in place of a dim time that is not 0 */
 static int dim_done;                    /* looked at since the last input (or waking): nothing more until the next one */
 static long long dim_wait_until;        /* a sound was playing: not before then */
@@ -889,13 +885,12 @@ static void dim_input(void)
 
 /* ---- the processor's energy preference ----------------------------------------------------------------------- */
 
-/* The same on battery and on the charger, like Apple (maintainer, 2026-11-08): "balance_performance" (Intel's balanced
+/* The same on battery and on the charger, like Apple: "balance_performance" (Intel's balanced
    setting: boosts when something is done, settles when idle). Battery saving comes later with a Power Saver mode. */
 static void cpu_epp(const char *value, int *done, int *failed);
 static int sys_put(const char *rel, const char *value);
 
-/* The processor's top speed in normal mode: 85 % (maintainer, 2026-11-15, after testing in a browser game: full speed ran at about
-   85 °C, turbo off and a 70 % cap were cool but laggy, 85 % was "cool enough" and felt fine). Turbo boost stays on, it only
+/* The processor's top speed in normal mode: 85 %. Turbo boost stays on, it only
    stops short of the hottest part. Power Saver does not touch this (it switches turbo off on top). */
 #define NORMAL_MAX_PERF "85"
 
@@ -910,7 +905,7 @@ static void cpu_energy(void)
 		say("processor top speed: could not be set (no intel_pstate max_perf_pct)");
 }
 
-/* USB devices that no driver serves may sleep (battery look, 2026-12-06; maintainer: "Yes, in m35"). The kernel keeps every USB
+/* USB devices that no driver serves may sleep. The kernel keeps every USB
    device that is not a hub awake unless told otherwise (other systems tell it with udev rules); on the laptop the fingerprint
    reader and the Bluetooth chip have no driver in Voidix, and while they were awake the USB controller never slept. A device
    is let sleep (power/control "auto") when it is not a hub and none of its interfaces has a driver; one with a driver is
@@ -961,8 +956,8 @@ static void usb_sleep_unused(void)
 
 /* ---- Power Saver ----------------------------------------------------------------------------------------------- */
 
-/* maintainer, 2026-11-09: a mode that he switches on himself (the quick panel tile or Settings) and that stays as he left it.
-   What it changes (his choices):
+/* a mode that selected manually (the quick panel tile or Settings) and that stays selected.
+   What it changes (supported features):
      - the processor's energy preference "power" instead of "balance_performance" (what power-profiles-daemon uses too);
      - turbo boost off (intel_pstate no_turbo);
      - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4); vapp gives the lower budget to apps
@@ -1043,8 +1038,7 @@ static void saver_note_before(void)
 	fclose(f);
 }
 
-/* Does the app's .app file say `cpu = all` together with `user = root`? Then vapp gave its group no processor budget (the
-   Terminal app, maintainer 2026-11-14) and Power Saver leaves it so (vapp checks that a root app is one of the packages' own; an
+/* Does the app's .app file say `cpu = all` together with `user = root`? Then vapp gave its group no processor budget and Power Saver leaves it so (vapp checks that a root app is one of the packages' own; an
    app that only claims it runs as its own user with the normal budget, which this does not change back). */
 static int app_unlimited(const char *id)
 {
@@ -1443,7 +1437,7 @@ static void desktop_gone(int clean, const char *why)
 static void kill_desktop(const char *why);
 static void idle_answer(long long ms);
 
-/* Power Saver to the desktop (maintainer, 2026-11-15): the compositor then draws at most 60 frames a second (the panel offers
+/* Power Saver to the desktop: the compositor then draws at most 60 frames a second (the panel offers
    only its 120 Hz mode). Sent when the desktop says hello and whenever Power Saver changes. */
 static void desk_saver(void) { desk_send(saver ? "saver 1" : "saver 0"); }
 

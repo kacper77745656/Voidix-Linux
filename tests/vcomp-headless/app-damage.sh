@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-15) Our apps (vwin) tell the compositor only the rows of their picture that changed (maintainer: the GPU went to 28 %
-# while the pointer moved over Activity; every change had been reported as the whole window). Activity runs in the headless
+# (2026-11-15) Our apps (vwin) tell the compositor only the rows of their picture that changed. Activity runs in the headless
 # compositor (GPU-texture path, as on the laptop) while the pointer moves over its lines; its Wayland messages are read:
 #   - the first picture is reported whole;
 #   - every later report is a band of rows far smaller than the window, and there are several of them (hover, the refresh).

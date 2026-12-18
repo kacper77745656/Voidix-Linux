@@ -1,5 +1,5 @@
 /* Snipping (milestone 9b): pictures of the screen. One of Voidix's own apps, so it is trusted and runs as root (it saves into
- * the Gallery folder). The compositor is the only program that can capture the screen (maintainer, 2026-10-17), so this app asks it
+ * the Gallery folder). The compositor is the only program that can capture the screen, so this app asks it
  * over the private protocol voidix-capture-v1 (only this app may):
  *   - Windows + Shift + S: the compositor takes a picture the moment the keys are pressed, starts this app (or tells it, if it
  *     runs), and the app shows that frozen picture dimmed on a fullscreen window; drag a box (Esc cancels) and the part inside

@@ -1,5 +1,5 @@
 # Voidix desktop programs (milestone 7): vcomp (the compositor), vshell (the desktop shell; its drawing library is vkit) and
-# our own apps (vapps). The test windows vtestwin and vglwin are not part of the package any more (maintainer, 2026-11-12): they
+# our own apps (vapps). The test windows vtestwin and vglwin are not part of the package any more: they
 # are built from tests/ with `make test-progs`, for the tests in the workspace only.
 # Needs libinput, libevdev, mtdev, libudev-zero, libwayland (with
 # libffi; wayland-scanner and expat at build time) and Mesa (EGL, OpenGL ES, GBM; milestone 8) from the Voidix packages.
@@ -261,8 +261,6 @@ install: all pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-# 0.39 (kit m13d, 2026-11-20) was 0.38 plus only Mistral's GPU fix, packed by hand from commit 75dabca: main already had
-# Mistral's tabs (kit 2), which maintainer tests after kit 1. So main's next archive is 0.40.
 VERSION = 0.92
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \

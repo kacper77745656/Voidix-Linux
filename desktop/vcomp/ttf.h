@@ -1,11 +1,9 @@
-/* ttf: our own reader for the Inter font files, in place of FreeType and HarfBuzz (desktop review, 2026-12-06; maintainer:
-   "replace HarfBuzz, FreeType and zlib with our own code that's as light as possible"). It does what the desktop's text
+/* ttf: our own reader for the Inter font files, in place of FreeType and HarfBuzz. It does what the desktop's text
    needs and nothing more:
    - characters to glyphs (cmap formats 4 and 12), advances (hmtx), the line's height (hhea);
    - Inter's contextual alternates (GSUB 'calt': single and ligature substitutions inside chained contexts of format 3:
      the raised : - ( ) [ ] + between capitals and digits, -> as an arrow) and kerning (GPOS 'kern': pairs, formats 1 and
-     2), with the script taken from the first letter of the line as HarfBuzz does (maintainer chose this over kerning only:
-     text looks as it did);
+     2), with the script taken from the first letter of the line as HarfBuzz does;
    - the picture of a glyph: the outline (simple and composite glyphs, quadratic curves) filled with exact area coverage,
      no hinting, as FreeType drew it with hinting off.
    Not done, as Inter and the desktop's text do not need it (checked on 3720 strings of the desktop's code): combining

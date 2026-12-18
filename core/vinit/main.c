@@ -143,8 +143,7 @@ static void cgroups(void)
 }
 
 /* Devices apps may use (milestone 9): apps run as their own users. Without udev the kernel makes every device file root's
-   only (0600), so the GPU's render nodes are given to the group "gpu" (0660; every app is in it, and Xwayland: maintainer,
-   2026-11-12: a group for the GPU alone, so that Xwayland gets the GPU and not ~/Downloads, which is the group "apps").
+   only (0600), so the GPU's render nodes are given to the group "gpu".
    The screen (dri/card*) stays root's. The sound card is not given to apps: vaudio (the mixer) opens it, and apps reach it
    through vaudio's socket. */
 static void app_devices(void)

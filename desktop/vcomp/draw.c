@@ -121,8 +121,7 @@ static uint32_t slant_rgb(float t)
 
 /* The same slant, sampled coarsely for a screen of full_w x full_h: c is a small picture whose pixel centres stand for points
    spread evenly over the screen. The GPU stretches it smoothly over the screen, which gives the same slow slant without a
-   picture the size of the screen (21 MB in GPU memory at 2880 x 1800, and as much again here; maintainer, 2026-11-15: "is there
-   anything we can lower any more?"). Nothing is kept. */
+   picture the size of the screen. Nothing is kept. */
 void draw_background_small(struct canvas *c, int full_w, int full_h)
 {
 	const float a = 160.0f * 3.14159265f / 180.0f;

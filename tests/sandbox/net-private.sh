@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-25) An allowed app's own network (core/vapp/vapp.c, "an allowed app's own network"; maintainer: "fix: allowed apps share
-# the system's network and can see the real MAC address and reach local services"; he chose passt). Runs vapp on Voidix itself
+# (2026-11-25) An allowed app's own network. Runs vapp on Voidix itself
 # as root with a made-up app ("nettest") and a FAKE pasta (a shell script that logs its arguments and says whether the new
 # network namespace exists), so it needs neither /dev/net/tun nor the real pasta. What the real pasta does with the card is
 # tested on the laptop once the boot file with CONFIG_TUN is installed (tests/sandbox/net-private-real.sh).

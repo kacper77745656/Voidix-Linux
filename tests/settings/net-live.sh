@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-25; On / Local / Off since 2026-11-27) Settings, Apps page: changing the Internet setting of an app that is open (per-app network permission, "live
-# changes"; maintainer chose: ask first). The network is fixed when an app starts, so the card "X is open" offers "End now" (the
+# (2026-11-25; On / Local / Off since 2026-11-27) Settings, Apps page: changing the Internet setting of an app that is open. The network is fixed when an app starts, so the card "X is open" offers "End now" (the
 # app's control group gets cgroup.kill) or "Next start" (nothing is ended). Fake root with a running LibreWolf (a cgroup.procs
 # with a process in it) and a Notes that is not running. Click coordinates are screen pixels read off a screenshot.
 # Usage: sh tests/settings/net-live.sh   (after bd.sh plain and bhh.sh plain)

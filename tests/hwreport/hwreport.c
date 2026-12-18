@@ -67,7 +67,7 @@ static int sorted_dir(const char *dir, struct dirent ***list)
 	return scandir(dir, list, NULL, alphasort);
 }
 
-/* Names for the devices found in maintainer hardware dump. */
+/* Names for the devices found in the hardware dump. */
 static const struct { const char *id, *name; } names[] = {
 	{ "8086:64a0", "GPU: Arc 130V/140V" },
 	{ "8086:641d", "Thermal: Dynamic Tuning" },

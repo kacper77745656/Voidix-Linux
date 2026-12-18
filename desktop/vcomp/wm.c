@@ -55,8 +55,7 @@ static void wm_log(const struct window *w, const char *why)
 
 /* ---- the frame's measurements ---------------------------------------------------- */
 
-/* No title strip and no border (the look redesign, maintainer 2026-12-15: "top bars dont fit the philosophy, its wasted space
-   and more useless draws"; "No app borders"). The corners: the look's radius (Settings > Personalisation) for a window that
+/* No title strip and no border. The corners: the look's radius (Settings > Personalisation) for a window that
    stands free; square when it fills the screen, the work area or its half. X11 menus and tooltips stay square. */
 int window_radius(const struct window *w)
 {
@@ -157,8 +156,8 @@ static void rbox(struct srv *s, struct rect r, uint32_t rgb, int radius)
 	gpu_rrect(s->gpu, r, rgb, 1.0f, radius, radius, radius, radius);
 }
 
-/* The three dots over the top-left corner: plain round, no symbols (maintainer: "no icons just like Macos"); Settings can turn
-   symbols on, always or while the pointer is on one of them (maintainer, 2026-12-15: "Add a option to see window button icons"). */
+/* The three dots over the top-left corner: plain round, no symbols; Settings can turn
+   symbols on, always or while the pointer is on one of them. */
 static void paint_dots(struct srv *s, const struct window *w)
 {
 	struct wm *m = &s->wm;
@@ -222,7 +221,7 @@ void wm_render_dots(struct srv *s, struct window *w)
 
 /* ---- the overlays: snap preview and the Alt+Tab list --------------------------------- */
 
-/* ---- two snapped windows: the seam between them can be dragged (maintainer, 2026-11-27) ----------- */
+/* ---- two snapped windows: the seam between them can be dragged ----------- */
 
 #define DIV_HALF 4                      /* the grab strip is this wide on each side of the seam (logical px) */
 
@@ -545,7 +544,7 @@ void window_minimize(struct window *w)
 }
 
 /* ---- minimised windows let their picture go ----------------------------------------------------------------------------------
-   (review 2026-12-06, maintainer: "lets do 1": a minimised full-screen window kept its picture twice, about 40 MB.) Our own apps let
+   Our own apps let
    theirs go when they are told they are suspended (vwin.c); vcomp lets its copy go too and keeps a small one for the shell's
    previews (panel_thumb_make). Brought back, the window comes up when the app's new picture has come (WAKE_MS at most: then
    with the small copy stretched until it comes). Only our own apps: an app of others need not draw again when it is shown. */
@@ -633,8 +632,7 @@ static void activate_now(struct window *w)
 }
 
 /* The close button, Alt+F4 and the shell's close all end up here. The app is asked to close the window (and pinged). If it
-   has not answered within 5 seconds, it is ended (maintainer, 2026-11-08; before, an app already marked "not responding" was
-   ended at once, which cut LibreWolf off while it was only busy on the slow stick). */
+   has not answered within 5 seconds, it is ended. */
 void window_close(struct window *w)
 {
 	if (w->xw) {                                      /* an X11 window: asked through the X server */
@@ -895,7 +893,7 @@ int wm_pointer_press(struct srv *s, const struct hit *h, unsigned code)
 		break;
 	}
 	case Z_BTN_MIN: case Z_BTN_MAX: case Z_BTN_CLOSE:
-		/* The title-bar buttons act the moment they are pressed (maintainer, 2026-10-18); the grab only takes the release. */
+		/* The title-bar buttons act the moment they are pressed; the grab only takes the release. */
 		begin_grab(s, w, WM_IDLE, code);
 		if (h->zone == Z_BTN_MIN) window_minimize(w);
 		else if (h->zone == Z_BTN_MAX) toggle_maximize(w);
@@ -922,8 +920,7 @@ void wm_start_move(struct srv *s, struct window *w)
 	m->gx = s->seat.press_x; m->gy = s->seat.press_y;
 	if (in_state(w)) {
 		/* A maximised or snapped window grabbed by the app's own top row: once the pointer has gone a few pixels it gets
-		   its old size back under the pointer, as with our title bar (maintainer, 2026-12-15: "when dragging on a full screen
-		   window it should minimise"; it stayed maximised, so dropping it at the top did nothing either). */
+		   its old size back under the pointer, as with our title bar. */
 		m->mode = WM_PRESS_TITLE;
 		if (hypot(s->seat.px - m->gx, s->seat.py - m->gy) >= 4) wm_pointer_motion(s, s->seat.px, s->seat.py);
 		return;
@@ -1278,9 +1275,9 @@ int wm_key(struct srv *s, unsigned code, int pressed)
 	int ctrl = held(s, KEY_LEFTCTRL) || held(s, KEY_RIGHTCTRL);
 	if (meta && !alt && !ctrl && code == KEY_L) { consume_add(m, code); return 1; }
 	if (ctrl && alt && (code == KEY_F1 || code == KEY_F2)) { consume_add(m, code); return 1; }
-	/* Windows+Shift+S (maintainer, 2026-10-17): choose an area to take a picture of; the Snipping app does the choosing. */
+	/* Windows+Shift+S: choose an area to take a picture of; the Snipping app does the choosing. */
 	if (meta && shift && !alt && !ctrl && code == KEY_S) { capture_hotkey(s); consume_add(m, code); return 1; }
-	/* Ctrl+Shift+Esc (maintainer, 2026-11-14): Activity, the task manager; brought to the front when it is open already. */
+	/* Ctrl+Shift+Esc: Activity, the task manager; brought to the front when it is open already. */
 	if (ctrl && shift && !alt && !meta && code == KEY_ESC) { activity_hotkey(s); consume_add(m, code); return 1; }
 	if (alt && !meta && code == KEY_TAB) {
 		alt_open(s, shift ? -1 : 1);
@@ -1324,8 +1321,7 @@ void wm_work_changed(struct srv *s)
 
 /* ---- new windows ------------------------------------------------------------------------------ */
 
-/* Before the first configure (maintainer, 2026-12-15: "Make it so opening a app automaticly fulls screens it"; Settings can
-   turn it off): an app's main window opens maximised, so it is drawn once at its full size. Not a dialog (it has a
+/* Before the first configure: an app's main window opens maximised, so it is drawn once at its full size. Not a dialog (it has a
    parent), and not a window that cannot grow that big (its largest size is smaller than the screen). */
 void window_open_maximised(struct window *w)
 {

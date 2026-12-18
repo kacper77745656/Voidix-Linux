@@ -1,5 +1,5 @@
 # Xwayland (normal mode only). The X server hashes glyph images with SHA-1 (render/glyph.c). Instead of one more library,
-# a small adapter gives it libsha1's interface on top of Mbed TLS (PSA), which Voidix already has (maintainer, 2026-11-12).
+# a small adapter gives it libsha1's interface on top of Mbed TLS (PSA), which Voidix already has.
 [ -n "$VX_HOST" ] && { echo "xwayland is built in normal mode only"; exit 1; }
 mkdir -p vx-sha1
 cat > vx-sha1/libsha1.h <<'H'

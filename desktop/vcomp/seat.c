@@ -453,7 +453,7 @@ static void seat_get_keyboard(struct wl_client *client, struct wl_resource *res,
 	wl_resource_set_implementation(r, &keyboard_impl, s, unlink_resource);
 	wl_list_insert(&s->seat.keyboards, wl_resource_get_link(r));
 	wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, s->seat.keymap_fd, (uint32_t)vcomp_keymap_size);
-	/* Key repeat: 30 per second after 400 ms (maintainer, 2026-11-08; was a 25/600 placeholder). */
+	/* Key repeat: 30 per second after 400 ms. */
 	if (wl_resource_get_version(r) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) wl_keyboard_send_repeat_info(r, 30, 400);
 	struct surface *f = s->seat.kb_focus;
 	if (f && f->client == client) keyboard_enter(s, r, f);

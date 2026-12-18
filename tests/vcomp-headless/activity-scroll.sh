@@ -1,7 +1,7 @@
 #!/bin/sh
 # (2026-11-22) Activity scrolls its list without drawing it all again (desktop/vapps/activity.c scroll_only): the rows
 # already in the picture are moved (memmove, and voidix_scroll_v1 for the compositor's copy), and only the rows that came
-# in, the rows around the pointer and the scroll bar are drawn again. maintainer measuring log (kit m15s): scrolling Activity
+# in, the rows around the pointer and the scroll bar are drawn again. Measurements for m15s: scrolling Activity
 # cost about 90 % of a processor core and up to 100 pictures a second. Also: shapes that fully cover a pixel no longer
 # blend it (vk_blend), and text wholly outside the picture being drawn is not shaped (vui_text).
 # Activity with 60 services (sleep processes in a made-up vinit status file) in the headless compositor (HH_GPU_TEX=1,

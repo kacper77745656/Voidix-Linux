@@ -1,7 +1,7 @@
 name        = brotli
 version     = 1.2.0
 release     = 1
-description = Brotli: the compression used by web servers and WOFF2 web fonts; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = Brotli: the compression used by web servers and WOFF2 web fonts
 license     = MIT
 url         = https://github.com/google/brotli
 # Source from the Debian pool (the same tarball the upstream project released; the pool can be reached from the build workspace).

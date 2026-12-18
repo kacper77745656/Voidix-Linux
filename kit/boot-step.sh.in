@@ -34,4 +34,4 @@ mv "$ESP/BOOTX64.new" "$ESP/BOOTX64.EFI" && sync || fail "could not put the new 
 [ "$(sum "$ESP/BOOTX64.EFI")" = "$NEWSUM" ] || fail "the boot file is wrong after writing: copy $KEEP back over BOOTX64.EFI"
 mkdir -p "$K/boot" && cp "$NEW" "$K/boot/BOOTX64.EFI"
 echo "BOOT FILE OK: @NAME@ installed (@WHAT@)."
-echo "If the laptop does not start: start Arch, mount UUID=1234-ABCD, copy EFI/BOOT/voidix-boot-before-@NAME@.efi over EFI/BOOT/BOOTX64.EFI."
+echo "If the system does not start: boot recovery media, mount the target EFI partition, copy EFI/BOOT/voidix-boot-before-@NAME@.efi over EFI/BOOT/BOOTX64.EFI."

@@ -226,8 +226,7 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 	struct viewer *v = w->user;
 	int s = w->scale;
 	if (state == VW_PTR_LEAVE || (state == VW_PTR_UP && button == BTN_LEFT)) v->drag = 0;
-	/* a window button or a bar button pressed and dragged more than 6 px: the window moves (maintainer, 2026-12-15:
-	   "grabbing a window by anywhere at the top should work") */
+	/* a window button or a bar button pressed and dragged more than 6 px: the window moves */
 	if (state == VW_PTR_MOVE && (v->dot_down >= 0 || v->btn_down >= 0) &&
 	    (x - v->press_x) * (x - v->press_x) + (y - v->press_y) * (y - v->press_y) > 36 * s * s) {
 		v->dot_down = v->btn_down = -1;

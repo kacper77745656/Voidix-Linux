@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-11-15) maintainer: "clicking or typing does nothing and I have to go into the emergency terminal and back" (the picture still
-# moves). The real vshell in the headless compositor with a test window: the quick panel (and the home menu) is opened, a click
+# Check input after dismissing the quick panel or Home in the headless compositor. A click
 # on the window closes it ("click outside"), and after that
 #   - a click on the window must reach the window (pointer button down/up in its log),
 #   - typing must reach the window (key down/up in its log).

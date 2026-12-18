@@ -1,5 +1,5 @@
 /* anim.c: animations (milestone 7, step 6). Until 2026-12-15 every animation took about 0.2 s and had one style: a fade
-   plus a small movement (decided 2026-10-17). Since the look redesign (maintainer, 2026-12-15) Settings picks the style for
+   plus a small movement (decided 2026-10-17). Since the look redesign Settings picks the style for
    minimise, maximise and close (look.h "anim") and the speed:
    - Fade: that first style, unchanged (ANIM_SHIFT).
    - Scale: a window grows out of its middle when it opens and shrinks there when it closes; minimised it shrinks into its
@@ -437,7 +437,7 @@ void srv_tick(struct srv *s)
 	srv_covered_tick(s);                              /* (after the animations: a window that has just stopped moving counts) */
 }
 
-/* ---- the flash that shows a screenshot was taken (maintainer, 2026-10-17: a brief flash on the captured area) ----------------- */
+/* ---- the flash that shows a screenshot was taken ----------------- */
 
 /* A white flash on a rectangle (logical pixels), fading out in one animation length. Nothing if animations are off. */
 void flash_start(struct srv *s, struct rect lr)

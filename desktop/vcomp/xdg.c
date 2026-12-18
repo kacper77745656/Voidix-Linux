@@ -209,10 +209,8 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 
 /* What the app's description file (/usr/share/apps/ID.app, written by its package) says that the compositor needs:
    - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no buttons over it
-     (maintainer, 2026-11-08: buttons in the app's own top row, like Apple; since the look redesign of 2026-12-15 there is no
-     title strip at all: apps without their own row get the three round buttons over their top left corner);
-   - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app (maintainer, 2026-11-21: half speed
-     in Chromium only; a mouse wheel is not changed). Anything else (missing, not a number, out of range) is 1.
+    ;
+   - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app. Anything else (missing, not a number, out of range) is 1.
    The app id is untrusted text: only a plain file name is looked up. */
 static void app_file_settings(const char *id, int *own_top, double *scroll)
 {
@@ -895,8 +893,7 @@ static void wm_pong(struct wl_client *c, struct wl_resource *r, uint32_t serial)
 }
 
 /* Pings go out only when the user does something with an app (a click or a key in it, or closing one of its windows), at
-   most once every ping_every_ms per app outside closing: an app nobody touches is never woken just to be asked (maintainer,
-   2026-11-08: no needless wake-ups). An app that has not answered within ping_stuck_ms is "not responding". */
+   most once every ping_every_ms per app outside closing: an app nobody touches is never woken just to be asked. An app that has not answered within ping_stuck_ms is "not responding". */
 void xdg_ping_client(struct srv *s, struct wl_client *c, int force)
 {
 	if (!c || apps_client_frozen(c)) return;
@@ -933,7 +930,7 @@ void xdg_ping_tick(struct srv *s, uint32_t now)
 			srv_changed(s);
 		}
 	}
-	/* Windows asked to close: an app that has not answered since is ended (maintainer, 2026-11-08: ask first, end after 5 s). */
+	/* Windows asked to close: an app that has not answered since is ended. */
 	struct window *w, *tmp;
 	wl_list_for_each_safe(w, tmp, &s->windows, link) {
 		if (!w->close_at || (int32_t)(now - w->close_at) < 0) continue;

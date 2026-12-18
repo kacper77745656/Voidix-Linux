@@ -1,5 +1,4 @@
-/* Spreadsheet (2026-11-24, maintainer: "making lightweight versions of microsofts spreadsheets/databases"; his choices: basic
- * formulas, cell formatting, sort and filter, charts; saved as .vxs, exported as .xlsx for Excel). One of Voidix's own apps:
+/* Spreadsheet. One of Voidix's own apps:
  * trusted, runs as root like Writer, so it opens and saves where the Files app found the file. The sheet itself (cells,
  * formulas, files) is vsheet.c; the file dialogs and Open are vdocapp.c.
  *
@@ -1676,7 +1675,7 @@ int main(int argc, char **argv)
 	if (!win) return 1;
 	vui_init(&ui, win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
-	ui.caret_still = 1;                /* the text fields' caret stays lit, as in the cells (maintainer, 2026-12-06) */
+	ui.caret_still = 1;                /* the text fields' caret stays lit, as in the cells */
 	da_start(win, &ui);
 	if (file) da_open_path(file);
 	if (secs) { quit_at = vwin_now_ms() + secs * 1000L; vwin_wake_at(win, quit_at); }

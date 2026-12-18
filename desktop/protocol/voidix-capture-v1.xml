@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- voidix-capture-v1: how the Snipping app gets pictures of the screen (milestone 9b, maintainer 2026-10-17: only the compositor
-     captures the screen; the snipping tool asks it). This file is ours (Voidix), not a copy of a published one.
+<!-- voidix-capture-v1: how the Snipping app gets pictures of the screen. This file is ours (Voidix), not a copy of a published one.
 
      Only the Snipping app may bind this global. The compositor checks who the client is (the kernel reports the user of the
      connection and the control group of its process); any other client gets the error not_allowed. Pictures are of the whole

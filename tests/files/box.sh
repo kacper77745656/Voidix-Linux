@@ -1,6 +1,5 @@
 #!/bin/sh
-# (2026-12-07) Box select in the Files app (desktop/vapps/files.c, "box select"). maintainer: "add a feature so i can drag and
-# select multable things such as files and drag them to places"; he chose "Like Windows Explorer": a press on a row's icon or
+# Files box selection. A press on a row's icon or
 # name drags the file, a press on the rest of the row (or on empty list space) and a move draws a box that selects every row
 # it touches. Each case is its own run of the headless compositor on a fresh home; the selection is checked by pressing
 # Delete at the end (the selected files go to the Trash) and looking at what is left.

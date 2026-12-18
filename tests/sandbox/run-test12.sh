@@ -1,5 +1,5 @@
 #!/bin/sh
-# (2026-11-12, XWayland step 4) Who may reach the X server (maintainer: only apps whose .app file says x11 = yes).
+# (2026-11-12, XWayland step 4) Who may reach the X server.
 #  vinit as process 1 (as in tests/vinit/socket-test.sh) with a service file like Xwayland's (a new user, groups, socket-group,
 #  socket-link):
 #   V1 the socket is root's, group x11 (19998), 0660; the link /tmp/.X11-unix/X0 points at it, in a folder of root's (0755)

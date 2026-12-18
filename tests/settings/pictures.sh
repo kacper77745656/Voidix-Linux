@@ -1,6 +1,6 @@
 #!/bin/sh
 # (2026-12-06) Settings' list of pictures for the wallpaper (Personalisation page): every picture in Gallery (3 folders deep)
-# and Downloads (1 deep), newest first, with no limit (maintainer chose "all of them"; before, the first 60 found in folder order).
+# and Downloads (1 deep), newest first, with no limit.
 # A home with 76 pictures that belong in the list (70 in Gallery at every depth, 6 in Downloads), each a minute newer than the
 # one before, and files that do not belong: too deep, hidden, not a picture, and one whose path is too long for the look file
 # (511 bytes). The pictures are not real ones: --pick N makes Settings try picture N of the list, and its log names the file

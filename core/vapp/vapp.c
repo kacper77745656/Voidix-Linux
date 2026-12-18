@@ -1,4 +1,4 @@
-/* vapp: starts one desktop app the way milestone 9 decided (maintainer, 2026-11-08). Run by vinit (as root, for the desktop
+/* vapp: starts one desktop app the way milestone 9 decided. Run by vinit (as root, for the desktop
    shell) instead of the app itself: `vapp ID`, with file descriptor 3 as the error pipe vinit waits on (silence = started).
 
    Every app:
@@ -8,17 +8,16 @@
        compositor freezes the group while all its windows are minimised (or the screen is away) and ends the whole group 5 s after its last window closed;
      - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
-   but without the sandbox, and (maintainer, 2026-11-09) with the user's home folder as its own: its mount namespace shows the
+   but without the sandbox, and with the user's home folder as its own: its mount namespace shows the
    files that are root's as the app's (an idmapped mount, see home_view), except the private folders of other apps. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
    root holding only /usr (read-only), a few /etc files written for it (plus the app's own from /usr/share/voidix/app-etc/ID), the devices it needs (the GPU's render node; no
    sound card at all: its sound goes through the one socket of the mixer vaudio, and there is no microphone), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
    Voidix's own apps that must change the system's or the user's files (Settings, the files app) say `user = root` in their
-   .app file and then run as root (maintainer, 2026-11-08: "Settings runs as root"; the files app sees the whole home folder, which
-   is root's); only the apps named in /usr/share/voidix/trusted.d (the packages') may do that, never the user's own
+   .app file and then run as root; only the apps named in /usr/share/voidix/trusted.d (the packages') may do that, never the user's own
    /etc/voidix/trusted list. They still have their own control group (CPU budget, freezing, ending) and no sandbox.
-   X11 apps (maintainer, 2026-11-12: only apps that need it): an app whose .app file says `x11 = yes` is put in the group x11, which
+   X11 apps: an app whose .app file says `x11 = yes` is put in the group x11, which
    alone may use the X server's socket (/run/xwayland/X0; vinit starts Xwayland on the first connection), and gets DISPLAY=:0.
    In a sandbox the socket is passed in as /tmp/.X11-unix/X0 (the usual place); outside one, vinit's link of the same name is
    used. Every other app cannot reach the X server, trusted or not. (":0" makes X11 programs try an abstract socket of that
@@ -29,8 +28,7 @@
    Starting an app that is already running: an app whose description says `join = yes` gets the second command inside the
    running sandbox. For every other app (LibreWolf: a second copy cannot reach the first without D-Bus and only fights it over
    the profile) the old copy is ended and a fresh one started. The shell only asks to start an app that has no window, so the
-   old copy is one that is closing (the 5 seconds after its last window) or a leftover (maintainer, 2026-11-08: it must not be
-   possible to end up with two copies, nor with a start that disappears with the closing copy).
+   old copy is one that is closing (the 5 seconds after its last window) or a leftover.
    Two starts of the same app at the same moment are taken one after the other (a lock per app in /run/vapp).
 
    While Power Saver is on (the flag file /run/vpower/saver, made by vpower) an app's processor budget is 2 cores' worth, not 4.
@@ -205,7 +203,7 @@ static int trusted(const char *id)
 }
 
 /* The internet decision for an app: /etc/voidix/network has lines "ID allow", "ID local" or "ID deny" (the last one counts).
-   "local" (maintainer, 2026-11-27: Settings' On / Local / Off) is the home network only: see loopback_filter. */
+   "local" is the home network only: see loopback_filter. */
 
 /* What /etc/voidix/network says about the app: 1 allow, 2 local, 0 deny, -1 nothing (the last line for the app counts). */
 static int net_state(const char *id)
@@ -252,13 +250,13 @@ static int private_net_possible(const char *id)
 /* ---- the laptop's own addresses are out of reach for pasta (2026-11-27) -------------------------------------------------
    pasta makes an app's connections from the host's network, so a connection to one of the laptop's own addresses (its Wi-Fi
    address, say 10.127.120.237) reached any program listening on all addresses there (a dev server, for example), though the
-   host's 127.0.0.1 itself is not mapped into the app. maintainer chose a kernel filter (BPF) over a patch to pasta: pasta runs in a
+   host's 127.0.0.1 itself is not mapped into the app. The build uses a kernel filter (BPF) over a patch to pasta: pasta runs in a
    group of its own below the app's (apps/ID/net), and that group gets a small cgroup program on its outgoing packets that
    drops every packet that would go through the host's loopback card (ifindex 1: that is where packets to the laptop's own
    addresses go, whichever address it is) except IPv4 to 127.0.0.1 port 53 (TCP or UDP), which is vdns, the nameserver pasta
    forwards the app's DNS to. Packets to the internet leave on wlan0 and pass. The app's own processes are not in that group,
    so their own loopback (inside their network) is untouched.
-   "Local only" (maintainer, 2026-11-27; his choices: the private ranges count as the home network, and no name lookups) is a
+   "Local only" is a
    second program: nothing at all through the loopback card (so no vdns either), and on the other cards only IPv4 to
    10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 169.254.0.0/16, and IPv6 to fc00::/7 and fe80::/10. Such an app never runs without the filter: on a kernel
    without BPF, or where it cannot have its own network, it gets no network at all. A kernel without BPF (a system updated without the new boot
@@ -409,7 +407,7 @@ static int start_pasta(pid_t init, const char *id, const char *cg)
 	close(nf);
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) return -1;
 	if (mount(src, ns, NULL, MS_BIND, NULL)) return -1;
-	/* IPv6 (maintainer, 2026-11-27): no "-4" any more. The app gets the made-up fd00:5658:2::15/64 (a private ULA address, nothing of
+	/* IPv6: no "-4" any more. The app gets the made-up fd00:5658:2::15/64 (a private ULA address, nothing of
 	   the laptop's) with the made-up gateway fd00:5658:2::2; pasta answers neighbour discovery for it (no --no-ndp: without it
 	   the app cannot find the gateway's card), but sends no router advertisements and has no DHCPv6 (--config-net sets it all).
 	   The real connection leaves from the laptop's own (temporary) IPv6 address, as IPv4 leaves from its Wi-Fi address. Where the
@@ -593,8 +591,7 @@ static void folders(const char *id, uid_t uid, struct where *w)
 /* ---- the control group -------------------------------------------------------------------------------------------- */
 
 /* The processor budget of an app's group: lower while Power Saver is on. An app whose .app file says `cpu = all` (and
-   `user = root`: one of Voidix's own) has none: the Terminal app (maintainer, 2026-11-14: "No limit for Terminal"; a kit build
-   started in it runs as fast as in the rescue terminal). vpower leaves such a group alone when Power Saver changes budgets. */
+   `user = root`: one of Voidix's own) has none: the Terminal app. vpower leaves such a group alone when Power Saver changes budgets. */
 static int unlimited;
 static const char *cpu_budget(void) { return unlimited ? "max 100000" : access(saver_flag, F_OK) == 0 ? CPU_MAX_SAVER : CPU_MAX; }
 
@@ -934,7 +931,7 @@ static const char *open_file;                          /* `vapp ID FILE`: one mo
 
 /* ---- trusted apps: the user's files --------------------------------------------------------------------------------- */
 
-/* maintainer, 2026-11-09: an app the user marks trusted (not one of the packages' root apps) can use all the user's files in the
+/* an app the user marks trusted (not one of the packages' root apps) can use all the user's files in the
    home folder. They are root's, and the app is its own user, so it would be shut out. It is not made root. Instead its own mount
    namespace gets the home folder mounted again with an id mapping (an "idmapped mount"): what is root's in the home folder is
    the app's there, and what the app makes is stored as root's, so the files app and the word processor open it as usual. Files
@@ -1169,7 +1166,7 @@ int main(int argc, char **argv)
 	struct desc d;
 	read_desc(id, &d);
 	int trust = trusted(id);
-	/* maintainer, 2026-11-25: an app the USER marked trusted has the internet unless he switched it off (a "deny" line; no line = on, as
+	/* an app the USER marked trusted has the internet unless disabled (a "deny" line; no line = on, as
 	   before); the packages' own apps always have it. A trusted app without the internet still has no sandbox, only an empty network. */
 	int net = trust ? (package_trusted(id) || net_state(id) != 0) : net_allowed(id);
 	int rootapp = d.root && package_trusted(id);

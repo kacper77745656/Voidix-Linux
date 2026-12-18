@@ -1,6 +1,6 @@
 #!/bin/sh
 # (2026-11-22) srv_cover (desktop/vcomp/srv.c): which window hides everything under it in the part of the screen a frame
-# draws, so that vcomp skips the wallpaper and the windows under it (maintainer: 40 % GPU while scrolling a maximised Terminal).
+# draws, so that vcomp skips the wallpaper and the windows under it.
 # hh with HH_GPU_TEX=1 (2880 x 1800, scale 2) asks srv_cover about rectangles ("cover X Y W H", physical pixels):
 #   Terminal floating (at 540,340, 1800 x 1120): a part inside it -> terminal; a part crossing its edge -> none;
 #   maximised: nearly the whole screen -> terminal;

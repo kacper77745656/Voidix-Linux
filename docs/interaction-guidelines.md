@@ -86,4 +86,4 @@ Try closing a changed document, cancelling, then continuing to edit. Also try op
 - Writer has its own file dialogs. Spreadsheet and Database share `vdocapp`. Check recovery in all three before consolidating them.
 - [File drop checks](../tests/vcomp-headless/file-drop.py) use a private desktop with separate app identities. The Voidix protocol covers drops from Files. General Wayland drag sources remain unsupported.
 
-See the [m60 app review](app-review-m60.md) and [m61 Writer and Settings notes](writer-settings-m61.md) for earlier checks.
+See [application notes](apps.md) for shortcuts and document tests.

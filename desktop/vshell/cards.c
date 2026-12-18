@@ -1,7 +1,6 @@
 /* The top right corner: the level bar (volume and brightness) and the notification cards. The level bar takes the top place
    and the cards move down under it (and back up); newest card on top, at most 4 shown and the rest folded into one
-   "+ N more" bar that expands when clicked; each card has its own ×; a plain card closes by itself after CARD_MS (maintainer,
-   2026-11-24: one minute), an "Allow internet?" card stays until answered. Sizes from the mock-up.
+   "+ N more" bar that expands when clicked; each card has its own ×; a plain card closes by itself after CARD_MS, an "Allow internet?" card stays until answered. Sizes from the mock-up.
    See shell.h. */
 #include "shell.h"
 #include <linux/input-event-codes.h>

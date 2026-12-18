@@ -469,7 +469,7 @@ int main(int argc, char **argv)
 		/* When the link goes down the kernel leaves an error ("network is down") on the packet socket, and poll() reports it
 		   at once every time until it is read: without this, vdhcp ran a whole processor core at 100% from the moment vwifi
 		   took the link down (a new random address before every search) until a network was joined, so for as long as no
-		   saved network was in range (maintainer, 2026-11-22: 11% of the laptop's processor while out). */
+		   saved network was in range. */
 		if (p[1].revents & POLLERR) {
 			int e;
 			socklen_t el = sizeof e;

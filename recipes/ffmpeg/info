@@ -5,7 +5,7 @@ description = FFmpeg, decoders only: H.264, HEVC, VP8, VP9 video and AAC, MP3, O
 license     = LGPL-2.1-or-later
 url         = https://ffmpeg.org/
 # Source from the Debian pool (ffmpeg.org can't be reached from the build workspace). 8.1.2 and not 9.0.2: both work with
-# LibreWolf 159; the minimal 8.1.2 libraries are a little smaller (maintainer, 2026-11-09: "whatever one is lighter").
+# LibreWolf 159; the minimal 8.1.2 libraries are a little smaller.
 source      = https://deb.debian.org/debian/pool/main/f/ffmpeg/ffmpeg_8.1.2.orig.tar.xz
 sha256      = 464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
 build-needs = pkgconf libva libdrm libpciaccess

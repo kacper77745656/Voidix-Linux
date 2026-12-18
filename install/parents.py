@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Installer part B, second step (maintainer, 2026-11-27): find the yes/no "parent" options a driver depends on.
+"""Installer part B, second step: find the yes/no "parent" options a driver depends on.
 
 `make localyesconfig` (install/make-config.sh) turns the drivers this PC loaded into built-in options, but the options they
 depend on that were already yes on the live kernel (WIRELESS and WLAN for the Wi-Fi driver, for example) are not in its

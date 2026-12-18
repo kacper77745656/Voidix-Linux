@@ -1,8 +1,7 @@
 [ -n "$VX_HOST" ] && { echo "intel-media-driver is built in normal mode only"; exit 1; }
 # The driver file iHD_drv_video.so goes to /usr/lib/dri (where libva looks). Decoding is done by the GPU's fixed-function
 # video engine, so no shader binaries are needed (ENABLE_NONFREE_KERNELS=OFF, as in Debian); no cmrt library, no tests, no
-# system configuration file. Only the Lunar Lake generation is built (maintainer, 2026-11-09: everything is only for his
-# hardware). Switched off: Broadwell to Gen 11 (GEN8, GEN9, GEN11), Tiger Lake and DG1, Arrow Lake, Battlemage, Nova Lake,
+# system configuration file. Only the Lunar Lake generation is built. Switched off: Broadwell to Gen 11 (GEN8, GEN9, GEN11), Tiger Lake and DG1, Arrow Lake, Battlemage, Nova Lake,
 # the CRI generation and Panther Lake. Kept on, because the Lunar Lake code includes their headers (found by trying, one failed
 # build after the other): GEN12, Xe_M, DG2, XE_HPG and XEHP_SDV (render and Xe HPM / XPM code) and MTL (the Xe LPM Plus
 # encode headers). Measured: the driver file is 13.7 MB (package 3.4 MB), and it builds in 18 minutes on two cores.

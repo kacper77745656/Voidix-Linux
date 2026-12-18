@@ -1,7 +1,7 @@
 name        = nettle
 version     = 3.10.2
 release     = 1
-description = Nettle: the low-level crypto GnuTLS is built on; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = Nettle: the low-level crypto GnuTLS is built on
 license     = LGPL-3.0-or-later OR GPL-2.0-or-later
 url         = https://www.lysator.liu.se/~nisse/nettle/
 source      = https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz

@@ -1,7 +1,7 @@
 name        = nss
 version     = 3.133
 release     = 1
-description = NSS: Mozilla's security libraries; Chromium uses them for certificates you add yourself and for client certificates (its own list of trusted authorities is built in); for Chromium (maintainer, 2026-11-21)
+description = NSS: Mozilla's security libraries; Chromium uses them for certificates you add yourself and for client certificates (its own list of trusted authorities is built in); for Chromium
 license     = MPL-2.0
 url         = https://firefox-source-docs.mozilla.org/security/nss/
 # sha256 checked against Mozilla's SHA256SUMS file for the release (2026-11-21)

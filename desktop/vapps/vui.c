@@ -121,7 +121,7 @@ void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 	vwin_redraw(ui->win);
 }
 
-/* The accent of Settings > Personalisation (the look redesign, maintainer 2026-12-15): the accent blue, its hover and pressed
+/* The accent of Settings > Personalisation: the accent blue, its hover and pressed
    tones and the selection fill follow it; the default keeps the old fixed values. */
 static uint32_t accent_seen = LOOK_ACCENT_DEFAULT, accent_hover = VK_RGB(0x43658b), accent_dim = VK_RGB(0x293f59);
 

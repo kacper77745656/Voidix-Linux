@@ -1,7 +1,6 @@
 #!/bin/sh
 # (2026-11-27) The seam between two snapped windows can be dragged (desktop/vcomp/wm.c: Z_DIVIDER, WM_DIVIDER, divider_move).
-# maintainer: "when 2 apps are windowed and snapped into 1 full screen with 2 windows, you should be able to drag the centre to
-# make one bigger and one smaller just like windows". hh at 1440 x 900, scale 1 (the whole screen is the work area):
+# . hh at 1440 x 900, scale 1 (the whole screen is the work area):
 #   - "left" snapped left (Windows+Left), "right" snapped right (Windows+Right): halves, the seam at x = 720;
 #   - press on the seam (x = 721), drag to 900, let go: the seam moves 179 px to 899: left 899 wide, right 541, right window at x = 899
 #     (no borders since the look redesign, 2026-12-15);

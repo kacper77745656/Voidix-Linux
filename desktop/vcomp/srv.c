@@ -265,8 +265,7 @@ void srv_render_window_plain(struct srv *s, struct window *w)
 	wm_render_dots(s, w);                                  /* the window buttons over its corner (apps without a top row) */
 }
 
-/* Skipping what cannot be seen (2026-11-22, maintainer: 40 % GPU while scrolling a maximised Terminal; every frame drew the whole
-   wallpaper, since that day a full-size picture, under the window that hides it). The topmost window that hides everything
+/* Skipping what cannot be seen. The topmost window that hides everything
    under it inside `clip` (physical pixels, the part of the screen this frame draws): shown as it is (not minimised, no
    animation), its picture opaque (no alpha channel, or the app's opaque region covering the clip, 2026-11-22), the clip clear
    of the round corners the picture is cut to, and the picture covering the clip. NULL: none;
@@ -314,7 +313,7 @@ struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[4], 
 	return NULL;
 }
 
-/* Covered windows (battery look, 2026-12-06; maintainer chose "Non-Voidix apps"). A window that other windows hide completely
+/* Covered windows. A window that other windows hide completely
    is not seen: its app is told so and gets no frame callbacks until a part of it shows again (see COVER_SUSPEND_MS). Our own
    apps draw only when something changes and are left as they were. Hidden: every pixel of the app's part of the
    window (its content rectangle; vcomp's title bar is drawn by us) lies under the solid part of windows above it that are
@@ -722,7 +721,7 @@ void srv_frame_done(struct srv *s, uint32_t time_ms)
 	srv_flush(s);
 }
 
-/* The frame watch (2026-11-14). maintainer: "every now and then everything but the mouse freezes"; closing the window from the
+/* The frame watch (2026-11-14). ; closing the window from the
    pill, or going to the rescue terminal and back, brought it back, and vcomp had not frozen the app (debug log). Apps draw
    their next picture only after a frame callback, so a window whose callbacks are never answered stands still. Where it is
    seen on screen (a mapped window that is not minimized, a mapped popup, a shown panel, and their subsurfaces) and its app is

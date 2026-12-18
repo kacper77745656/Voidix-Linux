@@ -262,7 +262,7 @@ def cpu_ticks(pid):
     return int(s[11]) + int(s[12])
 
 
-# (2026-11-22, maintainer: "turning on airplane mode actually uses a lot") vpower sleeps while airplane mode is on
+# vpower sleeps while airplane mode is on
 t0 = cpu_ticks(proc.pid)
 time.sleep(3)
 ok("airplane mode on: vpower uses no processor time (3 s)", cpu_ticks(proc.pid) - t0 <= 3, cpu_ticks(proc.pid) - t0)
@@ -1084,7 +1084,7 @@ ok("after that: vpower sleeps (no processor time in 2 s)", cpu_ticks(proc.pid) -
 new_request()
 vt.sendall(b"unlocked\n")
 time.sleep(0.8)
-ok("unlocked: Wi-Fi stays off (maintainer: \"stay off till turned on\")", vreq() == "", vreq())
+ok("unlocked: Wi-Fi stays off", vreq() == "", vreq())
 sh.sendall(b"airplane 1\n")
 time.sleep(0.4)
 new_request()
@@ -1110,8 +1110,7 @@ proc.terminate()
 proc.wait()
 del os.environ["VPOWER_WIFI_SEARCH_S"]
 
-# --- (2026-12-10) keyboard light: no idle timer any more (maintainer: "remove the feature that automatically turns off the
-# keyboard"); it stays at its level with no input and after key presses.
+# --- (2026-12-10) keyboard light: no idle timer any more; it stays at its level with no input and after key presses.
 print("--- keyboard light")
 KBD = f"{ROOT}/sys/class/leds/samsung-galaxybook::kbd_backlight"
 w(f"{KBD}/brightness", "2\n")

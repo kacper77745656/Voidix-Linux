@@ -91,8 +91,7 @@ int vui_toggle(struct vui *ui, int x, int y, int on, int enabled);
 int vui_tile(struct vui *ui, struct vui_rect r, int radius);
 /* A row that can be clicked (selection lists): hover fill, `selected` fill. Returns 1 when clicked. */
 int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius);
-/* The app menu button: three dots in a column, always at the top right of the top bar (maintainer, 2026-11-24: the same in every
-   app). `open` draws it pressed while its popup is shown. Returns 1 when clicked. */
+/* The app menu button: three dots in a column, always at the top right of the top bar. `open` draws it pressed while its popup is shown. Returns 1 when clicked. */
 int vui_kebab(struct vui *ui, struct vui_rect r, int open);
 /* A slider, value 0..max. Returns 1 while it is being changed (value updated). */
 int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
@@ -126,8 +125,7 @@ void vui_divider(struct vui *ui, int x, int y, int w);
 /* The app's own top row (the look redesign, 2026-12-15: no title strip on any window). Call it first in the picture, before
    the widgets in the row: it draws the window buttons at the row's left (vwin_dots_draw: leave LOOK_DOTS_W free there),
    and a press on a part of r no widget drawn after it takes moves the window; a double click there maximises or restores.
-   A press on a widget in r that is then dragged (more than 6 px) moves the window too, except in a text field (maintainer,
-   2026-12-15: "grabbing a window by anywhere at the top should work"); a press let go where it was still clicks it.
+   A press on a widget in r that is then dragged (more than 6 px) moves the window too, except in a text field; a press let go where it was still clicks it.
    vui_top_area: the same, with the buttons centred in the top dots_h of r (r can be taller: the whole head of the app). */
 void vui_top_row(struct vui *ui, struct vui_rect r);
 void vui_top_area(struct vui *ui, struct vui_rect r, int dots_h);

@@ -1,7 +1,7 @@
 name        = libtasn1
 version     = 4.21.0
 release     = 1
-description = libtasn1: reads the ASN.1 data in certificates (GnuTLS and WebKit); for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = libtasn1: reads the ASN.1 data in certificates (GnuTLS and WebKit)
 license     = LGPL-2.1-or-later
 url         = https://www.gnu.org/software/libtasn1/
 source      = https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz

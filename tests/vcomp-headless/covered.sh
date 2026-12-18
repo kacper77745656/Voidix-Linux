@@ -1,5 +1,5 @@
 #!/bin/sh
-# (battery look, 2026-12-06; maintainer chose "Non-Voidix apps") A window that other windows hide completely is told it is
+# A window that other windows hide completely is told it is
 # "suspended" (xdg-shell 6) after 0.4 s, and once it has acknowledged that, it gets no frame callbacks until a part of it
 # shows again (srv_covered_tick, desktop/vcomp/srv.c). The app here is vtestwin --anim-on: it moves a box on every frame
 # callback and prints FRAMES N every 10 frames.

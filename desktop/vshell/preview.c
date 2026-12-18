@@ -1,6 +1,4 @@
-/* The pill's window previews (maintainer, 2026-11-24: "hovering over an app in the bar/pill opens a small preview of them to
-   choose from just like Windows"; his answers: only for an app with 2 or more windows, each preview with the window's title
-   and a ×). After PREVIEW_DELAY ms over such an app, a panel rises above it with one card per window: the title, a × that
+/* The pill's window previews. After PREVIEW_DELAY ms over such an app, a panel rises above it with one card per window: the title, a × that
    closes that window, and the window's live picture, which the compositor draws into the card (voidix-shell-v1
    show_window: the shell never sees the pixels). Clicking a card brings that window up. The panel goes PREVIEW_GRACE ms
    after the pointer has left both the app's button and the panel, at once when the app's button is pressed or a menu

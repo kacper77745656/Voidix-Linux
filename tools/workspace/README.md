@@ -1,6 +1,6 @@
-# Helper scripts from Claude's cloud workspace
+# Legacy workspace scripts
 
-Copied from the cloud workspace on 2026-11-23 (maintainer: "Yes, copy them in"). They are NOT yet ported to Voidix: they use paths that exist only in that workspace (`/home/claude/build`, `/tmp/claude-0`, a `host/` folder holding Debian's Wayland/freetype/harfbuzz libraries and `wayland-scanner`). On Voidix those libraries are under `/usr`, so the paths and flags need changing first (ask maintainer before porting).
+These scripts depend on the original cloud build paths and host libraries. For native development see [Voidix build instructions](../voidix/README.md).
 
 - `bd.sh asan|plain [targets]`: builds `desktop/` in a copy of the tree (work-asan / work-plain) with the host libraries; `asan` adds AddressSanitizer + UBSan. Default targets: `all test-progs`.
 - `bhh.sh asan|plain`: builds the headless test compositor `hh` (`tests/vcomp-headless/`) from the compositor objects `bd.sh` made. Order used: `bd.sh plain`, `bhh.sh plain`, run the tests, then `bd.sh plain` again.

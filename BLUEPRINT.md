@@ -1,3 +1,42 @@
-# Development notes
+# Voidix project notes
 
-Ship Mistral 0.6 in m64 with native controls, display scaling and startup cookie choice
+## 1. Design goals
+
+Keep idle CPU and memory use low. Prefer event notifications over periodic checks, start services on demand and redraw only damaged regions. Use C for system and desktop code. Share recipes across hardware profiles.
+
+## 2. Current release
+
+m64 includes Mistral 0.6, an early browser preview with scaled pages, native controls and a cookie retention choice. Page scripts remain incomplete. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+
+## 3. Architecture and desktop
+
+- Boot uses a single EFI image and LUKS2 root. Device identifiers belong in the local build environment.
+- Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
+- Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
+- The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
+- [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
+
+## 4. Road to 1.0
+
+1. Complete the installer. Driver selection and kernel generation work on the reference profile. Remaining work includes live USB creation, hardware scanning, firmware selection, encrypted disk setup and the graphical installer. Validate AMD support and boot on a dedicated test drive.
+2. Reduce idle memory and CPU use. Measure Chromium and graphics allocations separately. Compare idle power at 60 and 120 Hz and measure lid-closed sleep.
+
+## 5. Verification backlog
+
+- Check Mistral cookie persistence, touchpad input, HTTPS navigation, search and links on hardware.
+- Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
+- Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
+- Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
+- Revisit older coordinate-based UI tests and known failures in Activity scrolling, partial redraw, app damage, GPU rendering and Files fi8. General Wayland drag and drop remains open.
+
+## 6. Build and release
+
+[Build notes](tools/voidix/README.md) cover desktop tests and release checks. Keep EFI fixtures isolated from the live boot partition. A kit dry run checks update logic only. Compile the packaged sources separately to catch missing build dependencies.
+
+## 7. Browser integration
+
+Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
+
+## 8. Maintenance notes
+
+- 2026-12-18 · Consolidated design decisions, test gaps and release notes for public review. Removed personal records and historical downloads. Documentation and source checks only, no kit.

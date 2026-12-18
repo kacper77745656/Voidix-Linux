@@ -1,5 +1,9 @@
-The scripts every laptop kit carries (copied into each build-kit-*.tar next to the round's own next.sh):
-  go.sh         unpacks the newest /boot/tools/build-kit-*.tar into /root/kit (once) and runs its next.sh
-  build-set.sh  builds a list of recipes from the kit on Voidix, in order, skipping finished ones, stopping at the first failure
-Kept here so they are reviewed and versioned with the rest of the code (code review 2026-11-08); the kit tarballs on the
-artifacts branch hold copies.
+Update kits
+
+make-kit.sh assembles a source kit and generates next.sh from next.sh.in.
+build-set.sh builds recipes in order, skips completed versions and stops at
+the first failure. dry-run.sh simulates the update using an isolated fixture.
+go.sh installs the latest staged kit from the EFI partition on the target.
+
+See tools/voidix/README.md for release checks. Only use publish.sh for kits
+reviewed for public distribution. Previously published downloads are retired.

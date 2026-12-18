@@ -33,7 +33,7 @@
    --trace    print a STATE line when something changed (for the tests)
    SIGUSR1 prints a STATE line; SIGTERM and SIGINT end the program.
 
-   An external screen (a TV or monitor on HDMI or USB-C; maintainer, 2026-11-20: "Mirror only") shows a copy of the laptop's
+   An external screen shows a copy of the laptop's
    picture: found at start and whenever the kernel says something about the display changed (a uevent of subsystem drm),
    set to its own best mode, and given every new laptop picture scaled to fit (the laptop stays as it is; bars where the
    shapes differ), with its own hardware pointer drawn at its size. It is switched off before the screen is handed to the
@@ -105,7 +105,7 @@ struct vcomp {
 	int changed, dirty_box;
 	long last_trace_ms, fps_ms, last_cb_ms;
 	long last_shown_ms;            /* the last picture that reached the screen (the frame watch reports it) */
-	int saver;                     /* Power Saver (vpower says): at most 60 frames a second (maintainer, 2026-11-15) */
+	int saver;                     /* Power Saver (vpower says): at most 60 frames a second */
 	long flip_landed_ms;           /* when the last page flip landed (a screen refresh): the 60-a-second pace counts from it */
 	int present_busy;              /* gpu_present said "not now" for the last frame (a page flip still pending) */
 	long last_input_ms;                 /* when the user last moved, clicked, scrolled or typed (vpower asks: "idle?") */
@@ -592,9 +592,7 @@ static void frame_clip(struct vcomp *v)
 	if (v->nhist < 4) v->nhist++;
 }
 
-/* Power Saver (maintainer, 2026-11-15: "limit the display's refresh rate to 60 in low power mode"; the panel offers only its
-   120 Hz mode, so the screen keeps refreshing at 120 Hz and the compositor shows a new picture at most every second refresh,
-   which makes the apps draw half as often too). A new picture may go out 1.2 refreshes after the last flip landed (10 ms at
+/* Power Saver. A new picture may go out 1.2 refreshes after the last flip landed (10 ms at
    120 Hz): just after the refresh in between has passed, so it lands on the second refresh after the last one and the picture
    has most of a refresh (about 5 ms) to be drawn by the graphics chip. (First try, 1.5 refreshes = 12 ms: the laptop showed
    39.8 frames a second, every third refresh, 2026-11-15: too little time left to draw.) 0: may draw now; else the ms to wait. */
@@ -800,7 +798,7 @@ int main(int argc, char **argv)
 		long now = mono_ms();
 		struct pollfd p[8] = { { v->kms.fd, POLLIN }, { input_fd(&v->input), POLLIN }, { input_watch_fd(&v->input), POLLIN }, { sfd, POLLIN }, { srv_fd(v->srv), POLLIN },
 				       { v->link.fd, POLLIN }, { v->uev_fd, POLLIN }, { v->look_fd, POLLIN } };
-		/* No wake-ups when nothing is going on (maintainer, 2026-11-08): only what is pending sets a time limit. */
+		/* No wake-ups when nothing is going on: only what is pending sets a time limit. */
 		int timeout = (v->dmg.n || v->dirty_box || v->stress) && !v->kms.flip_pending ? (int)pace_wait(v, now) : v->kms.flip_pending ? 100 : -1;
 		if (!v->active) timeout = -1;
 		long sn = srv_next_ms(v->srv);

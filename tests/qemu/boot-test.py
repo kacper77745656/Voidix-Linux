@@ -5,7 +5,7 @@ off, then decrypts the disk with our luks-tool and reads the saved logs.
 
 Usage: python3 -I tests/qemu/boot-test.py IMAGE OUTDIR [--steps NAME]
   steps: normal (default)      wrong password, right password, commands, poweroff
-         update                in-place update like maintainer: new boot file + package copied
+         update                in-place update: new boot file + package copied
                                to the boot partition (UPDATE_EFI, UPDATE_PKG), installed
                                with vx from inside Voidix, then a restart into version 2
                                (UPDATE_PKG empty: boot file only, one boot, no install)
@@ -292,7 +292,7 @@ elif STEPS == 'update':
     efi, pkgs = os.environ['UPDATE_EFI'], [p for p in os.environ.get('UPDATE_PKG', '').split(':') if p]
     stick = OUT + '/stick.img'
     subprocess.run(['cp', '--sparse=always', IMG, stick], check=True)
-    # What maintainer does in Arch: new boot file and the packages onto the boot partition.
+    # Stage the update: new boot file and the packages onto the boot partition.
     subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', efi, '::/EFI/BOOT/BOOTX64.EFI'], check=True)
     for pkg in pkgs:
         subprocess.run(['mcopy', '-o', '-i', stick + '@@1M', pkg, '::/' + os.path.basename(pkg)], check=True)

@@ -4,7 +4,7 @@
 # Usage: image/make-boot-file.sh DEVICE LUKS_UUID VUNLOCK OUT.EFI [ESP_VOLUME_ID [EXTRA_KERNEL_OPTIONS]]
 # ESP_VOLUME_ID (e.g. 7D1D-0A13): the FAT volume id of the system's boot partition, put on the command line as
 # voidix.esp= so the kit scripts can find it (kit/boot-part.sh); without it they use the stick's /dev/sda1.
-# EXTRA_KERNEL_OPTIONS: added to the command line as they are. maintainer SSD install (2026-11-14) uses
+# EXTRA_KERNEL_OPTIONS: added to the command line as they are. the SSD install (2026-11-14) uses
 # "nvme.max_host_mem_size_mb=0": the laptop's Windows SSD (Samsung, no memory of its own) borrowed 64 MiB of RAM from Voidix
 # (its "host memory buffer") although Voidix never uses that drive; the Micron SSD Voidix runs on borrows none, so nothing
 # else changes. On a machine whose Voidix SSD does borrow memory this option would make that SSD slower: leave it out there.

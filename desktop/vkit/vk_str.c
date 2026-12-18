@@ -1,5 +1,4 @@
-/* vk_str: texts that take the memory they need (desktop review, 2026-12-06; maintainer chose exact-size text for paths, Database's
-   form, Files' search results and vshell's records, in place of buffers sized for the longest possible one). */
+/* vk_str: texts that take the memory they need. */
 #define _GNU_SOURCE
 #include "vk.h"
 #include <stdarg.h>

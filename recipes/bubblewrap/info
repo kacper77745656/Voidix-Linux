@@ -1,7 +1,7 @@
 name        = bubblewrap
 version     = 0.13.0
 release     = 1
-description = bubblewrap (bwrap): puts a program in a sandbox of its own (user namespaces, no setuid); WebKit runs every web page process of Mistral in one (maintainer, 2026-11-20: both sandboxes, as for LibreWolf)
+description = bubblewrap (bwrap): puts a program in a sandbox of its own (user namespaces, no setuid); WebKit runs every web page process of Mistral in one
 license     = LGPL-2.0-or-later
 url         = https://github.com/containers/bubblewrap
 source      = https://github.com/containers/bubblewrap/releases/download/v0.13.0/bubblewrap-0.13.0.tar.xz

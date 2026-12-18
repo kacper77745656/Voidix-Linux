@@ -1,12 +1,12 @@
 #!/bin/sh
-# Installer part C (maintainer, 2026-11-27): build this PC's kernel and make its boot file, on the PC itself.
+# Installer part C: build this PC's kernel and make its boot file, on the PC itself.
 #   usage: sh install/build-kernel.sh PROFILE VUNLOCK LUKS-UUID OUT.EFI [ESP-VOLUME-ID]
 # PROFILE is a folder made by the installer's earlier parts: kernel.config (the vendor set plus install/make-config.sh's
 # fragment, plus CONFIG_NR_CPUS), cmdline (may be empty), firmware.list (may be empty). Its name is the device's name.
 # Environment: WORK (default /var/tmp/vinstall): needs sources/linux-7.3.5.tar.xz and firmware/NAME/ (the firmware files
 # the scan asked for; may be empty); TOOLS (a folder with bin, include, lib, if the compiler and flex, bison, bc are not
 # on the PATH). The kernel is built with the system's own gcc for this PC's own processor (-march=native), with no
-# fallback boot file (maintainer decision), so the build must end with every requested option accepted (kernel/check-config.py;
+# fallback boot file, so the build must end with every requested option accepted (kernel/check-config.py;
 # it stops otherwise) and the file is made only then.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)

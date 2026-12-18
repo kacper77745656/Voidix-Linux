@@ -1,7 +1,7 @@
 name        = nghttp2
 version     = 1.71.0
 release     = 1
-description = nghttp2: HTTP/2 for libsoup (the library only); for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = nghttp2: HTTP/2 for libsoup (the library only)
 license     = MIT
 url         = https://nghttp2.org/
 source      = https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz

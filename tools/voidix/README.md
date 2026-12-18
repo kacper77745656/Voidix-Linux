@@ -1,3 +1,25 @@
-# Voidix development tools
+# Desktop development on Voidix
 
-Native desktop builds use bd.sh and bhh.sh.
+Run from the repository root on a prepared Voidix system. The first command checks installed prerequisites. The plain build uses system libraries and writes to `~/vwork/plain`.
+
+```sh
+sh tools/voidix/check.sh
+sh tools/voidix/bd.sh plain
+sh tools/voidix/bhh.sh plain
+B=$HOME/vwork/plain sh tests/vcomp-headless/escape.sh
+sh tools/voidix/bd.sh plain
+```
+
+The headless compositor reuses desktop objects. Rebuild the desktop after testing. Some tests also accept `HH` and `VA` for custom binary paths.
+
+## Release checks
+
+1. Update package versions and source archives together. Keep the core Makefile version aligned with its recipe. Record user-visible changes in [the changelog](../../CHANGELOG.md).
+2. Build a kit with `sh kit/make-kit.sh NAME "RECIPE..." "NOTE"`. Include the generated release metadata.
+3. Compile the packaged sources through the kit’s `build-set.sh` with real `vx build` isolation. Run the relevant tests against the packaged binaries.
+4. Run `sh kit/dry-run.sh kit-out/build-kit-NAME.tar` and check for `ROUND OK`. For EFI kits set `ESP` to a disposable fixture containing the previous boot file.
+5. Review the contents for local data before publishing. Check the downloaded archive against SHA256SUMS and verify the remote branch tip.
+
+Boot file builds require local `UUID` and `ESP` values matching the target LUKS and FAT volumes. Never publish a device-specific EFI image.
+
+The legacy `install/ssd-install.sh` requires `DISK`, `LUKS_UUID`, `ESP_ID` (eight hex digits), `STICK_UUID` and `BOOT_SHA256`. It assumes an Arch btrfs partition at partition 2. Check the target layout and use an independently verified boot image digest. The general installer is unfinished.

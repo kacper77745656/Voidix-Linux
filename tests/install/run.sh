@@ -104,7 +104,11 @@ chmod +x mock/*; mkdir -p fakeefi
 export PATH=$T/mock:$PATH DISK=$D ARCH_ROOT=$T/archroot LUKS_MIB=8192 ESP_MIB=512 \
 	STICK_UUID=11111111-2222-4333-8444-555555555555 MNT=$T/mnt KITDIR=$REPO/kit EFI_SYSFS=$T/fakeefi
 I=$REPO/install/ssd-install.sh
-EFI=${EFI:-/home/claude/build/boot-ssd/BOOTX64.EFI}
+EFI=$T/test.efi
+printf 'test EFI fixture\n' > "$EFI"
+export LUKS_UUID=00000000-0000-4000-8000-000000000001 ESP_ID=1234ABCD
+BOOT_SHA256=$(sha256sum "$EFI" | cut -d' ' -f1)
+export BOOT_SHA256
 
 sh $I check > check.log 2>&1 && grep -q "check OK" check.log && ok "check: plan shown, nothing changed" || bad "check: $(tail -2 check.log)"
 echo no | sh $I partition > p0.log 2>&1 && bad "partition went on without yes" || { [ "$(sfdisk -d $D | grep -c '^/dev/')" = 2 ] && ok "partition stops without \"yes\"" || bad "partition changed something without yes"; }

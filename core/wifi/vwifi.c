@@ -285,7 +285,7 @@ static void new_mac(void)
 
 static void wait_retry(void)
 {
-	/* Fewer searches when nothing saved is near (maintainer, 2026-11-08): from 1 s up to every 5 minutes. A switch of the Wi-Fi,
+	/* Fewer searches when nothing saved is near: from 1 s up to every 5 minutes. A switch of the Wi-Fi,
 	   waking up or a new saved network starts again from the beginning. */
 	static const int delay[] = { 1000, 2000, 5000, 10000, 30000, 60000, 120000, 300000 };
 	int i = attempts < 8 ? attempts : 7;

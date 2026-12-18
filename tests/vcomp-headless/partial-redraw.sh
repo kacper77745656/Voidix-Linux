@@ -8,7 +8,7 @@
 #   - the hovers and blinks send few rows; and (item 6, 2026-12-06) of those rows only the tiles of 64 x 64 px that changed
 #     (vkit/vk_dmg.c, vcomp's gpu_texture_update_rect): a blink is at most 2 tiles wide (hh "texpix": pixels sent);
 #   - Writer's page caret and Database's search field blink (rows are sent while nothing else happens);
-#   - Spreadsheet's text fields keep their caret lit (maintainer, 2026-12-06): nothing is sent while nothing happens.
+#   - Spreadsheet's text fields keep their caret lit: nothing is sent while nothing happens.
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/partial-redraw.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-/home/claude/build/work-plain}
 HH=${HH:-$B/hh}; VA=${VA:-$B/desktop/vapps}

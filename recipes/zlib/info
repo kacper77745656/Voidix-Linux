@@ -1,7 +1,7 @@
 name        = zlib
 version     = 1.4
 release     = 1
-description = zlib compression library (1.4, 2026-11-04: security fixes, among them a gzwrite() buffer overflow, CVE-2026-85091; maintainer, 2026-11-21: "Yes, in this kit")
+description = zlib compression library
 license     = Zlib
 # PGP signature zlib-1.4.tar.xz.asc checked: good signature from Mark Adler, 5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA (2026-11-21)
 source      = https://zlib.net/zlib-1.4.tar.xz

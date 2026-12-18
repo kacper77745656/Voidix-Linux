@@ -20,7 +20,7 @@ time.sleep(1)
 bg = background()
 st = last_state()
 
-# pointer acceleration is off (maintainer, 2026-10-18): the flat profile is set on the mouse
+# pointer acceleration is off: the flat profile is set on the mouse
 result('pointer acceleration off (flat profile)' in serial(), 'vcomp sets the flat acceleration profile on the pointer device')
 
 # ---- window A: protocol start-up, picture, animation with frame callbacks, the frame ------------------
@@ -249,7 +249,7 @@ time.sleep(0.8)
 img = shot('hover-max')
 result(has(img, btn_max - 17, fyB + 4, COL_SELECT) and not has(img, btn_min - 17, fyB + 4, COL_SELECT), 'hovering the maximise button lights only that button (#1f3a5f)')
 result(not has(img, btn_cls - 17, fyB + 4, 0xc03030, 20), 'the close button gets no red')
-# The title-bar buttons act the moment they are pressed (maintainer, 2026-10-18); letting go does nothing more.
+# The title-bar buttons act the moment they are pressed; letting go does nothing more.
 goto(btn_max, title_y)
 hold(True)
 time.sleep(0.6)

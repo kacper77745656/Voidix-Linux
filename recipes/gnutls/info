@@ -1,7 +1,7 @@
 name        = gnutls
 version     = 3.8.13
 release     = 1
-description = GnuTLS: HTTPS for WebKit (through glib-networking; Voidix's own programs keep using Mbed TLS); trusts the certificate list of ca-certificates; for Mistral, Voidix's own browser on WPE WebKit (maintainer, 2026-11-15)
+description = GnuTLS: HTTPS for WebKit (through glib-networking; Voidix's own programs keep using Mbed TLS); trusts the certificate list of ca-certificates
 license     = LGPL-2.1-or-later
 url         = https://gnutls.org/
 source      = https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz

@@ -1,15 +1,15 @@
 #!/bin/sh
-# (2026-12-15) After the look redesign, maintainer: "grabbing a window by anywhere at the top should work" and "Make it so
+# (2026-12-15) After the look redesign,  and "Make it so
 # opening a app automaticly fulls screens it". In hh at 1440 x 900, scale 1:
 #   - Files (opens at 170,110): a press on its "New folder" button (in the head, under the top row) dragged 100,50 moves
 #     the window 100,50; a press in its search field dragged the same way does not (it selects text);
 #   - Terminal (opens at 267,170): a press on its tab dragged 100,50 moves the window 100,50;
 #   - with "openmax" (the look's default; hh turns it off unless HH_OPENMAX): Activity opens maximised (0,0, 1440x900);
 #     a double click on its top row puts it back, centred at its own size (202,130).
-#   - (maintainer, 2026-12-15) maximised Activity dragged by its top row 100,150 comes off maximised (not 1440x900) and
+#   - maximised Activity dragged by its top row 100,150 comes off maximised (not 1440x900) and
 #     follows the pointer; dropped with the pointer at the top of the screen it is maximised again (0,0, 1440x900);
 #     Files (floating) dragged by its New folder button to the top of the screen is maximised.
-#   - (maintainer, 2026-12-15: Settings "cant be dragged by the top") Settings: a press on its page title (right of the sidebar,
+#   - Settings: a press on its page title (right of the sidebar,
 #     50 down) dragged 100,50 moves the window 100,50; so does one in the empty top right corner (20 down).
 # Usage: B=~/vwork/plain sh tests/vcomp-headless/top-drag.sh   (after bd.sh plain and bhh.sh plain)
 B=${B:-$HOME/vwork/plain}

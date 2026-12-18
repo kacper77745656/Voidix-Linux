@@ -76,7 +76,7 @@ for f in "$L/chromium" "$L/libEGL.so" "$L/libGLESv2.so" "$L/libvk_swiftshader.so
 done
 [ $fail = 0 ] || { echo "Chromium needs libraries or symbols that are not here (above)"; exit 1; }
 
-# (2026-11-21, maintainer: "get rid of it all"): the Google and AI features Chromium ships are turned off for good, as policies:
+#: the Google and AI features Chromium ships are turned off for good, as policies:
 # Gemini, AI Mode, the on-device AI model that Chromium would download, "Help me write", AI history search, tab compare, AI
 # themes, sharing a page with Google AI (SearchContentSharingSettings also turns off Lens: its own three policies are
 # deprecated and ignored beside it), Google's shopping and price tracking, the Google search side panel and the new tab
@@ -84,8 +84,7 @@ done
 # accepts each one (it showed that GenAiDefaultSettings is only taken from a cloud source and the four Privacy Sandbox ad
 # policies are deprecated: they are not set).
 # Voidix's settings for Chromium, as policies (locked: the settings page shows them as set by the system). Location and
-# notifications are refused to every site without asking (maintainer, 2026-11-21: notifications "Block all": they come through
-# Google's push servers); third-party cookies stay allowed (maintainer: "Allow them", Chromium's normal setting). Chromium reads
+# notifications are refused to every site without asking; third-party cookies stay allowed. Chromium reads
 # them from /etc/chromium/policies/managed; packages do not write /etc, so they live here and vapp copies the folder
 # /usr/share/voidix/app-etc/chromium into the /etc of Chromium's sandbox (voidix-core 0.26).
 E="$DEST/usr/share/voidix/app-etc/chromium/chromium/policies/managed"
@@ -156,10 +155,8 @@ cat > "$E/voidix.json" <<'JSON'
 }
 JSON
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d), "policies")' "$E/voidix.json"
-# Recommended, not locked (maintainer can turn it off in the settings): Memory Saver, which unloads tabs not looked at for a
-# while and reloads them when he comes back (maintainer, 2026-11-21: "On"), at its Maximum level, tabs unloaded soonest (maintainer,
-# 2026-12-06, battery look: "Maximum"; 0 moderate, 1 balanced, 2 maximum; chrome://policy of Chromium 158 shows it as
-# Recommended, OK).
+# Recommended, not locked: Memory Saver, which unloads tabs not looked at for a
+# while and reloads them when reopened, at its Maximum level, tabs unloaded soonest.
 mkdir -p "$E/../recommended"
 cat > "$E/../recommended/voidix.json" <<'JSON'
 {
@@ -171,7 +168,7 @@ python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E/../recommended/vo
 
 # Chromium's first start in a new profile: no welcome pages or questions, and the dark mode (Appearance: Dark; the
 # flag --force-dark-mode only darkens Chromium itself, pages kept seeing a light system). Read once, when the profile is
-# made; maintainer can change the mode in the settings afterwards.
+# made; Users can change the mode in the settings afterwards.
 cat > "$L/initial_preferences" <<'JSON'
 {
   "distribution": {
@@ -190,8 +187,7 @@ JSON
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$L/initial_preferences"
 
 # GTK (which Chromium uses for its file dialog and the window buttons' order) reads its settings from this folder: the
-# window buttons close, maximise and minimise on the left, as on Voidix's own windows (maintainer, 2026-12-16; they were
-# minimise, maximise, close on the right since 2026-11-08).
+# window buttons close, maximise and minimise on the left, as on Voidix's own windows.
 mkdir -p "$DEST/usr/share/chromium/xdg/gtk-3.0"
 printf '[Settings]\ngtk-decoration-layout=close,maximize,minimize:\ngtk-application-prefer-dark-theme=1\n' > "$DEST/usr/share/chromium/xdg/gtk-3.0/settings.ini"
 
@@ -199,10 +195,7 @@ printf '[Settings]\ngtk-decoration-layout=close,maximize,minimize:\ngtk-applicat
 cat > "$DEST/usr/bin/chromium" <<'SH'
 #!/bin/sh
 # Chromium on the Voidix desktop (recipes/chromium/build).
-# maintainer, 2026-11-25: "get rid of any history, even existing in the first place, any top sites, anything: it needs to never
-# exist". The whole profile is in memory: P is a new folder in /tmp (tmpfs, never the disk), made at every start.
-# maintainer, 2026-12-05: "i want extentions, settings, cookies and saved passwords to be kept, nothing else stays". What lasts is
-# in K on the disk:
+# Create a fresh temporary profile. Persist only the following data in K:
 #   - cookies (with what sites keep to stay signed in: Local Storage, IndexedDB, Service Worker) and saved passwords: links;
 #   - extensions (their files, their storage and rules): links to folders in K;
 #   - settings (Preferences, Secure Preferences, and from Local State only "browser" (chrome://flags) and the language):
@@ -274,14 +267,14 @@ export CHROME_DESKTOP=chromium.desktop            # the window's app id: "chromi
 # --gaia-url pointed at a closed local port: Chromium's own Google-account code asked accounts.google.com which Google
 # accounts are signed in (ListAccounts, with the Google cookies) at every start and again and again (seen in Claude's
 # workspace); signing in to Google on web pages is not affected;
-# the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 16 MB, and the GPU cache at most 8 MB (maintainer, 2026-11-27: smaller caches);
-# --renderer-process-limit=4 (maintainer, 2026-11-27): after 4 renderer processes, tabs share one, which saves memory; with it the
-# policy SitePerProcess is false (his choice, same day: fewer processes, less protection between sites);
+# the web cache in the sandbox's /tmp, which is memory: nothing of it reaches the disk, at most 16 MB, and the GPU cache at most 8 MB;
+# --renderer-process-limit=4: after 4 renderer processes, tabs share one, which saves memory; with it the
+# policy SitePerProcess is false (fewer processes, less protection between sites);
 # the audio service inside the browser process (one process less; ALSA's plug-in reaches vaudio from there);
 # off: Google's form-type lookups for password filling, the page-hint and model downloads, network time queries, casting.
 # --test-type: Chromium shows a bar "You are using an unsupported command-line flag: --gaia-url ... Stability and security will
 # suffer." at the top of every window for a flag it does not list as supported; this switch (made for its own test programs) is
-# the one thing that hides it (maintainer, 2026-11-21: "Hide it with a flag").
+# the one thing that hides it.
 set -- \
 	--test-type \
 	--user-data-dir=/tmp/chromium-mem/profile \
@@ -394,11 +387,10 @@ command = /usr/bin/chromium
 icon    = /usr/share/chromium/chromium.png
 windows = many
 titlebar = app
-# Two-finger touchpad scrolling at half speed (maintainer, 2026-11-21: Chromium on Wayland scrolls far too fast); the mouse wheel is
+# Two-finger touchpad scrolling at half speed; the mouse wheel is
 # not changed. The desktop's compositor reads this line (voidix-desktop 0.43).
 scroll  = 0.5
 # A second start runs inside the running sandbox (the pill's "New window", a file from Files): Chromium hands it to the
-# running copy through the lock socket in its profile (a new window, or the file in a new tab); no D-Bus needed (maintainer,
-# 2026-11-21: this instead of vbus).
+# running copy through the lock socket in its profile (a new window, or the file in a new tab); no D-Bus needed.
 join    = yes
 APP
