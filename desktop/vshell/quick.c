@@ -57,7 +57,7 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 	float x = (float)INNER_X + (float)(i % 3) * (width + LOOK_GAP), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
 	uint32_t fill = disabled ? C_TILE_OFF : on ? C_ACTIVE : C_TILE;
 	if (!disabled && q->hover == i) fill = q->down == i || on ? C_PRESSED : VK_RGB(LOOK_BORDER);
-	vk_rrect_border(c, x * sc, y * sc, width * sc, TILE_H * sc, LOOK_INSET * sc, 1, fill, C_EDGE);
+	vk_soft_border(c, x * sc, y * sc, width * sc, TILE_H * sc, LOOK_INSET * sc, 1, fill, C_EDGE);
 	uint32_t fg = disabled ? C_DISABLED : C_TEXT;
 	vk_icon(c, icon, (int)((x + 12) * (float)sc), (int)((y + 12) * (float)sc), 18 * sc, on && !disabled ? C_LIGHT : fg);
 	float maxw = width - 24;
@@ -103,7 +103,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 {
 	struct shell *sh = p->data;
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
+	vk_soft_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(20 * sc), 1, C_MENU, C_EDGE);
 	char st[96];
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);

@@ -226,8 +226,8 @@ static int tab_w(void)
 	return w;
 }
 static struct rect tab_rect(int i) { int w = tab_w(); return (struct rect){ S(LOOK_DOTS_W) + i * w, S(4), w - S(2), S(ROW_H) - S(4) }; }
-static struct rect tab_close_rect(int i) { struct rect t = tab_rect(i); int d = S(20); return (struct rect){ t.x + t.w - d - S(6), t.y + (t.h - d) / 2, d, d }; }
-static struct rect plus_rect(void) { struct rect t = tab_rect(ntabs); int d = S(28); return (struct rect){ t.x + S(2), S(4) + (S(ROW_H) - S(4) - d) / 2, d, d }; }
+static struct rect tab_close_rect(int i) { struct rect t = tab_rect(i); int d = S(20); return (struct rect){ t.x + t.w - d - S(6), (S(ROW_H) - d) / 2, d, d }; }
+static struct rect plus_rect(void) { struct rect t = tab_rect(ntabs); int d = S(28); return (struct rect){ t.x + S(2), (S(ROW_H) - d) / 2, d, d }; }
 static struct rect text_rect(void) { return (struct rect){ S(PAD), S(ROW_H) + S(PAD), win->w - 2 * S(PAD), win->h - S(ROW_H) - 2 * S(PAD) }; }
 
 static void fit(void)
@@ -330,13 +330,11 @@ static void draw_chrome(struct vk_canvas *c, int focused)
 	for (int i = 0; i < ntabs; i++) {
 		struct rect t = tab_rect(i);
 		int active = i == cur, hov = hover_kind == P_TAB && hover_arg == i;
-		if (active) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)(t.h + S(6)), (float)S(8), rgb(BG));
-		else if (hov) vk_rrect(c, (float)t.x, (float)t.y, (float)t.w, (float)t.h, (float)S(8), rgb(C_TAB));
-		if (active && t.w > S(20)) fill(c,t.x+S(8),S(ROW_H)-S(3),t.w-S(16),S(3),LOOK_LIGHT);
+		if (active || hov) vk_soft_rect(c,t.x,t.y+S(3),t.w,t.h-S(10),S(11),rgb(active ? LOOK_SELECTED : C_TAB));
 		char label[32];
 		snprintf(label, sizeof label, t.w < S(118) ? "%d" : "Terminal %d", tabs[i]->num);
 		struct rect x = tab_close_rect(i);
-		vk_text(c, win->font, active ? VK_SEMIBOLD : VK_REGULAR, S(13), t.x + S(12), t.y, t.h, label, rgb(active ? C_TXT : C_TABTXT), x.x - t.x - S(16));
+		vk_text(c, win->font, active ? VK_SEMIBOLD : VK_REGULAR, S(13), t.x + S(12), t.y - S(2), t.h, label, rgb(active ? C_TXT : C_TABTXT), x.x - t.x - S(16));
 		int xh = hover_kind == P_CLOSE && hover_arg == i;
 		if (xh) vk_circle(c, (float)(x.x + x.w / 2), (float)(x.y + x.h / 2), (float)x.w / 2, rgb(COL_BTN_HOVER));
 		if (active || hov || xh) {

@@ -46,7 +46,7 @@ static void pv_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct preview *v = PV(sh);
 	int sc = sh->scale, cw = card_w(sh);
-	vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), (float)(LOOK_INSET * sc), 1, C_CARD, C_EDGE);
+	vk_soft_border(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), (float)(20 * sc), 1, C_CARD, C_EDGE);
 	for (int i = 0; i < v->n; i++) {
 		struct win *w = window_find(sh, v->ids[i]);
 		int x = PAD + i * (cw + PAD);

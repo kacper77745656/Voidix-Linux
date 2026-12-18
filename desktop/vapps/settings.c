@@ -719,12 +719,12 @@ static int heading(int x, int y, int w, const char *title, const char *sub)
 static int section(int x, int y, int w, const char *title)
 {
 	mark_setting(title, y);
-	vui_text(&ui, x, y, S(&ui, 24), title, S(&ui, LOOK_INSET), C_TEXT2, VK_SEMIBOLD, w);
+	vui_text(&ui, x, y, S(&ui, 24), title, S(&ui, 14), C_TEXT2, VK_SEMIBOLD, w);
 	return y + S(&ui, 28);
 }
 
 /* A card background of the given height. */
-static void card(int x, int y, int w, int h) { vk_rrect_border(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, LOOK_INSET), 1, C_PANEL, C_BORDER); }
+static void card(int x, int y, int w, int h) { vk_soft_rect(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, 19), C_PANEL); }
 
 static void draw_apps(int x, int y, int w)
 {
@@ -1198,9 +1198,26 @@ static void to_thumb(uint32_t **out, const uint32_t *rgb)
 	for (int i = 0; i < thumb_w * thumb_h; i++) (*out)[i] = 0xff000000u | rgb[i];
 }
 
-static void thumbs_make(void)
+/* Apply the same mask once per thumbnail, including custom pictures. */
+static void round_thumb(uint32_t *pixels)
 {
-	int tw = S(&ui, 152), th = S(&ui, 95);
+	if (!pixels) return;
+	int r = S(&ui,15);
+	struct vk_canvas corner = { .w=2*r, .h=2*r, .pix=calloc(4*r*r,sizeof(uint32_t)) };
+	if (!corner.pix) return;
+	vk_soft_rect(&corner,0,0,2*r,2*r,r,VK_RGB(0xffffff));
+	for (int y=0; y<2*r; y++) for (int x=0; x<2*r; x++) {
+		int ix = x < r ? x : thumb_w-2*r+x;
+		int iy = y < r ? y : thumb_h-2*r+y;
+		uint32_t *px = pixels + iy*thumb_w+ix;
+		*px = vk_blend(0,VK_RGB(*px),vk_row(&corner,y)[x] >> 24);
+	}
+	free(corner.pix);
+}
+
+static void thumbs_make(int tw)
+{
+	int th = tw*5/8;
 	if (tw != thumb_w || th != thumb_h) {
 		thumb_w = tw; thumb_h = th;
 		for (int index = 0; index < WP_COUNT; index++) {
@@ -1218,7 +1235,10 @@ static void thumbs_make(void)
 					free(scaled);
 				}
 			}
+			round_thumb(thumbs[index]);
 		}
+		free(thumbs[WP_COUNT]);
+		thumbs[WP_COUNT] = NULL;
 		pthumb_key[0] = 0;
 	}
 	struct stat st;
@@ -1238,6 +1258,7 @@ static void thumbs_make(void)
 		if (big) { for (int y = 0; y < h; y++) memcpy(big + (size_t)y * thumb_w, fit + (size_t)y * w, (size_t)w * 4); to_thumb(&thumbs[WP_COUNT], big); free(big); }
 	}
 	free(fit);
+	round_thumb(thumbs[WP_COUNT]);
 }
 
 static void put_thumb(const uint32_t *t, int x, int y)
@@ -1369,7 +1390,7 @@ static int row_choice(int x, int y, int w, int rowh, const char *title, const ch
 {
 	mark_setting(title, y);
 	int split = w / 2;
-	if (n >= 3 && w < S(&ui,520)) split = w * 2 / 5;
+	if (w < S(&ui, 570)) split = S(&ui, n == 4 ? 113 : 148);
 	vui_text(&ui, x + S(&ui, 16), y, rowh, title, S(&ui, 14), enabled ? C_TEXT : C_TEXT2, VK_SEMIBOLD, split - S(&ui, 20));
 	return choice(x + split, y + (rowh - S(&ui, 32)) / 2, w - split - S(&ui, 16), names, n, cur, enabled);
 }
@@ -1420,10 +1441,12 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 {
 	uint32_t *col = look_colour(i);
 	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 12), S(&ui, 24), title, S(&ui, 15), C_TEXT, VK_SEMIBOLD, S(&ui, 200));
-	int compact = w < S(&ui,520);
+	int compact = w < S(&ui,570);
 	if (!compact)
-		vui_text(&ui, x + S(&ui, 200), y + S(&ui, 12), S(&ui, 24), note, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 216));
-	int d = S(&ui, 28), gap = S(&ui, 8), sy = y + S(&ui, 44), sx = x + S(&ui, 16);
+		vui_text(&ui, x + S(&ui, 190), y + S(&ui, 12), S(&ui, 24), note, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 210));
+	int d = S(&ui, 30), sy = y + S(&ui, 44), sx = x + S(&ui, 16);
+	int gap = (w - S(&ui, compact ? 32 : 188) - 10*d)/9;
+	if (gap > S(&ui,16)) gap = S(&ui,16);
 	for (int k = 0; k < 10; k++) {
 		uint32_t c = look_swatches[i][k];
 		struct vui_rect r = R(sx + k * (d + gap), sy, d, d);
@@ -1437,7 +1460,7 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 3), C_OFF);   /* (a ring: dark ones show on the card) */
 		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 4), VK_RGB(c));
 	}
-	int bx = compact ? x + w - S(&ui,134) : sx + 10 * (d + gap) + S(&ui,8);
+	int bx = x + w - S(&ui,134);
 	int by = compact ? y + S(&ui,24) : sy + d/2, bw = S(&ui,84);
 	if (vui_button(&ui, R(bx, by - S(&ui,16), bw, S(&ui, 32)), custom_open == i ? "Close" : "Custom", custom_open == i, 1)) {
 		custom_open = custom_open == i ? -1 : i;
@@ -1488,21 +1511,18 @@ static int draw_look_more(int x, int y, int w)
 		mark_setting("Colours", y);
 		static const char *const titles[4] = { "Pill or bar", "Bar text and icons", "Accent", "Menus and panels" };
 		static const char *const notes[4] = {
-			"The pills or the bar at the bottom of the screen",
-			"The clock, the status icons and the dots under the apps",
-			"Selections, switches, sliders and buttons in every app",
-			"The start menu, quick panel, previews and notifications",
+			"Desktop bar background",
+			"Clock, status icons and running apps",
+			"Selections, switches, sliders and buttons",
+			"Home, Quick Settings and notifications",
 		};
-		int ch = 0;
-		for (int i = 0; i < 4; i++) ch += S(&ui, 88) + (custom_open == i ? S(&ui, 120) : 0);
-		card(x, y, w, ch);
-		int cy = y;
-		for (int i = 0; i < 4; i++) {
-			if (i) vui_divider(&ui, x + S(&ui, 16), cy, w - S(&ui, 32));
-			mark_setting(titles[i], cy);
-			cy += colour_row(x, cy, w, i, titles[i], notes[i]);
+		static const int order[] = { LOOK_COL_ACCENT, LOOK_COL_PILL, LOOK_COL_PILLTEXT, LOOK_COL_MENUS };
+		for (int k = 0; k < 4; k++) {
+			int i = order[k];
+			mark_setting(titles[i], y);
+			card(x, y, w, S(&ui, custom_open == i ? 208 : 88));
+			y += colour_row(x, y, w, i, titles[i], notes[i]) + S(&ui, 8);
 		}
-		y += ch + S(&ui, 8);
 		if (vui_button(&ui, R(x, y, S(&ui, 150), S(&ui, 32)), "Default colours", 0,
 		               look.pill != LOOK_PILL_DEFAULT || look.pilltext != LOOK_PILLTEXT_DEFAULT || look.accent != LOOK_ACCENT_DEFAULT || look.menus != LOOK_MENUS_DEFAULT)) {
 			look.pill = LOOK_PILL_DEFAULT; look.pilltext = LOOK_PILLTEXT_DEFAULT; look.accent = LOOK_ACCENT_DEFAULT; look.menus = LOOK_MENUS_DEFAULT;
@@ -1512,7 +1532,7 @@ static int draw_look_more(int x, int y, int w)
 		y += S(&ui, 32) + S(&ui, 24);
 		mark_setting("Writer paper", y);
 		/* Light or dark (maintainer, 2026-11-24); so far Writer's paper follows it */
-		y = section(x, y, w, "Document appearance");
+
 		card(x, y, w, rowh);
 		{
 			vui_text(&ui, x + S(&ui, 16), y + 0, rowh, "Writer paper", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w - S(&ui, 32));
@@ -1524,8 +1544,8 @@ static int draw_look_more(int x, int y, int w)
 		return y;
 	}
 	rowh = S(&ui, 54);
-	y = section(x, y, w, "Window behaviour");
-	card(x, y, w, 6 * rowh);
+	y = section(x, y, w, "Appearance");
+	card(x, y, w, 2 * rowh);
 	static const char *const sets[] = { "Blues", "Bright" };
 	int c = row_choice(x, y, w, rowh, "Window buttons", sets, 2, look.buttons == LOOK_BTN_MAGENTA, 1);
 	if (c >= 0) { look.buttons = c ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT; look_changed(); }
@@ -1544,11 +1564,12 @@ static int draw_look_more(int x, int y, int w)
 	static const char *const syms[] = { "Off", "On hover", "Always" };
 	c = row_choice(x, y + rowh, w, rowh, "Button symbols", syms, 3, look.symbols, 1);
 	if (c >= 0) { look.symbols = c; look_changed(); }
-	vui_divider(&ui, x + S(&ui, 16), y + 2 * rowh, w - S(&ui, 32));
+	y += 2 * rowh + S(&ui, 21);
+	y = section(x, y, w, "Window behaviour");
+	card(x, y, w, 4 * rowh);
 	static const char *const opens[] = { "Maximised", "Original" };
-	c = row_choice(x, y + 2 * rowh, w, rowh, "Open apps", opens, 2, !look.openmax, 1);
+	c = row_choice(x, y, w, rowh, "Open apps", opens, 2, !look.openmax, 1);
 	if (c >= 0) { look.openmax = !c; look_changed(); }
-	y += 2 * rowh;
 	vui_divider(&ui, x + S(&ui, 16), y + rowh, w - S(&ui, 32));
 	static const char *const corners[] = { "Square", "Small", "Normal", "Large" };
 	c = row_choice(x, y + rowh, w, rowh, "Corners", corners, 4, look.corners, 1);
@@ -1706,25 +1727,26 @@ static void draw_look(int x, int y, int w)
 	} else {
 		/* the wallpaper */
 
-		y = section(x, y, w, "Desktop background");
-		thumbs_make();
-		int nw = WP_COUNT;
-		int gap = S(&ui, 16), tw = thumb_w, cols = (w + gap) / (tw + gap), n = nw + (thumbs[WP_COUNT] ? 1 : 0);
-		if (cols < 1) cols = 1;
+		mark_setting("Desktop background", y);
+		int s = ui.s, cols = w >= 540*s ? 3 : 2, gap = 16*s;
+		int tw = (w - (cols-1)*gap)/cols;
+		thumbs_make(tw);
+		int n = WP_COUNT + (thumbs[WP_COUNT] != NULL);
 		for (int i = 0; i < n; i++) {
-			int tx = x + (i % cols) * (tw + gap), ty = y + (i / cols) * (thumb_h + S(&ui, 34));
-			const char *id = i < nw ? look_wallpapers[i].id : "picture";
-			int sel = !strcmp(look.wallpaper, id);
-			struct vui_rect r = R(tx - S(&ui, 4), ty - S(&ui, 4), tw + S(&ui, 8), thumb_h + S(&ui, 30));
-			if (vui_row(&ui, r, sel, (float)S(&ui, 10)) && !sel) {
-				if (i < nw) { snprintf(look.wallpaper, sizeof look.wallpaper, "%s", id); look_changed(); }
-				else { snprintf(look.wallpaper, sizeof look.wallpaper, "picture"); look_changed(); }
+			int tx = x + (i % cols)*(tw+gap), ty = y + (i / cols)*(thumb_h+42*s);
+			const char *id = i < WP_COUNT ? look_wallpapers[i].id : "picture";
+			int sel = !strcmp(look.wallpaper,id);
+			struct vui_rect r = R(tx-4*s,ty-4*s,tw+8*s,thumb_h+33*s);
+			if (vui_row(&ui,r,sel,18*s) && !sel) {
+				snprintf(look.wallpaper,sizeof look.wallpaper,"%s",id);
+				look_changed();
 			}
-			if (sel) vk_rrect_border(ui.cv, (float)VX(&ui, tx - S(&ui, 2)), (float)VY(&ui, ty - S(&ui, 2)), (float)(tw + S(&ui, 4)), (float)(thumb_h + S(&ui, 4)), (float)S(&ui, 6), (float)S(&ui, 2), 0, C_ACCENT);
-			put_thumb(thumbs[i < nw ? i : WP_COUNT], tx, ty);
-			vui_text(&ui, tx, ty + thumb_h + S(&ui, 2), S(&ui, 22), i < nw ? look_wallpapers[i].name : "Your picture", S(&ui, 12), sel ? C_TEXT : C_TEXT2, sel ? VK_SEMIBOLD : VK_REGULAR, tw);
+			if (sel) vk_soft_border(ui.cv,VX(&ui,tx-2*s),VY(&ui,ty-2*s),tw+4*s,thumb_h+4*s,17*s,2*s,0,C_LIGHT);
+			put_thumb(thumbs[i],tx,ty);
+			vui_text(&ui,tx+8*s,ty+thumb_h+3*s,24*s,i < WP_COUNT ? look_wallpapers[i].name : "Your picture",
+			         13*s,sel ? C_TEXT : C_TEXT2,sel ? VK_SEMIBOLD : VK_REGULAR,tw-16*s);
 		}
-		y += ((n + cols - 1) / cols) * (thumb_h + S(&ui, 34)) + S(&ui, 8);
+		y += ((n+cols-1)/cols)*(thumb_h+42*s)+8*s;
 		if (prep_msg[0]) {
 			vui_text(&ui, x, y, S(&ui, 22), prep_msg, S(&ui, 13), prep_pid > 0 ? C_TEXT2 : prep_ok ? C_LIGHT : C_DANGER, VK_REGULAR, w);
 			y += S(&ui, 30);
@@ -1963,14 +1985,15 @@ static void draw_about(int x, int y, int w)
 	y = section(x, y, w, "System");
 	int rowh = S(&ui, 40), rows = 4;
 	card(x, y, w, S(&ui, 64) + (rows - 1) * rowh);
-	if (kit_name[0]) snprintf(t, sizeof t, "Voidix %s (%s)", kit_name, kit_date);
+	vk_icon(ui.cv,VK_ICON_INFO,VX(&ui,x+S(&ui,17)),VY(&ui,y+S(&ui,17)),S(&ui,30),C_LIGHT);
+	if (kit_name[0]) snprintf(t, sizeof t, "Voidix %s", kit_name);
 	else snprintf(t, sizeof t, "Voidix");
-	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 28), t, S(&ui, 20), C_TEXT, VK_SEMIBOLD, w - S(&ui, 32));
+	vui_text(&ui, x + S(&ui, 60), y + S(&ui, 10), S(&ui, 28), t, S(&ui, 20), C_TEXT, VK_SEMIBOLD, w - S(&ui, 76));
 	if (run_gen >= 0) {
-		if (kit_name[0]) snprintf(t, sizeof t, "System generation %d", run_gen);
+		if (kit_name[0]) snprintf(t, sizeof t, "Generation %d    ·    Installed %s", run_gen, kit_date);
 		else snprintf(t, sizeof t, "System generation %d (installed by a kit older than m16, which did not record its name)", run_gen);
 	} else snprintf(t, sizeof t, "System generation unknown");
-	vui_text(&ui, x + S(&ui, 16), y + S(&ui, 38), S(&ui, 20), t, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 32));
+	vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), t, S(&ui, 12), C_TEXT2, VK_REGULAR, w - S(&ui, 76));
 	int ry = y + S(&ui, 64);
 	const char *lab[3] = { "Kernel", "voidix-core", "voidix-desktop" };
 	const char *val[3] = { kernel_ver, core_ver[0] ? core_ver : "not installed", desk_ver[0] ? desk_ver : "not installed" };

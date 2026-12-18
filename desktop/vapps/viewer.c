@@ -142,7 +142,10 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 		int over = on && i == v->btn_hover;
 		uint32_t bg = over && i == v->btn_down ? vwin_look(w)->accent :
 		              i == FIT && v->fit && on ? LOOK_SELECTED : over ? LOOK_BORDER : LOOK_TILE;
-		if (on) vk_rrect_border(c, x, 8 * s, width, 32 * s, LOOK_GAP * s, 1, VK_RGB(bg), LOOK_HAIRLINE);
+		if (on && (over || (i == FIT && v->fit)))
+			vk_soft_rect(c, x, 8*s, width, 32*s, 11*s, VK_RGB(bg));
+		if (i == SMALLER && v->doc.pages > 1)
+			vk_rrect(c, x-3*s, 15*s, s, 18*s, 0, LOOK_HAIRLINE);
 		int tw = vk_text_width(w->font, VK_REGULAR, 13 * s, buttons[i].label);
 		text(w, c, buttons[i].label, x + (width - tw) / 2, 8 * s, 32 * s, width, VK_RGB(on ? LOOK_TEXT : LOOK_DISABLED));
 	}

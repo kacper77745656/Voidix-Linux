@@ -52,6 +52,7 @@ void vk_soft_rect(struct vk_canvas *c, int x, int y, int w, int h, int r, uint32
 void vk_rrect(struct vk_canvas *c, float x, float y, float w, float h, float r, uint32_t col);
 /* The same with a border `bw` wide inside the shape: the border colour first, then the fill inside it. */
 void vk_rrect_border(struct vk_canvas *c, float x, float y, float w, float h, float r, float bw, uint32_t fill, uint32_t border);
+void vk_soft_border(struct vk_canvas *c, float x, float y, float w, float h, float r, float bw, uint32_t fill, uint32_t border);
 void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col);
 /* A straight line of the given thickness with round ends. */
 void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float thick, uint32_t col);

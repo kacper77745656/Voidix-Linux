@@ -106,6 +106,12 @@ void vk_rrect_border(struct vk_canvas *c, float x, float y, float w, float h, fl
 	if (bw > 0) rr_draw(c, x, y, w, h, r, bw, border, 0);
 }
 
+void vk_soft_border(struct vk_canvas *c, float x, float y, float w, float h, float r, float bw, uint32_t fill, uint32_t border)
+{
+	rr_draw(c, x, y, w, h, r, 0, fill, 1);
+	if (bw > 0) rr_draw(c, x, y, w, h, r, bw, border, 1);
+}
+
 void vk_soft_rect(struct vk_canvas *c, int x, int y, int w, int h, int r, uint32_t col)
 {
 	rr_draw(c, x, y, w, h, r, 0, col, 1);

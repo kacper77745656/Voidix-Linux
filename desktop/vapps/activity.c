@@ -817,7 +817,7 @@ static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){
 
 static void tile(int x, int y, int w, int h, const char *label, const char *value, const char *sub)
 {
-	vk_rrect_border(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, LOOK_INSET), 1, C_PANEL, C_BORDER);
+	vk_soft_rect(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, 19), C_PANEL);
 	int px = x + S(&ui, LOOK_INSET), pw = w - S(&ui, 2 * LOOK_INSET);
 	vui_text(&ui, px, y + S(&ui, 10), S(&ui, 18), label, S(&ui, 12), C_TEXT2, VK_SEMIBOLD, pw);
 	vui_text(&ui, px, y + S(&ui, 30), S(&ui, 30), value, S(&ui, LOOK_GROUP), C_TEXT, VK_SEMIBOLD, pw);

@@ -10,7 +10,7 @@ Keep the window controls together at the upper left in the order Close, Maximise
 
 | Where | What someone should recognise immediately |
 | --- | --- |
-| Writer, Spreadsheet, Database | The current document, File and the active ribbon tab. Switching tabs keeps file actions available. |
+| Writer, Spreadsheet, Database | Save, Undo, Redo and tabs share the top row. Click the active tab to fold the ribbon, then any tab to reopen it. In narrow windows, File shows the document name. |
 | Settings | Keep search pinned above Device, Personalisation and System. Highlight the current destination. A search result reveals both the destination and the control. |
 | Files | The current location, the selected items and the destination of a file operation. |
 | Image Viewer, PDF Viewer | The file being viewed, how to fit it to the window and how to see it at actual size. |

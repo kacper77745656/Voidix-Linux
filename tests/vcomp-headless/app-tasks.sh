@@ -10,15 +10,25 @@ for app in writer spreadsheet database settings; do
 	mkdir -p "$d/sock" "$d/home" "$d/root" "$d/look"
 	printf 'palette 4\nanim off\n' > "$d/look/look"
 	set --
-	ty=65
+	ty=24
 	case $app in
-	writer) width=600; height=420; tx=246; ax=330; ay=105 ;;
-	spreadsheet) width=640; height=420; tx=244; ax=70; ay=111 ;;
-	database) width=880; height=520; tx=169; ax=292; ay=115 ;;
+	writer) width=600; height=420; tx=444; ax=330; ay=65 ;;
+	spreadsheet) width=640; height=420; tx=444; ax=70; ay=80 ;;
+	database) width=880; height=520; tx=380; ax=292; ay=80 ;;
 	settings) width=780; height=540; tx=80; ty=364; ax=80; ay=406; set -- --page 4 ;;
 	esac
-	cat > "$d/script" <<SCRIPT
-650 move 4 330
+	: > "$d/script"
+	if [ "$app" != settings ]; then
+		cat >> "$d/script" <<SCRIPT
+240 move 4 330
+320 shot $d/before.ppm
+395 click 318 24
+545 shot $d/folded.ppm
+610 click 318 24
+SCRIPT
+	fi
+	cat >> "$d/script" <<SCRIPT
+660 move 4 330
 800 shot $d/start.ppm
 950 click $tx $ty
 1100 move 4 330
@@ -68,15 +78,20 @@ def pixels(name):
 a,b,c = map(pixels, ('start','tab','action'))
 def diff(x,y,start,end):
     return sum(i != j for i,j in zip(x[start*w:end*w],y[start*w:end*w]))
-assert diff(a,b,85,183)>500, app+' task did not change'
+if app!='settings':
+    before, folded = map(pixels, ('before','folded'))
+    # The content at the top of the workspace moves up by the two command rows.
+    assert before[120*w:170*w] == folded[48*w:98*w], app+' ribbon did not fold'
+    assert diff(a,before,49,119)==0, app+' ribbon did not reopen'
+assert diff(a,b,49,119)>500, app+' task did not change'
 if app=='writer':
-    assert diff(b,c,86,158)>1200, 'Heading 1 not applied'
+    assert diff(b,c,49,119)>1200, 'Heading 1 not applied'
 elif app=='database':
     assert diff(b,c,220,510)>10000, 'Design view did not open'
 elif app=='spreadsheet':
     first,second,back = map(pixels, ('first','next','back'))
     def address(pic):
-        return [pic[y*w+10:y*w+100] for y in range(190,216)]
+        return [pic[y*w+10:y*w+100] for y in range(126,152)]
     assert address(first)==address(back) and address(first)!=address(second), 'Find navigation failed'
     assert diff(b,c,185,410)>10000, 'Insert function did not open'
 else:

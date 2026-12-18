@@ -72,8 +72,8 @@ os.execvpe('timeout',['timeout','5',files,'--path',d+'/home/Documents',line.spli
 PY
 		fp=$!
 		cat > "$d/script" <<SCRIPT
-560 click 170 63
-780 click 166 114
+560 click 380 24
+780 click 166 80
 940 type one
 1100 key 15
 1240 type two
@@ -87,7 +87,7 @@ PY
 2090 key 108
 2170 key 28
 2310 shot $d/table.ppm
-2420 click 500 114
+2420 click 500 80
 2860 shot $d/picker.ppm
 2990 key 108
 3130 key 28
@@ -128,7 +128,7 @@ vxd = (t/'writer/home/Documents/example.vxd').read_bytes()
 assert vxd.startswith(b'VXD2\nimage 1 160 90 ')
 assert vxd.count(b'layout 2 ')==4 and b'twob\n' in vxd and b'four\n' in vxd
 assert b'picture 1\n' in vxd and b'layout 0 0 1\n' in vxd
-assert rect('writer/picture',195,300,190,210).count(b'\xf7\x51\x04')>=14000
+assert rect('writer/picture',195,236,190,210).count(b'\xf7\x51\x04')>=14000
 assert rect('writer/break',199,410,200,130).count(b'\xff\xff\xff')==200*110
 def status(name):
     return rect('flow/'+name,835,625,63,23)

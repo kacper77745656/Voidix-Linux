@@ -1237,7 +1237,7 @@ static void drop_zone(struct vui_rect r, const char *dir, int trash, float radiu
 	drops[ndrops].trash = trash;
 	if (ui.mx >= w.x && ui.mx < w.x + w.w && ui.my >= w.y && ui.my < w.y + w.h) {
 		drop_hot = ndrops;
-		vk_rrect_border(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, radius, (float)S(&ui, 2), C_HOVER, C_ACCENT);
+		vk_soft_border(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, radius, (float)S(&ui, 2), C_HOVER, C_ACCENT);
 	}
 	ndrops++;
 }
@@ -1289,7 +1289,7 @@ static void draw_drag_label(struct vk_canvas *c, int x, int y)
 	if (y + h > c->h - S(&ui, 4)) y = c->h - S(&ui, 4) - h;
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;
-	vk_rrect_border(c, (float)x, (float)y, (float)w, (float)h, (float)S(&ui, 8), (float)S(&ui, 1), C_TILE, drop_hot >= 0 ? C_ACCENT : C_BORDER);
+	vk_soft_border(c, (float)x, (float)y, (float)w, (float)h, (float)S(&ui, 8), (float)S(&ui, 1), C_TILE, drop_hot >= 0 ? C_ACCENT : C_BORDER);
 	vui_text(&ui, x + pad, y, h, t, px, C_TEXT, VK_REGULAR, tw + S(&ui, 2));
 }
 
@@ -1517,7 +1517,7 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 		if (!places[i].dir) cur = view == V_TRASH;
 		else { if (places[i].dir[0]) pj(p, sizeof p, home, places[i].dir); else snprintf(p, sizeof p, "%s", home); cur = view != V_TRASH && !strcmp(cwd, p); }
 		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
-		int sclick = vui_row(&ui, r, cur, (float)S(&ui, 10));
+		int sclick = vui_row(&ui, r, cur, S(&ui, 15));
 		if (drag_on) {
 			char dp[PATH_MAX] = "";
 			if (places[i].dir) { if (places[i].dir[0]) pj(dp, sizeof dp, home, places[i].dir); else snprintf(dp, sizeof dp, "%s", home); }
@@ -1772,7 +1772,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	for (int i = first; i <= last; i++) {
 		struct row *r = &rows[i];
 		struct vui_rect rr = R(area.x + S(&ui, 6), area.y + i * rh, area.w - S(&ui, 12), rh);
-		int clicked = vui_row(&ui, rr, r->sel, (float)S(&ui, 6));
+		int clicked = vui_row(&ui, rr, r->sel, S(&ui, 10));
 		if (ui.rclick && vui_over(&ui, rr)) rclick_row = i;
 		if (ui.press && !drag_on && !box_on && vui_over(&ui, rr)) {
 			/* on the icon or the name: the file is dragged; on the rest of the row: a box (like Windows Explorer) */
@@ -1880,7 +1880,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		static const char *const verbs[] = { "Copying ...", "Moving ...", "Moving to the Trash ...", "Deleting ...", "Restoring ...", "Emptying the Trash ...", "Copying to Downloads ..." };
 		int cw = S(&ui, 420), ch = S(&ui, 150);
 		struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
+		vk_soft_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
 		vui_text(&ui, cr.x + S(&ui, 24), cr.y + S(&ui, 18), S(&ui, 28), verbs[job.kind], S(&ui, 16), C_TEXT, VK_SEMIBOLD, cr.w - S(&ui, 48));
 		struct vui_rect br = R(cr.x + S(&ui, 24), cr.y + S(&ui, 64), cr.w - S(&ui, 48), S(&ui, 8));
 		vk_rrect(c, (float)br.x, (float)br.y, (float)br.w, (float)br.h, (float)S(&ui, 4), C_FIELD);
@@ -1900,7 +1900,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int napp = modal == M_OPENWITH ? (napps < 9 ? napps : 9) : 0;
 		int ch = S(&ui, 150) + (modal == M_NAME ? S(&ui, 56) : 0) + (lines ? lines * S(&ui, 22) + S(&ui, 6) : 0) + napp * S(&ui, 40);
 		struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
+		vk_soft_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
 		vui_text(&ui, cr.x + S(&ui, 24), cr.y + S(&ui, 18), S(&ui, 28), modal_title, S(&ui, 16), C_TEXT, VK_SEMIBOLD, cr.w - S(&ui, 48));
 		int ty2 = cr.y + S(&ui, 58);
 		if (lines) {
@@ -1956,7 +1956,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		for (int i = 0; i < menu_n; i++) mh += ih + (menu[i].line_before ? S(&ui, 9) : 0);
 		int mx = menu_x + mw > c->w ? c->w - mw - S(&ui, 6) : menu_x, my = menu_y + mh > c->h ? c->h - mh - S(&ui, 6) : menu_y;
 		struct vui_rect mr = R(mx, my, mw, mh);
-		vk_rrect_border(c, (float)mr.x, (float)mr.y, (float)mr.w, (float)mr.h, (float)S(&ui, 10), 1, C_TILE, C_BORDER);
+		vk_soft_border(c, (float)mr.x, (float)mr.y, (float)mr.w, (float)mr.h, (float)S(&ui, 10), 1, C_TILE, C_BORDER);
 		int y = my + S(&ui, 4), picked = A_NONE;
 		for (int i = 0; i < menu_n; i++) {
 			if (menu[i].line_before) { vui_divider(&ui, mx + S(&ui, 10), y + S(&ui, 4), mw - S(&ui, 20)); y += S(&ui, 9); }

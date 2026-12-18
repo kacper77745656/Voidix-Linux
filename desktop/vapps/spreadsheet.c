@@ -916,21 +916,19 @@ static void toolbar(struct vk_canvas *c)
 	}
 	struct vui_rect menu = R(c->w-44*s,7*s,34*s,34*s);
 	if (vui_kebab(&ui,menu,popup == P_MENU)) open_popup(P_MENU,menu);
-	if (!tab) return;
+	if (rb_folded || !tab) return;
 	if (tab == 2) {
-		rb_group(&ui,0,276,chart_sel >= 0 ? "Change chart type" : "Insert chart");
 		static const char *const kinds[] = { "Bar", "Line", "Pie" };
 		for (int i=0; i<3; i++)
 			if (rb_cmd(&ui,10+i*86,-1,84,VK_ICON_ACTIVITY,kinds[i],chart_sel>=0 && sh->chart[chart_sel].kind==i,1)) cmd_chart(i);
-		rb_group(&ui,276,166,"Formula");
+		rb_divider(&ui,276);
 		if (rb_cmd(&ui,286,-1,146,VK_ICON_SHEET,"Insert function",0,1)) fx_start();
 		return;
 	}
 	if (tab == 3) {
-		rb_group(&ui,0,242,"Functions");
 		if (rb_cmd(&ui,10,-1,130,VK_ICON_SHEET,"Insert function",0,1)) fx_start();
 		if (rb_cmd(&ui,142,-1,90,VK_ICON_PLUS,"AutoSum",0,1)) cmd_autosum();
-		rb_group(&ui,242,150,"Copy formulas");
+		rb_divider(&ui,242);
 		if (rb_cmd(&ui,252,0,130,VK_ICON_DOWNLOAD,"Fill down",0,1)) cmd_fill(0);
 		if (rb_cmd(&ui,252,1,130,VK_ICON_COPY,"Fill right",0,1)) cmd_fill(1);
 		return;
@@ -940,16 +938,16 @@ static void toolbar(struct vk_canvas *c)
 	const struct vs_fmt *f = cur_fmt();
 		int left = wide ? 158 : 0;
 		if (wide) {
-			rb_group(&ui,0,left,"Clipboard");
+
 			if (rb_cmd(&ui,6,-1,64,VK_ICON_PASTE,"Paste",0,1)) cmd_paste();
 			if (rb_cmd(&ui,72,0,80,VK_ICON_CUT,"Cut",0,1)) cmd_copy(1);
 			if (rb_cmd(&ui,72,1,80,VK_ICON_COPY,"Copy",0,1)) cmd_copy(0);
 		}
-		rb_group(&ui,left,94,"Font");
-		rb_group(&ui,left+94,134,"Alignment");
-		rb_group(&ui,left+228,216,"Number");
+		rb_divider(&ui,left);
+		rb_divider(&ui,left+94);
+		rb_divider(&ui,left+228);
 		{
-			int x = (left+10)*s, y = 86*s;
+			int x = (left+10)*s, y = RB_FIRST*s;
 			static const char *const lab[2] = { "B", "I" };
 			for (int i = 0; i < 2; i++) {
 				struct vui_rect r = R(x, y, bw, bw);
@@ -961,7 +959,7 @@ static void toolbar(struct vk_canvas *c)
 			}
 		}
 		{
-			int x = (left+10)*s, y = 123*s;
+			int x = (left+10)*s, y = RB_SECOND*s;
 			struct vui_rect r = R(x, y, bw, bw);
 			if (tool_btn(r, popup == P_TCOL, 1)) open_popup(P_TCOL, r);
 			int tw = vk_text_width(ui.font, VK_SEMIBOLD, 15 * s, "A");
@@ -973,7 +971,7 @@ static void toolbar(struct vk_canvas *c)
 			                f->fill ? VK_RGB(vs_fills[(f->fill - 1) % VS_NCOLOURS]) : VK_RGBA(0, 0), C_TEXT);
 		}
 		{
-			int x = (left+106)*s, y = 86*s;
+			int x = (left+106)*s, y = RB_FIRST*s;
 			for (int i = 0; i < 3; i++) {
 				struct vui_rect r = R(x, y, bw, bw);
 				if (tool_btn(r, f->align == i + 1, 1)) { edit_commit(); each_selected(f_align, f->align == i + 1 ? VA_AUTO : i + 1, 1); }
@@ -985,7 +983,7 @@ static void toolbar(struct vk_canvas *c)
 			}
 		}
 		{
-			int x = (left+238)*s, y = 86*s;
+			int x = (left+238)*s, y = RB_FIRST*s;
 			struct vui_rect r = R(x, y, 112 * s, bw);
 			if (tool_btn(r, popup == P_NUM, 1)) open_popup(P_NUM, r);
 			vk_text(c, ui.font, VK_REGULAR, 13 * s, r.x + 10 * s, r.y, r.h, numfmt_name[f->num & 3], C_TEXT, r.w - 30 * s);
@@ -1016,11 +1014,11 @@ static void toolbar(struct vk_canvas *c)
 		}
 	}
 	int start = tab == 1 ? (wide ? 602 : 444) : 0;
-	rb_group(&ui,start,192,"Sort and filter");
+	rb_divider(&ui,start);
 	if (rb_cmd(&ui,start+6,0,92,VK_ICON_UP,"A to Z",0,1)) cmd_sort(0);
 	if (rb_cmd(&ui,start+6,1,92,VK_ICON_DOWNLOAD,"Z to A",0,1)) cmd_sort(1);
 	{
-		struct vui_rect r = rb_rect(&ui,start+100,86,84,71);
+		struct vui_rect r = rb_rect(&ui,start+100,RB_FIRST,84,RB_TALL);
 		if (rb_cmd(&ui,start+100,-1,84,VK_ICON_SEARCH,"Filter",popup == P_FILTER || any_filter,1)) {
 			edit_commit();
 			filter_col = cur_c;
@@ -1031,9 +1029,9 @@ static void toolbar(struct vk_canvas *c)
 		}
 		}
 	if (tab == 4) {
-		rb_group(&ui,356,110,"Editing");
+		rb_divider(&ui,356);
 		if (rb_cmd(&ui,366,-1,90,VK_ICON_SEARCH,"Find",popup == P_FIND,1)) start_find();
-		rb_group(&ui,192,164,"Selection");
+		rb_divider(&ui,192);
 		if (rb_cmd(&ui,202,0,144,VK_ICON_SHEET,"Go to range",0,1)) go_to_start();
 		if (rb_cmd(&ui,202,1,144,VK_ICON_NONE,"Clear filters",0,any_filter)) {
 			edit_commit();
@@ -1042,14 +1040,14 @@ static void toolbar(struct vk_canvas *c)
 			changed();
 		}
 	} else if (c->w/s >= start+306) {
-		rb_group(&ui,start+192,112,"Functions");
+		rb_divider(&ui,start+192);
 		if (rb_cmd(&ui,start+202,-1,92,VK_ICON_PLUS,"AutoSum",0,1)) cmd_autosum();
 	}
 	if (tab == 1 && c->w/s >= start+420) {
 		start += 112;
-		rb_group(&ui,start+192,112,"Charts");
+		rb_divider(&ui,start+192);
 		if (rb_cmd(&ui,start+202,-1,92,VK_ICON_ACTIVITY,chart_sel >= 0 ? "Chart type" : "Chart",popup==P_CHART,1))
-			open_popup(P_CHART,rb_rect(&ui,start+202,86,92,71));
+			open_popup(P_CHART,rb_rect(&ui,start+202,RB_FIRST,92,RB_TALL));
 	}
 	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
 }
@@ -1345,7 +1343,7 @@ static void status_line(struct vk_canvas *c)
 
 static void relayout(void)
 {
-	G.tb_h = s_(RIBBON_H);
+	G.tb_h = s_(rb_height());
 	G.fb_y = G.tb_h;
 	G.grid_x = 0;
 	G.grid_y = G.fb_y + s_(FB_H);

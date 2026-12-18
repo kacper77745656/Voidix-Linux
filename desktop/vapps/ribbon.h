@@ -1,9 +1,12 @@
 /* Shared document chrome. Each app owns its commands and its active task.
- * Coordinates here are logical. Two rows of controls stay above a group label. */
+ * Coordinates here are logical. Tabs share the title row with fixed actions. */
 #ifndef VAPPS_RIBBON_H
 #define VAPPS_RIBBON_H
 #include "vui.h"
-#define RIBBON_H 184
+enum { RB_FIRST = 49, RB_SECOND = 84, RB_TALL = 69, RB_EXPANDED = 120 };
+/* Each document has its own app process. Keep this choice local to its window. */
+static int rb_folded;
+static inline int rb_height(void) { return rb_folded ? LOOK_TOP : RB_EXPANDED; }
 enum { RB_NONE, RB_SAVE, RB_UNDO, RB_REDO, RB_NEW, RB_OPEN, RB_AS, RB_EXPORT };
 
 static inline struct vui_rect rb_rect(struct vui *u, int x, int y, int w, int h)
@@ -17,26 +20,25 @@ static inline void rb_label(struct vui *u, struct vui_rect r, const char *text, 
 	vui_text(u, r.x + (width < r.w ? (r.w-width)/2 : 0), r.y, r.h, text, size*u->s, colour, weight, r.w);
 }
 
-static inline void rb_group(struct vui *u, int x, int width, const char *label)
+static inline void rb_divider(struct vui *u, int x)
 {
 	int s = u->s;
-	if (x > 0) vk_rrect(u->cv, x*s, 89*s, s, 82*s, 0, C_LINE);
-	rb_label(u, rb_rect(u,x,159,width,21), label, 12, VK_REGULAR, C_TEXT2);
+	if (x > 0) vk_rrect(u->cv, x*s, (RB_FIRST+8)*s, s, (RB_TALL-16)*s, 0, C_LINE);
 }
 
 /* A large command takes both rows. Small commands use row 0 or 1. */
 static inline int rb_cmd(struct vui *u, int x, int row, int width, int icon, const char *label, int active, int enabled)
 {
 	int s = u->s, big = row < 0;
-	struct vui_rect r = rb_rect(u,x,big ? 86 : 86+row*37,width,big ? 71 : 34);
+	struct vui_rect r = rb_rect(u,x,row > 0 ? RB_SECOND : RB_FIRST,width,big ? RB_TALL : 34);
 	int mx = u->mx, my = u->my;
 	if (!enabled) u->mx = u->my = -1;
-	int click = vui_row(u,r,active,7*s);
+	int click = vui_row(u,r,active,(big ? 14 : 10)*s);
 	u->mx = mx; u->my = my;
 	uint32_t col = !enabled ? C_OFF : active ? C_LIGHT : C_TEXT;
 	if (big) {
-		vk_icon(u->cv,icon,r.x+(r.w-28*s)/2,r.y+7*s,28*s,enabled ? C_LIGHT : C_OFF);
-		rb_label(u,rb_rect(u,x,126,width,26),label,13,VK_REGULAR,col);
+		vk_icon(u->cv,icon,r.x+(r.w-22*s)/2,r.y+10*s,22*s,enabled ? C_LIGHT : C_OFF);
+		rb_label(u,rb_rect(u,x,RB_FIRST+34,width,26),label,13,VK_REGULAR,col);
 	} else {
 		int dx = 9;
 		if (icon != VK_ICON_NONE) {
@@ -53,48 +55,49 @@ static inline int rb_header(struct vui *u, const char *app, const char *name, in
 {
 	struct vk_canvas *c = u->cv;
 	int s = u->s, action = RB_NONE;
-	vk_rrect(c,0,0,c->w,RIBBON_H*s,0,C_PANEL);
-	vk_rrect(c,0,0,c->w,80*s,0,C_FIELD);
-	vk_rrect(c,0,183*s,c->w,s,0,C_LINE);
+	vk_rrect(c,0,0,c->w,rb_height()*s,0,C_PANEL);
+	vk_rrect(c,0,(rb_height()-1)*s,c->w,s,0,C_LINE);
 	vui_top_row(u,rb_rect(u,0,0,c->w/s,LOOK_TOP));
-	int x = LOOK_DOTS_W;
 	const char *quick[] = { "Save", "Undo", "Redo" };
 	int enabled[] = { dirty, undo, redo };
-	for (int i=0; i<3; i++, x+=61) {
-		struct vui_rect r = rb_rect(u,x,8,58,32);
-		if (i == 0 && dirty) {
-			if (vui_button(u,r,quick[i],1,1)) action = RB_SAVE;
-		} else {
-			if (vui_row(u,r,0,6*s) && enabled[i]) action = RB_SAVE+i;
-			rb_label(u,r,quick[i],13,VK_REGULAR,enabled[i] ? C_TEXT : C_OFF);
-		}
+	for (int i=0; i<3; i++) {
+		struct vui_rect r = rb_rect(u,LOOK_DOTS_W+i*50,8,50,32);
+		if (vui_row(u,r,!i && dirty,10*s) && enabled[i]) action = RB_SAVE+i;
+		rb_label(u,r,quick[i],13,i ? VK_REGULAR : VK_SEMIBOLD,
+		         !enabled[i] ? C_OFF : i ? C_TEXT : C_LIGHT);
 	}
-	x += 12;
-	vk_rrect(c,x*s,15*s,s,18*s,0,C_BORDER);
-	x += 16;
-	int aw = vk_text_width(u->font,VK_SEMIBOLD,14*s,app);
-	vui_text(u,x*s,0,48*s,app,14*s,C_LIGHT,VK_SEMIBOLD,aw+2*s);
-	int nx = (x+16)*s+aw;
-	vui_text(u,nx,0,48*s,*name ? name : "Untitled",14*s,C_TEXT,VK_REGULAR,c->w-nx-58*s);
-	int underline = 0, length = 0;
-	x = 10;
+	vk_rrect(c,237*s,15*s,s,18*s,0,C_BORDER);
+	int x = 242;
+	static const int widths[] = {46,62,62,78,62};
 	for (int i=0; i<count; i++) {
-		int width = (vk_text_width(u->font,VK_SEMIBOLD,14*s,tabs[i])+s-1)/s+30;
-		struct vui_rect r = rb_rect(u,x,46,width,34);
-		if (vui_row(u,r,0,6*s) && i != *tab) {
+		struct vui_rect r = rb_rect(u,x,7,widths[i],34);
+		if (vui_row(u,r,!rb_folded && i == *tab,11*s)) {
+			rb_folded = !rb_folded && i == *tab;
 			*tab = i;
 			vwin_redraw(u->win);
 		}
-		if (i == *tab) { underline = r.x+12*s; length = r.w-24*s; }
-		rb_label(u,r,tabs[i],14,VK_SEMIBOLD,i == *tab ? C_TEXT : C_TEXT2);
-		x += width;
+		rb_label(u,r,tabs[i],13,VK_SEMIBOLD,!rb_folded && i == *tab ? C_LIGHT : C_TEXT2);
+		x += widths[i];
 	}
-	vk_rrect(c,underline,77*s,length,3*s,s,C_LIGHT);
-	if (*tab == 0) {
-		rb_group(u,0,174,"Document");
+	/* On narrow windows the File tab has room for the full document title. */
+	int room = c->w/s-x-74;
+	int y = 0;
+	if (room < 100 && !rb_folded && !*tab) { x = 414; y = RB_FIRST+10; room = c->w/s-x-32; }
+	if (room >= 100) {
+		vk_rrect(c,(x+3)*s,(y+15)*s,s,18*s,0,C_BORDER);
+		x += 16;
+		if (room >= 240) {
+			int aw = vk_text_width(u->font,VK_SEMIBOLD,13*s,app)/s+2;
+			vui_text(u,x*s,y*s,48*s,app,13*s,C_TEXT2,VK_SEMIBOLD,aw*s);
+			x += aw+13;
+			room -= aw+13;
+		}
+		vui_text(u,x*s,y*s,48*s,*name ? name : "Untitled",13*s,C_TEXT,VK_REGULAR,room*s);
+	}
+	if (!rb_folded && *tab == 0) {
 		if (rb_cmd(u,10,-1,76,VK_ICON_PLUS,"New",0,1)) action = RB_NEW;
 		if (rb_cmd(u,88,-1,76,VK_ICON_FOLDER,"Open",0,1)) action = RB_OPEN;
-		rb_group(u,174,240,"Save and export");
+		rb_divider(u,174);
 		if (rb_cmd(u,184,-1,88,VK_ICON_COPY,"Save as",0,1)) action = RB_AS;
 		if (rb_cmd(u,274,-1,130,VK_ICON_DOWNLOAD,export_label,0,1)) action = RB_EXPORT;
 	}

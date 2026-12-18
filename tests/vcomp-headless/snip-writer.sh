@@ -13,7 +13,7 @@ mode=${1:-redo}
 action='4700 chord 29 21'
 if [ "$mode" = button ]; then
 	action='4700 key 106
-4900 click 215 244'
+4900 click 215 206'
 fi
 cat > "$d/script" <<SCRIPT
 1000 click 826 456

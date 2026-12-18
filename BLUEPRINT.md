@@ -1,3 +1,3 @@
 # Development notes
 
-Preview and apply desktop bar layouts directly in Settings
+Slim and fold the office ribbons and finish the m62 desktop redesign

@@ -452,7 +452,7 @@ static struct { int tb_h, dr_y, dr_h, status_h, paper_x, paper_w, text_x, text_w
 static void geom(void)
 {
 	int s = win->scale, W = win->w, H = win->h;
-	G.tb_h = RIBBON_H * s;
+	G.tb_h = rb_height() * s;
 	G.status_h = 28 * s;
 	G.dr_y = G.tb_h + (find_mode == FIND_REPLACE ? 80 : find_mode == FIND_TEXT ? 40 : 0) * s;
 	G.dr_h = H - G.dr_y - G.status_h;
@@ -1710,16 +1710,16 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	}
 	struct vui_rect menu = R(c->w-44*s,7*s,bw,bw);
 	if (vui_kebab(&ui,menu,popup == P_MENU)) { popup = popup == P_MENU ? P_NONE : P_MENU; pop_anchor = menu; }
-	if (!tab) return;
+	if (rb_folded || !tab) return;
 	struct info in = look();
 	int head = in.head != 0;
 	int wide = c->w >= 970*s;
 	if (tab == 2) {
 		int p = wd_para_of(doc,caret);
 		int in_table = doc->para[p].cols;
-		rb_group(&ui,0,124,"Pages");
+
 		if (rb_cmd(&ui,8,-1,108,VK_ICON_TEXT,"Page break",0,!in_table)) page_break();
-		rb_group(&ui,124,310,"Tables");
+		rb_divider(&ui,124);
 		if (rb_cmd(&ui,134,-1,86,VK_ICON_SHEET,"2 × 2",0,!in_table)) insert_table(2,2);
 		if (rb_cmd(&ui,222,-1,86,VK_ICON_SHEET,"3 × 3",0,!in_table)) insert_table(3,3);
 		if (rb_cmd(&ui,310,0,118,VK_ICON_PLUS,"Add row",0,in_table)) insert_table(1,in_table);
@@ -1732,7 +1732,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 			set_caret(pos,0,0);
 			ensure_visible();
 		}
-		rb_group(&ui,434,134,"Illustrations");
+		rb_divider(&ui,434);
 		if (rb_cmd(&ui,444,-1,114,VK_ICON_IMAGE,"Picture",0,1)) {
 			if (open_socket(1)) say("Cannot start the picture picker.");
 			else launch_with("files",picture_sock);
@@ -1740,30 +1740,30 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		return;
 	}
 	if (tab == 4) {
-		rb_group(&ui,0,240,"Editing");
+
 		if (rb_cmd(&ui,10,-1,68,VK_ICON_SEARCH,"Find",0,1)) find_open(FIND_TEXT);
 		if (rb_cmd(&ui,80,-1,76,VK_ICON_RENAME,"Replace",0,1)) find_open(FIND_REPLACE);
 		if (rb_cmd(&ui,158,-1,74,VK_ICON_TEXT,"Select all",0,1)) select_all();
-		rb_group(&ui,240,224,"Search results");
+		rb_divider(&ui,240);
 		if (rb_cmd(&ui,250,-1,96,VK_ICON_UP,"Previous",0,*find_text)) find_step(1,0);
 		if (rb_cmd(&ui,350,-1,96,VK_ICON_DOWNLOAD,"Next",0,*find_text)) find_step(0,0);
-		rb_group(&ui,464,136,"Headings");
-		if (rb_cmd(&ui,474,0,116,VK_ICON_UP,"Previous",0,1)) jump_heading(-1);
-		if (rb_cmd(&ui,474,1,116,VK_ICON_DOWNLOAD,"Next",0,1)) jump_heading(1);
+		rb_divider(&ui,464);
+		if (rb_cmd(&ui,474,0,116,VK_ICON_UP,"Heading",0,1)) jump_heading(-1);
+		if (rb_cmd(&ui,474,1,116,VK_ICON_DOWNLOAD,"Heading",0,1)) jump_heading(1);
 		return;
 	}
 	int left = tab == 1 && wide ? 158 : 0;
 	if (left) {
-		rb_group(&ui,0,left,"Clipboard");
+
 		if (rb_cmd(&ui,6,-1,64,VK_ICON_PASTE,"Paste",0,1)) paste();
 		if (rb_cmd(&ui,72,0,80,VK_ICON_CUT,"Cut",0,has_sel())) cut_selection();
 		if (rb_cmd(&ui,72,1,80,VK_ICON_COPY,"Copy",0,has_sel())) copy_sel();
 	}
 	if (tab == 1) {
-		rb_group(&ui,left,182,"Font");
+		rb_divider(&ui,left);
 		/* B I U */
 		{
-			int x = (left+10)*s, y = 123*s;
+			int x = (left+10)*s, y = RB_SECOND*s;
 			static const int fl[3] = { WD_BOLD, WD_ITALIC, WD_UNDER };
 			static const char *const lab[3] = { "B", "I", "U" };
 			for (int i = 0; i < 3; i++) {
@@ -1779,7 +1779,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		}
 		/* size */
 		{
-			int x = (left+10)*s, y = 86*s, en = !head;
+			int x = (left+10)*s, y = RB_FIRST*s, en = !head;
 			struct vui_rect rm = R(x, y, bw, bw), rp = R(x + bw + 4 * s + 46 * s + 4 * s, y, bw, bw);
 			if (tool_btn(rm, 0, en)) step_size(-1);
 			vk_rrect(c, (float)(rm.x + 10 * s), (float)(rm.y + bw / 2 - s), (float)(14 * s), (float)(2 * s), (float)s, en ? C_TEXT : C_OFF);
@@ -1796,7 +1796,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		}
 		/* colour */
 		{
-			struct vui_rect r = R((left+130)*s, 123*s, 40 * s, bw);
+			struct vui_rect r = R((left+130)*s, RB_SECOND*s, 40 * s, bw);
 			if (tool_btn(r, popup == P_COLOUR, 1)) { popup = popup == P_COLOUR ? P_NONE : P_COLOUR; pop_anchor = r; }
 			int px = 16 * s, tw = vk_text_width(ui.font, VK_SEMIBOLD, px, "A");
 			vk_text(c, ui.font, VK_SEMIBOLD, px, r.x + (r.w - tw) / 2, r.y - 2 * s, r.h, "A", C_TEXT, tw + 4);
@@ -1805,10 +1805,10 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		}
 	}
 	int para = tab == 1 ? left+182 : 0;
-	rb_group(&ui,para,170,"Paragraph");
+	rb_divider(&ui,para);
 	/* alignment */
 	{
-		int x = (para+10)*s, y = 86*s;
+		int x = (para+10)*s, y = RB_FIRST*s;
 		for (int i = 0; i < 4; i++) {
 			struct vui_rect r = R(x, y, bw, bw);
 			if (tool_btn(r, in.align == i, 1)) para_set(WP_ALIGN, i);
@@ -1818,7 +1818,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	}
 	/* line spacing */
 	{
-		struct vui_rect r = R((para+96)*s, 123*s, 56 * s, bw);
+		struct vui_rect r = R((para+96)*s, RB_SECOND*s, 56 * s, bw);
 		if (tool_btn(r, popup == P_SPACE, 1)) { popup = popup == P_SPACE ? P_NONE : P_SPACE; pop_anchor = r; }
 		char lab[16];
 		snprintf(lab, sizeof lab, "%d.%02d", in.spacing / 100, in.spacing % 100);
@@ -1832,7 +1832,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	}
 	/* lists */
 	{
-		int x = (para+10)*s, y = 123*s;
+		int x = (para+10)*s, y = RB_SECOND*s;
 		for (int i = 0; i < 2; i++) {
 			struct vui_rect r = R(x, y, bw, bw);
 			if (tool_btn(r, in.list == (i ? WL_NUMBER : WL_BULLET), 1)) toggle_list(i ? WL_NUMBER : WL_BULLET);
@@ -1852,23 +1852,23 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	int styles = para+170;
 	int cols = c->w/s >= styles+(tab == 3 ? 590 : 410) ? 4 : 2;
 	int sw = cols == 4 ? 98 : 106;
-	rb_group(&ui,styles,sw*cols+16,"Styles");
+	rb_divider(&ui,styles);
 	static const char *const names[] = { "Normal", "Heading 1", "Heading 2", "Heading 3" };
 	for (int i=0; i<4; i++) {
-		struct vui_rect r = rb_rect(&ui,styles+8+(i%cols)*sw,86+(i/cols)*37,sw-4,cols == 4 ? 71 : 34);
-		if (vui_row(&ui,r,in.head == i,6*s)) para_set(WP_HEAD,i);
+		struct vui_rect r = rb_rect(&ui,styles+8+(i%cols)*sw,cols == 4 ? RB_FIRST+13 : i/cols ? RB_SECOND : RB_FIRST,sw-4,cols == 4 ? RB_TALL-26 : 34);
+		if (vui_row(&ui,r,in.head == i,11*s)) para_set(WP_HEAD,i);
 		rb_label(&ui,r,names[i],i ? 19-2*i : 14,i ? VK_SEMIBOLD : VK_REGULAR,in.head == i ? C_LIGHT : C_TEXT);
 	}
 	int end = styles+sw*cols+16;
 	if (tab == 3) {
 		static const int spacing[] = {100,115,150,200};
 		static const char *const labels[] = {"Single","1.15","1.5","Double"};
-		rb_group(&ui,end,178,"Line spacing");
+		rb_divider(&ui,end);
 		for (int i=0; i<4; i++)
 			if (rb_cmd(&ui,end+8+(i/2)*80,i%2,78,VK_ICON_NONE,labels[i],in.spacing==spacing[i],1))
 				para_set(WP_SPACING,spacing[i]);
 	} else if (c->w/s >= end+114) {
-		rb_group(&ui,end,114,"Editing");
+		rb_divider(&ui,end);
 		if (rb_cmd(&ui,end+6,0,102,VK_ICON_SEARCH,"Find",0,1)) find_open(FIND_TEXT);
 		if (rb_cmd(&ui,end+6,1,102,VK_ICON_RENAME,"Replace",0,1)) find_open(FIND_REPLACE);
 	}

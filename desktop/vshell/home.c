@@ -103,7 +103,7 @@ static void draw_list(struct panel *p, struct vk_canvas *canvas)
 		if (y >= h->rows * ROW_H) break;
 		struct app *app = &sh->apps[h->list[r]];
 		if (r == h->sel)
-			vk_rrect(&list, INNER_X * sc, y * sc, INNER_W * sc, ROW_H * sc, 8 * sc,
+			vk_soft_rect(&list, INNER_X * sc, y * sc, INNER_W * sc, ROW_H * sc, 13 * sc,
 			         h->down_row == r ? C_PRESSED : C_ACTIVE);
 		draw_app_icon(sh, &list, app, app->name, (INNER_X + 12) * sc, (y + 10) * sc, 20 * sc);
 		draw_text(sh, &list, VK_REGULAR, 14, INNER_X + 44, y, ROW_H, app->name, C_TEXT, INNER_W - 64);
@@ -117,10 +117,10 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct home *h = H(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
+	vk_soft_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(20 * sc), 1, C_MENU, C_EDGE);
 
 	/* the search field */
-	vk_rrect_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(10 * sc), (float)sc, C_FIELD, C_LIGHT);
+	vk_soft_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(13 * sc), (float)sc, C_FIELD, C_LIGHT);
 	vk_icon(c, VK_ICON_SEARCH, (INNER_X + 1 + 12) * sc, (17 + 11) * sc, 18 * sc, C_TEXT2);
 	float tx = (float)(INNER_X + 1 + 12 + 18 + 10);
 	if (h->query[0]) {

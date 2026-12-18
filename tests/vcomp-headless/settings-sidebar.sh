@@ -9,6 +9,8 @@ for width in 1036 640; do
 	mkdir -p "$d/sock" "$d/home" "$d/root" "$d/look"
 	printf 'palette 4\nanim off\nmaxgap 0\n' > "$d/look/look"
 	mkdir -p "$d/root/usr/share/apps"
+	mkdir -p "$d/root/usr/share/voidix/wallpapers"
+	cp /usr/share/voidix/wallpapers/*.thumb "$d/root/usr/share/voidix/wallpapers/"
 	printf 'name = Notes\ncommand = /usr/bin/true\n' > "$d/root/usr/share/apps/notes.app"
 	height=640
 	if [ "$width" = 640 ]; then height=420; fi

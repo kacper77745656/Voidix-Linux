@@ -280,7 +280,7 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	              : kind == 2 ? (held ? VK_RGB(0x91343b) : hover ? VK_RGB(0xb94a50) : VK_RGB(LOOK_DANGER))
 	              : (held ? C_HOVER : hover ? VK_RGB(LOOK_BORDER) : C_TILE);
 	if (!enabled) fill = C_PANEL;
-	vk_rrect_border(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, S(ui, LOOK_GAP), 1, fill, C_BORDER);
+	vk_soft_border(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, S(ui, 11), 1, fill, C_BORDER);
 	/* Icon buttons supply their own content. */
 	if (!text[0]) return clicked;
 	int px = S(ui, 14);
@@ -344,7 +344,7 @@ int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (selected || hover || held)
-		vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, radius, held ? C_ACCENT : selected ? C_HOVER : C_TILE);
+		vk_soft_rect(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, radius, held ? C_ACCENT : selected ? C_HOVER : C_TILE);
 	return clicked;
 }
 
@@ -551,8 +551,8 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 		ui->nkeys = 0;
 	}
 	/* draw */
-	int rad = S(ui, 8);
-	vk_rrect_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)rad, focused ? S(ui, 1) : 1,
+	int rad = S(ui, 11);
+	vk_soft_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)rad, focused ? S(ui, 1) : 1,
 	                C_FIELD, focused ? C_ACCENT : hover ? C_OFF : C_BORDER);
 	char shown[256];
 	const char *text = buf;

@@ -252,7 +252,7 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 		}
 		int lit = it->kind == ITEM_HOME ? sh->home.open : it->focused;
 		uint32_t fill = button_fill(lit, b->mid_hover == i, b->mid_down == i && b->mid_hover == i);
-		if (fill) vk_rrect(c, x, y, (float)(m->item * sc), (float)(m->item * sc), 12 * k * (float)sc, fill);
+		if (fill) vk_soft_rect(c, x, y, m->item * sc, m->item * sc, 14 * k * sc, fill);
 		int isz = m->icon * sc, ix = (int)x + (m->item * sc - isz) / 2, iy = (int)y + (m->item * sc - isz) / 2;
 		if (it->kind == ITEM_HOME) {
 			vk_icon(c, VK_ICON_HOME, ix, iy, isz, C_BTEXT);

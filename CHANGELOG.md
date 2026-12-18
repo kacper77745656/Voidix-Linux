@@ -1,3 +1,3 @@
 # Release notes
 
-m61: Add paged Writer documents, embedded tables and pictures, and direct Settings search
+Slim and fold the office ribbons and finish the m62 desktop redesign

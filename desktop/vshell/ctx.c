@@ -45,7 +45,7 @@ static void ctx_draw(struct panel *p, struct vk_canvas *cv)
 	struct shell *sh = p->sh;
 	struct ctx *c = C(sh);
 	int sc = sh->scale;
-	vk_rrect_border(cv, 0, 0, (float)(CTX_W * sc), (float)(p->h * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
+	vk_soft_border(cv, 0, 0, (float)(CTX_W * sc), (float)(p->h * sc), (float)(20 * sc), 1, C_MENU, C_EDGE);
 	for (int i = 0; i < c->n; i++) {
 		int ry, rh;
 		row_rect(c, i, &ry, &rh);
