@@ -63,6 +63,8 @@ void srv_render(struct srv *s, struct window *from);
 struct window *srv_cover(struct srv *s, struct rect clip, struct rect holes[4], int *nholes);
 /* The windows under `upto` (bottom first), not `upto` itself. */
 void srv_render_below(struct srv *s, struct window *upto);
+/* Include the entire sampled backdrop of every intersecting translucent panel. */
+void srv_panel_clips(struct srv *s, struct region *clips);
 /* One frame's part `clip` (physical px; the GPU's clip is already set to it): draw_bg (the wallpaper, drawn over the whole
    screen and cut by the GPU's clip) where nothing hides it, then the windows and all above them (srv_render), skipping what a
    window hides (srv_cover, with its corner holes). Returns that window (NULL: none). */

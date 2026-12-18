@@ -55,7 +55,7 @@ static uint32_t back_col(struct shell *sh, uint32_t col)
 {
 	unsigned a = (unsigned)(sh->look.opacity * 255 + 50) / 100;
 	if (a < 1) a = 1;
-	return VK_RGBA(col, a);
+	return VK_RGBA(col, (a * (col >> 24) + 127) / 255);
 }
 
 /* ---- the items of the centre pill -------------------------------------------------------------------------------------- */
@@ -230,7 +230,7 @@ void bar_redraw(struct shell *sh)
 
 static uint32_t button_fill(int lit, int hover, int down)
 {
-	return down ? C_PRESSED : (lit || hover) ? C_ACTIVE : 0;
+	return down ? C_PRESSED : lit ? C_ACTIVE : hover ? C_TILE : 0;
 }
 
 static void mid_draw(struct panel *p, struct vk_canvas *c)
@@ -241,13 +241,13 @@ static void mid_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, 1, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));   /* (the bar behind draws; this keeps the panel's area) */
 	for (int i = 0; i < b->nitems; i++) {
 		struct bar_item *it = &b->items[i];
 		float x = (float)(it->x * sc), y = (float)((m->h - m->item) / 2 * sc);
 		if (it->kind == ITEM_DIVIDER) {
-			vk_rrect(c, x + (float)(4 * sc), (float)((m->h - m->div_h) / 2 * sc), (float)sc, (float)(m->div_h * sc), 0, C_PBORDER);
+			vk_rrect(c, x + (float)(4 * sc), (float)((m->h - m->div_h) / 2 * sc), 1, (float)(m->div_h * sc), 0, C_PBORDER);
 			continue;
 		}
 		int lit = it->kind == ITEM_HOME ? sh->home.open : it->focused;
@@ -285,7 +285,7 @@ static void right_draw(struct panel *p, struct vk_canvas *c)
 	const struct barm *m = &b->m;
 	float k = m->k;
 	if (!sh->look.bar)
-		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, (float)sc, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
+		vk_rrect_border(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), (float)(m->h * sc) / 2, 1, back_col(sh, C_PILL), back_col(sh, C_PEDGE));
 	else vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(m->h * sc), 0, VK_RGBA(C_PILL, 1));
 	float gx = (float)((1 + rnd(8 * k)) * sc), gy = (float)(((m->h - m->grp_h) / 2) * sc);
 	uint32_t fill = button_fill(sh->quick.open, b->right_hover, b->right_down && b->right_hover);
@@ -328,7 +328,7 @@ static void back_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	int sc = sh->scale;
 	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)(p->h * sc), 0, back_col(sh, C_PILL));
-	vk_rrect(c, 0, 0, (float)(p->w * sc), (float)sc, 0, back_col(sh, C_PEDGE));
+	vk_rrect(c, 0, 0, (float)(p->w * sc), 1, 0, back_col(sh, C_PEDGE));
 }
 
 /* ---- the pointer ----------------------------------------------------------------------------------------------------------- */
@@ -529,13 +529,6 @@ void bar_set_hidden(struct shell *sh, int hidden)
 
 struct shcol shcol;
 
-static uint32_t shade(uint32_t base, int dr, int dg, int db)
-{
-	int r = (int)(base >> 16 & 255) + dr, g = (int)(base >> 8 & 255) + dg, b = (int)(base & 255) + db;
-	r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
-	return VK_RGB((uint32_t)(r << 16 | g << 8 | b));
-}
-
 static uint32_t mix(uint32_t a, uint32_t b, float t)   /* a to b, t 0..1 */
 {
 	uint32_t o = 0;
@@ -550,20 +543,17 @@ void shell_colours(const struct look *l)
 {
 	struct shcol *c = &shcol;
 	c->pill = VK_RGB(l->pill);
-	c->pborder = shade(l->pill, 0x20, 0x22, 0x28);
-	/* outer edges dark, not light (maintainer, 2026-12-15: "light highlights look pretty bad") */
-	c->pedge = mix(l->pill, 0x000000, 0.55f);
+	c->pborder = LOOK_DIVIDER;
+	c->pedge = LOOK_HAIRLINE;
 	c->btext = VK_RGB(l->pilltext);
-	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(LOOK_MUTED)   /* (as before) */
+	c->btext2 = l->pilltext == LOOK_PILLTEXT_DEFAULT && l->pill == LOOK_PILL_DEFAULT ? VK_RGB(LOOK_MUTED)
 	          : mix(l->pilltext, l->pill, 0.42f);
-	c->menu = VK_RGB(l->menus);
-	c->card = shade(l->menus, -6, -6, -6);
-	c->border = shade(l->menus, 38, 42, 48);
-	c->edge = mix(l->menus, 0x000000, 0.55f);
-	c->quiet = shade(l->menus, 20, 22, 25);
-	c->tile = shade(l->menus, 9, 10, 11);
-	c->tile_off = shade(l->menus, 2, 2, 1);
-	c->field = shade(l->menus, -0x0b, -0x0c, -0x0e);
+	c->menu = c->card = VK_RGBA(l->menus, (LOOK_OPACITY * 255 + 50) / 100);
+	c->border = mix(l->menus, 0xffffff, 0.20f);
+	c->edge = LOOK_HAIRLINE;
+	c->quiet = LOOK_DIVIDER;
+	c->tile = c->field = l->menus == LOOK_MENUS_DEFAULT ? VK_RGB(LOOK_TILE) : mix(l->menus, 0xffffff, 0.07f);
+	c->tile_off = VK_RGB(l->menus);
 	c->accent = VK_RGB(l->accent);
 	c->active = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_SELECTED) : mix(l->menus, l->accent, 0.42f);
 	c->light = l->accent == LOOK_ACCENT_DEFAULT ? VK_RGB(LOOK_LIGHT) : mix(l->accent, 0xffffff, 0.45f);

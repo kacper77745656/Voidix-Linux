@@ -673,7 +673,7 @@ static void change_disk_password(void)
 /* ---- drawing ----------------------------------------------------------------------------------------------------------- */
 
 #define SIDEBAR LOOK_SIDEBAR
-#define PAD 32
+#define PAD LOOK_MARGIN
 
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
 
@@ -686,17 +686,17 @@ static int heading(int x, int y, int w, const char *title, const char *sub)
 		vui_text(&ui, x, y, S(&ui, 20), sub, S(&ui, 13), C_TEXT2, VK_REGULAR, w);
 		y += S(&ui, 20);
 	}
-	return y + S(&ui, 16);
+	return y + S(&ui, LOOK_GROUP);
 }
 
 static int section(int x, int y, int w, const char *title)
 {
-	vui_text(&ui, x, y, S(&ui, 24), title, S(&ui, 12), C_TEXT2, VK_SEMIBOLD, w);
+	vui_text(&ui, x, y, S(&ui, 24), title, S(&ui, LOOK_INSET), C_TEXT2, VK_SEMIBOLD, w);
 	return y + S(&ui, 28);
 }
 
 /* A card background of the given height. */
-static void card(int x, int y, int w, int h) { vk_rrect(ui.cv, (float)VX(&ui, x), (float)VY(&ui, y), (float)w, (float)h, (float)S(&ui, 12), C_TILE); }
+static void card(int x, int y, int w, int h) { vk_rrect_border(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, LOOK_INSET), 1, C_PANEL, C_BORDER); }
 
 static void draw_apps(int x, int y, int w)
 {
@@ -904,7 +904,7 @@ static void draw_wifi(int x, int y, int w)
 			int bars = signal_bars(n->signal);
 			for (int b = 0; b < 4; b++) {
 				int bh = S(&ui, 6 + 4 * b), bx = x + w - S(&ui, 52) + b * S(&ui, 8);
-				vk_rrect(ui.cv, (float)VX(&ui, bx), (float)VY(&ui, ry + (rowh + S(&ui, 20)) / 2 - bh), (float)S(&ui, 5), (float)bh, 1.5f, b < bars ? C_TEXT : VK_RGB(0x3a3f4d));
+				vk_rrect(ui.cv, (float)VX(&ui, bx), (float)VY(&ui, ry + (rowh + S(&ui, 20)) / 2 - bh), (float)S(&ui, 5), (float)bh, 1.5f, b < bars ? C_TEXT : C_TILE);
 			}
 			ry += rowh;
 			if (sel) {
@@ -1382,7 +1382,7 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 		}
 		float cx = (float)VX(&ui, r.x) + (float)d / 2, cy = (float)VY(&ui, r.y) + (float)d / 2;
 		if (*col == c) vk_circle(ui.cv, cx, cy, (float)d / 2, C_TEXT);
-		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 3), VK_RGB(0x4a4f5c));   /* (a ring: dark ones show on the card) */
+		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 3), C_OFF);   /* (a ring: dark ones show on the card) */
 		vk_circle(ui.cv, cx, cy, (float)d / 2 - (float)S(&ui, 4), VK_RGB(c));
 	}
 	int bx = sx + 10 * (d + gap) + S(&ui, 8), bw = S(&ui, 84);
@@ -1390,7 +1390,7 @@ static int colour_row(int x, int y, int w, int i, const char *title, const char 
 		custom_open = custom_open == i ? -1 : i;
 		if (custom_open == i) custom_from(*col);
 	}
-	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 11), VK_RGB(0x4a4f5c));
+	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 11), C_OFF);
 	vk_circle(ui.cv, (float)VX(&ui, bx + bw + S(&ui, 22)), (float)VY(&ui, sy + d / 2), (float)S(&ui, 10), VK_RGB(*col));   /* the colour now */
 	int h = S(&ui, 88);
 	if (custom_open != i) return h;
@@ -1897,7 +1897,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	vk_fill(c, C_BG);
 	int sw = S(&ui, SIDEBAR);
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
-	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
+	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
 	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it (the
 	   look redesign, 2026-12-15; maintainer: it "cant be dragged by the top": only the sidebar's strip did) */
 	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 72)), S(&ui, LOOK_TOP));
@@ -1909,7 +1909,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (vui_row(&ui, r, page == i, (float)S(&ui, 10))) {
 			if (page != i) { page = i; confirm_id[0] = 0; vui_focus(&ui, -1); if (i == PG_WIFI && wifi_fd >= 0) { wifi_cmd("list"); } }
 		}
-		vk_icon(c, page_icon[i], r.x + S(&ui, 12), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), page == i ? C_LIGHT : C_TEXT2);
+		vk_icon(c, page_icon[i], r.x + S(&ui, LOOK_INSET), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), page == i ? C_LIGHT : C_TEXT2);
 		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, page_name[i], S(&ui, 14), page == i ? C_LIGHT : C_TEXT, page == i ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
 		y += S(&ui, 48);
 	}
@@ -1932,7 +1932,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	/* a thin scroll bar */
 	if (page_h[page] > area.h) {
 		int th = (int)((long long)area.h * area.h / page_h[page]), ty = (int)((long long)scroll_off[page] * area.h / page_h[page]);
-		vk_rrect(c, (float)(area.x + area.w - S(&ui, 8)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+		vk_rrect(c, (float)(area.x + area.w - S(&ui, 8)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
 	}
 	vui_end(&ui);
 }
@@ -1979,7 +1979,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--pick") && i + 1 < argc) pick = atoi(argv[++i]);
 	}
-	win = vwin_create("Settings", "settings", 960, 640, 640, 420, &ops, NULL);
+	win = vwin_create("Settings", "settings", LOOK_WIDTH(640), 640, 640, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */

@@ -543,7 +543,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 	if (bar_y >= 0 && (full || shift || bar_y != shown_bar_y || bar_h != shown_bar_h)) {
 		clear_strip(c, bar_y, bar_y + bar_h);
-		vk_rrect(c, (float)(c->w - S(5)), (float)bar_y, (float)S(3), (float)bar_h, (float)S(2), rgb(0x565f89));
+		vk_rrect(c, (float)(c->w - S(5)), (float)bar_y, (float)S(3), (float)bar_h, (float)S(2), rgb(LOOK_DISABLED));
 	}
 	shown_bar_y = bar_y; shown_bar_h = bar_h;
 }
@@ -824,7 +824,7 @@ int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--cmd") && i + 1 < argc) first_cmd = argv[++i];
-	win = vwin_create("Terminal", "terminal", 900, 560, 360, 200, &ops, NULL);
+	win = vwin_create("Terminal", "terminal", LOOK_WIDTH(560), 560, 360, 200, &ops, NULL);
 	if (!win) return 1;
 	fit();
 	if (new_tab(first_cmd)) { fprintf(stderr, "terminal: cannot start a shell\n"); return 1; }

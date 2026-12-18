@@ -44,7 +44,7 @@ static void panel_damage_now(struct panel *p)
    rise comes up from below and goes back down, drop comes down from above and goes back up. */
 static int effect_dy(uint32_t effect)
 {
-	return effect == VOIDIX_PANEL_EFFECT_RISE ? ANIM_RISE : effect == VOIDIX_PANEL_EFFECT_DROP ? -ANIM_RISE : 0;
+	return effect == VOIDIX_PANEL_EFFECT_RISE ? LOOK_GROUP : effect == VOIDIX_PANEL_EFFECT_DROP ? -LOOK_GROUP : 0;
 }
 
 /* Where the panel is drawn now relative to its place, from its running animation (0, 0 if none). */
@@ -576,6 +576,40 @@ void panel_thumb_make(struct srv *s, struct window *w)
 	w->thumb_w = tw; w->thumb_h = th;
 }
 
+/* The bar has separate transparent icon surfaces above one full-width
+   background. Only that background (or each standalone pill) needs blur. */
+static int backdrop_radius(const struct srv *s, const struct panel *p, struct rect r)
+{
+	if (p->layer != VOIDIX_SHELL_LAYER_BAR) return LOOK_INSET * s->out.scale;
+	if (s->look.opacity <= 0 || s->look.opacity >= 100) return -1;
+	if (!s->look.bar) return r.h / 2;
+	return r.w == s->out.width ? 0 : -1;
+}
+
+void srv_panel_clips(struct srv *s, struct region *clips)
+{
+	/* A small change underneath can affect adjacent samples. Never blur an
+	   older frame's panel back into itself. A union can reach another panel. */
+	int grew;
+	do {
+		grew = 0;
+		struct panel *p;
+		wl_list_for_each(p, &s->shell.panels, link) {
+			if (!p->visible || !p->surf) continue;
+			struct rect r = p->an.active ? p->an_shown : panel_phys(p, 0, 0);
+			if (backdrop_radius(s, p, r) < 0) continue;
+			r = rect_clip(r, s->out.width, s->out.height);
+			for (int i = 0; i < clips->n; i++) {
+				struct rect a = rect_intersect(clips->r[i], r);
+				if (rect_empty(a) || (a.w == r.w && a.h == r.h)) continue;
+				region_add(clips, r);
+				grew = 1;
+				break;
+			}
+		}
+	} while (grew);
+}
+
 /* Each panel is one picture (the shell's own), so a fade needs no off-screen picture: it is drawn with the opacity. */
 void panel_render(struct srv *s)
 {
@@ -588,7 +622,10 @@ void panel_render(struct srv *s)
 		int ox = p->x, oy = p->y;
 		p->x += dx; p->y += dy;
 		float alpha = a >= 256 ? 1.0f : (float)a / 256.0f;
-		srv_render_surface(s, p->surf, surface_phys_rect(s, p->surf), 0, alpha);
+		struct rect box = surface_phys_rect(s, p->surf);
+		int radius = backdrop_radius(s, p, box);
+		if (radius >= 0) gpu_backdrop(s->gpu, box, radius, s->out.scale, alpha);
+		srv_render_surface(s, p->surf, box, 0, alpha);
 		for (int i = 0; i < 8; i++) if (p->win_slot[i].w) render_window_slot(s, p, i, alpha);
 		p->x = ox; p->y = oy;
 	}

@@ -144,6 +144,7 @@ struct gpu_tex_draw {
 };
 void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d);
 /* Draw the whole picture `tex` into `dst` (shorthand for gpu_draw_tex). */
+void gpu_backdrop(struct gpu *g, struct rect panel, int radius, int scale, float alpha);
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha);
 /* A rectangle of one colour (0xRRGGBB) with `alpha` (0 to 1). */
 void gpu_fill(struct gpu *g, struct rect r, uint32_t rgb, float alpha);

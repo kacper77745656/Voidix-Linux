@@ -14,9 +14,9 @@
 #define INNER_W 326
 #define ROW_H 40
 #define MAX_ROWS 8
-#define LIST_Y 69             /* 17 + 40 search + 12 */
+#define LIST_Y 70             /* 17 + 40 search + 13 */
 #define BTN_W 75.5f
-#define BTN_GAP 8
+#define BTN_GAP LOOK_GAP
 
 static struct home *H(struct shell *sh) { return &sh->home; }
 
@@ -25,9 +25,9 @@ static const struct { const char *label; int icon; const char *command; } power_
 	{ "Restart", VK_ICON_RESTART, "reboot" }, { "Shut down", VK_ICON_POWER, "poweroff" },
 };
 
-static int home_h(struct home *h) { return 167 + h->rows * ROW_H; }
-static int footer_y(struct home *h) { return LIST_Y + h->rows * ROW_H + 12; }          /* the thin line */
-static int btn_y(struct home *h) { return footer_y(h) + 1 + 12; }
+static int home_h(struct home *h) { return 170 + h->rows * ROW_H; }
+static int footer_y(struct home *h) { return LIST_Y + h->rows * ROW_H + LOOK_INSET; }          /* the thin line */
+static int btn_y(struct home *h) { return footer_y(h) + 1 + LOOK_INSET; }
 
 /* ---- the list ---------------------------------------------------------------------------------------------------------- */
 
@@ -58,7 +58,8 @@ void home_refilter(struct shell *sh)
 	for (int a = back, b = n - 1; a < b; a++, b--) { int t = h->list[a]; h->list[a] = h->list[b]; h->list[b] = t; }
 	if (n > back) memmove(h->list + npre, h->list + back, sizeof *h->list * (size_t)(n - back));
 	h->n = npre + n - back;
-	h->rows = h->n < 1 ? 1 : h->n > MAX_ROWS ? MAX_ROWS : h->n;
+	/* Anchor search and the power row while filtering. Empty slots have no hit target. */
+	h->rows = n < 1 ? 1 : n > MAX_ROWS ? MAX_ROWS : n;
 	if (h->sel >= h->n) h->sel = h->n ? h->n - 1 : 0;
 	if (h->scroll > h->n - h->rows) h->scroll = h->n > h->rows ? h->n - h->rows : 0;
 	if (h->scroll < 0) h->scroll = 0;
@@ -87,10 +88,10 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	struct shell *sh = p->data;
 	struct home *h = H(sh);
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(12 * sc), (float)sc, C_MENU, C_EDGE);
+	vk_rrect_border(c, 0, 0, (float)(HOME_W * sc), (float)(home_h(h) * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
 
 	/* the search field */
-	vk_rrect_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(10 * sc), (float)sc, C_FIELD, C_ACCENT);
+	vk_rrect_border(c, (float)(INNER_X * sc), (float)(17 * sc), (float)(INNER_W * sc), (float)(40 * sc), (float)(10 * sc), (float)sc, C_FIELD, C_LIGHT);
 	vk_icon(c, VK_ICON_SEARCH, (INNER_X + 1 + 12) * sc, (17 + 11) * sc, 18 * sc, C_TEXT2);
 	float tx = (float)(INNER_X + 1 + 12 + 18 + 10);
 	if (h->query[0]) {
@@ -98,7 +99,7 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 		vk_rrect(c, (tx + (float)w + 1) * (float)sc, (float)(28 * sc), (float)sc, (float)(18 * sc), 0, C_TEXT);
 	} else {
 		vk_rrect(c, tx * (float)sc, (float)(28 * sc), (float)sc, (float)(18 * sc), 0, C_TEXT);
-		draw_text(sh, c, VK_REGULAR, 14, tx + 2, 17, 40, "Search apps", C_TEXT2, 200);
+		draw_text(sh, c, VK_REGULAR, 14, tx + 2, 17, 40, "Search apps", C_DISABLED, 200);
 	}
 
 	/* the apps */
@@ -121,11 +122,11 @@ static void home_draw(struct panel *p, struct vk_canvas *c)
 	}
 
 	/* the line and the power buttons */
-	vk_rrect(c, (float)(INNER_X * sc), (float)(footer_y(h) * sc), (float)(INNER_W * sc), (float)sc, 0, C_QUIET);
+	vk_rrect(c, (float)(INNER_X * sc), (float)(footer_y(h) * sc), (float)(INNER_W * sc), 1, 0, C_QUIET);
 	for (int i = 0; i < 4; i++) {
 		float x = (float)INNER_X + (float)i * (BTN_W + BTN_GAP), y = (float)btn_y(h);
-		uint32_t fill = h->down_btn == i && h->hover_btn == i ? C_PRESSED : h->hover_btn == i ? C_ACTIVE : C_TILE;
-		vk_rrect(c, x * (float)sc, y * (float)sc, BTN_W * (float)sc, (float)(56 * sc), (float)(8 * sc), fill);
+		uint32_t fill = h->down_btn == i && h->hover_btn == i ? C_PRESSED : h->hover_btn == i ? C_TILE : 0;
+		if (fill) vk_rrect(c, x * (float)sc, y * (float)sc, BTN_W * (float)sc, (float)(56 * sc), (float)(8 * sc), fill);
 		vk_icon(c, power_buttons[i].icon, (int)((x + (BTN_W - 18) / 2) * (float)sc), (int)((y + 9.5f) * (float)sc), 18 * sc, C_TEXT);
 		int w = text_w(sh, VK_REGULAR, 12, power_buttons[i].label);
 		draw_text(sh, c, VK_REGULAR, 12, x + (BTN_W - (float)w) / 2, y + 31.5f, 15, power_buttons[i].label, C_TEXT, BTN_W);
@@ -244,9 +245,7 @@ static void home_key(struct panel *p, unsigned code, int down)
 		h->query[n - 1] = 0;
 		h->sel = 0;
 		h->scroll = 0;
-		int old = h->rows;
 		home_refilter(sh);
-		if (old != h->rows) place(sh);
 		break;
 	}
 	default: {
@@ -260,9 +259,7 @@ static void home_key(struct panel *p, unsigned code, int down)
 		h->query[len + (size_t)n] = 0;
 		h->sel = 0;
 		h->scroll = 0;
-		int old = h->rows;
 		home_refilter(sh);
-		if (old != h->rows) place(sh);
 		break;
 	}
 	}

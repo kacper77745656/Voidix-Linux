@@ -1,5 +1,6 @@
 /* The GPU drawing path: EGL on GBM buffers, OpenGL ES 2.0 shaders, KMS to show the result. See gpu.h. */
 #define _GNU_SOURCE
+#include "look.h"
 #include "gpu.h"
 #include "gpu_shaders.h"
 #include "wp_palette.h"
@@ -683,6 +684,40 @@ void gpu_draw_tex(struct gpu *g, const struct gpu_tex_draw *d)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	}
+}
+
+/* The shell is composited last. Average only the pixels behind this panel,
+   before painting its tint and text. Trilinear sampling between coarse mip
+   levels softens edges without reading the screen back to the CPU. */
+void gpu_backdrop(struct gpu *g, struct rect panel, int radius, int scale, float alpha)
+{
+	struct rect r = rect_intersect(panel, gpu_draw_area(g));
+	if (rect_empty(r) || r.w > g->max_tex || r.h > g->max_tex) return;
+	/* ES 2 lacks minimum LOD. Keep the dark surface on older drivers. */
+	if (strncmp(g->version, "OpenGL ES ", 10) || g->version[10] < '3') {
+		gpu_rrect(g, panel, LOOK_PANEL, alpha, radius, radius, radius, radius);
+		return;
+	}
+	GLuint t = 0;
+	glActiveTexture(GL_TEXTURE0);
+	glGenTextures(1, &t);
+	if (!t) return;
+	glBindTexture(GL_TEXTURE_2D, t);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	/* GL_TEXTURE_MIN_LOD is absent from the ES 2 headers used for the rest of vcomp. */
+	glTexParameterf(GL_TEXTURE_2D, 0x813a, scale > 1 ? 4.5f : 3.5f);
+	int y = g->on_screen ? g->h - r.y - r.h : r.y;
+	glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, r.x, y, r.w, r.h, 0);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	struct gpu_tex_draw d = {
+		.tex = t, .dst = r, .u1 = 1, .v0 = g->on_screen, .v1 = !g->on_screen,
+		.rgba = 1, .mode = GPU_OPAQUE, .alpha = alpha, .mask = panel,
+		.rad_tl = radius, .rad_tr = radius, .rad_br = radius, .rad_bl = radius,
+	};
+	gpu_draw_tex(g, &d);
+	glDeleteTextures(1, &t);
 }
 
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha)

@@ -24,7 +24,7 @@ tic -x -o $T/terminfo $R/core/vterm/voidix.ti 2>/dev/null || { mkdir -p $T/termi
 run() {   # run MODE-DIR ENV...
 	O=$T/$1; shift; mkdir -p $O/sock $O/home
 	{
-	echo "1500 click 309 194"
+	echo "1500 click 306 194"
 	echo "2500 type seq 1 3000"
 	echo "2600 key 28"
 	echo "4000 move 700 450"
@@ -43,13 +43,13 @@ run() {   # run MODE-DIR ENV...
 	VCOMP_APPS_DIR="$R/desktop/apps" HH_SCALE=2 HH_NO_GRAB=1 $HHENV $HH $O/sock /usr/share/fonts/inter $O/script 2880 1800 > $O/hh.log 2>&1 &
 	HP=$!
 	sleep 0.6
-	(cd $O/home && env -i PATH=/usr/bin:/bin HOME=$O/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$O/sock WAYLAND_DISPLAY=wayland-0 "$@" $VT > $O/vt.log 2>&1) &
+	(cd $O/home && exec env -i PATH=/usr/bin:/bin HOME=$O/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$O/sock WAYLAND_DISPLAY=wayland-0 "$@" $VT > $O/vt.log 2>&1) &
+	VP=$!  # this run only, even when another test starts a Terminal
 	sleep 1
-	VP=$(pgrep -n -f "^$VT")
 	sleep 3.8                                       # the scrolling starts at 5 s
-	a=$(awk '{print $14+$15}' /proc/$VP/stat)
+	a=$(awk '{print $14+$15}' /proc/$VP/stat) || exit 1
 	sleep 6                                         # 12 bursts of about 0.7 s
-	b=$(awk '{print $14+$15}' /proc/$VP/stat)
+	b=$(awk '{print $14+$15}' /proc/$VP/stat) || exit 1
 	echo $((b - a)) > $O/ticks
 	wait $HP
 }

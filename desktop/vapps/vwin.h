@@ -60,6 +60,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int logical_w, i
 /* Run until vwin_quit or a close that was agreed to. */
 void vwin_run(struct vwin *w);
 void vwin_quit(struct vwin *w);
+void vwin_next_frame(struct vwin *w);             /* one redraw at the compositor's pace, called inside draw */
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */
 /* Ask for a picture in which only rows y0 .. y1 - 1 (physical px) can look different (a hover, a caret blink): the draw
    call runs as always, but its canvas lets only those rows be drawn into (vk_canvas's clip; the rest still shows the last

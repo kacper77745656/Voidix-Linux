@@ -70,7 +70,14 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 			sb = imin(x1 - 1, (int)floorf(cx + (ihx - 1.0f) - 0.5f));
 		}
 		for (int px = x0; px < x1; px++) {
-			if (px >= fa && px <= fb) { row[px] = vk_blend(row[px], col, 255); continue; }
+			if (px >= fa && px <= fb) {
+				/* Solid spans need neither distance checks nor alpha blending. */
+				if ((col >> 24) == 255) {
+					for (int i = px; i <= fb; i++) row[i] = col;
+					px = fb;
+				} else row[px] = vk_blend(row[px], col, 255);
+				continue;
+			}
 			if (px >= sa && px <= sb) { px = sb; continue; }
 			float cov = rr_cover(px, py, cx, cy, hx, hy, r);
 			if (ring > 0) cov -= (ihx > 0 && ihy > 0) ? rr_cover(px, py, cx, cy, ihx, ihy, ir) : 0;

@@ -1,11 +1,11 @@
 #!/bin/sh
 # (2026-12-15) After the look redesign, maintainer: "grabbing a window by anywhere at the top should work" and "Make it so
 # opening a app automaticly fulls screens it". In hh at 1440 x 900, scale 1:
-#   - Files (opens at 220,110): a press on its "New folder" button (in the head, under the top row) dragged 100,50 moves
+#   - Files (opens at 170,110): a press on its "New folder" button (in the head, under the top row) dragged 100,50 moves
 #     the window 100,50; a press in its search field dragged the same way does not (it selects text);
-#   - Terminal (opens at 270,170): a press on its tab dragged 100,50 moves the window 100,50;
+#   - Terminal (opens at 267,170): a press on its tab dragged 100,50 moves the window 100,50;
 #   - with "openmax" (the look's default; hh turns it off unless HH_OPENMAX): Activity opens maximised (0,0, 1440x900);
-#     a double click on its top row puts it back, centred at its own size (280,130).
+#     a double click on its top row puts it back, centred at its own size (202,130).
 #   - (maintainer, 2026-12-15) maximised Activity dragged by its top row 100,150 comes off maximised (not 1440x900) and
 #     follows the pointer; dropped with the pointer at the top of the screen it is maximised again (0,0, 1440x900);
 #     Files (floating) dragged by its New folder button to the top of the screen is maximised.
@@ -49,9 +49,9 @@ cat > $T/files.script <<'S'
 4600 quit
 S
 run files vfiles ""
-[ "$(at files 1)" = 220,110 ] && ok "Files opened at 220,110" || bad "Files opened at $(at files 1), wanted 220,110"
-[ "$(at files 2)" = 320,160 ] && ok "a drag from its New folder button moved it 100,50" || bad "drag from a button: at $(at files 2), wanted 320,160"
-[ "$(at files 3)" = 320,160 ] && ok "a drag in its search field did not move it" || bad "drag in the field: at $(at files 3), wanted 320,160"
+[ "$(at files 1)" = 170,110 ] && ok "Files opened at 170,110" || bad "Files opened at $(at files 1), wanted 170,110"
+[ "$(at files 2)" = 270,160 ] && ok "a drag from its New folder button moved it 100,50" || bad "drag from a button: at $(at files 2), wanted 270,160"
+[ "$(at files 3)" = 270,160 ] && ok "a drag in its search field did not move it" || bad "drag in the field: at $(at files 3), wanted 270,160"
 
 cat > $T/term.script <<'S'
 2500 info
@@ -63,8 +63,8 @@ cat > $T/term.script <<'S'
 3600 quit
 S
 run term vterminal ""
-[ "$(at term 1)" = 270,170 ] && ok "Terminal opened at 270,170" || bad "Terminal opened at $(at term 1), wanted 270,170"
-[ "$(at term 2)" = 370,220 ] && ok "a drag from its tab moved it 100,50" || bad "drag from the tab: at $(at term 2), wanted 370,220"
+[ "$(at term 1)" = 267,170 ] && ok "Terminal opened at 267,170" || bad "Terminal opened at $(at term 1), wanted 267,170"
+[ "$(at term 2)" = 367,220 ] && ok "a drag from its tab moved it 100,50" || bad "drag from the tab: at $(at term 2), wanted 367,220"
 
 cat > $T/max.script <<'S'
 2500 info
@@ -75,7 +75,7 @@ cat > $T/max.script <<'S'
 S
 run max vactivity "HH_OPENMAX=1"
 [ "$(at max 1)" = 0,0 ] && [ "$(shown max 1)" = 1440x900 ] && ok "openmax: Activity opened maximised (0,0, 1440x900)" || bad "openmax: at $(at max 1), $(shown max 1)"
-[ "$(at max 2)" = 280,130 ] && ok "a double click put it back, centred at its own size (280,130)" || bad "put back: at $(at max 2), $(shown max 2), wanted 280,130"
+[ "$(at max 2)" = 202,130 ] && ok "a double click put it back, centred at its own size (202,130)" || bad "put back: at $(at max 2), $(shown max 2), wanted 202,130"
 cat > $T/maxdrag.script <<'S'
 2500 info
 2700 down 700 20

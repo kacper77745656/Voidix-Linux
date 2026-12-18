@@ -16,7 +16,7 @@ int main(int argc, char **argv)
 	char p[600];
 	struct look l, r;
 	look_read(d, &r);
-	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "smoke"), "no file: the defaults (bar, centre, 56, icons 100, 100, smoke)");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 92 && !strcmp(r.wallpaper, "smoke"), "no file: the defaults (bar, centre, 56, icons 100, 92, smoke)");
 	look_defaults(&l);
 	l.bar = 1; l.left = 1; l.size = 72; l.icons = 130; l.opacity = 35; snprintf(l.wallpaper, sizeof l.wallpaper, "ridge"); snprintf(l.picture, sizeof l.picture, "/root/Gallery/a b.jpg");
 	ok(look_write(d, &l) == 0, "written");
@@ -27,7 +27,7 @@ int main(int argc, char **argv)
 	fprintf(f, "style sideways\napps right\nsize 500\nicons 999\nopacity -3\nwallpaper ../../etc/passwd\njunk\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 100 && !strcmp(r.wallpaper, "smoke"), "nonsense values: the defaults instead");
+	ok(r.bar && !r.left && r.size == 56 && r.icons == 100 && r.opacity == 92 && !strcmp(r.wallpaper, "smoke"), "nonsense values: the defaults instead");
 	f = fopen(p, "w");
 	fprintf(f, "style bar\nwallpaper waves-blue\n");
 	fclose(f);
@@ -76,7 +76,7 @@ int main(int argc, char **argv)
 	fprintf(f, "wallpaper fold\nsize 52\npill 191c21\npilltext f7f9ff\naccent 376ab1\nmenus 20242b\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!strcmp(r.wallpaper, "smoke") && r.size == 52 && r.pill == LOOK_BG && r.pilltext == 0xf7f9ff
+	ok(!strcmp(r.wallpaper, "smoke") && r.size == 52 && r.pill == LOOK_PANEL && r.pilltext == 0xf7f9ff
 	   && r.accent == LOOK_ACCENT_DEFAULT && r.menus == LOOK_PANEL, "m54 Fold becomes Smoke, custom bar settings kept");
 	strcpy(r.wallpaper, "fold");
 	r.accent = 0x376ab1;
@@ -89,6 +89,15 @@ int main(int argc, char **argv)
 	look_read(d, &r);
 	ok(!r.bar && !strcmp(r.wallpaper, "smoke") && r.accent == LOOK_ACCENT_DEFAULT && r.menus == 0x2468ac,
 	   "legacy wallpaper and accent migrate, personal choices stay");
+	f = fopen(p, "w");
+	fprintf(f, "palette 2\nwallpaper fold\npill 0c0d10\npilltext e1e4e9\nmenus 131519\nopacity 100\n");
+	fclose(f);
+	look_read(d, &r);
+	ok(r.pill == 0x1d1d1f && r.pilltext == 0xf5f5f7 && r.menus == r.pill && r.opacity == 92 &&
+	   !strcmp(r.wallpaper, "fold"), "m55 surfaces migrate without changing the chosen wallpaper");
+	r.opacity = 100; r.pill = 0x0c0d10;
+	ok(!look_write(d, &r) && !look_read(d, &r) && r.opacity == 100 && r.pill == 0x0c0d10,
+	   "explicit opaque bar and old colour survive a new save");
 	/* the picture */
 	int w = 300, h = 200;
 	uint32_t *pix = malloc((size_t)w * h * 4);

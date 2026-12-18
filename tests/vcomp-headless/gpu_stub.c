@@ -203,3 +203,9 @@ static void solid(struct rect r, uint32_t c, int tl, int tr, int br, int bl)
 }
 void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)a; solid(r, c, 0, 0, 0, 0); }
 void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)a; solid(r, c, t, u, b, l); }
+
+/* The headless scene tests use a flat backdrop. The real filter is tested with EGL. */
+void gpu_backdrop(struct gpu *g, struct rect panel, int radius, int scale, float alpha)
+{
+	(void)g; (void)panel; (void)radius; (void)scale; (void)alpha;
+}

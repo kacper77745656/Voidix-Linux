@@ -9,7 +9,7 @@
  *   size 40..80            (the height of the pill or bar in logical pixels; 56 is the mock-up's)
  *   icons 60..160          (the app icons in the pill or bar, in % of their normal size for that height; 100 is normal)
  *   opacity 0..100         (the background of the pill or bar; icons and text stay solid)
- *   palette 2              (m55 or newer, colours and Fold saved explicitly)
+ *   palette 3              (m57 colours, explicit wallpaper choice)
  *   wallpaper ID           (smoke, one of the built-in ones below, or picture)
  *   theme light|dark       (2026-11-24, maintainer: Light/Dark in Personalisation; so far only Writer's paper follows it)
  *   picture PATH           (only for Settings: which of the user's pictures the wallpaper was made from)
@@ -28,7 +28,7 @@
  *   symbols off|hover|always   (the window buttons' symbols: x, -, +; "hover": while the pointer is on one of the three)
  *   openmax 1|0            (an app's new main window opens maximised)
  *
- * Anything missing or out of range is the default: bar, centre, 56, 100, 100, smoke, light, cobalt, flow, normal, icon, full,
+ * Anything missing or out of range is the default: bar, centre, 56, 100, 92, smoke, light, cobalt, flow, normal, icon, full,
  * 2, 0, the colours below, off and 1. Shared by vcomp, vshell and Settings. */
 #ifndef VCOMP_LOOK_H
 #define VCOMP_LOOK_H
@@ -69,19 +69,35 @@ enum { LOOK_BTN_COBALT, LOOK_BTN_MAGENTA };
 enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 #define LOOK_TOP 48
 #define LOOK_SIDEBAR 216
-#define LOOK_BG 0x0c0d10
-#define LOOK_PANEL 0x131519
-#define LOOK_TILE 0x1c1f24
-#define LOOK_FIELD 0x08090b
-#define LOOK_LINE 0x26292f
-#define LOOK_BORDER 0x383e47
-#define LOOK_TEXT 0xe1e4e9
-#define LOOK_MUTED 0xa2a9b3
-#define LOOK_DISABLED 0x7c848f
+#define LOOK_OPACITY 92
+/* Fibonacci steps approximate the golden ratio in whole logical pixels. */
+#define LOOK_TIGHT 5
+#define LOOK_GAP 8
+#define LOOK_INSET 13
+#define LOOK_GROUP 21
+#define LOOK_MARGIN 34
+
+/* Width of a new floating window for a given height. Maximise, snap and
+   user resize still own the actual geometry. */
+#define LOOK_WIDTH(height) (((height) * 1618 + 500) / 1000)
+#define LOOK_BG 0x0d0d0f
+#define LOOK_PANEL 0x1d1d1f
+#define LOOK_TILE 0x2c2c2e
+#define LOOK_FIELD LOOK_TILE
+/* vkit blends these over the actual fill. GPU-only solid colours below
+   are the same strokes precomposed on the surface and elevated surface. */
+#define LOOK_HAIRLINE 0x14ffffffu   /* 8% white */
+#define LOOK_DIVIDER 0x0dffffffu    /* 5% white */
+#define LOOK_LINE 0x2f2f31
+#define LOOK_BORDER 0x3d3d3f
+#define LOOK_TEXT 0xf5f5f7
+#define LOOK_MUTED 0xa1a1a6
+#define LOOK_DISABLED 0x6e6e73
 #define LOOK_SELECTED 0x203047
 #define LOOK_LIGHT 0x91afd1
-#define LOOK_DANGER 0x933f46
-#define LOOK_PILL_DEFAULT     LOOK_BG
+#define LOOK_DANGER 0x933f46       /* destructive button fill */
+#define LOOK_ERROR 0xffa6a6        /* error text and icons on charcoal */
+#define LOOK_PILL_DEFAULT     LOOK_PANEL
 #define LOOK_PILLTEXT_DEFAULT LOOK_TEXT
 #define LOOK_ACCENT_DEFAULT   0x39597e
 #define LOOK_MENUS_DEFAULT    LOOK_PANEL
@@ -91,7 +107,7 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
    the first dot's centre is LOOK_DOT_X from the window's left edge, the next ones LOOK_DOT_STEP further on; LOOK_DOTS_W is
    the room an app leaves for them at the left of its top row. Shared by the compositor (apps it draws them for) and vwin. */
 #define LOOK_DOT_D 13
-#define LOOK_DOT_STEP 21
+#define LOOK_DOT_STEP LOOK_GROUP
 #define LOOK_DOT_X 18
 #define LOOK_DOTS_W 82
 enum { LOOK_DOT_CLOSE, LOOK_DOT_MAX, LOOK_DOT_MIN };

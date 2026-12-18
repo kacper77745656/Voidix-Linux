@@ -665,7 +665,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 	hi = ceil(hi / step) * step;
 	for (double t = lo; t <= hi + step / 2; t += step) {
 		int ty = py + ph - (int)((t - lo) / (hi - lo) * ph);
-		vk_rrect(cv, (float)px, (float)ty, (float)pw, (float)s_(1), 0, C_LINE);
+		vk_rrect(cv, (float)px, (float)ty, (float)pw, 1, 0, C_LINE);
 		char lab[32];
 		snprintf(lab, sizeof lab, "%g", fabs(t) < step / 1e6 ? 0.0 : t);
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(10), lab);
@@ -779,7 +779,7 @@ static void fx_panel(struct vk_canvas *c)
 	int x = x0 + s_(18), y = y0 + s_(12), width = w - s_(36);
 	vk_rrect(c, 0, 0, (float)c->w, (float)c->h, 0, VK_RGBA(0x14161c, 0x90));
 	vk_rrect_border(c, (float)x0, (float)y0, (float)w, (float)s_(386), (float)s_(12),
-	                (float)s_(1), C_PANEL, C_BORDER);
+	                1, C_PANEL, C_BORDER);
 	char cell[16], title[48];
 	vs_refname(cur_r, cur_c, cell);
 	snprintf(title, sizeof title, "Insert Function · %s", cell);
@@ -913,7 +913,7 @@ static void toolbar(struct vk_canvas *c)
 	if (formulas_tab) {
 		if (vui_button(&ui, R(s_(LOOK_DOTS_W), s_(6), s_(146), bw), "Insert Function", 0, 1)) fx_start();
 		if (vui_button(&ui, R(s_(LOOK_DOTS_W + 154), s_(6), s_(98), bw), "AutoSum", 0, 1)) cmd_autosum();
-		vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
+		vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
 		return;
 	}
 	const struct vs_fmt *f = cur_fmt();
@@ -1014,7 +1014,7 @@ static void toolbar(struct vk_canvas *c)
 		label_btn(c, r, chart_sel >= 0 ? "Chart type" : "Chart", 0, 0);
 	}
 #undef GY
-	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
 }
 
 /* ---- popups ------------------------------------------------------------------------------------------------------------- */
@@ -1037,7 +1037,7 @@ static void draw_popup(struct vk_canvas *c)
 	if (popup == P_NONE) { filter_fid = -1; return; }
 	int s = win->scale, px, py, pw, ph, n;
 	pop_geom(&px, &py, &pw, &ph, &n);
-	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), (float)s, C_TILE, C_BORDER);
+	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
 	if (popup == P_TCOL || popup == P_FILL) {
 		int sw = 30 * s, fill = popup == P_FILL, pick = -1;
 		const struct vs_fmt *f = cur_fmt();
@@ -1141,7 +1141,7 @@ static void formula_bar(struct vk_canvas *c, int blocked)
 	if (go < 0) vui_focus(&ui, -1);
 	if (vui_button(&ui, R(108 * s, y + 5 * s, 28 * s, 28 * s), "ƒx", 0, 1)) fx_start();
 	int fx = 140 * s, fw = c->w - fx - 8 * s;
-	vk_rrect_border(c, (float)fx, (float)(y + 5 * s), (float)fw, (float)(28 * s), (float)(6 * s), (float)s, C_FIELD, editing ? C_ACCENT : C_BORDER);
+	vk_rrect_border(c, (float)fx, (float)(y + 5 * s), (float)fw, (float)(28 * s), (float)(6 * s), editing ? s : 1, C_FIELD, editing ? C_ACCENT : C_BORDER);
 	const char *t;
 	if (editing) t = edit_buf;
 	else { struct vs_cell *cl = vs_get(sh, cur_r, cur_c); t = cl && cl->src ? cl->src : ""; }
@@ -1152,7 +1152,7 @@ static void formula_bar(struct vk_canvas *c, int blocked)
 		int cx = fx + 8 * s + vk_text_width(ui.font, VK_REGULAR, 14 * s, pre);
 		if (cx < fx + fw - 4 * s) vk_rrect(c, (float)cx, (float)(y + 10 * s), (float)s * 1.5f, (float)(18 * s), 0, C_TEXT);
 	}
-	vk_rrect(c, 0, (float)(y + s_(FB_H) - s), (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)(y + s_(FB_H) - s), (float)c->w, 1, 0, C_LINE);
 }
 
 static void grid(struct vk_canvas *c)
@@ -1176,8 +1176,8 @@ static void grid(struct vk_canvas *c)
 			if (rows[i] >= r0 && rows[i] <= r1 && cols[k] >= c0 && cols[k] <= c1 && (r0 != r1 || c0 != c1))
 				vk_rrect(c, (float)cxs[k], (float)rys[i], (float)colw(cols[k]), (float)rh, 0, C_SEL_FILL);
 		}
-	for (int k = 0; k < ncols; k++) vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)cy0, (float)s, (float)(y0 + H - cy0), 0, C_GRID_LINE);
-	for (int i = 0; i < nrows; i++) vk_rrect(c, (float)cx0, (float)(rys[i] + rh - s), (float)(x0 + W - cx0), (float)s, 0, C_GRID_LINE);
+	for (int k = 0; k < ncols; k++) vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)cy0, 1, (float)(y0 + H - cy0), 0, C_GRID_LINE);
+	for (int i = 0; i < nrows; i++) vk_rrect(c, (float)cx0, (float)(rys[i] + rh - s), (float)(x0 + W - cx0), 1, 0, C_GRID_LINE);
 	for (int i = 0; i < nrows; i++)
 		for (int k = 0; k < ncols; k++) {
 			if (editing && rows[i] == cur_r && cols[k] == cur_c) continue;
@@ -1242,7 +1242,7 @@ static void grid(struct vk_canvas *c)
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), cn);
 		vk_text(c, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), cxs[k] + (colw(cols[k]) - tw) / 2, y0, s_(HDR_H), cn, sh->filter[cols[k]] ? C_SEL_LINE : C_HDR_TEXT, colw(cols[k]));
 		if (sh->filter[cols[k]]) vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s_(10)), (float)(y0 + s_(9)), (float)s_(6), (float)s_(6), (float)s_(3), C_SEL_LINE);
-		vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)y0, (float)s, (float)s_(HDR_H), 0, C_BORDER);
+		vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)y0, 1, (float)s_(HDR_H), 0, C_BORDER);
 	}
 	for (int i = 0; i < nrows; i++) {
 		char rn[12];
@@ -1252,18 +1252,18 @@ static void grid(struct vk_canvas *c)
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), rn);
 		vk_text(c, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), x0 + (s_(RHDR_W) - tw) / 2, rys[i], rh, rn,
 		        i + 1 < nrows && rows[i + 1] != rows[i] + 1 ? C_SEL_LINE : C_HDR_TEXT, s_(RHDR_W));   /* blue: rows hidden below */
-		vk_rrect(c, (float)x0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), (float)s, 0, C_BORDER);
+		vk_rrect(c, (float)x0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), 1, 0, C_BORDER);
 	}
 	vk_rrect(c, (float)x0, (float)y0, (float)s_(RHDR_W), (float)s_(HDR_H), 0, C_HDR_BG);
-	vk_rrect(c, (float)x0, (float)(cy0 - s), (float)W, (float)s, 0, C_BORDER);
-	vk_rrect(c, (float)(cx0 - s), (float)y0, (float)s, (float)H, 0, C_BORDER);
+	vk_rrect(c, (float)x0, (float)(cy0 - s), (float)W, 1, 0, C_BORDER);
+	vk_rrect(c, (float)(cx0 - s), (float)y0, 1, (float)H, 0, C_BORDER);
 }
 
 static void status_line(struct vk_canvas *c)
 {
 	int s = win->scale, y = G.st_y;
 	vk_rrect(c, 0, (float)y, (float)c->w, (float)s_(ST_H), 0, C_PANEL);
-	vk_rrect(c, 0, (float)y, (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)y, (float)c->w, 1, 0, C_LINE);
 	char left[400];
 	if (da.status[0]) snprintf(left, sizeof left, "%s", da.status);
 	else snprintf(left, sizeof left, "%s%s", da.file_path[0] ? da_base(da.file_path) : "Not saved yet", da.modified ? "  -  unsaved changes" : "");
@@ -1597,7 +1597,7 @@ static const struct da_spec spec = {
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
-	int secs = 0, lw = 1240, lh = 780;
+	int secs = 0, lw = LOOK_WIDTH(768), lh = 768;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

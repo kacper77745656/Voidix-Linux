@@ -204,7 +204,17 @@ void wm_render_window(struct srv *s, struct window *w)
 /* The dots go over the app's picture, so they are drawn after it (srv_render_window_plain, anim.c). */
 void wm_render_dots(struct srv *s, struct window *w)
 {
-	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf) || !window_has_dots(w)) return;
+	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return;
+	/* A single physical pixel of separation on free-standing windows.
+	   Keep the top edge inside the picture and clear of the rounded corners. */
+	if (!w->x11_or && !w->fullscreen && !w->maximized && w->snap == SNAP_NONE) {
+		struct rect f = window_frame_phys(s, w);
+		int r = window_corner_phys(s, w);
+		struct rect edge = { f.x + r, f.y, f.w - 2 * r, 1 };
+		if (!rect_empty(rect_intersect(edge, gpu_draw_area(s->gpu))))
+			gpu_fill(s->gpu, edge, 0xffffff, 0.08f);
+	}
+	if (!window_has_dots(w)) return;
 	struct rect D = phys(s, dots_rect(w));
 	if (rect_empty(rect_intersect(D, gpu_draw_area(s->gpu)))) return;
 	paint_dots(s, w);
@@ -259,8 +269,8 @@ static struct rect snap_rect(const struct srv *s, int cand)
 
 #define ALT_ITEM_W 200
 #define ALT_ITEM_H 56
-#define ALT_GAP 4
-#define ALT_PAD 8
+#define ALT_GAP LOOK_GAP
+#define ALT_PAD LOOK_INSET
 
 /* The Alt+Tab list: the visible entries and the panel, in logical pixels. */
 static void alt_layout(const struct srv *s, struct rect *panel, int *first, int *nvis)
@@ -310,7 +320,7 @@ void wm_render_overlays(struct srv *s)
 		alt_layout(s, &panel, &first, &nvis);
 		struct rect pp = phys(s, panel);
 		rbox(s, pp, COL_BORDER, 12 * sc);
-		rbox(s, (struct rect){ pp.x + sc, pp.y + sc, pp.w - 2 * sc, pp.h - 2 * sc }, s->look.menus, 11 * sc);
+		rbox(s, (struct rect){ pp.x + 1, pp.y + 1, pp.w - 2, pp.h - 2 }, s->look.menus, 12 * sc - 1);
 		for (int i = 0; i < nvis; i++) {
 			struct window *w = m->alt_list[first + i];
 			struct rect item = phys(s, (struct rect){ panel.x + ALT_PAD + i * (ALT_ITEM_W + ALT_GAP), panel.y + ALT_PAD, ALT_ITEM_W, ALT_ITEM_H });

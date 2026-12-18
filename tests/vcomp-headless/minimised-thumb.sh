@@ -28,12 +28,12 @@ while len(parts) < 4:
     while not d[pos:pos+1].isspace(): pos += 1
     parts.append(d[s:pos])
 pix = d[pos+1:]
-print(sum(1 for i in range(0, len(pix), 3) if pix[i:i+3] == b'\x0c\x0d\x10'))
+print(sum(1 for i in range(0, len(pix), 3) if pix[i:i+3] == b'\x0d\x0d\x0f'))
 P
 }
 
 # ---- 1: Terminal minimised and brought back (Alt+Tab) ----------------------------------------------------------------------
-printf '2500 texmem shown\n3000 chord 125 108\n3600 texmem min\n3700 thumb 0c0d10\n4000 chord 56 15\n5000 rshot %s/r1.ppm\n5100 texmem back\n5200 thumb 0c0d10\n6000 quit\n' $T > $T/s1
+printf '2500 texmem shown\n3000 chord 125 108\n3600 texmem min\n3700 thumb 0d0d0f\n4000 chord 56 15\n5000 rshot %s/r1.ppm\n5100 texmem back\n5200 thumb 0d0d0f\n6000 quit\n' $T > $T/s1
 hhrun $T/s1; term
 wait $HP; kill $TP 2> /dev/null
 a=$(mem $T/s1 shown); b=$(mem $T/s1 min); c=$(mem $T/s1 back)
@@ -52,7 +52,7 @@ px=$(bgpx $T/r1.ppm)
 [ "${px:-0}" -gt 100000 ] && ok "Terminal back: drawn whole ($px of its background pixels)" || bad "Terminal back: only $px of its background pixels drawn"
 
 # ---- 2: an app that does not answer when brought back ----------------------------------------------------------------------
-printf '2500 texmem shown\n3000 chord 125 108\n4000 chord 56 15\n4700 rshot %s/r2.ppm\n4800 texmem stopped\n6200 texmem cont\n6300 thumb 0c0d10\n6400 rshot %s/r3.ppm\n7000 quit\n' $T $T > $T/s2
+printf '2500 texmem shown\n3000 chord 125 108\n4000 chord 56 15\n4700 rshot %s/r2.ppm\n4800 texmem stopped\n6200 texmem cont\n6300 thumb 0d0d0f\n6400 rshot %s/r3.ppm\n7000 quit\n' $T $T > $T/s2
 hhrun $T/s2; term
 sleep 3.5; kill -STOP $TP                                              # (minimised at 3.0 s: stopped before Alt+Tab at 4.0 s)
 sleep 2.0; kill -CONT $TP                                              # (5.5 s: after the 0.4 s wait has run out)

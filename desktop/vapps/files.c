@@ -1474,7 +1474,7 @@ static int tbtn(int *left, int top, const char *label, int icon, int enabled)
 	int width = vk_text_width(ui.font, VK_REGULAR, size, label) + 2 * pad + space;
 	struct vui_rect rect = R(*left, top, width, S(&ui, 36));
 	int clicked = vui_row(&ui, rect, 0, (float)S(&ui, 8));
-	uint32_t colour = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? VK_RGB(0xffa6a6) : C_TEXT;
+	uint32_t colour = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? C_DANGER : C_TEXT;
 	if (space) vk_icon(ui.cv, icon, rect.x + pad, top + S(&ui, 9), S(&ui, 18), colour);
 	vui_text(&ui, rect.x + pad + space, top, rect.h, label, size, colour, VK_REGULAR, width - 2 * pad - space);
 	*left += width + S(&ui, 4);
@@ -1484,7 +1484,7 @@ static int tbtn(int *left, int top, const char *label, int icon, int enabled)
 static void toolbar_gap(int *left, int top)
 {
 	int gap = S(&ui, 12);
-	vk_rrect(ui.cv, *left + S(&ui, 4), top + S(&ui, 8), S(&ui, 1), S(&ui, 20), 0, C_BORDER);
+	vk_rrect(ui.cv, *left + S(&ui, 4), top + S(&ui, 8), 1, S(&ui, 20), 0, C_LINE);
 	*left += gap;
 }
 
@@ -1496,7 +1496,7 @@ static const struct { const char *name; int icon; const char *dir; } places[] = 
 static void draw_sidebar(struct vk_canvas *c, int sw)
 {
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
-	vk_rrect(c, (float)sw, 0, (float)S(&ui, 1), (float)c->h, 0, C_LINE);
+	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
 	int y = S(&ui, LOOK_TOP);                               /* below the window buttons (draw: vui_top_area), level with the actions */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
@@ -1777,7 +1777,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int dim = in_clip_cut(row_path(r));
 		uint32_t tc = dim ? C_OFF : C_TEXT;
 		int ic = icon_for(r);
-		vk_icon(ui.cv, ic, VX(&ui, rr.x + S(&ui, 12)), VY(&ui, rr.y + (rh - S(&ui, 20)) / 2), S(&ui, 20), r->type == FT_DIR ? (dim ? C_OFF : C_LIGHT) : (dim ? C_OFF : C_TEXT2));
+		vk_icon(ui.cv, ic, VX(&ui, rr.x + S(&ui, 12)), VY(&ui, rr.y + (rh - S(&ui, 20)) / 2), S(&ui, 20), dim ? C_OFF : r->type == FT_DIR ? C_TEXT : C_TEXT2);
 		vui_text(&ui, name_x, rr.y, rh, row_name(r), S(&ui, 14), tc, VK_REGULAR, name_w);
 		if (view != V_FOLDER) vui_text(&ui, det_x, rr.y, rh, row_sub(r), S(&ui, 13), C_TEXT2, VK_REGULAR, detail - S(&ui, 10));
 		if (r->type != FT_DIR) {
@@ -1804,7 +1804,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	}
 	if (content_h > area.h) {
 		int bh = (int)((long long)area.h * area.h / content_h), by = (int)((long long)scroll_off * area.h / content_h);
-		vk_rrect(c, (float)(area.x + area.w - S(&ui, 8)), (float)(area.y + by + S(&ui, 2)), (float)S(&ui, 4), (float)(bh - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+		vk_rrect(c, (float)(area.x + area.w - S(&ui, 8)), (float)(area.y + by + S(&ui, 2)), (float)S(&ui, 4), (float)(bh - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
 	}
 	if (box_on && (smx != -1 || smy != -1)) draw_box(c, area, smx, smy);
 	/* clicks on the list: double click opens, right click opens the menu, a click on nothing selects nothing */
@@ -1828,7 +1828,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	/* the bar at the bottom: what is selected, messages, hidden files */
 	int sy = c->h - stat_h;
 	vk_rrect(c, (float)x0, (float)sy, (float)(c->w - x0), (float)stat_h, 0, C_PANEL);
-	vk_rrect(c, (float)x0, (float)sy, (float)(c->w - x0), (float)S(&ui, 1), 0, C_LINE);
+	vk_rrect(c, (float)x0, (float)sy, (float)(c->w - x0), 1, 0, C_LINE);
 	char line[360];
 	if (status[0]) snprintf(line, sizeof line, "%s", status);
 	else if (view == V_SEARCH) {
@@ -1861,7 +1861,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		static const char *const verbs[] = { "Copying ...", "Moving ...", "Moving to the Trash ...", "Deleting ...", "Restoring ...", "Emptying the Trash ...", "Copying to Downloads ..." };
 		int cw = S(&ui, 420), ch = S(&ui, 150);
 		struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), (float)S(&ui, 1), C_TILE, C_BORDER);
+		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
 		vui_text(&ui, cr.x + S(&ui, 24), cr.y + S(&ui, 18), S(&ui, 28), verbs[job.kind], S(&ui, 16), C_TEXT, VK_SEMIBOLD, cr.w - S(&ui, 48));
 		struct vui_rect br = R(cr.x + S(&ui, 24), cr.y + S(&ui, 64), cr.w - S(&ui, 48), S(&ui, 8));
 		vk_rrect(c, (float)br.x, (float)br.y, (float)br.w, (float)br.h, (float)S(&ui, 4), C_FIELD);
@@ -1881,7 +1881,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int napp = modal == M_OPENWITH ? (napps < 9 ? napps : 9) : 0;
 		int ch = S(&ui, 150) + (modal == M_NAME ? S(&ui, 56) : 0) + (lines ? lines * S(&ui, 22) + S(&ui, 6) : 0) + napp * S(&ui, 40);
 		struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), (float)S(&ui, 1), C_TILE, C_BORDER);
+		vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
 		vui_text(&ui, cr.x + S(&ui, 24), cr.y + S(&ui, 18), S(&ui, 28), modal_title, S(&ui, 16), C_TEXT, VK_SEMIBOLD, cr.w - S(&ui, 48));
 		int ty2 = cr.y + S(&ui, 58);
 		if (lines) {
@@ -1937,7 +1937,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		for (int i = 0; i < menu_n; i++) mh += ih + (menu[i].line_before ? S(&ui, 9) : 0);
 		int mx = menu_x + mw > c->w ? c->w - mw - S(&ui, 6) : menu_x, my = menu_y + mh > c->h ? c->h - mh - S(&ui, 6) : menu_y;
 		struct vui_rect mr = R(mx, my, mw, mh);
-		vk_rrect_border(c, (float)mr.x, (float)mr.y, (float)mr.w, (float)mr.h, (float)S(&ui, 10), (float)S(&ui, 1), C_TILE, C_BORDER);
+		vk_rrect_border(c, (float)mr.x, (float)mr.y, (float)mr.w, (float)mr.h, (float)S(&ui, 10), 1, C_TILE, C_BORDER);
 		int y = my + S(&ui, 4), picked = A_NONE;
 		for (int i = 0; i < menu_n; i++) {
 			if (menu[i].line_before) { vui_divider(&ui, mx + S(&ui, 10), y + S(&ui, 4), mw - S(&ui, 20)); y += S(&ui, 9); }
@@ -2141,7 +2141,7 @@ int main(int argc, char **argv)
 		}
 	}
 	if (fops_prepare_home(home, APPS_GID)) fprintf(stderr, "vfiles: cannot prepare %s: %s\n", home, strerror(errno));
-	win = vwin_create("Files", "files", 1000, 680, 700, 440, &ops, NULL);
+	win = vwin_create("Files", "files", LOOK_WIDTH(680), 680, 700, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */

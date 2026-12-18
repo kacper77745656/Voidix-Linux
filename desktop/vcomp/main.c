@@ -585,6 +585,7 @@ static void frame_clip(struct vcomp *v)
 	if (age < 1 || age - 1 > v->nhist) { region_clear(&cl); region_add(&cl, (struct rect){ 0, 0, v->kms.width, v->kms.height }); }
 	else for (int i = 0; i < age - 1; i++) region_add_region(&cl, &v->hist[i]);
 	region_reduce(&cl, FRAME_BOXES);
+	srv_panel_clips(v->srv, &cl);
 	v->clips = cl;
 	memmove(v->hist + 1, v->hist, sizeof v->hist[0] * 3);    /* remember this frame's change for the buffers after it */
 	v->hist[0] = now;

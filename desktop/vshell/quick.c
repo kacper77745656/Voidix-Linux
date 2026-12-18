@@ -8,19 +8,19 @@
 #include <string.h>
 
 #define QW 360
-#define QH 346                /* 1 + 16 + 84 + 8 + 84 + 16 + 40 + 40 + 40 + 16 + 1 */
+#define QH 351                /* 1 + 16 + 84 + 8 + 84 + 21 + 40 + 40 + 40 + 16 + 1 */
 #define INNER_X 17
 #define INNER_W 326
 #define TILE_H 84
 static float tile_width(int row)
 {
 	int columns = row ? 2 : 3;
-	return (INNER_W - (columns - 1) * 8) / (float)columns;
+	return (INNER_W - (columns - 1) * LOOK_GAP) / (float)columns;
 }
 #define TRACK_X 47            /* 17 + icon 18 + gap 12 */
 #define TRACK_W 256           /* up to 12 before the value box (28 wide) */
-#define SLIDER_Y0 209         /* 17 + 84 + 8 + 84 + 16 */
-#define TILE_ROW_STEP (TILE_H + 8)
+#define SLIDER_Y0 214         /* 17 + 84 + 8 + 84 + 21 */
+#define TILE_ROW_STEP (TILE_H + LOOK_GAP)
 #define SL_BRIGHT 6           /* hover/press ids: the tiles are 0..5 (row * 3 + column), the sliders 6, 7 and 8 */
 #define SL_KBD 7              /* the keyboard light: under the screen's brightness (maintainer, 2026-12-10) */
 #define SL_VOLUME 8
@@ -54,14 +54,14 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 	struct quick *q = Q(sh);
 	int sc = sh->scale;
 	float width = tile_width(i / 3);
-	float x = (float)INNER_X + (float)(i % 3) * (width + 8), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
+	float x = (float)INNER_X + (float)(i % 3) * (width + LOOK_GAP), y = (float)(17 + (i / 3) * TILE_ROW_STEP);
 	uint32_t fill = disabled ? C_TILE_OFF : on ? C_ACTIVE : C_TILE;
-	if (!disabled && q->hover == i) fill = q->down == i ? C_PRESSED : on ? C_PRESSED : C_ACTIVE;
-	vk_rrect(c, x * (float)sc, y * (float)sc, width * (float)sc, (float)(TILE_H * sc), (float)(12 * sc), fill);
+	if (!disabled && q->hover == i) fill = q->down == i || on ? C_PRESSED : VK_RGB(LOOK_BORDER);
+	vk_rrect_border(c, x * sc, y * sc, width * sc, TILE_H * sc, LOOK_INSET * sc, 1, fill, C_EDGE);
 	uint32_t fg = disabled ? C_DISABLED : C_TEXT;
-	vk_icon(c, icon, (int)((x + 12) * (float)sc), (int)((y + 12) * (float)sc), 18 * sc, fg);
+	vk_icon(c, icon, (int)((x + 12) * (float)sc), (int)((y + 12) * (float)sc), 18 * sc, on && !disabled ? C_LIGHT : fg);
 	float maxw = width - 24;
-	draw_text(sh, c, VK_REGULAR, 14, x + 12, y + 12 + 18 + 8, 17, label, fg, maxw);
+	draw_text(sh, c, VK_SEMIBOLD, 13, x + 12, y + 12 + 18 + 8, 17, label, fg, maxw);
 	draw_text(sh, c, VK_REGULAR, 12, x + 12, y + 12 + 18 + 8 + 17, 15, status, disabled ? C_DISABLED : on ? C_ON_TEXT2 : C_TEXT2, maxw);
 }
 
@@ -103,7 +103,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 {
 	struct shell *sh = p->data;
 	int sc = sh->scale;
-	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(12 * sc), (float)sc, C_MENU, C_EDGE);
+	vk_rrect_border(c, 0, 0, (float)(QW * sc), (float)(QH * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
 	char st[96];
 	tile(sh, c, 0, wifi_on(sh) ? VK_ICON_WIFI : VK_ICON_WIFI_OFF, "Wi-Fi", wifi_status(sh, st, sizeof st), wifi_on(sh) && strcmp(sh->wifi_state, "idle") && strcmp(sh->wifi_state, "waiting"), 0);
 	tile(sh, c, 1, VK_ICON_FLIGHT, "Flight mode", sh->airplane ? "On" : "Off", sh->airplane, 0);
@@ -127,7 +127,7 @@ static int tile_at(int x, int y)
 		for (int col = 0; col < (row ? 2 : 3); col++) {
 			int id = row * 3 + col;
 			if (id == 2) continue;
-			float bx = (float)INNER_X + (float)col * (width + 8);
+			float bx = (float)INNER_X + (float)col * (width + LOOK_GAP);
 			if ((float)x >= bx && (float)x < bx + width) return id;
 		}
 	}

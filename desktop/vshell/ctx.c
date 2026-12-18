@@ -45,17 +45,17 @@ static void ctx_draw(struct panel *p, struct vk_canvas *cv)
 	struct shell *sh = p->sh;
 	struct ctx *c = C(sh);
 	int sc = sh->scale;
-	vk_rrect_border(cv, 0, 0, (float)(CTX_W * sc), (float)(p->h * sc), (float)(12 * sc), (float)sc, C_MENU, C_EDGE);
+	vk_rrect_border(cv, 0, 0, (float)(CTX_W * sc), (float)(p->h * sc), (float)(LOOK_INSET * sc), 1, C_MENU, C_EDGE);
 	for (int i = 0; i < c->n; i++) {
 		int ry, rh;
 		row_rect(c, i, &ry, &rh);
 		struct ctx_item *it = &c->item[i];
 		if (it->separator) {
-			vk_rrect(cv, (float)((1 + PAD + 4) * sc), (float)((ry + SEP_H / 2) * sc), (float)((CTX_W - 2 - 2 * PAD - 8) * sc), (float)sc, 0, C_QUIET);
+			vk_rrect(cv, (float)((1 + PAD + 4) * sc), (float)((ry + SEP_H / 2) * sc), (float)((CTX_W - 2 - 2 * PAD - 8) * sc), 1, 0, C_QUIET);
 			continue;
 		}
 		if (i == c->hover) {
-			uint32_t f = c->down == i ? C_PRESSED : C_ACTIVE;
+			uint32_t f = c->down == i ? C_PRESSED : C_TILE;
 			vk_rrect(cv, (float)((1 + PAD) * sc), (float)(ry * sc), (float)((CTX_W - 2 - 2 * PAD) * sc), (float)(rh * sc), (float)(8 * sc), f);
 		}
 		uint32_t col = it->active ? C_LIGHT : C_TEXT;                         /* the window that has the keyboard */

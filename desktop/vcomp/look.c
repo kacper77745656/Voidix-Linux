@@ -31,7 +31,7 @@ void look_defaults(struct look *l)
 	memset(l, 0, sizeof *l);
 	l->size = LOOK_SIZE_DEFAULT;
 	l->icons = LOOK_ICONS_DEFAULT;
-	l->opacity = 100;
+	l->opacity = LOOK_OPACITY;
 	l->bar = 1;
 	snprintf(l->wallpaper, sizeof l->wallpaper, "%s", look_wallpapers[0].id);
 	l->speed = 1;
@@ -70,7 +70,7 @@ uint32_t look_dot_colour(const struct look *l, int dot, int active, int hover, i
 {
 	if (dot < 0 || dot > 2) dot = 0;
 	uint32_t c = dot_sets[l->buttons == LOOK_BTN_MAGENTA][dot];
-	if (!active && !hover) return 0x3a3e48;
+	if (!active && !hover) return LOOK_DISABLED;
 	if (down) return mix(c, 0x000000, 60);
 	if (hover) return mix(c, 0xffffff, 50);
 	return c;
@@ -124,7 +124,7 @@ int look_read(const char *dir, struct look *l)
 	FILE *f = fopen(p, "re");
 	if (!f) return -1;
 	char line[700];
-	int old_palette = 1, legacy = 0;
+	int palette = 1, legacy = 0;
 	for (int n = 0; n < 64 && fgets(line, sizeof line, f); n++) {
 		line[strcspn(line, "\n")] = 0;
 		char *v = strchr(line, ' ');
@@ -139,7 +139,7 @@ int look_read(const char *dir, struct look *l)
 			legacy = !strcmp(v, "slant") || !strcmp(v, "smoke") || !strcmp(v, "night");
 			if (!strcmp(v, "picture") || look_wallpaper_kind(v) >= 0) snprintf(l->wallpaper, sizeof l->wallpaper, "%s", v);
 		}
-		else if (!strcmp(line, "palette")) old_palette = atoi(v) < 2;
+		else if (!strcmp(line, "palette")) palette = atoi(v);
 		else if (!strcmp(line, "theme")) l->dark = !strcmp(v, "dark");
 		else if (!strcmp(line, "picture")) snprintf(l->picture, sizeof l->picture, "%s", v);
 		else if (!strcmp(line, "buttons")) l->buttons = !strcmp(v, "magenta") ? LOOK_BTN_MAGENTA : LOOK_BTN_COBALT;
@@ -159,14 +159,20 @@ int look_read(const char *dir, struct look *l)
 	fclose(f);
 	/* Older Settings saved defaults as hex too. Once saved again, even an exact
 	   match to an old colour (or a new choice of Fold) is a personal choice. */
-	if (old_palette) {
+	if (palette < 3) {
+		if (l->opacity == 100) l->opacity = LOOK_OPACITY;
+		if (l->pill == 0x0c0d10) l->pill = LOOK_PILL_DEFAULT;
+		if (l->pilltext == 0xe1e4e9) l->pilltext = LOOK_PILLTEXT_DEFAULT;
+		if (l->menus == 0x131519) l->menus = LOOK_MENUS_DEFAULT;
+	}
+	if (palette < 2) {
 		if (!strcmp(l->wallpaper, "fold")) strcpy(l->wallpaper, "smoke");
 		if (l->pill == 0x191c21) l->pill = LOOK_PILL_DEFAULT;
 		if (l->pilltext == 0xf1f4f9) l->pilltext = LOOK_PILLTEXT_DEFAULT;
 		if (l->menus == 0x20242b) l->menus = LOOK_MENUS_DEFAULT;
 		if (l->accent == 0x376ab1) l->accent = LOOK_ACCENT_DEFAULT;
 	}
-	if (old_palette && legacy) {
+	if (palette < 2 && legacy) {
 		if (l->pill == 0x12141a) l->pill = LOOK_PILL_DEFAULT;
 		if (l->menus == 0x181a20) l->menus = LOOK_MENUS_DEFAULT;
 		if (l->accent == 0x4a7ac4) l->accent = LOOK_ACCENT_DEFAULT;
@@ -206,7 +212,7 @@ int look_write(const char *dir, const struct look *l)
 	static const char *const anim[4] = { "flow", "scale", "fade", "off" }, *const speed[3] = { "slow", "normal", "fast" };
 	int n = snprintf(text, sizeof text, "style %s\napps %s\nsize %d\nicons %d\nopacity %d\nwallpaper %s\ntheme %s\n"
 	                 "buttons %s\nanim %s\nspeed %s\nminimise %s\nmaximise %s\ncorners %d\nautohide %d\nsymbols %s\nopenmax %d\n"
-	                 "palette 2\npill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
+	                 "palette 3\npill %06x\npilltext %06x\naccent %06x\nmenus %06x\n%s%s%s",
 	                 l->bar ? "bar" : "pill", l->left ? "left" : "centre", l->size, l->icons, l->opacity, l->wallpaper, l->dark ? "dark" : "light",
 	                 l->buttons == LOOK_BTN_MAGENTA ? "magenta" : "cobalt", anim[l->anim >= 0 && l->anim < 4 ? l->anim : 0],
 	                 speed[l->speed >= 0 && l->speed < 3 ? l->speed : 1], l->min_shared ? "shared" : "icon", l->max_gap ? "gap" : "full",

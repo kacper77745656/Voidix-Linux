@@ -17,12 +17,9 @@
 #include "vk_dmg.h"
 #include "look.h"
 
-/* ---- the mock-up's colours --------------------------------------------------------------------------------------------- */
-/* The shell's colours (0xAARRGGBB). Since the look redesign (maintainer, 2026-12-15) they follow the look's pill, pill text,
-   accent and menus colours (Settings > Personalisation); shell_colours() works out the rest from those four, each tone kept
-   the same distance from its base as in the old fixed palette, so the defaults look exactly as before. */
+/* The four personalisation colours seed the shell's surfaces and active states. */
 struct shcol {
-	uint32_t pill, pborder, pedge;     /* the pills or bar, their dividers, their outer edge (dark) */
+	uint32_t pill, pborder, pedge;     /* the pills or bar, their dividers, their outer edge */
 	uint32_t btext, btext2;            /* text and icons on the pills or bar, and the quieter ones (date, dots) */
 	uint32_t menu, card, border, edge, quiet, tile, tile_off, field;   /* menus and panels (start menu, quick panel, previews, cards) */
 	uint32_t accent, active, light;    /* the accent; selection and hover fill; the focused-app mark */
@@ -49,12 +46,12 @@ void shell_colours(const struct look *l);
 #define C_TILE      shcol.tile
 #define C_TILE_OFF  shcol.tile_off     /* disabled tile */
 #define C_FIELD     shcol.field        /* search field */
-#define C_ON_TEXT2  VK_RGB(0xd2dce9)   /* status text on a lit tile */
+#define C_ON_TEXT2  VK_RGB(LOOK_TEXT)   /* status text on a lit tile */
 
 /* The pill's height is the look's size now (Personalisation, 2026-11-22: 40 to 80, the mock-up's 56 by default); everything in
    it grows and shrinks with it (struct barm). The pills float 12 from the screen's edges; the bar lies on the bottom edge. */
 #define PILL_MARGIN 12
-#define MENU_GAP 12                                                 /* menus sit 12 above the pills (or the bar) */
+#define MENU_GAP LOOK_INSET                                                 /* menus sit 13 above the pills (or the bar) */
 
 #define MAX_PINNED 32                  /* (the tables themselves grow as they fill: vk_grow, desktop review 2026-12-06) */
 #define MAX_CARDS 32

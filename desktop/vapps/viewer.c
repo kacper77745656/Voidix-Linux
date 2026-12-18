@@ -23,7 +23,7 @@ struct viewer {
 	/* the window buttons at the top bar's left (the look redesign, 2026-12-15: no title strip; the bar's free part moves
 	   the window, a double click there maximises it) */
 	int dot_hover, dot_down, drawn_hover, drawn_down, drawn_gen, drawn_active;
-	int btn_down, press_x, press_y;   /* a bar button held (done when let go on it) and where the press was */
+	int btn_hover, btn_down, drawn_btn_hover, drawn_btn_down, press_x, press_y;   /* a bar button held (done when let go on it) and where the press was */
 	long long top_click;
 };
 
@@ -81,8 +81,10 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	struct viewer *v = w->user;
 	struct layout g = layout(w, v);
 	struct layout old = v->drawn;
-	int bar = v->dot_hover != v->drawn_hover || v->dot_down != v->drawn_down || w->look_gen != v->drawn_gen ||
+	int bar = v->btn_hover != v->drawn_btn_hover || v->btn_down != v->drawn_btn_down ||
+	          v->dot_hover != v->drawn_hover || v->dot_down != v->drawn_down || w->look_gen != v->drawn_gen ||
 	          w->active != v->drawn_active;
+	v->drawn_btn_hover = v->btn_hover; v->drawn_btn_down = v->btn_down;
 	v->drawn_hover = v->dot_hover; v->drawn_down = v->dot_down; v->drawn_gen = w->look_gen; v->drawn_active = w->active;
 	if (!w->fresh && g.top == old.top && g.x == old.x && g.y == old.y && g.scale == old.scale &&
 	    v->fit == v->drawn_fit && v->page == v->drawn_page && !v->message[0] && !v->drawn_error) {
@@ -132,8 +134,10 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 		if (i <= NEXT && v->doc.pages <= 1) continue;
 		int x = button_x(v, i) * s, width = buttons[i].width * s;
 		int on = enabled(v, i);
-		uint32_t bg = i == FIT && v->fit && on ? LOOK_SELECTED : on ? LOOK_LINE : LOOK_TILE;
-		vk_rrect(c, x, 8 * s, width, 32 * s, 8 * s, VK_RGB(bg));
+		int over = on && i == v->btn_hover;
+		uint32_t bg = over && i == v->btn_down ? vwin_look(w)->accent :
+		              i == FIT && v->fit && on ? LOOK_SELECTED : over ? LOOK_BORDER : LOOK_TILE;
+		if (on) vk_rrect_border(c, x, 8 * s, width, 32 * s, LOOK_GAP * s, 1, VK_RGB(bg), LOOK_HAIRLINE);
 		int tw = vk_text_width(w->font, VK_REGULAR, 13 * s, buttons[i].label);
 		text(w, c, buttons[i].label, x + (width - tw) / 2, 8 * s, 32 * s, width, VK_RGB(on ? LOOK_TEXT : LOOK_DISABLED));
 	}
@@ -215,11 +219,17 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 		vwin_redraw(w);
 		return;
 	}
+	int hit = -1;
+	if (state != VW_PTR_LEAVE && y >= 8 * s && y < 40 * s)
+		for (int i = v->doc.pages > 1 ? PREV : SMALLER; i < BUTTONS; i++)
+			if (x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) hit = i;
+	if (hit != v->btn_hover) { v->btn_hover = hit; vwin_redraw(w); }
 	if (state == VW_PTR_LEAVE) v->btn_down = -1;
 	if (state == VW_PTR_UP && button == BTN_LEFT && v->btn_down >= 0) {
 		int i = v->btn_down;
 		v->btn_down = -1;
-		if (y >= 8 * s && y < 40 * s && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) { act(w, i); return; }
+		vwin_redraw(w);
+		if (hit == i) { act(w, i); return; }
 	}
 	/* the window buttons: hover shows them lit; a press and a let-go on the same one does it */
 	int dot = state == VW_PTR_LEAVE ? -1 : vwin_dot_at(w, 0, LOOK_TOP * s, x, y);
@@ -246,12 +256,7 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 	} else {
 		v->press_x = x; v->press_y = y;
 		if (dot >= 0) { v->dot_down = dot; vwin_redraw(w); return; }
-		if (y >= 8 * s && y < 40 * s)
-			for (int i = 0; i < BUTTONS; i++)
-				if ((i > NEXT || v->doc.pages > 1) && x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) {
-					v->btn_down = i;           /* (done when let go on it: a drag from it moves the window) */
-					return;
-				}
+		if (hit >= 0) { v->btn_down = hit; vwin_redraw(w); return; }
 		/* the bar's free part: a double click maximises, else a drag moves the window */
 		long long now = vwin_now_ms();
 		if (v->top_click && now - v->top_click < 400) { v->top_click = 0; vwin_toggle_maximize(w); }
@@ -291,7 +296,7 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 
 int main(int argc, char **argv)
 {
-	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .btn_down = -1, .drawn_hover = -1, .drawn_down = -1 };
+	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .btn_hover = -1, .btn_down = -1, .drawn_hover = -1, .drawn_down = -1 };
 	const char *file = argc == 2 ? argv[1] : NULL;
 	char title[300];
 	if (file) {
@@ -300,7 +305,7 @@ int main(int argc, char **argv)
 		view_open(&v.doc, file, v.message, sizeof v.message);
 	} else snprintf(title, sizeof title, "%s", viewer_name);
 	static const struct vwin_ops ops = { .draw = draw, .pointer = pointer, .scroll = scroll, .key = key };
-	struct vwin *w = vwin_create(title, viewer_id, 800, 620, 444, 270, &ops, &v);
+	struct vwin *w = vwin_create(title, viewer_id, LOOK_WIDTH(620), 620, 444, 270, &ops, &v);
 	if (w) {
 		vwin_run(w);
 		vwin_destroy(w);

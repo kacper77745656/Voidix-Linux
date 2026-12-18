@@ -526,7 +526,7 @@ void da_draw_modal(struct vk_canvas *c)
 	int ch = 150 * s + (lines ? lines * 22 * s + 6 * s : 0);
 	if (modal == M_SAVEAS) ch = 236 * s + lines * 22 * s;
 	struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-	vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)(14 * s), (float)s, C_TILE, C_BORDER);
+	vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)(14 * s), 1, C_TILE, C_BORDER);
 	vui_text(ui, cr.x + 24 * s, cr.y + 18 * s, 28 * s, modal_title, 16 * s, C_TEXT, VK_SEMIBOLD, cr.w - 48 * s);
 	int ty = cr.y + 58 * s;
 	int bw = 110 * s, bh = 36 * s, by = cr.y + ch - 24 * s - bh, rx = cr.x + cr.w - 24 * s;

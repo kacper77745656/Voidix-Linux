@@ -710,8 +710,8 @@ static void frame(struct vk_canvas *c, int x, int y, int w, int h, int t, uint32
 /* a thin divider between the toolbar's groups */
 static int tsep(struct vk_canvas *c, int x)
 {
-	vk_rrect(c, (float)(x + s_(4)), (float)s_(10), (float)win->scale, (float)s_(TOOL_H - 20), 0, C_LINE);
-	return x + s_(12);
+	vk_rrect(c, (float)(x + s_(4)), (float)s_(10), 1, (float)s_(TOOL_H - 20), 0, C_LINE);
+	return x + s_(LOOK_INSET);
 }
 
 /* a name cut to fit `maxw` px with an ellipsis, so a long table name never ends in the middle of a letter */
@@ -734,7 +734,7 @@ static int tbtn_i(struct vk_canvas *c, int *x, const char *lab, int icon, int ki
 	int isz = s_(16), w = vk_text_width(ui.font, VK_REGULAR, s_(13), lab) + s_(34) + isz;
 	struct vui_rect r = R(*x, s_(7), w, s_(TOOL_H - 14));
 	int hit = vui_button(&ui, r, "", kind, enabled);
-	uint32_t col = !enabled ? C_OFF : kind ? C_LIGHT : C_TEXT;
+	uint32_t col = !enabled ? C_OFF : C_TEXT;
 	int ix = r.x + s_(10), iy = r.y + (r.h - isz) / 2;
 	if (icon >= 0) vk_icon(c, icon, ix, iy, isz, col);
 	else {
@@ -744,7 +744,7 @@ static int tbtn_i(struct vk_canvas *c, int *x, const char *lab, int icon, int ki
 		vk_line(c, (float)(ix + isz - s_(2)), cy, (float)(ix + isz - s_(7)), cy + s_(5), t, col);
 	}
 	vk_text(c, ui.font, VK_REGULAR, s_(13), r.x + s_(14) + isz, r.y, r.h, lab, col, w);
-	*x += w + s_(4);
+	*x += w + s_(LOOK_TIGHT);
 	return hit;
 }
 
@@ -753,9 +753,9 @@ static void toolbar(struct vk_canvas *c)
 {
 	int s = win->scale;
 	vk_rrect(c, 0, 0, (float)c->w, (float)s_(TOOL_H), 0, C_PANEL);
-	vk_rrect(c, 0, (float)(s_(TOOL_H) - s), (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)(s_(TOOL_H) - s), (float)c->w, 1, 0, C_LINE);
 	vui_top_row(&ui, R(0, 0, c->w, s_(TOOL_H)));       /* the window buttons; the row's free part moves the window */
-	int x = s_(LOOK_DOTS_W - 4), design = mode == M_DESIGN, data = !design;
+	int x = s_(LOOK_DOTS_W), design = mode == M_DESIGN, data = !design;
 	{
 		/* the three-dot menu: top right, as in every app (maintainer, 2026-11-24) */
 		struct vui_rect fr = R(c->w - s_(TOOL_H - 4), s_(7), s_(TOOL_H - 14), s_(TOOL_H - 14));
@@ -802,14 +802,14 @@ static void toolbar(struct vk_canvas *c)
 
 static void navpane(struct vk_canvas *c)
 {
-	int s = win->scale, w = s_(NAV_W), y0 = s_(TOOL_H);
+	int w = s_(NAV_W), y0 = s_(TOOL_H);
 	vk_rrect(c, 0, (float)y0, (float)w, (float)(c->h - y0), 0, C_PANEL);
-	vk_rrect(c, (float)w, (float)y0, (float)s, (float)(c->h - y0), 0, C_LINE);
+	vk_rrect(c, (float)w, (float)y0, 1, (float)(c->h - y0), 0, C_LINE);
 	int y = y0 + s_(8);
 	vk_icon(c, VK_ICON_DATABASE, s_(12), y + s_(4), s_(18), C_TEXT2);
 	vui_text(&ui, s_(38), y, s_(26), "All Tables", s_(14), C_TEXT, VK_SEMIBOLD, w - s_(50));
 	y += s_(34);
-	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), (float)s, 0, C_LINE);
+	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), 1, 0, C_LINE);
 	y += s_(8);
 	vui_text(&ui, s_(16), y, s_(20), "TABLES", s_(11), C_TEXT2, VK_SEMIBOLD, w);
 	y += s_(24);
@@ -838,7 +838,7 @@ static void navpane(struct vk_canvas *c)
 		y += s_(34);
 	}
 	y += s_(10);
-	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), (float)s, 0, C_LINE);
+	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), 1, 0, C_LINE);
 	y += s_(8);
 	vui_text(&ui, s_(16), y, s_(20), "VIEWS", s_(11), C_TEXT2, VK_SEMIBOLD, w);
 	y += s_(24);
@@ -884,7 +884,7 @@ static void tabstrip(struct vk_canvas *c)
 {
 	int s = win->scale, x0 = doc_x(), y = s_(TOOL_H), h = s_(TAB_H);
 	vk_rrect(c, (float)x0, (float)y, (float)(c->w - x0), (float)h, 0, C_PANEL);
-	vk_rrect(c, (float)x0, (float)(y + h - s), (float)(c->w - x0), (float)s, 0, C_LINE);
+	vk_rrect(c, (float)x0, (float)(y + h - s), (float)(c->w - x0), 1, 0, C_LINE);
 	int x = x0 + s_(6);
 	for (int i = 0; i < ntabs; i++) {
 		const char *nm = db->t[tabs[i].table].name;
@@ -942,12 +942,12 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 				if (tw > cw - s_(16)) tw = cw - s_(16);
 				vk_text(c, ui.font, VK_REGULAR, s_(13), num ? cx + cw - s_(8) - tw : cx + s_(8), y, rh, v, C_TEXT, cw - s_(16));
 			}
-			vk_rrect(c, (float)(cx + cw - s), (float)y, (float)s, (float)rh, 0, grid);
+			vk_rrect(c, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
 		}
-		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, (float)s, 0, grid);
+		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, 1, 0, grid);
 		/* the record selector */
 		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, !is_new && rec == sel ? C_ACCENT : C_PANEL);
-		vk_rrect(c, (float)(x0 + rsw - s), (float)y, (float)s, (float)rh, 0, C_BORDER);
+		vk_rrect(c, (float)(x0 + rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
 		const char *mark = is_new ? "*" : rec == sel ? ">" : "";
 		int mw = vk_text_width(ui.font, VK_SEMIBOLD, s_(13), mark);
 		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + (rsw - mw) / 2, y, rh, mark, C_TEXT, rsw);
@@ -962,11 +962,11 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 			int cx = x0 + rsw - hscroll_px + k * cw;
 			if (cx > x0 + W) break;
 			if (cx + cw <= x0 + rsw) continue;
-			vk_rrect(c, (float)(cx + cw - s), (float)y, (float)s, (float)rh, 0, grid);
+			vk_rrect(c, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
 		}
-		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, (float)s, 0, grid);
+		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, 1, 0, grid);
 		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, C_PANEL);
-		vk_rrect(c, (float)(x0 + rsw - s), (float)y, (float)s, (float)rh, 0, C_BORDER);
+		vk_rrect(c, (float)(x0 + rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
 	}
 	/* the selected cell */
 	int sp = sel >= 0 ? pos_of(sel) : -1;
@@ -1036,16 +1036,15 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 		char h[96];
 		snprintf(h, sizeof h, "%s%s", t->f[k].name, cur.sfield == k ? (cur.sdesc ? "  \xe2\x86\x93" : "  \xe2\x86\x91") : "");
 		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), cx + s_(8), y0, hh, h, C_TEXT, cw - s_(38));
-		vk_rrect(c, (float)(cx + cw - s), (float)y0, (float)s, (float)hh, 0, C_LINE);
+		vk_rrect(c, (float)(cx + cw - s), (float)y0, 1, (float)hh, 0, C_LINE);
 	}
 	vk_rrect(c, (float)x0, (float)y0, (float)rsw, (float)hh, 0, C_PANEL);
-	vk_rrect(c, (float)(x0 + rsw - s), (float)y0, (float)s, (float)hh, 0, C_BORDER);
-	vk_rrect(c, (float)x0, (float)(y0 + hh - s), (float)W, (float)s, 0, C_BORDER);
+	vk_rrect(c, (float)(x0 + rsw - s), (float)y0, 1, (float)hh, 0, C_BORDER);
+	vk_rrect(c, (float)x0, (float)(y0 + hh - s), (float)W, 1, 0, C_BORDER);
 }
 
 static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
 {
-	int s = win->scale;
 	struct vb_table *t = T();
 	query();
 	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, C_BG);
@@ -1056,7 +1055,7 @@ static void form(struct vk_canvas *c, int x0, int y0, int W, int H)
 	if (form_loaded != sel || form_tab != cur.table || form_version != version) form_load(sel);
 	int rec = sel;
 	int cw = W - s_(64) > s_(640) ? s_(640) : W - s_(64), cx = x0 + s_(32), y = y0 + s_(20);
-	vk_rrect_border(c, (float)cx, (float)y, (float)cw, (float)(t->nf * s_(72) + s_(16)), (float)s_(12), (float)s, C_TILE, C_BORDER);
+	vk_rrect_border(c, (float)cx, (float)y, (float)cw, (float)(t->nf * s_(72) + s_(16)), (float)s_(12), 1, C_TILE, C_BORDER);
 	y += s_(8);
 	for (int k = 0; k < t->nf && k < ff_cap; k++) {
 		const struct vb_field *f = &t->f[k];
@@ -1113,16 +1112,16 @@ static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 	vui_text(&ui, c1 + s_(8), top, rh, "Field Name", s_(13), C_TEXT, VK_SEMIBOLD, s_(240));
 	vui_text(&ui, c2 + s_(8), top, rh, "Data Type", s_(13), C_TEXT, VK_SEMIBOLD, s_(130));
 	vui_text(&ui, c3 + s_(8), top, rh, "Description (Optional)", s_(13), C_TEXT, VK_SEMIBOLD, W - (c3 - x0) - s_(16));
-	vk_rrect(c, (float)x0, (float)(top + rh - s), (float)W, (float)s, 0, C_BORDER);
+	vk_rrect(c, (float)x0, (float)(top + rh - s), (float)W, 1, 0, C_BORDER);
 	for (int i = 0; i < vis && ed_top + i < total; i++) {
 		int k = ed_top + i, y = top + rh + i * rh;
 		int selrow = k == ed_sel;
 		if (selrow && k < ed_n) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, C_HOVER);
-		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, (float)s, 0, grid);
+		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, 1, 0, grid);
 		vk_rrect(c, (float)x0, (float)y, (float)s_(RSW), (float)rh, 0, selrow && k < ed_n ? C_ACCENT : C_PANEL);
-		vk_rrect(c, (float)(c1 - s), (float)y, (float)s, (float)rh, 0, C_BORDER);
-		vk_rrect(c, (float)(c2 - s), (float)y, (float)s, (float)rh, 0, grid);
-		vk_rrect(c, (float)(c3 - s), (float)y, (float)s, (float)rh, 0, grid);
+		vk_rrect(c, (float)(c1 - s), (float)y, 1, (float)rh, 0, C_BORDER);
+		vk_rrect(c, (float)(c2 - s), (float)y, 1, (float)rh, 0, grid);
+		vk_rrect(c, (float)(c3 - s), (float)y, 1, (float)rh, 0, grid);
 		if (k >= ed_n) {                                         /* the empty row: click to add a field */
 			if (vui_row(&ui, R(c1, y, W - s_(RSW), rh), 0, 0)) { design_insert(ed_n); return; }
 			vk_text(c, ui.font, VK_REGULAR, s_(13), c1 + s_(8), y, rh, "Click to add a field", C_OFF, s_(240));
@@ -1147,7 +1146,7 @@ static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 	}
 	/* Field Properties of the selected field */
 	vk_rrect(c, (float)x0, (float)pt, (float)W, (float)(H - (pt - y0)), 0, C_PANEL);
-	vk_rrect(c, (float)x0, (float)pt, (float)W, (float)s, 0, C_LINE);
+	vk_rrect(c, (float)x0, (float)pt, (float)W, 1, 0, C_LINE);
 	vui_text(&ui, x0 + s_(14), pt + s_(8), s_(24), "Field Properties", s_(13), C_TEXT, VK_SEMIBOLD, s_(200));
 	int ty = pt + s_(34);
 	vk_rrect(c, (float)(x0 + s_(14)), (float)(ty + s_(24)), (float)(vk_text_width(ui.font, VK_SEMIBOLD, s_(12), "General") + s_(4)), (float)(2 * s), 0, C_ACCENT);
@@ -1176,9 +1175,9 @@ static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 
 static void navigator(struct vk_canvas *c, int x0, int y0, int W)
 {
-	int s = win->scale, h = s_(NAVBAR_H);
+	int h = s_(NAVBAR_H);
 	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)h, 0, C_PANEL);
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)s, 0, C_LINE);
+	vk_rrect(c, (float)x0, (float)y0, (float)W, 1, 0, C_LINE);
 	query();
 	int p = sel >= 0 ? pos_of(sel) : -1, x = x0 + s_(10), y = y0 + s_(4), bh = h - s_(8), bw = s_(34);
 	vui_text(&ui, x, y, bh, "Record:", s_(13), C_TEXT2, VK_REGULAR, s_(60));
@@ -1191,7 +1190,7 @@ static void navigator(struct vk_canvas *c, int x0, int y0, int W)
 	if (p >= 0) snprintf(pos, sizeof pos, "%d of %d", p + 1, nidx);
 	else snprintf(pos, sizeof pos, "%s %d", sel >= 0 ? "not shown, of" : "of", nidx);
 	int pw = s_(100);
-	vk_rrect_border(c, (float)x, (float)y, (float)pw, (float)bh, (float)s_(6), (float)s, C_FIELD, C_BORDER);
+	vk_rrect_border(c, (float)x, (float)y, (float)pw, (float)bh, (float)s_(6), 1, C_FIELD, C_BORDER);
 	label(c, R(x, y, pw, bh), pos, C_TEXT);
 	x += pw + s_(6);
 	if (vui_button(&ui, R(x, y, bw, bh), ">", 0, nidx > 0 && (p < 0 || p + 1 < nidx))) show_pos(p + 1);
@@ -1216,9 +1215,9 @@ static void navigator(struct vk_canvas *c, int x0, int y0, int W)
 
 static void status_line(struct vk_canvas *c)
 {
-	int s = win->scale, y = win->h - s_(ST_H), x0 = doc_x();
+	int y = win->h - s_(ST_H), x0 = doc_x();
 	vk_rrect(c, (float)x0, (float)y, (float)c->w, (float)s_(ST_H), 0, C_PANEL);
-	vk_rrect(c, (float)x0, (float)y, (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, (float)x0, (float)y, (float)c->w, 1, 0, C_LINE);
 	static const char *const mname[3] = { "Datasheet View", "Form View", "Design View" };
 	vk_text(c, ui.font, VK_SEMIBOLD, s_(12), x0 + s_(12), y, s_(ST_H), mname[mode], C_TEXT, s_(160));
 	char left[400];
@@ -1295,7 +1294,7 @@ static void draw_popup(struct vk_canvas *c)
 	int s = win->scale, px, py, pw, ph;
 	pop_geom(&px, &py, &pw, &ph);
 	struct vb_table *t = T();
-	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), (float)s, C_TILE, C_BORDER);
+	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
 	int x = px + s_(14), y = py + s_(10), w = pw - s_(28);
 	if (popup == P_MENU) {
 		static const char *const items[5] = { "New", "Open...", "Save", "Save as...", "Export this table to CSV (.csv)..." };
@@ -1660,7 +1659,7 @@ static const struct da_spec spec = {
 int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
-	int secs = 0, lw = 1300, lh = 780;
+	int secs = 0, lw = LOOK_WIDTH(804), lh = 804;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

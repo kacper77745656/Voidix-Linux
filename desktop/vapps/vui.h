@@ -39,6 +39,8 @@ struct vui {
 	int click, rclick;                    /* a left / right click completed since the last picture */
 	int click_x, click_y;                 /* where the left button went down */
 	int press;                            /* the left button went down since the last picture */
+	int recoil;                          /* visual displacement only, separate from the list offset */
+	long long recoil_start;
 	int scroll;                           /* wheel movement since the last picture (physical px) */
 	int had_input;                        /* this picture follows a click, a press or a key */
 	int nid, active, focus;               /* widget numbers in call order; the one being held; the text field with the keys */

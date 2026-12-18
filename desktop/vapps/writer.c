@@ -1401,7 +1401,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	int s = win->scale, gx[G_COUNT], gy[G_COUNT];
 	tb_rows(win->w, gx, gy);
 	vk_rrect(c, 0, 0, (float)c->w, (float)G.tb_h, 0, C_PANEL);
-	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)(G.tb_h - s), (float)c->w, 1, 0, C_LINE);
 	vui_top_row(&ui, R(0, 0, c->w, LOOK_TOP * s));          /* the window buttons; the row's free part moves the window */
 	struct info in = look();
 	int head = in.head != 0;
@@ -1461,7 +1461,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 		else if (in.size > 0) snprintf(lab, sizeof lab, "%d", in.size);
 		else snprintf(lab, sizeof lab, "-");
 		int px = 15 * s, tw = vk_text_width(ui.font, VK_REGULAR, px, lab);
-		vk_rrect_border(c, (float)(x + bw + 4 * s), (float)y, (float)(46 * s), (float)bw, (float)(8 * s), (float)s, C_FIELD, C_BORDER);
+		vk_rrect_border(c, (float)(x + bw + 4 * s), (float)y, (float)(46 * s), (float)bw, (float)(8 * s), 1, C_FIELD, C_BORDER);
 		vk_text(c, ui.font, VK_REGULAR, px, x + bw + 4 * s + (46 * s - tw) / 2, y, bw, lab, en ? C_TEXT : C_OFF, 46 * s);
 	}
 	/* colour */
@@ -1550,8 +1550,8 @@ static void draw_doc(struct vk_canvas *c, int focused)
 	if (scroll_y > m) scroll_y = m;
 	if (scroll_y < 0) scroll_y = 0;
 	vk_rrect(c, (float)G.paper_x, (float)dr.y, (float)G.paper_w, (float)dr.h, 0, C_PAPER);
-	vk_rrect(c, (float)(G.paper_x - s), (float)dr.y, (float)s, (float)dr.h, 0, C_BORDER);
-	vk_rrect(c, (float)(G.paper_x + G.paper_w), (float)dr.y, (float)s, (float)dr.h, 0, C_BORDER);
+	vk_rrect(c, (float)(G.paper_x - s), (float)dr.y, 1, (float)dr.h, 0, C_BORDER);
+	vk_rrect(c, (float)(G.paper_x + G.paper_w), (float)dr.y, 1, (float)dr.h, 0, C_BORDER);
 	int oy = content_origin_y(), top = dr.y, bot = dr.y + dr.h;
 	int p0, l0;
 	line_at_y(top - oy, &p0, &l0);
@@ -1637,7 +1637,7 @@ static void status_bar(struct vk_canvas *c)
 {
 	int s = win->scale, y = c->h - G.status_h;
 	vk_rrect(c, 0, (float)y, (float)c->w, (float)G.status_h, 0, C_PANEL);
-	vk_rrect(c, 0, (float)y, (float)c->w, (float)s, 0, C_LINE);
+	vk_rrect(c, 0, (float)y, (float)c->w, 1, 0, C_LINE);
 	char left[PATH_MAX + 64];
 	if (status[0]) snprintf(left, sizeof left, "%s", status);
 	else snprintf(left, sizeof left, "%s%s", file_path[0] ? base_of(file_path) : "Not saved yet", doc->modified ? "  -  unsaved changes" : "");
@@ -1670,7 +1670,7 @@ static void draw_popup(struct vk_canvas *c)
 		int sw = 30 * s, pw = 4 * sw + 5 * 6 * s, ph = 2 * sw + 3 * 6 * s;
 		int px = pa.x, py = pa.y + pa.h + 4 * s;
 		if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
-		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), (float)s, C_TILE, C_BORDER);
+		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
 		int pick = -1;
 		for (int i = 0; i < WD_NCOLOURS; i++) {
 			struct vui_rect r = R(px + 6 * s + (i % 4) * (sw + 6 * s), py + 6 * s + (i / 4) * (sw + 6 * s), sw, sw);
@@ -1683,7 +1683,7 @@ static void draw_popup(struct vk_canvas *c)
 		pop_size(&pw, &ph, &n);
 		int px = pa.x, py = pa.y + pa.h + 4 * s;
 		if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
-		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), (float)s, C_TILE, C_BORDER);
+		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
 		int pick = -1;
 		for (int i = 0; i < n; i++) {
 			struct vui_rect r = R(px + 4 * s, py + 4 * s + i * ih, pw - 8 * s, ih);
@@ -1825,7 +1825,7 @@ static void draw_modal(struct vk_canvas *c)
 	int ch = 150 * s + (lines ? lines * 22 * s + 6 * s : 0);
 	if (modal == M_SAVEAS) ch = 236 * s + lines * 22 * s;
 	struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
-	vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)(14 * s), (float)s, C_TILE, C_BORDER);
+	vk_rrect_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)(14 * s), 1, C_TILE, C_BORDER);
 	vui_text(&ui, cr.x + 24 * s, cr.y + 18 * s, 28 * s, modal_title, 16 * s, C_TEXT, VK_SEMIBOLD, cr.w - 48 * s);
 	int ty = cr.y + 58 * s;
 	int bw = 110 * s, bh = 36 * s, by = cr.y + ch - 24 * s - bh, rx = cr.x + cr.w - 24 * s;
@@ -2144,7 +2144,7 @@ int main(int argc, char **argv)
 	char *rh = realpath(h, NULL);
 	if (rh) home = rh;
 	else vk_set(&home, "%s", h);
-	int secs = 0, lw = 1160, lh = 780;
+	int secs = 0, lw = LOOK_WIDTH(720), lh = 720;
 	const char *file = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);

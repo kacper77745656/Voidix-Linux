@@ -44,6 +44,8 @@ struct priv {
 	struct zxdg_decoration_manager_v1 *dm;
 	struct zxdg_toplevel_decoration_v1 *deco;
 	struct wl_surface *surf;
+	struct wl_callback *frame;
+	int frame_pending;
 	struct xdg_surface *xs;
 	struct xdg_toplevel *top;
 	struct wl_pointer *ptr;
@@ -161,6 +163,27 @@ void vwin_moved(struct vwin *w, int y, int h, int dy)
 	p->mv_set = 1; p->mv_y = y; p->mv_h = h; p->mv_dy = dy;
 }
 
+static void frame_ready(void *data, struct wl_callback *cb, uint32_t time)
+{
+	struct priv *p = data;
+	(void)time;
+	wl_callback_destroy(cb);
+	p->frame = NULL;
+	vwin_redraw(p->pub);
+}
+
+void vwin_next_frame(struct vwin *w)
+{
+	static const struct wl_callback_listener listener = { frame_ready };
+	struct priv *p = w->priv;
+	if (p->frame) return;
+	p->frame = wl_surface_frame(p->surf);
+	if (p->frame) {
+		wl_callback_add_listener(p->frame, &listener, p);
+		p->frame_pending = 1;
+	}
+}
+
 static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
@@ -209,7 +232,12 @@ static void do_draw(struct priv *p)
 	}
 	struct vk_box box[16];                          /* (vcomp takes 16 boxes a picture; more: all of it, srv_priv.h) */
 	int n = vk_dmg_find(&b->dmg, b->map, w->w, w->h, (const int (*)[2])p->touch, p->ntouch, w->touched_sure, box, 16);
-	if (n == 0 && !mv) return;                       /* the same picture as last time: nothing to tell the compositor */
+	int callback = p->frame_pending;
+	p->frame_pending = 0;
+	if (n == 0 && !mv) {
+		if (callback) wl_surface_commit(p->surf); /* two frames can round to the same pixel */
+		return;
+	}
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, b->b, 0, 0);
 	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
@@ -879,6 +907,7 @@ void vwin_destroy(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	buf_free(&p->buf);
+	if (p->frame) wl_callback_destroy(p->frame);
 	if (p->scroll) voidix_scroll_v1_destroy(p->scroll);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);
 	xdg_toplevel_destroy(p->top);

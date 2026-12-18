@@ -27,22 +27,22 @@ cat > $T/script <<S
 2500 chord 29 42 47
 2700 key 28
 3300 shot $T/c.ppm
-3400 down 277 248
-3450 move 300 248
-3500 move 315 248
+3400 down 274 248
+3450 move 297 248
+3500 move 312 248
 3550 up
 3600 chord 29 42 46
 3900 clipsave $T/clip.txt
-4000 click 548 196
+4000 click 545 196
 4700 type echo tab2
 4800 key 28
 5300 shot $T/d.ppm
 5400 rclick 600 400
 5600 key 28
 6100 shot $T/e.ppm
-6300 click 694 196
+6300 click 691 196
 6900 shot $T/f.ppm
-7000 click 309 194
+7000 click 306 194
 7800 type stty size
 7900 key 28
 8500 shot $T/g.ppm

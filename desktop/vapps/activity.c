@@ -816,10 +816,10 @@ static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){
 
 static void tile(int x, int y, int w, int h, const char *label, const char *value, const char *sub)
 {
-	vk_rrect(ui.cv, (float)VX(&ui, x), (float)VY(&ui, y), (float)w, (float)h, (float)S(&ui, 12), C_TILE);
-	int px = x + S(&ui, 14), pw = w - S(&ui, 28);
+	vk_rrect_border(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, LOOK_INSET), 1, C_PANEL, C_BORDER);
+	int px = x + S(&ui, LOOK_INSET), pw = w - S(&ui, 2 * LOOK_INSET);
 	vui_text(&ui, px, y + S(&ui, 10), S(&ui, 18), label, S(&ui, 12), C_TEXT2, VK_SEMIBOLD, pw);
-	vui_text(&ui, px, y + S(&ui, 30), S(&ui, 30), value, S(&ui, 22), C_TEXT, VK_SEMIBOLD, pw);
+	vui_text(&ui, px, y + S(&ui, 30), S(&ui, 30), value, S(&ui, LOOK_GROUP), C_TEXT, VK_SEMIBOLD, pw);
 	if (sub && sub[0]) vui_text(&ui, px, y + S(&ui, 62), S(&ui, 18), sub, S(&ui, 12), C_TEXT2, VK_REGULAR, pw);
 }
 
@@ -842,7 +842,7 @@ static void draw_tiles(int x, int y, int w, int *bottom)
 	snprintf(s[4], sizeof s[4], "%s", tot.gpu >= 0 ? "busiest engine" : samples > 1 ? "no app uses it" : "");
 	if (tot.temp > -200) snprintf(v[5], sizeof v[5], "%.0f °C", tot.temp); else snprintf(v[5], sizeof v[5], "-");
 	snprintf(s[5], sizeof s[5], "processor");
-	int gap = S(&ui, 10), per = 6;
+	int gap = S(&ui, LOOK_GAP), per = 6;
 	if ((w - 5 * gap) / 6 < S(&ui, 190)) per = 3;                 /* the rates need room ("R 588.3 MB/s"): two rows of three */
 	int tw = (w - (per - 1) * gap) / per, th = S(&ui, 88);
 	for (int i = 0; i < 6; i++) {
@@ -1028,7 +1028,7 @@ static void thumb_of(struct vui_rect area, int lh, int off, int *ty, int *th)
 
 static void draw_thumb(struct vk_canvas *cv, struct vui_rect area, int ty, int th)
 {
-	if (th > 0) vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_BORDER);
+	if (th > 0) vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
 }
 
 /* Scrolling the list alone (2026-11-22, maintainer: scrolling Activity cost about 90 % of a core and up to 100 pictures a second;
@@ -1054,7 +1054,11 @@ static int scroll_only(struct vwin *wv, struct vk_canvas *cv)
 	if (ui.click || ui.rclick || ui.press || ui.nkeys || ui.down || ui.active >= 0) return 0;
 	if ((last.mx >= 0 && !in_rect(a, last.mx, last.my)) || (ui.mx >= 0 && !in_rect(a, ui.mx, ui.my))) return 0;
 	int max = last.list_h > a.h ? last.list_h - a.h : 0, off = last.off;
-	if (ui.scroll && ui.mx >= 0) off += ui.scroll;
+	if (ui.recoil) return 0;
+	if (ui.scroll && ui.mx >= 0) {
+		off += ui.scroll;
+		if (max && !wv->scroll_wheel && (off < 0 || off > max)) return 0;
+	}
 	off = off > max ? max : off < 0 ? 0 : off;
 	int d = off - last.off;
 	if (d >= a.h || -d >= a.h) return 0;
@@ -1199,7 +1203,7 @@ static void draw_whole(struct vk_canvas *cv)
 {
 	int had_input = ui.had_input;
 	vk_fill(cv, C_BG);
-	int pad = S(&ui, 24), x = pad, w = cv->w - 2 * pad, y = S(&ui, 7);
+	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, 7);
 	/* the window buttons on the title's line, as near the corner as Terminal's (maintainer, 2026-12-15: they were 37 px down);
 	   its free part moves the window */
 	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, LOOK_TOP)));
@@ -1218,7 +1222,7 @@ static void draw_whole(struct vk_canvas *cv)
 	c.cpu = c.mem - S(&ui, 80);
 	header(c, y);
 	y += S(&ui, 34);
-	vk_rrect(cv, (float)x, (float)y, (float)w, (float)S(&ui, 1), 0, C_LINE);
+	vk_rrect(cv, (float)x, (float)y, (float)w, 1, 0, C_LINE);
 	int note_h = note[0] ? S(&ui, 30) : 0;
 	struct vui_rect area = R(x, y + S(&ui, 2), w, cv->h - y - S(&ui, 2) - note_h - S(&ui, 8));
 	if (area.h < S(&ui, 40)) area.h = S(&ui, 40);
@@ -1356,7 +1360,7 @@ int main(int argc, char **argv)
 		print_table(print == 2);
 		return 0;
 	}
-	win = vwin_create("Activity", "activity", 880, 640, 620, 440, &ops, NULL);
+	win = vwin_create("Activity", "activity", LOOK_WIDTH(640), 640, 620, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
 	sample();

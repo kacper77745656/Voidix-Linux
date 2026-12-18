@@ -7,9 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 uint32_t vui_theme[13] = {
-	VK_RGB(LOOK_BG), VK_RGB(LOOK_PANEL), VK_RGB(LOOK_LINE), VK_RGB(LOOK_BORDER),
+	VK_RGB(LOOK_BG), VK_RGB(LOOK_PANEL), LOOK_DIVIDER, LOOK_HAIRLINE,
 	VK_RGB(LOOK_SELECTED), VK_RGB(LOOK_ACCENT_DEFAULT), VK_RGB(LOOK_LIGHT), VK_RGB(LOOK_TEXT),
-	VK_RGB(LOOK_MUTED), VK_RGB(LOOK_DISABLED), VK_RGB(LOOK_TILE), VK_RGB(LOOK_FIELD), VK_RGB(LOOK_DANGER),
+	VK_RGB(LOOK_MUTED), VK_RGB(LOOK_DISABLED), VK_RGB(LOOK_TILE), VK_RGB(LOOK_FIELD), VK_RGB(LOOK_ERROR),
 };
 
 void vui_init(struct vui *ui, struct vwin *w)
@@ -268,7 +268,7 @@ int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint
 
 void vui_divider(struct vui *ui, int x, int y, int w)
 {
-	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)w, (float)(ui->s > 1 ? ui->s : 1), 0, C_LINE);
+	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)w, 1, 0, C_LINE);
 }
 
 int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, int enabled)
@@ -277,10 +277,12 @@ int vui_button(struct vui *ui, struct vui_rect r, const char *text, int kind, in
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
 	uint32_t fill = kind == 1 ? (held ? accent_dim : hover ? accent_hover : C_ACCENT)
-	              : kind == 2 ? (held ? VK_RGB(0x91343b) : hover ? VK_RGB(0xb94a50) : C_DANGER)
-	              : (held ? C_ACCENT : hover ? C_HOVER : C_TILE);
+	              : kind == 2 ? (held ? VK_RGB(0x91343b) : hover ? VK_RGB(0xb94a50) : VK_RGB(LOOK_DANGER))
+	              : (held ? C_HOVER : hover ? VK_RGB(LOOK_BORDER) : C_TILE);
 	if (!enabled) fill = C_PANEL;
-	vk_rrect(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)S(ui, 8), fill);
+	vk_rrect_border(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, S(ui, LOOK_GAP), 1, fill, C_BORDER);
+	/* Icon buttons supply their own content. */
+	if (!text[0]) return clicked;
 	int px = S(ui, 14);
 	int tw = vk_text_width(ui->font, VK_SEMIBOLD, px, text);
 	if (tw > r.w - S(ui, 12)) tw = r.w - S(ui, 12);
@@ -299,7 +301,7 @@ int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int
 		state(ui, id, p, &hover, &held, &clicked);
 		if (!enabled) hover = held = clicked = 0;
 		if (i == sel || hover) {
-			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : C_BORDER;
+			uint32_t fill = i == sel ? (enabled ? (hover ? accent_hover : C_ACCENT) : accent_dim) : VK_RGB(LOOK_BORDER);
 			int in = S(ui, 2);
 			vk_rrect(ui->cv, (float)VX(ui, p.x + in), (float)VY(ui, p.y + in), (float)(p.w - 2 * in), (float)(p.h - 2 * in), (float)S(ui, 6), fill);
 		}
@@ -318,10 +320,10 @@ int vui_toggle(struct vui *ui, int x, int y, int on, int enabled)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	if (!enabled) hover = held = clicked = 0;
-	uint32_t track = !enabled ? (on ? accent_dim : C_PANEL) : on ? (hover ? accent_hover : C_ACCENT) : (hover ? C_BORDER : C_TILE);
-	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, y), (float)r.w, (float)r.h, (float)r.h / 2, track);
-	float kx = on ? (float)(x + r.w - r.h) + (float)S(ui, 3) : (float)x + (float)S(ui, 3);
-	vk_circle(ui->cv, (float)VX(ui, (int)kx) + (float)(r.h - S(ui, 6)) / 2, (float)VY(ui, y) + (float)r.h / 2, (float)(r.h - S(ui, 6)) / 2,
+	uint32_t track = !enabled ? (on ? accent_dim : C_PANEL) : on ? (hover ? accent_hover : C_ACCENT) : (hover ? VK_RGB(LOOK_BORDER) : C_TILE);
+	vk_rrect_border(ui->cv, VX(ui, x), VY(ui, y), r.w, r.h, r.h / 2, 1, track, C_BORDER);
+	int kx = on ? x + r.w - r.h + S(ui, 3) : x + S(ui, 3);
+	vk_circle(ui->cv, (float)VX(ui, kx) + (float)(r.h - S(ui, 6)) / 2, (float)VY(ui, y) + (float)r.h / 2, (float)(r.h - S(ui, held ? 4 : 6)) / 2,
 	          enabled ? C_TEXT : C_OFF);
 	return clicked;
 }
@@ -539,7 +541,7 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 	}
 	/* draw */
 	int rad = S(ui, 8);
-	vk_rrect_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)rad, (float)S(ui, 1),
+	vk_rrect_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)rad, focused ? S(ui, 1) : 1,
 	                C_FIELD, focused ? C_ACCENT : hover ? C_OFF : C_BORDER);
 	char shown[256];
 	const char *text = buf;
@@ -632,12 +634,40 @@ void vui_buf_free(char **buf, size_t *cap)
 
 /* ---- scroll area ------------------------------------------------------------------------------------------------------- */
 
+/* Only touchpad motion beyond a scrollable list's end stretches the view.
+   Hit testing uses shy too. Wheel steps, dragging and animations Off stay exact. */
+static int recoil(struct vui *ui, int excess, int moved)
+{
+	if (!excess && !ui->recoil) return 0;
+	int duration = look_anim_ms(vwin_look(ui->win));
+	if (!duration || ui->win->scroll_wheel || ui->down || ui->had_input || moved) {
+		ui->recoil = 0;
+		return 0;
+	}
+	long long now = vwin_now_ms(), elapsed = now - ui->recoil_start;
+	if (elapsed >= duration) ui->recoil = 0;
+	int remaining = ui->recoil ? duration - (int)elapsed : 0;
+	int shift = ui->recoil * remaining * remaining / (duration * duration);
+	if (excess) {
+		int limit = S(ui, LOOK_INSET);
+		shift -= excess / 3;
+		ui->recoil = shift = shift < -limit ? -limit : shift > limit ? limit : shift;
+		ui->recoil_start = now;
+	}
+	if (shift) vwin_next_frame(ui->win);
+	else ui->recoil = 0;
+	return shift;
+}
+
 void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset)
 {
 	int max = content_h > r.h ? content_h - r.h : 0;
-	if (vui_over(ui, r) && ui->scroll) { *offset += ui->scroll; ui->scroll = 0; }
-	if (*offset > max) *offset = max;
-	if (*offset < 0) *offset = 0;
+	int delta = vui_over(ui, r) ? ui->scroll : 0;
+	if (delta) ui->scroll = 0;
+	int wanted = *offset + delta;
+	*offset = wanted < 0 ? 0 : wanted > max ? max : wanted;
+	int shift = recoil(ui, max && delta ? wanted - *offset : 0,
+	                   !max || (delta && wanted == *offset) || (*offset > 0 && *offset < max));
 	/* The area is drawn straight into the window's picture, through a canvas that is the part of it inside r: what the
 	   widgets draw until vui_scroll_end is cut off at the area's edges. (Until the review of 2026-11 every picture got a
 	   copy of the area made, drawn into and copied back: 7 MB allocated and copied twice for each picture of a full window.) */
@@ -652,7 +682,7 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	ui->cv = &ui->area;
 	ui->ox += x0;
 	ui->oy += y0 - ui->shy;
-	ui->shy = -*offset;
+	ui->shy = shift - *offset;
 	ui->clip = r;
 	ui->clip_on = 1;
 }

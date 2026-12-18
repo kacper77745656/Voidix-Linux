@@ -59,7 +59,6 @@ static struct {
 	int stride;                               /* in pixels */
 } pic;
 static uint32_t *view_base;                   /* the picture at the window's size (the picture itself if it is the same) */
-static uint32_t *view_dim;                    /* dimmed */
 static int view_w, view_h, view_owned;
 
 /* the selection (window pixels) */
@@ -85,8 +84,7 @@ static void finish_area(int saved);
 static void drop_views(void)
 {
 	if (view_owned) free(view_base);
-	free(view_dim);
-	view_base = view_dim = NULL;
+	view_base = NULL;
 	view_w = view_h = view_owned = 0;
 }
 
@@ -97,24 +95,22 @@ static void drop_picture(void)
 	memset(&pic, 0, sizeof pic);
 }
 
-/* The picture and a dimmed copy at the size of the window, built when the window's size is known. */
+/* The picture at the size of the window, built when the window's size is known. */
 static int ensure_views(int W, int H)
 {
 	if (view_base && view_w == W && view_h == H) return 0;
 	drop_views();
 	if (!pic.px || W < 1 || H < 1) return -1;
 	size_t n = (size_t)W * (size_t)H;
-	view_dim = malloc(n * 4);
-	if (!view_dim) return -1;
 	if (pic.w == W && pic.h == H && pic.stride == W) {
 		view_base = (uint32_t *)pic.px;
 		view_owned = 0;
 	} else {
 		view_base = malloc(n * 4);
-		if (!view_base) { free(view_dim); view_dim = NULL; return -1; }
+		if (!view_base) return -1;
 		view_owned = 1;
 		int *xs = malloc((size_t)W * sizeof *xs);
-		if (!xs) { free(view_base); free(view_dim); view_base = view_dim = NULL; view_owned = 0; return -1; }
+		if (!xs) { free(view_base); view_base = NULL; view_owned = 0; return -1; }
 		for (int x = 0; x < W; x++) xs[x] = (int)((long long)x * pic.w / W);
 		for (int y = 0; y < H; y++) {
 			const uint32_t *src = pic.px + (size_t)((long long)y * pic.h / H) * (size_t)pic.stride;
@@ -122,10 +118,6 @@ static int ensure_views(int W, int H)
 			for (int x = 0; x < W; x++) dst[x] = src[xs[x]];
 		}
 		free(xs);
-	}
-	for (size_t i = 0; i < n; i++) {                       /* a little over half the brightness */
-		uint32_t p = view_base[i];
-		view_dim[i] = 0xff000000u | ((p >> 1) & 0x007f7f7fu) | ((p >> 3) & 0x001f1f1fu);
 	}
 	view_w = W; view_h = H;
 	return 0;
@@ -403,8 +395,13 @@ static void pill(struct vk_canvas *c, int cx, int top, const char *text, int px)
 {
 	int tw = vk_text_width(win->font, VK_REGULAR, px, text);
 	int pad = S_(10), h = px + S_(12);
-	vk_rrect(c, (float)(cx - tw / 2 - pad), (float)top, (float)(tw + 2 * pad), (float)h, (float)h / 2, VK_RGBA(LOOK_BG, 0xe6));
+	vk_rrect(c, (float)(cx - tw / 2 - pad), (float)top, (float)(tw + 2 * pad), (float)h, (float)h / 2, C_TILE);
 	vk_text(c, win->font, VK_REGULAR, px, cx - tw / 2, top, h, text, C_TEXT, tw + 4);
+}
+
+static inline uint32_t dim_pixel(uint32_t p)
+{
+	return 0xff000000u | ((p >> 1) & 0x007f7f7fu) | ((p >> 3) & 0x001f1f1fu);
 }
 
 static void draw_area(struct vk_canvas *c)
@@ -412,23 +409,26 @@ static void draw_area(struct vk_canvas *c)
 	int W = c->w, H = c->h;
 	if (ensure_views(W, H)) { for (int i = 0; i < W * H; i++) c->pix[i] = 0xff000000u; return; }
 	int top = vk_top(c), bottom = vk_bottom(c);
-	for (int y = top; y < bottom; y++)
-		memcpy(vk_row(c, y), view_dim + (size_t)y * W, (size_t)W * 4);
 	int sx, sy, sw, sh;
 	sel_rect(&sx, &sy, &sw, &sh);
+	/* Dim just the damaged rows directly into the Wayland buffer. Each
+	   pixel is written once, with no second screen-sized picture. */
+	for (int y = top; y < bottom; y++) {
+		const uint32_t *src = view_base + (size_t)y * W;
+		uint32_t *dst = vk_row(c, y);
+		int inside = have_sel && y >= sy && y < sy + sh && sw > 0;
+		int a = inside ? (sx < 0 ? 0 : sx > W ? W : sx) : 0;
+		int b = inside ? (sx + sw > W ? W : sx + sw < a ? a : sx + sw) : 0;
+		for (int x = 0; x < a; x++) dst[x] = dim_pixel(src[x]);
+		for (int x = a; x < b; x++) dst[x] = src[x] | 0xff000000u;
+		for (int x = b; x < W; x++) dst[x] = dim_pixel(src[x]);
+	}
 	if (have_sel && sw > 0 && sh > 0) {
-		for (int y = sy; y < sy + sh && y < H; y++) {
-			if (y < top || y >= bottom) continue;
-			int x0 = sx < 0 ? 0 : sx, x1 = sx + sw > W ? W : sx + sw;
-			const uint32_t *src = view_base + (size_t)y * W;
-			uint32_t *dst = vk_row(c, y);
-			for (int x = x0; x < x1; x++) dst[x] = src[x] | 0xff000000u;
-		}
 		int t = S_(1);
-		fill(c, sx - t, sy - t, sw + 2 * t, t, VK_RGB(0xffffff));           /* the frame, just outside the picture */
-		fill(c, sx - t, sy + sh, sw + 2 * t, t, VK_RGB(0xffffff));
-		fill(c, sx - t, sy, t, sh, VK_RGB(0xffffff));
-		fill(c, sx + sw, sy, t, sh, VK_RGB(0xffffff));
+		fill(c, sx - t, sy - t, sw + 2 * t, t, C_TEXT);           /* the frame, just outside the picture */
+		fill(c, sx - t, sy + sh, sw + 2 * t, t, C_TEXT);
+		fill(c, sx - t, sy, t, sh, C_TEXT);
+		fill(c, sx + sw, sy, t, sh, C_TEXT);
 		int pw = (int)((long long)sw * pic.w / W), ph = (int)((long long)sh * pic.h / H);
 		char label[40];
 		snprintf(label, sizeof label, "%d \xc3\x97 %d", pw, ph);
@@ -438,11 +438,11 @@ static void draw_area(struct vk_canvas *c)
 		if (ly < 0) ly = 0;
 		if (lx < 0) lx = 0;
 		if (lx + lw > W) lx = W - lw;
-		vk_rrect(c, (float)lx, (float)ly, (float)lw, (float)lh, (float)S_(6), VK_RGBA(LOOK_BG, 0xe6));
+		vk_rrect(c, (float)lx, (float)ly, (float)lw, (float)lh, (float)S_(6), C_TILE);
 		vk_text(c, win->font, VK_SEMIBOLD, px, lx + S_(8), ly, lh, label, C_TEXT, tw + 4);
 	} else {
 		if (ptr_x >= 0 && ptr_y >= 0) {                                      /* hairlines through the pointer */
-			uint32_t line = VK_RGBA(0xffffff, 0x90);
+			uint32_t line = VK_RGBA(LOOK_TEXT, 0x90);
 			for (int x = 0; x < W; x++) c->pix[(size_t)ptr_y * W + x] = vk_blend(c->pix[(size_t)ptr_y * W + x], line, 255);
 			for (int y = 0; y < H; y++) c->pix[(size_t)y * W + ptr_x] = vk_blend(c->pix[(size_t)y * W + ptr_x], line, 255);
 		}
@@ -452,8 +452,9 @@ static void draw_area(struct vk_canvas *c)
 
 static void tile(struct vui_rect r, int icon, const char *title, const char *sub, int *clicked)
 {
-	if (vui_row(&ui, r, 0, (float)S_(12))) *clicked = 1;
-	vk_rrect_border(ui.cv, (float)r.x, (float)r.y, (float)r.w, (float)r.h, (float)S_(12), (float)S_(1), VK_RGBA(0x000000, 0), C_BORDER);
+	vk_rrect(ui.cv, r.x, r.y, r.w, r.h, S_(LOOK_INSET), C_PANEL);
+	if (vui_row(&ui, r, 0, (float)S_(LOOK_INSET))) *clicked = 1;
+	vk_rrect_border(ui.cv, (float)r.x, (float)r.y, (float)r.w, (float)r.h, (float)S_(LOOK_INSET), 1, VK_RGBA(0x000000, 0), C_BORDER);
 	vk_icon(ui.cv, icon, r.x + S_(18), r.y + S_(18), S_(28), C_LIGHT);
 	vui_text(&ui, r.x + S_(18), r.y + S_(52), S_(20), title, S_(15), C_TEXT, VK_SEMIBOLD, r.w - S_(36));
 	vui_text(&ui, r.x + S_(18), r.y + S_(72), S_(18), sub, S_(12), C_TEXT2, VK_REGULAR, r.w - S_(36));
@@ -463,12 +464,13 @@ static void draw_menu(struct vk_canvas *c)
 {
 	vui_begin(&ui, c);
 	vk_fill(c, C_BG);
-	int M = S_(24), W = c->w - 2 * M;
+	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
+	if (W > S_(LOOK_WIDTH(340))) { W = S_(LOOK_WIDTH(340)); M = (c->w - W) / 2; }
 	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
 	vui_top_area(&ui, R(0, 0, c->w, S_(70)), S_(LOOK_TOP));
-	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - M);
-	vui_text(&ui, M, S_(54), S_(20), "Take a picture of part of the screen, or all of it.", S_(13), C_TEXT2, VK_REGULAR, W);
-	vui_text(&ui, M, S_(74), S_(20), "Windows + Shift + S starts an area snip from anywhere.", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(20), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
+	vui_text(&ui, M, S_(54), S_(20), "Choose what to capture.", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, M, S_(74), S_(20), "Windows + Shift + S captures an area.", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {
 		long long left = fire_at - vwin_now_ms();
 		char msg[80];
@@ -477,21 +479,18 @@ static void draw_menu(struct vk_canvas *c)
 		vui_text(&ui, M, S_(130), S_(40), msg, S_(22), C_TEXT, VK_SEMIBOLD, W);
 		if (mode == M_WAIT && vui_button(&ui, R(M, S_(186), S_(110), S_(34)), "Cancel", 0, 1)) { mode = M_MENU; vwin_wake_at(win, 0); }
 	} else {
-		int gap = S_(12), tw = (W - gap) / 2, th = S_(104), ty = S_(112);
+		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(112);
 		int go_area = 0, go_full = 0;
 		tile(R(M, ty, tw, th), VK_ICON_SNIP, "Area", "Drag a box on the screen", &go_area);
 		tile(R(M + tw + gap, ty, tw, th), VK_ICON_IMAGE, "Full screen", "Everything you see", &go_full);
 		int dy = ty + th + S_(24);
 		vui_text(&ui, M, dy, S_(34), "Delay", S_(13), C_TEXT2, VK_REGULAR, S_(60));
 		static const int delays[] = { 0, 3, 5, 10 };
-		for (int i = 0; i < 4; i++) {
-			struct vui_rect r = R(M + S_(64) + i * S_(72), dy, S_(64), S_(34));
-			if (vui_row(&ui, r, delay_secs == delays[i], (float)S_(8))) delay_secs = delays[i];
-			char t[16];
-			if (delays[i]) snprintf(t, sizeof t, "%d s", delays[i]); else snprintf(t, sizeof t, "None");
-			int tw2 = vk_text_width(win->font, VK_REGULAR, S_(13), t);
-			vui_text(&ui, r.x + (r.w - tw2) / 2, r.y, r.h, t, S_(13), delay_secs == delays[i] ? C_TEXT : C_TEXT2, VK_REGULAR, r.w);
-		}
+		static const char *const labels[] = { "None", "3 s", "5 s", "10 s" };
+		int sel = 0;
+		while (sel < 3 && delays[sel] != delay_secs) sel++;
+		int picked = vui_choice(&ui, R(M + S_(64), dy, W - S_(64), S_(34)), labels, 4, sel, 1);
+		if (picked >= 0) delay_secs = delays[picked];
 		if (go_area || go_full) {
 			status[0] = 0;
 			pending_kind = go_area ? K_AREA : K_FULL;
@@ -633,7 +632,7 @@ int main(int argc, char **argv)
 	int secs = 0;
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);
 	vwin_set_prepare(prepare, NULL);
-	win = vwin_create("Snipping", "snipping", 460, 340, 380, 320, &ops, NULL);
+	win = vwin_create("Snipping", "snipping", LOOK_WIDTH(340), 340, 380, 320, &ops, NULL);
 	if (!win) return 1;
 	if (dbg) fprintf(stderr, "vsnip: window made, %dx%d scale %d, mode %d\n", win->w, win->h, win->scale, mode);
 	if (!cap) { fprintf(stderr, "vsnip: not allowed to take pictures of the screen\n"); vwin_destroy(win); return 1; }
