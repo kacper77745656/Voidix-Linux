@@ -1,3 +1,3 @@
 # Development notes
 
-Record m61 installation on the laptop
+Record Voidix design and personalisation direction
