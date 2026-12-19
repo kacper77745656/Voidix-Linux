@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. Development builds can load static and dynamically inserted Google verification scripts after an explicit Verify action. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -24,7 +24,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 
 ## 5. Verification backlog
 
-- Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA.
+- Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame returned HTTP 200, but a child script raised a TypeError.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -39,6 +39,8 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Mistral 4409693 added Uint8Array subarray and slice plus page-requested intervals that pause while hidden. Both builds, full suite, JS VM fuzzing and isolated HTTPS checks at both scales passed. The live frame error at line 732 reproduced in memory. No new kit.
 
 - 2026-12-19 · Mistral development added dynamic verification scripts. Both builds, the browser suite, JavaScript and URL fuzzing, and isolated HTTPS tests including cancellation at both scales passed. Integrity checks, embedded verification frames and live results remain open. No new kit.
 
