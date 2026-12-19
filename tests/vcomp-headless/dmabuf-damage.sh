@@ -20,8 +20,10 @@ cat > "$T/script" <<'SCRIPT'
 3700 dmg resize
 4700 dmg viewport
 5700 dmg scaled
-7000 quit
+6700 shot viewport.ppm
+7700 quit
 SCRIPT
+cd "$T"
 export HOME="$T/home" XDG_RUNTIME_DIR="$T/sock" WAYLAND_DISPLAY=wayland-0
 export HH_NO_DEBUG=1 HH_GPU_TEX=1 HH_FAKE_DMABUF=1 HH_TEST_DMABUF_IMPORT=1
 export VCOMP_APPS_CGROUP="$T/cg" VCOMP_APPS_UIDS="$T/uid" VCOMP_BACKGROUND="$T/absent"
@@ -48,3 +50,10 @@ awk '
 END { if (!first || !second || !resized || !viewport || !scaled) exit 1 }
 ' "$T/hh.log" || { cat "$T/hh.log"; exit 1; }
 echo 'PASS: rotating and scaled DMA-BUF damage stays small and geometry changes redraw the surface'
+python3 - <<'PY'
+from pathlib import Path
+pixels = Path("viewport.ppm").read_bytes().split(b"\n", 3)[3]
+updated = pixels.count(bytes.fromhex("3ac481"))
+assert updated == 400 * 200, f"only {updated} pixels updated through the viewport"
+print("PASS: scaled shared-memory damage updates the entire destination")
+PY

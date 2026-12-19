@@ -6,14 +6,15 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Generation 105 (m69) is installed for the next restart with the running m68 (Chromium 158.0.8127.36-11, generation 104) as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m70 (generation 106) fixes scaled window updates and Spotify login. It is installed for the next restart with the running m69 (generation 105) as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
 - Boot uses a single EFI image and LUKS2 root. Device identifiers belong in the local build environment.
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
-- Spotify runs under its own app ID on Wayland. Its launcher uses software rendering because GPU startup was unreliable in the headless compositor. The client uses its bundled Chromium Embedded Framework. A private xdg-open helper handles Spotify login links inside the same sandbox. No system tray or background service is added.
+- vcomp translates surface damage through the pending viewport before copying shared-memory pixels. Buffer damage is already in pixels.
+- Spotify runs under its own app ID on Wayland. Its launcher uses software rendering because GPU startup was unreliable in the headless compositor. The client uses its bundled Chromium Embedded Framework. A private GTK browser association opens Spotify login links in Chromium inside the same sandbox. Voidix draws the window buttons. No system tray or background service is added.
 - Chromium recreates its Widevine location hint in the memory profile at startup if the app account has a separate installation in `~/.config/WidevineCdm`. Component updates remain disabled.
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
 - Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Audio Recorder saves vaudio’s mix before speaker volume as 48 kHz 16-bit stereo WAV. On an unlocked desktop, vcomp keeps minimized Screen Recorder active during capture using vaudio’s recording list or the active video session. The app reports silence and dropped audio. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
@@ -27,7 +28,7 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 
 ## 5. Verification backlog
 
-- Check Spotify desktop sign-in by QR and browser, playback through vaudio, pause and resume while minimized, relaunch and logout on hardware. Verify the browser callback. Separately check protected playback in Chromium on m68.
+- Check the full Spotify panel at 2× on hardware, sign-in by QR and browser, playback through vaudio, pause and resume while minimized, relaunch and logout on hardware. Verify the browser callback. Separately check protected playback in Chromium on m68.
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
 - Check m67 audio capture during browser playback on a laptop, including minimizing and restoring. Check screen recording on hardware for 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
@@ -44,6 +45,8 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Built and installed local m70 (desktop 0.95, Spotify release 4). The scaled shared-memory test updated 20,000 of 80,000 pixels before the fix and all 80,000 after it. At 2× in hh, Spotify showed the login button and QR panel and opened Chromium. DMA-BUF damage, escape, package checks, kit dry run and installed file comparisons passed. Account sign-in and playback remain open.
 
 - 2026-12-19 · Built m69 with vx build, published the kit and verified its download. Installed generation 105 with 104 as fallback. Package verification, dependency and link routing checks, kit dry run and installed file comparisons passed. Spotify testing 1.3.12 rendered the sign-in screen in hh. Stable 1.3.4 stalled during startup. Account sign-in and playback remain unverified.
 

@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m70 (2026-12-19, local preview)
+- Fixed incomplete redraws in scaled windows, including Spotify’s missing sign-in controls at 2× [voidix-desktop].
+- Spotify uses Voidix window buttons and opens its sign-in page in Chromium inside Spotify’s sandbox [spotify].
+
 ## m69 (2026-12-19, Spotify preview for m68)
 - Added Spotify to Home using the official Linux desktop client, with its own sandbox and network permission. Sign-in and playback still need hardware checks [spotify].
 

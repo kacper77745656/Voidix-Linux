@@ -19,7 +19,7 @@ assert fields["name"] == "Spotify"
 assert fields["command"] == "/usr/bin/spotify"
 assert os.access(dest / fields["command"].lstrip("/"), os.X_OK)
 assert (dest / fields["icon"].lstrip("/")).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-assert not {"trusted", "user", "network", "x11"} & fields.keys()
+assert not {"trusted", "user", "network", "x11", "titlebar"} & fields.keys()
 assert not (app / "apt-keys").exists()
 policy = Path("chromium/policies/managed/voidix.json")
 assert (dest / "usr/share/voidix/app-etc/spotify" / policy).read_bytes() == (
@@ -52,8 +52,10 @@ with tempfile.TemporaryDirectory() as tmp:
     cmd = ["sh", "-c", script, "xdg-open"]
     url = "https://accounts.spotify.com/login?test=one&next=two"
     assert check_output(cmd + [url], text=True).splitlines() == ["--incognito", url]
-    uri = "spotify:login:test"
-    assert check_output(cmd + [uri], text=True).splitlines()[-1] == "--uri=" + uri
+    env = dict(os.environ, HOME=tmp, XDG_DATA_DIRS=str(app / "login") + ":/usr/share",
+               XDG_DATA_HOME=tmp, XDG_CONFIG_HOME=tmp, LC_ALL="C")
+    assert "spotify-auth.desktop" in check_output(
+        ["gio", "mime", "x-scheme-handler/https"], text=True, env=env)
     for args in ([], [url, "--extra"], ["file:///tmp/test"], ["--help"],
                  ["https://accounts.spotify.com.invalid/"], ["spotify:track:test"]):
         assert run(cmd + args).returncode == 1, args

@@ -1070,6 +1070,18 @@ static int size_must_fit_scale(const struct surface *s)
 	return s->units <= 1 && (s->role != ROLE_NONE || s->sub || s->xs || s->panel);
 }
 
+/* wl_surface.damage uses the destination coordinates of the pending viewport.
+   Invert its crop and scale before copying changed pixels. Round outwards and
+   clip before converting to integers, even for damage extending past an edge. */
+static int damage_axis(long start, long end, double origin, double step, int limit, long *lo, long *hi)
+{
+	double a = floor(origin + start * step), b = ceil(origin + end * step);
+	if (a >= limit || b <= 0 || b <= a) return 0;
+	*lo = a <= 0 ? 0 : (long)a;
+	*hi = b >= limit ? limit : (long)b;
+	return 1;
+}
+
 /* Take what changed of a shared-memory picture: straight into the texture (with a GPU), or into our own copy (without). 0: done;
    -1: the app was sent an error (or we ran out of memory) and the commit stops. */
 static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, int *nout, int *full)
@@ -1130,7 +1142,17 @@ static int take_picture(struct surface *s, struct pstate *ps, struct rect *out, 
 	for (int i = 0; i < ps->ndmg && !all; i++) {
 		struct rect r = ps->dmg[i].r;
 		long x0 = r.x, y0 = r.y, x1 = (long)r.x + r.w, y1 = (long)r.y + r.h;
-		if (!ps->dmg[i].in_buffer) { x0 *= scale; y0 *= scale; x1 *= scale; y1 *= scale; }
+		if (!ps->dmg[i].in_buffer) {
+			const struct vport *v = &ps->vp;
+			if (v->has_src || v->has_dst) {
+				double sx = v->has_src ? v->sx * scale : 0, sy = v->has_src ? v->sy * scale : 0;
+				double sw = v->has_src ? v->sw * scale : w, sh = v->has_src ? v->sh * scale : h;
+				if (!damage_axis(x0, x1, sx, v->has_dst ? sw / v->dw : scale, w, &x0, &x1) ||
+				    !damage_axis(y0, y1, sy, v->has_dst ? sh / v->dh : scale, h, &y0, &y1)) continue;
+			} else {
+				x0 *= scale; y0 *= scale; x1 *= scale; y1 *= scale;
+			}
+		}
 		if (x0 < 0) x0 = 0;
 		if (y0 < 0) y0 = 0;
 		if (x1 > w) x1 = w;

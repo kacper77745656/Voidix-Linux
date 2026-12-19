@@ -31,6 +31,7 @@ done
 cat > "$DEST/usr/bin/spotify" <<'SH'
 #!/bin/sh
 export GDK_BACKEND=wayland
+export XDG_DATA_DIRS=/usr/lib/spotify/login:/usr/share
 export FONTCONFIG_PATH=/usr/share/fontconfig
 export LD_LIBRARY_PATH=/usr/lib/spotify/tray
 export PATH=/usr/lib/spotify/bin:/usr/bin
@@ -42,7 +43,21 @@ mkdir -p "$policy"
 cp -r /usr/share/voidix/app-etc/chromium/chromium "$policy/"
 # The browser runs in Spotify's sandbox with a separate profile. Never pass
 # arbitrary files, schemes or command-line switches to either application.
-mkdir "$app/bin"
+# GTK uses GIO for the accounts URL. Limit its browser association to
+# Spotify and its children. The callback uses the sandbox's loopback.
+mkdir -p "$app/bin" "$app/login/applications"
+cat > "$app/login/applications/spotify-auth.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Spotify login
+Exec=/usr/lib/spotify/bin/xdg-open %u
+MimeType=x-scheme-handler/https;
+NoDisplay=true
+DESKTOP
+cat > "$app/login/applications/mimeapps.list" <<'MIME'
+[Default Applications]
+x-scheme-handler/https=spotify-auth.desktop
+MIME
 cat > "$app/bin/xdg-open" <<'SH'
 #!/bin/sh
 [ "$#" = 1 ] || exit 1
@@ -50,8 +65,6 @@ case "$1" in
 	https://accounts.spotify.com/*|https://www.spotify.com/*|https://login.spotify.com/*)
 		unset LD_LIBRARY_PATH
 		exec /usr/bin/chromium --incognito "$1" ;;
-	spotify:login:*|spotify:auth:*)
-		exec /usr/lib/spotify/spotify --ozone-platform=wayland --disable-gpu --uri="$1" ;;
 	*) exit 1 ;;
 esac
 SH
@@ -61,6 +74,5 @@ name = Spotify
 windows = one
 command = /usr/bin/spotify
 icon = /usr/lib/spotify/icons/spotify-linux-256.png
-titlebar = app
 scroll = 0.5
 APP
