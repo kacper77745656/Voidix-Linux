@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. Newer Mistral development builds have a manual verification script permission. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -40,6 +40,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-19 · Reproduced Google HTTP 429 after restarting into m65. Mistral development added static external scripts and scoped manual verification scripts. Both builds, full browser suite, fuzz checks and isolated HTTPS verification window tests at both scales passed. Dynamic scripts and interactive frames remain open. No new kit.
 - 2026-12-19 · Installed and verified local m65 for the next start with m64 as fallback. Native kit builds, dry run, browser suite and packaged startup, script, result-click, Settings and form tests passed. Google returned a reCAPTCHA page. Public kit remains m64.
 - 2026-12-19 · Mistral development builds passed local result-click and sandbox checks. A local link opened the live Example Domain page. Google redirected a live Search retry to verification. No live results or kit. Routine testing is preapproved in both projects.
 - 2026-12-19 · The separate Mistral project passed local window checks for opt-in scripts, document events, link navigation and permission revocation across tabs. Live Google Search still returned a retry page. No kit. Voidix m64 remains on Mistral 0.6.
