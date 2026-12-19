@@ -23,3 +23,26 @@ The headless compositor reuses desktop objects. Rebuild the desktop after testin
 Boot file builds require local `UUID` and `ESP` values matching the target LUKS and FAT volumes. Never publish a device-specific EFI image.
 
 The legacy `install/ssd-install.sh` requires `DISK`, `LUKS_UUID`, `ESP_ID` (eight hex digits), `STICK_UUID` and `BOOT_SHA256`. It assumes an Arch btrfs partition at partition 2. Check the target layout and use an independently verified boot image digest. The general installer is unfinished.
+
+## V-Music
+
+The desktop needs FFmpeg 8.1.2 release 3 from m75 for local audio. On an older system, build
+the kit's ffmpeg recipe first and stage its package in an isolated directory. For a plain build
+with the staged prefix in `F` (the stage's usr directory), use the following environment.
+
+```sh
+export MUSIC_CFLAGS="-I$F/include"
+export MUSIC_LDFLAGS="-L$F/lib -Wl,-rpath-link,$F/lib"
+export LD_LIBRARY_PATH="$F/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Run these checks from the project root after building hh. Set APP to a staged vmusic binary
+to test a packaged player. The format tests generate fixtures with Python and libFLAC.
+The mixer check builds an isolated vaudio and ALSA plugin and writes to a temporary file.
+
+```sh
+export B=$HOME/vwork/plain
+python3 tests/vcomp-headless/vmusic.py
+HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
+sh tests/vcomp-headless/vmusic-mixer.sh
+```

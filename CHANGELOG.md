@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m75 (2026-12-19, local preview)
+- V-Music plays local WAV, FLAC, MP3 and Ogg Opus files. Create playlists, set or clear one to five stars, filter by rating and seek under the spinning record. Files opens MP3, FLAC and Opus in V-Music. WAV keeps V-Editor as its default [voidix-desktop].
+- FFmpeg release 3 enables local audio demuxers, PCM decoding and libswresample for Opus and sample format conversion. Network support stays off [ffmpeg].
+
 ## m74 (2026-12-19, local preview for m73)
 - V-Editor opens mono and stereo PCM WAV files from Files or Downloads. Select and preview audio, zoom, trim or delete, undo and redo, then export a new WAV with the original sample rate, channel count and bit depth [voidix-desktop].
 

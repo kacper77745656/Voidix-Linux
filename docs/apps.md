@@ -35,6 +35,27 @@ clip was silent or the recorder dropped audio.
 Stopping, closing the window, Ctrl+W or the session ending finishes and keeps the file. If the sound service goes away during
 a video, the rest of its sound track is silence.
 
+## V-Music
+
+Choose **Add music** (Ctrl+O) to add a file or all supported files in Downloads. You can also drop
+songs from Files into the library. Files copies tracks outside Downloads there for sandbox access.
+Keep those copies in place. MP3, FLAC and Ogg Opus open in V-Music. For WAV, use **Open with** or
+drop it on V-Music. The library uses filenames as song titles and accepts mono and stereo recordings.
+
+Click a song to play it. Space pauses or resumes. Left and Right step through the current view.
+Drag or click the time bar to seek. The record spins during playback unless animations are off.
+Playback advances to the next matching track and stops at the end. Closing the window stops playback.
+
+Choose **Playlists → New playlist** (Ctrl+N), enter a name, then use **Add** to select library songs.
+Click a song again to remove it from that playlist. You can also use the three dots by a song to
+change its playlists. **Rename** and **Delete** manage the open playlist. Playlists follow library order.
+Removing a song from the library also removes its playlist entries. The audio file stays on disk.
+
+Click a star in the library or below the record to rate a song. Click its current rating to clear it.
+Keys 1–5 rate the current song and 0 clears it. The filters show exactly the chosen star count, or
+**All** includes unrated tracks too. The private library stores up to 16,384 paths and 64 playlists.
+It saves automatically, leaving embedded tags untouched.
+
 ## V-Editor
 
 From Files, open a WAV in **Gallery → Audio → Recordings** or drop it on an empty V-Editor window.

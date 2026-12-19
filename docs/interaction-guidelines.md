@@ -74,6 +74,7 @@ Drag one file by its name or icon from Files over a visible app window. Compatib
 | Spreadsheet | VXS |
 | Database | VXB |
 | Image Viewer | PNG, JPG, JPEG, WebP |
+| V-Music | WAV, FLAC, MP3, Opus in .opus or .ogg |
 | V-Editor | WAV |
 | PDF Viewer | PDF |
 

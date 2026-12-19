@@ -78,6 +78,7 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 
 | Package | Version | Used by | Licence | Replace? |
 |---|---|---|---|---|
+| FFmpeg (libavformat, libavcodec, libavutil, libswresample) | 8.1.2 release 3 | V-Music opens local WAV, FLAC, MP3 and Ogg Opus. LibreWolf also uses FFmpeg for playback. | LGPL-2.1+ | large |
 | libwayland (+ libffi, expat for the scanner) | 1.26.0 | vcomp (server), vshell and our apps (client); also every other app | MIT | medium for our own programs (the wire format is simple); other apps still bring their own use of it |
 | FreeType | 2.15.0 | Not in our programs since 2026-12-06 (our own `desktop/vcomp/ttf.c` draws Inter); stays for GTK text (LibreWolf, section 5) | FTL / GPL-2.0 | done for our programs |
 | HarfBuzz | 14.3.0 | Not in our programs since 2026-12-06 (`ttf.c` does Inter's kerning and contextual alternates); stays for GTK (section 5) | MIT | done for our programs |
@@ -110,7 +111,6 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 | at-spi2-core, libxml2, dbus (library only, no bus) | 2.62.1, 2.15.4, 1.16.2 | GTK links the accessibility library; it reads D-Bus descriptions with libxml2; no accessibility service or message bus runs | LGPL / MIT / AFL-GPL | only for LibreWolf |
 | libxkbcommon, xkeyboard-config | 1.13.1, 2.48 | Keyboard maps inside GTK | MIT | only for LibreWolf |
 | X11 client libraries: libX11, libxcb, libXau, libXdmcp, libXext, libXfixes, libXi, libXrandr, libXrender, libXcomposite, libXcursor, libXdamage | see recipes | Firefox and GTK link them even on Wayland (LibreWolf runs as a Wayland app); since 2026-11-12 also X11 apps and vcomp (libxcb) | MIT | only for LibreWolf and X11 apps |
-| FFmpeg (libavcodec, libavutil; H.264 and AAC only) | 8.1.2 | Plays mp4 videos in the browser | LGPL-2.1+ | only for LibreWolf |
 | libva, intel-media-driver, gmmlib | 2.24.1, 26.3.5, 22.10.2 | Video decoding on the GPU (VP9, AV1, H.264) for LibreWolf and Chromium; since 2026-12-19 also Screen Recorder's H.264 encoding on the GPU (headers, MP4 and FLAC are our own code; OpenH264 and libFLAC only decode in its tests) | MIT / BSD | keep (the GPU vendor's encoder) |
 | libva-utils (vainfo) | 2.23.0 | Checking that GPU video decoding works | MIT | tool only; could be dropped |
 
