@@ -6,13 +6,14 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is installed for the next restart, with the running m66 as fallback. m67 fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. Local m68 (Chromium 158.0.8127.36-11) is installed for the next restart with the running m67 as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
 - Boot uses a single EFI image and LUKS2 root. Device identifiers belong in the local build environment.
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
+- Chromium recreates its Widevine location hint in the memory profile at startup if the app account has a separate installation in `~/.config/WidevineCdm`. Component updates remain disabled.
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
 - Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Audio Recorder saves vaudio’s mix before speaker volume as 48 kHz 16-bit stereo WAV. On an unlocked desktop, vcomp keeps minimized Screen Recorder active during capture using vaudio’s recording list or the active video session. The app reports silence and dropped audio. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
@@ -25,6 +26,7 @@ m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is 
 
 ## 5. Verification backlog
 
+- Verify live Spotify playback after restarting into m68.
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
 - Check m67 audio capture during browser playback on a laptop, including minimizing and restoring. Check screen recording on hardware for 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
@@ -42,6 +44,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-19 · Built local m68 with vx build and installed generation 104 with 103 as fallback. Kit dry run and release metadata comparison passed. The staged Chromium launcher created a Widevine AAC MediaKeySession with the locally installed module in an isolated profile.
 - 2026-12-19 · Installed local m67 as system version 103 for the next restart, with m66 (102) as fallback. Verified the release metadata and compared the installed vsnip and vcomp with the tested package.
 
 - 2026-12-19 · Local m67 built with vx build, dry run passed. Reproduced the minimized recorder freeze in hh. Packaged recorder passed visible and minimized WAV checks, including bit-exact ALSA playback, idle suspension, silence and forced overrun warnings. run-mon, snip-layout, snip-writer and escape passed. No installation or live browser test.

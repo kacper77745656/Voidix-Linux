@@ -10,6 +10,10 @@ How to read the "Replace?" column (one person's rough effort, not a promise):
 Where a package runs: **system** (every boot), **desktop**, **browser** (only for LibreWolf), **build** (only on the build
 root when packages are built; not needed to use Voidix), **tool** (a command for the user or for checks).
 
+## Optional local browser components
+
+Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3112.0) for protected playback. The module is installed separately from the kit. The local download from Google was checked against the SHA-512 in [Mozilla’s Widevine manifest](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/content/gmp-sources/widevinecdm.json).
+
 ## 1. Files from elsewhere inside our own repository
 
 | What | Where | Used for | Licence | Replace? |

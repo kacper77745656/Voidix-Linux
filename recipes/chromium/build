@@ -226,6 +226,14 @@ if [ -z "$running" ]; then
 		rm -rf "$O"
 	fi
 	rm -rf "$P"; mkdir -p -m 700 /tmp/chromium-mem "$P/Default"
+	# Linux reads the Widevine location at startup. Recreate just the hint
+	# for a separately installed CDM when rebuilding the in-memory profile.
+	cdm="$HOME/.config/WidevineCdm"
+	if [ -f "$cdm/manifest.json" ] && [ -f "$cdm/_platform_specific/linux_x64/libwidevinecdm.so" ]; then
+		mkdir -p "$P/WidevineCdm"
+		python3 -c 'import json, sys; print(json.dumps({"Path": sys.argv[1]}))' "$cdm" \
+			> "$P/WidevineCdm/latest-component-updated-widevine-cdm"
+	fi
 	for f in Cookies "Login Data"; do [ -e "$K/$f" ] || : > "$K/$f"; done
 	for f in "Local Storage" IndexedDB "Service Worker" Extensions "Local Extension Settings" "Sync Extension Settings" \
 		"Managed Extension Settings" "Extension State" "Extension Rules" "Extension Scripts" "DNR Extension Rules"; do

@@ -1,6 +1,6 @@
 name        = chromium
 version     = 158.0.8127.36
-release = 10
+release = 11
 description = Chromium browser with Voidix policies and uBlock Origin Lite
 license     = BSD-3-Clause AND LGPL-2.1-or-later AND MPL-2.0 AND GPL-3.0-or-later (uBlock Origin Lite) AND others (see the Chromium package's credits)
 url         = https://www.chromium.org/

@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m68 (2026-12-19, local preview)
+- Chromium now detects a separately installed Widevine module each time it starts, enabling protected audio playback [chromium].
+
 ## m67 (2026-12-19, local preview)
 - Screen Recorder keeps capturing when minimized on the unlocked desktop. Idle windows still suspend [voidix-desktop].
 - Audio Recorder shows when sound arrives and warns if a saved WAV is silent or incomplete [voidix-desktop].
