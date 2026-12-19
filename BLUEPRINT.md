@@ -39,4 +39,5 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-19 · The separate Mistral project passed local window checks for opt-in scripts, document events, link navigation and permission revocation across tabs. Live Google Search still returned a retry page. No kit. Voidix m64 remains on Mistral 0.6.
 - 2026-12-18 · Consolidated design decisions, test gaps and release notes for public review. Removed personal records and historical downloads. Documentation and source checks only, no kit.
