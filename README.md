@@ -1,8 +1,8 @@
 # Voidix release history
 
-Historical downloads have been withdrawn. Release commits are retained below.
+The current kit is [m69](update-2026.12.19-m69/README.txt), an incremental Spotify preview for m68. Historical downloads have been withdrawn.
 
-- 2026-12-18 m64: Voidix Mistral redesign, display scaling and cookie choice
+- 2026-12-18 m64 (replaced by m69): Voidix Mistral redesign, display scaling and cookie choice
 - 2026-12-18 m63: Mistral browser preview and four-square Home
 - 2026-12-18 Publish m62 with compact ribbons and redesigned desktop controls
 - 2026-12-18 m61: Writer A4 pages, tables, pictures and Settings search for m57
