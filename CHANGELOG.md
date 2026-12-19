@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m72 (2026-12-19, local preview)
+- Fixed a buffering stall when Spotify sends a block larger than the remaining space before playback. Signed-in playback still needs a hardware check [spotify].
+
 ## m71 (2026-12-19, local preview)
 - Added a private Spotify playback adapter that sends audio to vaudio through ALSA. Signed-in playback still needs a hardware check [spotify].
 - Moved Spotify’s window buttons away from the menu and navigation arrows [voidix-desktop, spotify].

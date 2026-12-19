@@ -62,7 +62,7 @@ struct Stream {
 	pthread_mutex_t lock;
 	pthread_cond_t data;
 	uint8_t *queue;
-	size_t capacity, head, used;
+	size_t target, capacity, head, used;
 	int stop, failed, running, underrun, flushing;
 };
 
@@ -283,9 +283,14 @@ int pa_stream_connect_playback(Stream *s, const char *dev, const uint32_t *attr,
 	Spec p = s->info.spec;
 	snd_pcm_format_t fmt = p.format == S16LE ? SND_PCM_FORMAT_S16_LE :
 	                       p.format == S32LE ? SND_PCM_FORMAT_S32_LE : SND_PCM_FORMAT_FLOAT_LE;
-	s->capacity = pa_usec_to_bytes(250000, &p);
+	s->target = pa_usec_to_bytes(250000, &p);
 	if (attr && attr[1] >= pa_usec_to_bytes(20000, &p) && attr[1] <= pa_usec_to_bytes(2000000, &p))
-		s->capacity = attr[1] / s->frame * s->frame;
+		s->target = attr[1] / s->frame * s->frame;
+	/* The client checks writable_size for zero before sending a whole
+	   block. Allow the last block to cross tlength, or a small remainder
+	   can keep the stream corked forever. Bound the extra space to one
+	   target length and report no room until the writer catches up. */
+	s->capacity = 2 * s->target;
 	s->info.corked = !!(flags & 1);
 	if (vol && vol->channels == p.channels) s->info.volume = *vol;
 	s->queue = malloc(s->capacity);
@@ -329,7 +334,7 @@ void pa_stream_unref(Stream *s)
 size_t pa_stream_writable_size(Stream *s)
 {
 	pthread_mutex_lock(&s->lock);
-	size_t n = s->capacity - s->used;
+	size_t n = s->used < s->target ? s->target - s->used : 0;
 	int under = s->underrun;
 	s->underrun = 0;
 	if (s->failed || !s->pcm) n = SIZE_MAX;
@@ -341,7 +346,7 @@ int pa_stream_write(Stream *s, const void *data, size_t n, void (*release)(void 
 {
 	if (!s->pcm || !data || n % s->frame || offset || seek) return -1;
 	pthread_mutex_lock(&s->lock);
-	if (s->failed || n > s->capacity - s->used) {
+	if (s->failed || s->used >= s->target || n > s->capacity - s->used) {
 		pthread_mutex_unlock(&s->lock);
 		return -1;
 	}

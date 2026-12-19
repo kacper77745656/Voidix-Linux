@@ -36,6 +36,32 @@ lib.pa_stream_writable_size.restype = c_size_t
 lib.pa_usec_to_bytes.restype = c_size_t
 lib.pa_stream_write.argtypes = [c_void_p, c_void_p, c_size_t, c_void_p, c_uint64, c_int]
 
+def prebuffer():
+    # Spotify checks for zero writable bytes, then submits whole decoded
+    # blocks while there is room. Reproduce the one-frame gap seen on m71.
+    spec = Spec(5, 44100, 2)
+    attr = (c_uint * 5)(0xffffffff, 88200, 0, 0, 0)
+    stream = c_void_p(lib.pa_stream_new(ctx, b"prebuffer", byref(spec), None))
+    assert stream and lib.pa_stream_connect_playback(stream, None, attr, 0x200b, None, None) == 0
+    frame = struct.pack("<ff", .75, -.75)
+    expected = struct.pack("<hh", 24576, -24576)
+    for i in range(2):
+        assert lib.pa_stream_writable_size(stream) == 88200
+        assert lib.pa_stream_write(stream, frame * 11024, 88192, None, 0, 0) == 0
+        assert lib.pa_stream_writable_size(stream) == 8
+        assert lib.pa_stream_write(stream, frame * 512, 4096, None, 0, 0) == 0
+        assert lib.pa_stream_writable_size(stream) == 0
+        assert lib.pa_stream_write(stream, frame, 8, None, 0, 0) < 0
+        assert lib.pa_stream_is_corked(stream) and expected not in samples()
+        if not i:
+            assert lib.pa_stream_flush(stream, None, None)
+    assert lib.pa_stream_cork(stream, 0, None, None)
+    sleep(.45)
+    assert samples().count(expected) > 12000
+    assert lib.pa_stream_writable_size(stream) == 88200
+    lib.pa_stream_unref(stream)
+
+
 def playback(spec, frame, expected):
     stream = c_void_p(lib.pa_stream_new(ctx, b"test", byref(spec), None))
     assert stream and lib.pa_stream_connect_playback(stream, None, None, 1, None, None) == 0
@@ -96,6 +122,7 @@ with TemporaryDirectory() as tmp:
         ctx = c_void_p(lib.pa_context_new(api, b"test"))
         assert lib.pa_context_connect(ctx, None, 0, None) == 0
         assert lib.pa_context_get_state(ctx) == 4
+        prebuffer()
         pcm = struct.pack("<hh", 8192, -8192)
         playback(Spec(3, 48000, 2), pcm, pcm)
         playback(Spec(5, 44100, 2), struct.pack("<ff", .5, -.5), struct.pack("<hh", 16384, -16384))
