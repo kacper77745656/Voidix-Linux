@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m66 (2026-12-19, local build)
+- Snipping is now Screen Recorder. Choose Screenshot, Record screen or Audio Recorder at the top [voidix-desktop].
+- Record screen captures the whole screen at its full resolution and refresh rate, for example 2880 × 1800 at 120 Hz, as MP4. The sound playing is included without loss. Find recordings in Gallery › Videos › Recordings [voidix-desktop, voidix-core].
+- Audio Recorder keeps any sound playing as an uncompressed WAV, exactly as it goes to the speakers, even when muted. Find recordings in Gallery › Audio › Recordings [voidix-desktop, voidix-core].
+
 ## m65 (2026-12-19, local preview)
 - Use the JS switch in the address bar to allow inline scripts for one site. Scripts start off. Turning them off stops them across that site's tabs [mistral].
 - With JavaScript enabled for Google, Search can retry the same query once. Its cookies stay in memory even if you keep other cookies [mistral].

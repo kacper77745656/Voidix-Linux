@@ -35,6 +35,10 @@
    shell shows a card when a name appears there). The sound card's microphone is the first capture device whose name has
    DMIC in it, else the first capture device; /etc/voidix/capture-device (one line, for example plughw:0,6) overrides.
 
+   Listening to the mix (2026-12-19): VA_HELLO_MONITOR gives the Screen Recorder app exactly what goes to the speakers, see
+   proto.h. The same apps may listen as may record, the microphone switch does not matter, and nothing extra is opened:
+   a listener only gets the periods that are played anyway.
+
    Test options: --listen PATH (make the socket itself), --sink FILE (write the mixed sound to a file at real-time speed
    instead of the sound card), --playing PATH, --device NAME, --app NAME (every client counts as this app), --idle-ms N,
    --linger-ms N; for recording --capture-source FILE (raw 16-bit stereo 48000: played as the microphone, again from the
@@ -80,6 +84,7 @@ struct client {
 	size_t maplen;
 	uint32_t frames;
 	int capture;                     /* 1 = this one records (VA_HELLO_CAPTURE) */
+	int monitor;                     /* 1 = this one listens to the mix (VA_HELLO_MONITOR) */
 	uid_t uid;                       /* the user that connected (from the kernel) */
 	int who;                         /* WHO_* */
 	char app[64];                    /* the app's name; "" for root's programs that are not apps, "?" for an app user nobody wrote down */
@@ -401,9 +406,15 @@ static void tick(struct client *c)
 static int mic_is_on(void);
 static int may_record(const struct client *c);
 
-static void hello(struct client *c, const struct va_msg *m, int capture)
+static void hello(struct client *c, const struct va_msg *m, int capture, int monitor)
 {
 	if (m->a != VA_VERSION) { send_msg(c->fd, VA_ERR, EPROTO, 0, -1); return; }
+	if (monitor && !may_record(c)) {
+		if (c->who == WHO_OTHER) say("vaudio: a program of user %u asked to listen to the mix: refused (not an app, not the system)\n", (unsigned)c->uid);
+		else say("vaudio: %s asked to listen to the mix: refused (not a trusted app)\n", c->app);
+		send_msg(c->fd, VA_ERR, EACCES, 0, -1);
+		return;
+	}
 	if (capture) {
 		if (!may_record(c)) {
 			if (c->who == WHO_OTHER) say("vaudio: a program of user %u asked to record: refused (not an app, not the system)\n", (unsigned)c->uid);
@@ -434,9 +445,11 @@ static void hello(struct client *c, const struct va_msg *m, int capture)
 	c->maplen = len;
 	c->frames = frames;
 	c->capture = capture;
+	c->monitor = monitor;
+	if (monitor) say("vaudio: %s listens to the mix\n", c->app[0] ? c->app : "-");
 	c->ring->magic = VA_MAGIC;
 	c->ring->frames = frames;
-	send_msg(c->fd, VA_OK, frames, capture ? PERIOD : hw_period, mfd);
+	send_msg(c->fd, VA_OK, frames, capture ? PERIOD : hw_period, mfd);    /* a listener: the size of the periods it gets now */
 	close(mfd);
 }
 
@@ -454,10 +467,13 @@ static void client_messages(struct client *c)
 		if (r != sizeof m) continue;
 		switch (m.type) {
 		case VA_HELLO:
-			if (!c->ring) hello(c, &m, 0);
+			if (!c->ring) hello(c, &m, 0, 0);
 			break;
 		case VA_HELLO_CAPTURE:
-			if (!c->ring) hello(c, &m, 1);
+			if (!c->ring) hello(c, &m, 1, 0);
+			break;
+		case VA_HELLO_MONITOR:
+			if (!c->ring) hello(c, &m, 0, 1);
 			break;
 		case VA_STOP:
 			if (c->ring) {
@@ -504,7 +520,7 @@ static int mix(int16_t *out)
 	memset(acc, 0, (size_t)hw_period * 2 * sizeof acc[0]);
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
-		if (c->fd < 0 || !c->ring || c->capture) continue;
+		if (c->fd < 0 || !c->ring || c->capture || c->monitor) continue;
 		struct va_ring *r = c->ring;
 		if (!atomic_load(&r->run)) { c->fed = c->starved = 0; continue; }
 		uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
@@ -535,7 +551,7 @@ static int mix(int16_t *out)
 
 static int any_running(void)
 {
-	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && atomic_load(&cl[i].ring->run)) return 1;
+	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && !cl[i].monitor && atomic_load(&cl[i].ring->run)) return 1;
 	return 0;
 }
 
@@ -551,9 +567,11 @@ static void publish_apps(int capture, int force)
 	size_t len = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
-		if (c->fd < 0 || !c->ring || !!c->capture != !!capture || !atomic_load(&c->ring->run)) continue;
+		if (c->fd < 0 || !c->ring || !!(c->capture || c->monitor) != !!capture || !atomic_load(&c->ring->run)) continue;
 		const char *name = c->app;
-		if (capture) {
+		if (c->monitor) {
+			if (!name[0]) name = "-";
+		} else if (capture) {
 			if (atomic_load(&c->ring->gone) || atomic_load(&c->ring->xrun) || !cap_is_open()) continue;
 			if (!name[0]) name = "-";
 		} else if (!name[0]) name = "-";
@@ -794,6 +812,35 @@ static void cap_deliver(const int16_t *buf, uint32_t n)
 	}
 }
 
+/* Listening to the mix: each period that goes to the speakers is copied, untouched, to every listener's ring, with where it
+   sits in the ring and when it reaches the speakers (now plus what is still in their buffer). A listener that does not read
+   in time loses that period (`xrun` is set and stays set until the app clears it) and keeps listening. */
+static void mon_deliver(const int16_t *buf, uint32_t n)
+{
+	long long at = -1;
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		struct client *c = &cl[i];
+		if (c->fd < 0 || !c->ring || !c->monitor) continue;
+		struct va_ring *r = c->ring;
+		if (!atomic_load(&r->run)) continue;
+		uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
+		if (w < p || w - p > c->frames) { drop_client(c); continue; }
+		uint32_t win = atomic_load(&r->window);
+		uint32_t lim = win >= 1 && win < c->frames ? win : c->frames;
+		if (w - p + n > lim) { atomic_store(&r->xrun, 1); tick(c); continue; }
+		if (at < 0) at = now_ns() + (long long)be_latency() * 1000000000LL / VA_RATE;
+		char *dst = (char *)r + VA_HDR;
+		uint32_t pos = (uint32_t)(w % c->frames);
+		size_t first = c->frames - pos < n ? c->frames - pos : n;
+		memcpy(dst + (size_t)pos * VA_FRAME, buf, first * VA_FRAME);
+		if (n > first) memcpy(dst, (const char *)buf + first * VA_FRAME, (n - first) * VA_FRAME);
+		atomic_store(&r->stamp_pos, w);
+		atomic_store(&r->stamp_ns, at);
+		atomic_store(&r->written, w + n);
+		tick(c);
+	}
+}
+
 /* Every recording ends: the microphone is off or cannot be read. The apps' reads fail from now on. */
 static void cap_end_all(const char *why, int only_running)
 {
@@ -882,12 +929,13 @@ static void cycle(long long now)
 		if (room < 0) { say("vaudio: the speakers stopped answering, will try again\n"); be_close(); reopen_at = now + 500; return; }
 		if (!room) break;
 		int playing = mix(buf);
+		mon_deliver(buf, hw_period);
 		if (be_write(buf) < 0) { say("vaudio: cannot write to the speakers\n"); be_close(); reopen_at = now + 500; return; }
 		idle_periods = playing ? 0 : idle_periods + 1;
 		if ((long long)idle_periods * hw_period * 1000 / VA_RATE >= linger_ms) { be_close(); return; }
 	}
 	unsigned lat = be_latency();
-	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture) atomic_store(&cl[i].ring->latency, lat);
+	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && !cl[i].monitor) atomic_store(&cl[i].ring->latency, lat);
 }
 
 /* ---- start-up ------------------------------------------------------------------------------------------------------ */

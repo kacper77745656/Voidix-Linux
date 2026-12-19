@@ -420,8 +420,33 @@ struct wmbase {
 /* The screen-picture protocol for the Snipping app (capture.c) and the flash that shows a picture was taken. */
 #define CAP_FROZEN_MS 10000                 /* how long the picture taken by the key combination waits for the app */
 #define CAP_MAX_LAUNCH 4
+#define REC_MAX_BUF 8
+struct rec_buf {
+	void *h;                                /* the GPU side's handle (srv_recorder.import) */
+	int state;                              /* REC_FREE, REC_DRAWING (the GPU draws it), REC_APP (the app has it) */
+	int fence;                              /* while drawing: becomes readable when the GPU is done (-1: none) */
+	struct wl_event_source *src;
+	uint64_t t_us;                          /* when the picture in it was taken */
+};
+enum { REC_FREE, REC_DRAWING, REC_APP };
+struct recording {
+	struct wl_resource *res;
+	struct srv *s;
+	int w, h, refresh_mhz;
+	int pointer;                            /* the pointer is drawn into the pictures */
+	int nbuf;
+	int dirty;                              /* the screen changed since the last picture */
+	int stopped;
+	uint64_t last_us;                       /* when the last picture was taken (0: none yet) */
+	unsigned long frames;
+	struct rec_buf b[REC_MAX_BUF];
+};
 struct capture {
 	struct wl_global *global;
+	struct srv_recorder rec_ops;            /* the GPU side of recordings (main.c); rec_set 0: none */
+	void *rec_ctx;
+	int rec_set;
+	struct recording *rec;                  /* the recording going on, NULL if none */
 	struct wl_resource *res;                /* the Snipping app's voidix_capture object, NULL if none */
 	struct wl_client *client;
 	int (*allow)(struct wl_client *c);      /* who may bind it (NULL: the Snipping app, run by root) */

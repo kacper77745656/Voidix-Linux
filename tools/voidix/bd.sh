@@ -8,7 +8,7 @@ DEPS=${DEPS:-/usr}
 MODE=${1:-plain}; shift 2>/dev/null
 [ $# = 0 ] && set -- all test-progs
 W=${WORK:-$HOME/vwork}/$MODE
-mkdir -p "$W/core/lib" "$W/core/vterm" "$W/desktop" "$W/tests"
+mkdir -p "$W/core/lib" "$W/core/vterm" "$W/core/vaudio" "$W/desktop" "$W/tests"
 cp_tree() { # SRC DST: copy the tree, keep modification times (so make rebuilds only what changed), skip build products
 	tar -C "$1" --exclude='*.o' --exclude='*-protocol.[ch]' --exclude=vcomp/vcomp --exclude=vshell/vshell --exclude=vtestwin/vtestwin \
 	    --exclude=vglwin/vglwin --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter \
@@ -18,6 +18,7 @@ cp_tree() { # SRC DST: copy the tree, keep modification times (so make rebuilds 
 cp_tree "$R/desktop" "$W/desktop" || exit 1
 tar -C "$R/core/lib" -cf - . | tar -C "$W/core/lib" -xf -
 cp "$R/core/vterm/term.c" "$R/core/vterm/term.h" "$W/core/vterm/"
+cp -p "$R/core/vaudio/proto.h" "$W/core/vaudio/"
 tar -C "$R/tests" -cf - . | tar -C "$W/tests" -xf -
 if [ "$MODE" = asan ]; then CF="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"; LF="-fsanitize=address,undefined"; else CF="-O2 -g"; LF=""; fi
 cd "$W/desktop" && make -j"${JOBS:-2}" DEPS="$DEPS" CFLAGS="$CF" LDFLAGS="$LF $EXTRA_LDFLAGS" "$@"

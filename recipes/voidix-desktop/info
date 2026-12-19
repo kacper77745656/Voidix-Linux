@@ -1,9 +1,9 @@
 name        = voidix-desktop
-version     = 0.92
+version     = 0.93
 release     = 1
 description = Wayland compositor, shell, UI toolkit and desktop applications
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
-source      = voidix-desktop-0.92.tar.gz
-sha256      = df1790d2fedf718e8bacd870388c506f76ec75c5cff5c60af98b9871a2eb60c9
-needs       = inter-font mesa xwayland libxcb poppler libjpeg-turbo
-build-needs = libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2
+source      = voidix-desktop-0.93.tar.gz
+sha256      = 9c33f2b754993471a97827a10e249c1555b5b07fcb86d5a361d9dea47f3a1583
+needs       = inter-font mesa xwayland libxcb poppler libjpeg-turbo libva intel-media-driver
+build-needs = libva libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check real Snipping buffers, including the minimum size and a custom accent.
+# Check real Screen Recorder buffers (the Screenshot page), including the minimum size and a custom accent.
 set -eu
 B=${B:-$HOME/vwork/plain}
 T=$(mktemp -d /tmp/voidix-snip-layout.XXXXXX)
@@ -11,12 +11,12 @@ for scale in 1 2; do
 	cat > "$d/script" <<SCRIPT
 350 move 5 5
 500 rshot $d/start.ppm
-650 click 717 543
+650 click 701 541
 750 move 5 5
 900 rshot $d/delay.ppm
-1050 down 995 620
-1150 move 825 600
-1250 up 825 600
+1050 down 1011 630
+1150 move 869 630
+1250 up 869 630
 1350 move 5 5
 1500 info
 1550 rshot $d/small.ppm
@@ -31,26 +31,26 @@ SCRIPT
 	ap=$!
 	wait "$hp"
 	wait "$ap"
-	grep -q 'shown as 380x320' "$d/hh.log"
+	grep -q 'shown as 440x360' "$d/hh.log"
 	python3 -I - "$d" "$scale" <<'PY'
 from pathlib import Path
 import sys
 s = int(sys.argv[2])
-for name, width, selected in [('start',550,0), ('delay',550,1), ('small',380,1)]:
+for name, width, selected in [('start',582,0), ('delay',582,1), ('small',440,1)]:
     data = (Path(sys.argv[1]) / (name+'.ppm')).read_bytes().split(b'\n',3)[3]
     def pixel(x,y):
-        i = ((280*s+y)*1440*s + 445*s+x)*3
+        i = ((270*s+y)*1440*s + 429*s+x)*3
         return data[i:i+3]
     # The two outlines and all four corners must mirror exactly above the icons.
     for y in range(14*s):
         for x in range(25*s):
             corners = {pixel(i,j) for i in (21*s+x,(width-21)*s-1-x)
-                       for j in (117*s+y,221*s-1-y)}
+                       for j in (129*s+y,233*s-1-y)}
             assert len(corners)==1, (name,x,y)
-    assert pixel(60*s,117*s) != pixel(60*s,118*s)
+    assert pixel(60*s,129*s) != pixel(60*s,130*s)
     x = (85 + (width-106)*selected//4 + 19)*s
-    rows = [y for y in range(241*s,277*s) if pixel(x,y)==bytes.fromhex('7d5bd6')]
-    assert rows == list(range(244*s,274*s)), (name,rows)
-print('Snipping layout passed at',s,'x')
+    rows = [y for y in range(253*s,289*s) if pixel(x,y)==bytes.fromhex('7d5bd6')]
+    assert rows == list(range(256*s,286*s)), (name,rows)
+print('Screen Recorder layout passed at',s,'x')
 PY
 done

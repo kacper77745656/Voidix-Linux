@@ -75,6 +75,23 @@ struct window *srv_render_frame(struct srv *s, struct rect clip, void (*draw_bg)
    `out`. It returns 0 on success. Without it the Snipping app gets no pictures. */
 typedef int (*srv_grab_fn)(void *ctx, struct wl_client *skip, uint32_t *out, int w, int h);
 void srv_set_grabber(struct srv *s, srv_grab_fn fn, void *ctx);
+/* Screen recording for the Snipping app (capture.c, protocol version 2). The compositor's GPU side (main.c): `import` takes a
+   buffer the app made (XRGB8888, one plane; the fd stays the caller's) and returns a handle (NULL: it cannot be used); `drop`
+   frees one; `render` draws the screen into it as `grab` does (without the windows of `skip`, with the pointer if `pointer`)
+   and returns a fence (a file that becomes readable when the GPU is done), -1 if the drawing is already finished, -2 if it
+   failed; `size` says the screen's size and refresh (millihertz) and `period_us` the shortest time between two pictures.
+   Without it the app's recordings are stopped at once. */
+struct srv_recorder {
+	void *(*import)(void *ctx, int fd, int w, int h, unsigned stride, unsigned offset, uint64_t modifier);
+	void (*drop)(void *ctx, void *buf);
+	int (*render)(void *ctx, void *buf, struct wl_client *skip, int pointer);
+	void (*size)(void *ctx, int *w, int *h, int *refresh_mhz);
+	long (*period_us)(void *ctx);
+};
+void srv_set_recorder(struct srv *s, const struct srv_recorder *ops, void *ctx);
+/* The screen changed (a picture was shown), or with `pointer_only` only the pointer moved (the display draws it): a recording
+   needs a new picture (with `pointer_only`, only one that shows the pointer). */
+void srv_record_changed(struct srv *s, int pointer_only);
 /* Who may use the protocol: by default the Snipping app (user root, control group apps/snipping). Tests give their own rule. */
 void srv_set_capture_policy(struct srv *s, int (*allow)(struct wl_client *c));
 /* vinit's launch socket, used to start the Snipping app when Windows + Shift + S is pressed ("" or NULL: do not). Default /run/vinit/apps. */

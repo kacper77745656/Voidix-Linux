@@ -1,19 +1,31 @@
-/* Snipping (milestone 9b): pictures of the screen. One of Voidix's own apps, so it is trusted and runs as root (it saves into
- * the Gallery folder). The compositor is the only program that can capture the screen, so this app asks it
- * over the private protocol voidix-capture-v1 (only this app may):
- *   - Windows + Shift + S: the compositor takes a picture the moment the keys are pressed, starts this app (or tells it, if it
- *     runs), and the app shows that frozen picture dimmed on a fullscreen window; drag a box (Esc cancels) and the part inside
- *     is saved as a PNG and copied to the clipboard, and the box flashes.
- *   - The window (from the home menu): Area (the same, with the picture taken now) or Full screen, with an optional delay of
- *     3, 5 or 10 seconds. The window itself is never in the picture.
- * Pictures go to ~/Gallery/Pictures/Screenshots as "Screenshot 1.png", "Screenshot 2.png", ... (the next number after the
- * highest there). Nothing is kept in the app: the PNG goes to the clipboard through the compositor, so the app can quit.
+/* Screen Recorder (milestone 9b "Snipping", renamed and given recording 2026-12-19): pictures, videos and sound of the screen.
+ * One of Voidix's own apps, so it is trusted and runs as root (it saves into the Gallery folder). Its app id is still
+ * "snipping" (the compositor's and vaudio's trust, its control group and the Windows + Shift + S start go by it).
+ * The compositor is the only program that can capture the screen, so this app asks it over the private protocol
+ * voidix-capture-v1 (only this app may). Three pages:
+ *   - Screenshot: Windows + Shift + S: the compositor takes a picture the moment the keys are pressed, starts this app (or
+ *     tells it, if it runs), and the app shows that frozen picture dimmed on a fullscreen window; drag a box (Esc cancels) and
+ *     the part inside is saved as a PNG and copied to the clipboard, and the box flashes. Or from the window: Area (the same,
+ *     with the picture taken now) or Full screen, with an optional delay of 3, 5 or 10 seconds.
+ *   - Record screen: the whole screen at its own resolution and refresh rate (2880 x 1800 at 120 Hz on the laptop), each
+ *     time it changes (a variable frame rate: nothing is drawn twice). The compositor draws the screen into buffers this app
+ *     made on the graphics chip; the chip's own encoder makes H.264 of them (rec_video.c, our headers rec_h264.c), and the
+ *     sound playing goes in as lossless FLAC (rec_flac.c), both in an MP4 file (rec_mp4.c). Optional: the sound, the pointer.
+ *   - Audio Recorder: the sound playing (every app, what the speakers get: vaudio's mix, rec_sound.c) as an uncompressed
+ *     WAV file, 48000 Hz 16-bit stereo, bit for bit. No microphone.
+ * The window itself is never in a picture or a video. Pictures go to ~/Gallery/Pictures/Screenshots as "Screenshot N.png",
+ * videos to ~/Gallery/Videos/Recordings as "Recording N.mp4", sound to ~/Gallery/Audio/Recordings as "Recording N.wav" (the
+ * next number after the highest there). Closing the window (or the app being stopped) ends a recording and keeps it.
  *
  *   vsnip [--secs N]       (for tests: VSNIP_HOME, VSNIP_DEBUG)
  */
 #define _GNU_SOURCE
 #include "vui.h"
 #include "voidix-capture-v1-client-protocol.h"
+#include "rec_flac.h"
+#include "rec_mp4.h"
+#include "rec_sound.h"
+#include "rec_video.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -26,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -33,6 +46,7 @@
 
 enum { K_FULL, K_AREA };                      /* what a picture is for */
 enum { M_MENU, M_WAIT, M_ASK, M_AREA };       /* the window: the buttons; counting down; waiting for the picture; choosing an area */
+enum { P_SHOT, P_VIDEO, P_SOUND };            /* the window's pages */
 
 static struct vwin *win;
 static struct vui ui;
@@ -45,6 +59,7 @@ static struct voidix_capture *cap;
 static int started_area;                      /* the compositor said "area" at the start (Windows + Shift + S) */
 static int key_only;                          /* started by the keys with no window of its own: quit after the snip */
 static int mode = M_MENU;
+static int page = P_SHOT;
 static int pending_kind;                      /* K_*: what the picture being waited for is for */
 static int delay_secs;
 static long long fire_at;
@@ -76,6 +91,8 @@ static void say(int err, const char *fmt, ...)
 }
 
 static void rearm(void);
+static struct wl_output *output;                    /* the screen: its mode for the Record screen page */
+static const struct wl_output_listener out_listener;
 static void request_picture(int kind, int frozen);
 static void finish_area(int saved);
 
@@ -340,10 +357,13 @@ static const struct voidix_capture_listener cap_listener = { on_start };
 
 static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
 {
-	(void)data; (void)version;
+	(void)data;
 	if (!strcmp(iface, "voidix_capture") && !cap) {
-		cap = wl_registry_bind(reg, name, &voidix_capture_interface, 1);
+		cap = wl_registry_bind(reg, name, &voidix_capture_interface, version < 2 ? version : 2);   /* 2: recording */
 		voidix_capture_add_listener(cap, &cap_listener, NULL);
+	} else if (!strcmp(iface, "wl_output") && !output) {
+		output = wl_registry_bind(reg, name, &wl_output_interface, 1);
+		wl_output_add_listener(output, &out_listener, NULL);
 	}
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
@@ -368,6 +388,293 @@ static int prepare(struct wl_display *d, void *ud)
 	mode = M_AREA;
 	return 1;
 }
+
+/* ---- recording ----------------------------------------------------------------------------------------------------------- */
+
+#define REC_BUFFERS 4                         /* the compositor draws into one while the GPU encodes another */
+
+static int out_w, out_h, out_mhz;             /* the screen's mode (wl_output), shown before a recording starts */
+static int want_sound = 1, want_pointer = 1;  /* the Record screen page's switches */
+static char rec_msg[300];                     /* the last recording's outcome (each page has its own) */
+static int rec_msg_err, rec_msg_page = -1;
+
+static void rec_say(int pg, int err, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void rec_say(int pg, int err, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(rec_msg, sizeof rec_msg, fmt, ap);
+	va_end(ap);
+	rec_msg_err = err;
+	rec_msg_page = pg;
+	if (dbg) fprintf(stderr, "vsnip: %s\n", rec_msg);
+}
+
+/* The screen video. */
+static struct {
+	int on;                                   /* 1 waiting for the size, 2 recording */
+	struct voidix_capture_recording *r;
+	struct rv *enc;
+	struct mp4 mp;
+	int mp_open;
+	int w, h, mhz;
+	long long t0;                             /* the start (CLOCK_MONOTONIC ns): the video's time 0 */
+	int sound;                                /* the sound is being recorded */
+	struct rs rs;
+	struct flac fl;
+	uint32_t nblk;                            /* sound frames waiting in blk for a whole FLAC frame */
+	unsigned long pictures;
+	int failed;
+	char why[200];
+	char name[64];
+} vr;
+static int16_t vr_blk[FLAC_BLOCK * 2];
+static uint8_t vr_frame[FLAC_MAX_FRAME];
+
+/* The sound recording. */
+static struct {
+	int on;
+	struct rs rs;
+	struct wav wav;
+	char name[64];
+} ar;
+
+static int recording(void) { return vr.on || ar.on; }
+static long long rec_started(void) { return vr.on ? vr.t0 : ar.on ? ar.rs.t0 : 0; }
+
+static void home_dir_of(char *dir, size_t n, const char *where) { snprintf(dir, n, "%.3900s/Gallery/%s/Recordings", home, where); }
+
+static void size_text(char *out, size_t n, uint64_t bytes)
+{
+	if (bytes < 1000000) snprintf(out, n, "%llu kB", (unsigned long long)(bytes / 1000));
+	else if (bytes < 10000000000ull) snprintf(out, n, "%.1f MB", bytes / 1e6);
+	else snprintf(out, n, "%.2f GB", bytes / 1e9);
+}
+
+static void time_text(char *out, size_t n, long long ns)
+{
+	long long s = ns / 1000000000LL;
+	if (s < 0) s = 0;
+	if (s >= 3600) snprintf(out, n, "%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60);
+	else snprintf(out, n, "%lld:%02lld", s / 60, s % 60);
+}
+
+/* -- the video's sound: whole FLAC frames into the MP4 file -- */
+
+static void vr_flac_block(void)
+{
+	if (!vr.nblk) return;
+	size_t len = flac_frame(&vr.fl, vr_blk, vr.nblk, vr_frame);
+	mp4_audio(&vr.mp, vr_frame, len, vr.nblk);
+	vr.nblk = 0;
+}
+
+static void vr_sound(void *ud, const int16_t *frames, uint32_t n)
+{
+	(void)ud;
+	while (n) {
+		uint32_t k = FLAC_BLOCK - vr.nblk < n ? FLAC_BLOCK - vr.nblk : n;
+		memcpy(vr_blk + 2 * vr.nblk, frames, (size_t)k * 4);
+		vr.nblk += k; frames += 2 * k; n -= k;
+		if (vr.nblk == FLAC_BLOCK) vr_flac_block();
+	}
+}
+
+static void vr_sound_ready(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)fd; (void)ud;
+	if (!vr.sound) return;
+	if (rs_take(&vr.rs, vr_sound, NULL) < 0) {             /* vaudio has gone: the rest is silence */
+		vwin_unwatch_fd(win, vr.rs.fd);
+		rs_close(&vr.rs);
+		vr.sound = -1;
+	}
+}
+
+static void vr_picture(void *ud, const uint8_t *data, size_t len, int idr, uint64_t t_us)
+{
+	(void)ud;
+	mp4_video(&vr.mp, data, len, idr, t_us);
+	vr.pictures++;
+}
+
+/* Ends the screen recording and keeps the file (if it has a picture). why: the reason it ended early, or NULL. */
+static void vr_stop(const char *why)
+{
+	if (!vr.on) return;
+	long long end = rs_now_ns();
+	if (vr.enc) {
+		rv_finish(vr.enc, vr_picture, NULL);
+	}
+	if (vr.r) { voidix_capture_recording_destroy(vr.r); vr.r = NULL; wl_display_flush(dpy); }
+	if (vr.enc) { rv_close(vr.enc); vr.enc = NULL; }
+	if (vr.sound > 0) {
+		rs_take(&vr.rs, vr_sound, NULL);
+		rs_pad_to(&vr.rs, end, vr_sound, NULL);
+		vwin_unwatch_fd(win, vr.rs.fd);
+		rs_close(&vr.rs);
+	} else if (vr.sound < 0) {                                 /* (vaudio went away during the recording) */
+		uint64_t want = (uint64_t)((end - vr.t0) / 1000) * RS_RATE / 1000000;
+		uint64_t have = vr.fl.samples + vr.nblk;
+		static const int16_t zero[2 * 1024];
+		while (have < want) { uint32_t k = want - have > 1024 ? 1024 : (uint32_t)(want - have); vr_sound(NULL, zero, k); have += k; }
+	}
+	char dir[PATH_MAX], path[PATH_MAX];
+	home_dir_of(dir, sizeof dir, "Videos");
+	snprintf(path, sizeof path, "%.4000s/%.60s", dir, vr.name);
+	if (vr.mp_open) {
+		uint8_t si[34];
+		if (vr.sound) { vr_flac_block(); flac_streaminfo(&vr.fl, si); }
+		uint64_t bytes = mp4_bytes(&vr.mp);
+		int e = mp4_end(&vr.mp, (uint64_t)((end - vr.t0) / 1000), si);
+		vr.mp_open = 0;
+		char sz[32], len[32];
+		size_text(sz, sizeof sz, bytes);
+		time_text(len, sizeof len, end - vr.t0);
+		if (!vr.pictures) { unlink(path); rec_say(P_VIDEO, 1, "Nothing was recorded%s%s.", why ? ": " : "", why ? why : ""); }
+		else if (e) rec_say(P_VIDEO, 1, "Could not finish \"%s\": %s.", vr.name, strerror(-e));
+		else if (why) rec_say(P_VIDEO, 1, "Stopped (%s). Saved \"%s\" in Videos, %s, %s.", why, vr.name, len, sz);
+		else rec_say(P_VIDEO, 0, "Saved \"%s\" in Videos, %s, %s.", vr.name, len, sz);
+	}
+	if (dbg) fprintf(stderr, "vsnip: screen recording ended: %lu pictures\n", vr.pictures);
+	memset(&vr, 0, sizeof vr);
+	if (win) { rearm(); vwin_redraw(win); }
+}
+
+static void vr_size(void *data, struct voidix_capture_recording *r, uint32_t w, uint32_t h, uint32_t refresh)
+{
+	(void)data; (void)r;
+	if (vr.on != 1) return;
+	double fps = refresh ? refresh / 1000.0 : 60;
+	struct rv_buffer b[REC_BUFFERS];
+	vr.enc = rv_open((int)w, (int)h, fps, REC_BUFFERS, b, vr.why, sizeof vr.why);
+	if (!vr.enc) { char why[200]; snprintf(why, sizeof why, "%s", vr.why); vr_stop(why); return; }
+	if (dbg) fprintf(stderr, "vsnip: recording %ux%u at %.3f Hz with %s\n", w, h, fps, rv_driver(vr.enc));
+	for (int i = 0; i < REC_BUFFERS; i++) {
+		voidix_capture_recording_add_buffer(vr.r, b[i].fd, b[i].stride, b[i].offset, (uint32_t)(b[i].modifier >> 32), (uint32_t)b[i].modifier);
+		close(b[i].fd);
+	}
+	wl_display_flush(dpy);
+	vr.w = (int)w; vr.h = (int)h; vr.mhz = (int)refresh;
+	vr.mp.width = (int)w; vr.mp.height = (int)h;
+	vr.on = 2;
+	vwin_redraw(win);
+}
+
+static void vr_frame_ready(void *data, struct voidix_capture_recording *r, uint32_t index, uint32_t hi, uint32_t lo)
+{
+	(void)data; (void)r;
+	if (vr.on != 2) return;
+	long long t = (long long)(((uint64_t)hi << 32 | lo) * 1000) - vr.t0;
+	int freed = rv_frame(vr.enc, (int)index, t > 0 ? (uint64_t)t / 1000 : 0, vr_picture, NULL);
+	if (freed == -2) { vr_stop("the graphics chip's encoder failed"); return; }
+	if (freed >= 0) { voidix_capture_recording_release(vr.r, (uint32_t)freed); wl_display_flush(dpy); }
+}
+
+static void vr_stopped(void *data, struct voidix_capture_recording *r, const char *reason)
+{
+	(void)data; (void)r;
+	char why[200];
+	snprintf(why, sizeof why, "%s", reason);
+	vr_stop(why);
+}
+
+static const struct voidix_capture_recording_listener vr_listener = { vr_size, vr_frame_ready, vr_stopped };
+
+static void vr_start(void)
+{
+	if (recording()) return;
+	if (wl_proxy_get_version((struct wl_proxy *)cap) < 2) { rec_say(P_VIDEO, 1, "This compositor cannot record the screen."); return; }
+	char dir[PATH_MAX];
+	home_dir_of(dir, sizeof dir, "Videos");
+	memset(&vr, 0, sizeof vr);
+	int fd = rec_new_file(dir, "Recording", "mp4", vr.name, sizeof vr.name);
+	if (fd < 0) { rec_say(P_VIDEO, 1, "Could not make the file: %s.", strerror(errno)); return; }
+	vr.t0 = rs_now_ns();
+	if (want_sound) {
+		int e = rs_open(&vr.rs, vr.t0);
+		if (e == 0) { vr.sound = 1; vwin_watch_fd(win, vr.rs.fd, vr_sound_ready, NULL); flac_init(&vr.fl); }
+		else if (dbg) fprintf(stderr, "vsnip: no sound for the video: %s\n", strerror(-e));
+	}
+	if (mp4_begin(&vr.mp, fd, 0, 0, vr.sound)) { close(fd); if (vr.sound) { vwin_unwatch_fd(win, vr.rs.fd); rs_close(&vr.rs); } rec_say(P_VIDEO, 1, "Out of memory."); return; }
+	vr.mp_open = 1;
+	vr.on = 1;
+	vr.r = voidix_capture_record(cap, want_pointer ? 1 : 0);
+	voidix_capture_recording_add_listener(vr.r, &vr_listener, NULL);
+	wl_display_flush(dpy);
+	rec_msg_page = -1;
+	if (want_sound && !vr.sound) rec_say(P_VIDEO, 1, "Recording without sound (the sound service is not there).");
+	rearm();
+}
+
+/* -- the sound recording: a WAV file -- */
+
+static void ar_stop(const char *why);
+
+static void ar_ready(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)fd; (void)ud;
+	if (ar.on && rs_take(&ar.rs, wav_put, &ar.wav) < 0) ar_stop("the sound service ended");
+}
+
+static void ar_stop(const char *why)
+{
+	if (!ar.on) return;
+	long long end = rs_now_ns(), t0 = ar.rs.t0;
+	rs_take(&ar.rs, wav_put, &ar.wav);
+	rs_pad_to(&ar.rs, end, wav_put, &ar.wav);
+	vwin_unwatch_fd(win, ar.rs.fd);
+	rs_close(&ar.rs);
+	uint64_t bytes = ar.wav.bytes + 80;
+	int e = wav_end(&ar.wav);
+	char sz[32], len[32];
+	size_text(sz, sizeof sz, bytes);
+	time_text(len, sizeof len, end - t0);
+	if (e) rec_say(P_SOUND, 1, "Could not finish \"%s\": %s.", ar.name, strerror(-e));
+	else if (why) rec_say(P_SOUND, 1, "Stopped (%s). Saved \"%s\" in Audio, %s, %s.", why, ar.name, len, sz);
+	else rec_say(P_SOUND, 0, "Saved \"%s\" in Audio, %s, %s.", ar.name, len, sz);
+	ar.on = 0;
+	if (win) { rearm(); vwin_redraw(win); }
+}
+
+static void ar_start(void)
+{
+	if (recording()) return;
+	char dir[PATH_MAX];
+	home_dir_of(dir, sizeof dir, "Audio");
+	memset(&ar, 0, sizeof ar);
+	int fd = rec_new_file(dir, "Recording", "wav", ar.name, sizeof ar.name);
+	if (fd < 0) { rec_say(P_SOUND, 1, "Could not make the file: %s.", strerror(errno)); return; }
+	int e = rs_open(&ar.rs, rs_now_ns());
+	if (e) {
+		close(fd);
+		char path[PATH_MAX];
+		snprintf(path, sizeof path, "%.4000s/%.60s", dir, ar.name);
+		unlink(path);
+		rec_say(P_SOUND, 1, "%s", e == -EACCES ? "The sound service does not allow this app to listen." : "The sound service is not running.");
+		return;
+	}
+	if (wav_begin(&ar.wav, fd)) { close(fd); rs_close(&ar.rs); rec_say(P_SOUND, 1, "Could not write the file."); return; }
+	vwin_watch_fd(win, ar.rs.fd, ar_ready, NULL);
+	ar.on = 1;
+	rec_msg_page = -1;
+	rearm();
+}
+
+static void stop_all(void) { vr_stop(NULL); ar_stop(NULL); }
+
+/* -- the screen's mode, from wl_output -- */
+
+static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sub, const char *make, const char *model, int32_t tr)
+{ (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sub; (void)make; (void)model; (void)tr; }
+static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh)
+{
+	(void)d; (void)o;
+	if (flags & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; out_mhz = refresh; if (win) vwin_redraw(win); }
+}
+static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
+static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; (void)f; }
+static const struct wl_output_listener out_listener = { out_geometry, out_mode, out_done, out_scale };
 
 /* ---- drawing ------------------------------------------------------------------------------------------------------------- */
 
@@ -459,26 +766,36 @@ static void tile(struct vui_rect r, int icon, const char *title, const char *sub
 	vui_text(&ui, r.x + pad, r.y + S_(71), S_(20), sub, S_(13), C_TEXT2, VK_REGULAR, width);
 }
 
-static void draw_menu(struct vk_canvas *c)
+/* A title line with a switch at its right (the Record screen page's options). */
+static int switch_row(int x, int y, int w, const char *label, const char *sub, int on, int enabled)
 {
-	vui_begin(&ui, c);
-	vk_fill(c, C_BG);
-	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
-	if (W > S_(LOOK_WIDTH(340))) { W = S_(LOOK_WIDTH(340)); M = (c->w - W) / 2; }
-	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_row(&ui, R(0, 0, c->w, S_(LOOK_TOP)));
-	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Snipping", S_(15), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
-	vui_text(&ui, M, S_(57), S_(32), "Capture screen", S_(23), C_TEXT, VK_SEMIBOLD, W);
-	vui_text(&ui, M, S_(86), S_(20), "Area shortcut    Windows + Shift + S", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, x, y, S_(20), label, S_(14), enabled ? C_TEXT : C_TEXT2, VK_REGULAR, w - S_(60));
+	if (sub) vui_text(&ui, x, y + S_(20), S_(18), sub, S_(12), C_TEXT2, VK_REGULAR, w - S_(60));
+	return vui_toggle(&ui, x + w - S_(44), y + S_(sub ? 7 : -2), on, enabled);
+}
+
+/* The time since the start, big, with a red dot in front of it while recording. */
+static void clock_line(int x, int y, int w)
+{
+	char t[32];
+	time_text(t, sizeof t, rs_now_ns() - rec_started());
+	int d = S_(13);
+	vk_rrect(ui.cv, (float)VX(&ui, x), (float)VY(&ui, y + (S_(32) - d) / 2), (float)d, (float)d, (float)d / 2, C_DANGER);
+	vui_text(&ui, x + d + S_(10), y, S_(32), t, S_(23), C_TEXT, VK_SEMIBOLD, w - d - S_(10));
+}
+
+static void page_shot(int M, int W)
+{
+	vui_text(&ui, M, S_(101), S_(20), "Area shortcut    Windows + Shift + S", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (mode == M_WAIT || mode == M_ASK) {
 		long long left = fire_at - vwin_now_ms();
 		char msg[80];
 		if (mode == M_WAIT) snprintf(msg, sizeof msg, "Taking the picture in %d\xe2\x80\xa6", (int)((left + 999) / 1000 < 0 ? 0 : (left + 999) / 1000));
 		else snprintf(msg, sizeof msg, "Taking the picture\xe2\x80\xa6");
-		vui_text(&ui, M, S_(130), S_(40), msg, S_(22), C_TEXT, VK_SEMIBOLD, W);
-		if (mode == M_WAIT && vui_button(&ui, R(M, S_(186), S_(110), S_(34)), "Cancel", 0, 1)) { mode = M_MENU; vwin_wake_at(win, 0); }
+		vui_text(&ui, M, S_(142), S_(40), msg, S_(22), C_TEXT, VK_SEMIBOLD, W);
+		if (mode == M_WAIT && vui_button(&ui, R(M, S_(198), S_(110), S_(34)), "Cancel", 0, 1)) { mode = M_MENU; vwin_wake_at(win, 0); }
 	} else {
-		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(117);
+		int gap = S_(LOOK_INSET), tw = (W - gap) / 2, th = S_(104), ty = S_(129);
 		gap = W - 2 * tw;
 		int go_area = 0, go_full = 0;
 		tile(R(M, ty, tw, th), VK_ICON_SNIP, "Area", "Drag to select", &go_area);
@@ -501,8 +818,71 @@ static void draw_menu(struct vk_canvas *c)
 		}
 	}
 	if (!status[0] && mode == M_MENU)
-		vui_text(&ui,M,S_(291),S_(22),"Copied to clipboard and saved in Screenshots",S_(13),C_TEXT2,VK_REGULAR,W);
-	if (status[0]) vui_text(&ui, M, S_(289), S_(26), status, S_(13), status_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
+		vui_text(&ui, M, S_(301), S_(22), "Copied to clipboard and saved in Screenshots", S_(13), C_TEXT2, VK_REGULAR, W);
+	if (status[0]) vui_text(&ui, M, S_(299), S_(26), status, S_(13), status_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
+}
+
+static void page_video(int M, int W)
+{
+	char mode_text[80] = "Full screen", size[32];
+	int w = vr.on == 2 ? vr.w : out_w, h = vr.on == 2 ? vr.h : out_h, mhz = vr.on == 2 ? vr.mhz : out_mhz;
+	if (w > 0 && h > 0 && mhz > 0) snprintf(mode_text, sizeof mode_text, "%d \xc3\x97 %d  \xc2\xb7  %d Hz", w, h, (mhz + 500) / 1000);
+	else if (w > 0 && h > 0) snprintf(mode_text, sizeof mode_text, "%d \xc3\x97 %d", w, h);
+	if (vr.on) {
+		clock_line(M, S_(105), W);
+		size_text(size, sizeof size, mp4_bytes(&vr.mp));
+		char line[160];
+		snprintf(line, sizeof line, "%s  \xc2\xb7  %s", mode_text, vr.on == 2 ? size : "starting\xe2\x80\xa6");
+		vui_text(&ui, M, S_(137), S_(20), line, S_(13), C_TEXT2, VK_REGULAR, W);
+	} else {
+		vui_text(&ui, M, S_(105), S_(32), mode_text, S_(23), C_TEXT, VK_SEMIBOLD, W);
+		vui_text(&ui, M, S_(137), S_(20), "The whole screen at its full resolution and refresh rate", S_(13), C_TEXT2, VK_REGULAR, W);
+	}
+	int idle = !recording();
+	if (switch_row(M, S_(173), W, "Record the sound playing", "Lossless, the same bits the speakers get", want_sound, idle)) want_sound = !want_sound;
+	if (switch_row(M, S_(221), W, "Show the pointer", NULL, want_pointer, idle)) want_pointer = !want_pointer;
+	if (vr.on) { if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Stop recording", 2, 1)) vr_stop(NULL); }
+	else if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Start recording", 1, idle)) vr_start();
+	if (rec_msg_page == P_VIDEO) vui_text(&ui, M, S_(299), S_(26), rec_msg, S_(13), rec_msg_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
+	else if (!vr.on) vui_text(&ui, M, S_(301), S_(22), "Saved in Videos \xe2\x80\xba Recordings as MP4 (H.264 and FLAC)", S_(13), C_TEXT2, VK_REGULAR, W);
+}
+
+static void page_sound(int M, int W)
+{
+	if (ar.on) {
+		clock_line(M, S_(105), W);
+		char size[32], line[120];
+		size_text(size, sizeof size, ar.wav.bytes + 80);
+		snprintf(line, sizeof line, "WAV  \xc2\xb7  48 kHz  \xc2\xb7  16-bit stereo  \xc2\xb7  %s", size);
+		vui_text(&ui, M, S_(137), S_(20), line, S_(13), C_TEXT2, VK_REGULAR, W);
+	} else {
+		vui_text(&ui, M, S_(105), S_(32), "The sound playing", S_(23), C_TEXT, VK_SEMIBOLD, W);
+		vui_text(&ui, M, S_(137), S_(20), "Uncompressed WAV  \xc2\xb7  48 kHz  \xc2\xb7  16-bit stereo", S_(13), C_TEXT2, VK_REGULAR, W);
+	}
+	vui_text(&ui, M, S_(173), S_(20), "Every app's sound, bit for bit as it goes to the speakers,", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, M, S_(193), S_(20), "at any volume, even muted. The microphone is not used.", S_(13), C_TEXT2, VK_REGULAR, W);
+	if (ar.on) { if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Stop recording", 2, 1)) ar_stop(NULL); }
+	else if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Start recording", 1, !recording())) ar_start();
+	if (rec_msg_page == P_SOUND) vui_text(&ui, M, S_(299), S_(26), rec_msg, S_(13), rec_msg_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);
+	else if (!ar.on) vui_text(&ui, M, S_(301), S_(22), "Saved in Audio \xe2\x80\xba Recordings", S_(13), C_TEXT2, VK_REGULAR, W);
+}
+
+static void draw_menu(struct vk_canvas *c)
+{
+	vui_begin(&ui, c);
+	vk_fill(c, C_BG);
+	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
+	if (W > S_(LOOK_WIDTH(360))) { W = S_(LOOK_WIDTH(360)); M = (c->w - W) / 2; }
+	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
+	vui_top_row(&ui, R(0, 0, c->w, S_(LOOK_TOP)));
+	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Screen Recorder", S_(15), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
+	static const char *const pages[] = { "Screenshot", "Record screen", "Audio Recorder" };
+	int busy = recording() || mode != M_MENU;                 /* (the page stays while something runs on it) */
+	int picked = vui_choice(&ui, R(M, S_(57), W, S_(34)), pages, 3, page, !busy, C_PANEL);
+	if (picked >= 0 && !busy) page = picked;
+	if (page == P_SHOT) page_shot(M, W);
+	else if (page == P_VIDEO) page_video(M, W);
+	else page_sound(M, W);
 	vui_end(&ui);
 }
 
@@ -524,6 +904,11 @@ static void rearm(void)
 		long long left = fire_at - vwin_now_ms();
 		next = vwin_now_ms() + (left > 250 ? 250 : left > 0 ? left : 1);
 	}
+	if (recording()) {                                         /* the clock on the page: once a second, while recording */
+		long long ms = (rs_now_ns() - rec_started()) / 1000000;
+		long long at = vwin_now_ms() + 1000 - (ms % 1000 + 1000) % 1000 + 5;
+		if (!next || at < next) next = at;
+	}
 	if (quit_at && (!next || quit_at < next)) next = quit_at;
 	vwin_wake_at(win, next);
 }
@@ -532,11 +917,12 @@ static void on_timer(struct vwin *w)
 {
 	(void)w;
 	long long now = vwin_now_ms();
-	if (quit_at && now >= quit_at) { vwin_quit(win); return; }
+	if (quit_at && now >= quit_at) { stop_all(); vwin_quit(win); return; }
 	if (mode == M_WAIT) {
 		if (now >= fire_at) { mode = M_ASK; request_picture(pending_kind, 0); }
 		vwin_redraw(win);
 	}
+	if (recording()) vwin_redraw(win);
 	rearm();
 }
 
@@ -605,7 +991,7 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w; (void)ch; (void)mods;
-	if (mode == M_MENU && (mods & VW_CTRL) && code == KEY_W) { vwin_quit(w); return; }
+	if (mode == M_MENU && (mods & VW_CTRL) && code == KEY_W) { stop_all(); vwin_quit(w); return; }
 	if (mode == M_AREA || mode == M_ASK || mode == M_WAIT) {
 		if (code == KEY_ESC) {
 			if (mode == M_AREA) finish_area(0);
@@ -619,7 +1005,17 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; (void)dy; }
 /* Called from inside vwin_create (first configure), when the global `win` is not set yet: use the argument. */
 static void on_resized(struct vwin *w) { vwin_redraw(w); }
-static int on_close(struct vwin *w) { (void)w; return 1; }
+static int on_close(struct vwin *w) { (void)w; stop_all(); return 1; }   /* a recording is kept */
+
+/* SIGTERM, SIGINT, SIGHUP (the session ending, vinit stopping the app): the recording is finished and kept, then quit. */
+static void on_signal(struct vwin *w, int fd, void *ud)
+{
+	(void)ud;
+	struct signalfd_siginfo si;
+	while (read(fd, &si, sizeof si) == (ssize_t)sizeof si) {}
+	stop_all();
+	vwin_quit(w);
+}
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .close = on_close };
@@ -637,15 +1033,21 @@ int main(int argc, char **argv)
 	int secs = 0;
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);
 	vwin_set_prepare(prepare, NULL);
-	win = vwin_create("Snipping", "snipping", LOOK_WIDTH(340), 340, 380, 320, &ops, NULL);
+	win = vwin_create("Screen Recorder", "snipping", LOOK_WIDTH(360), 360, 440, 360, &ops, NULL);
 	if (!win) return 1;
 	if (dbg) fprintf(stderr, "vsnip: window made, %dx%d scale %d, mode %d\n", win->w, win->h, win->scale, mode);
 	if (!cap) { fprintf(stderr, "vsnip: not allowed to take pictures of the screen\n"); vwin_destroy(win); return 1; }
 	vui_init(&ui, win);
+	sigset_t sigs;
+	sigemptyset(&sigs);
+	sigaddset(&sigs, SIGTERM); sigaddset(&sigs, SIGINT); sigaddset(&sigs, SIGHUP);
+	int sfd = sigprocmask(SIG_BLOCK, &sigs, NULL) ? -1 : signalfd(-1, &sigs, SFD_NONBLOCK | SFD_CLOEXEC);
+	if (sfd >= 0) vwin_watch_fd(win, sfd, on_signal, NULL);
 	if (secs) quit_at = vwin_now_ms() + secs * 1000L;
 	vwin_redraw(win);
 	rearm();
 	vwin_run(win);
+	stop_all();
 	int err = wl_display_get_error(dpy);
 	if (err && dbg) fprintf(stderr, "vsnip: the connection ended with error %d\n", err);
 	drop_picture();

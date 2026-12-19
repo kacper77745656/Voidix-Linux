@@ -103,7 +103,7 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 | libxkbcommon, xkeyboard-config | 1.13.1, 2.48 | Keyboard maps inside GTK | MIT | only for LibreWolf |
 | X11 client libraries: libX11, libxcb, libXau, libXdmcp, libXext, libXfixes, libXi, libXrandr, libXrender, libXcomposite, libXcursor, libXdamage | see recipes | Firefox and GTK link them even on Wayland (LibreWolf runs as a Wayland app); since 2026-11-12 also X11 apps and vcomp (libxcb) | MIT | only for LibreWolf and X11 apps |
 | FFmpeg (libavcodec, libavutil; H.264 and AAC only) | 8.1.2 | Plays mp4 videos in the browser | LGPL-2.1+ | only for LibreWolf |
-| libva, intel-media-driver, gmmlib | 2.24.1, 26.3.5, 22.10.2 | Video decoding on the GPU (VP9, AV1, H.264) | MIT / BSD | only for LibreWolf |
+| libva, intel-media-driver, gmmlib | 2.24.1, 26.3.5, 22.10.2 | Video decoding on the GPU (VP9, AV1, H.264) for LibreWolf and Chromium; since 2026-12-19 also Screen Recorder's H.264 encoding on the GPU (headers, MP4 and FLAC are our own code; OpenH264 and libFLAC only decode in its tests) | MIT / BSD | keep (the GPU vendor's encoder) |
 | libva-utils (vainfo) | 2.23.0 | Checking that GPU video decoding works | MIT | tool only; could be dropped |
 
 ## 6. Only for building packages (not needed to use Voidix)

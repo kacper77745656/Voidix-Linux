@@ -1,0 +1,21 @@
+Screen Recorder checks (2026-12-19). The app is desktop/vapps/snip.c (vsnip, app id "snipping"); its files are made by our own
+code: rec_h264.c (H.264 sequence, picture and slice headers), rec_mp4.c (the MP4 file), rec_flac.c (lossless FLAC sound),
+rec_sound.c (listening to vaudio's mix; WAV files). The GPU's own encoder does the H.264 pictures through VA-API (rec_video.c).
+
+run.sh [full]   (7 checks; 10 with full) natively on Voidix, on the real GPU, no compositor:
+  flac-test.c   sounds of every kind through rec_flac.c, decoded by libFLAC (test only), compared bit for bit.
+  enc-test.c    the compositor's buffers filled by the GPU with known moving pictures (EGL import, as vcomp draws), converted
+                and encoded by rec_video.c, written by rec_mp4.c with a FLAC tone track, decoded by OpenH264 (test only):
+                every picture back, brightness over 40 dB, colour over 30 dB. Sizes 640x360, 1366x770 (cropping) and with
+                "full" 2880x1800 at 120 Hz (the panel's own mode; level 6.0 in our headers, see rec_video.c on the level cap).
+  mp4check.py   our own box reader: the boxes, avcC and colr, sync samples against the IDR pictures, every sample against
+                the encoder's stream, the FLAC track's STREAMINFO and frames; writes the track out as a .flac file.
+  flac-tone.c   that .flac decoded by libFLAC: every sample of the tone exact.
+
+../vcomp-headless/recorder-audio.sh   the real vsnip in hh with a private vaudio: the Audio Recorder page's Start and Stop give
+                a WAV with the speakers' sound bit for bit. ../vcomp-headless/snip-layout.sh checks the Screenshot page.
+../audio/run-mon.sh   (8 checks) vaudio's listener (VA_HELLO_MONITOR) and rec_sound.c's WAV.
+
+Also tried by hand on 2026-12-19: the MP4 files play in Chromium (headless, its own decoders): every picture, no dropped
+frames, the sound decoded. Not covered here: the compositor's side (capture.c recording into the GPU buffers, pacing,
+Power Saver) needs the real screen; hh has no GPU, so there "Record screen" ends at once with a message and no file.

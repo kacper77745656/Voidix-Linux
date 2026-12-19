@@ -3,10 +3,13 @@
 
      Only the Snipping app may bind this global. The compositor checks who the client is (the kernel reports the user of the
      connection and the control group of its process); any other client gets the error not_allowed. Pictures are of the whole
-     screen in physical pixels, without any window of the asking program and without the mouse pointer. -->
+     screen in physical pixels, without any window of the asking program and without the mouse pointer.
+
+     Version 2 adds screen recording (`record`): the compositor draws the screen into GPU buffers the program gives it (made
+     by the video encoder), at most once a refresh and only when something on the screen changed. -->
 <protocol name="voidix_capture_v1">
 
-  <interface name="voidix_capture" version="1">
+  <interface name="voidix_capture" version="2">
     <description summary="screen pictures for the Snipping app">
       Right after the bind the compositor sends `start`, which says why the program was started: from the home menu (window) or
       by the key combination Windows + Shift + S (area). The key combination sends `start` again while the program runs.
@@ -63,9 +66,19 @@
     <event name="start">
       <arg name="mode" type="uint" enum="mode"/>
     </event>
+
+    <request name="record" since="2">
+      <description summary="record the screen">
+        Starts a recording of the whole screen (without the program's own windows). The compositor answers at once with
+        `size` on the new object, or with `stopped` if it cannot record. One recording at a time: a second one is stopped at once.
+        `pointer` 1 draws the mouse pointer into the pictures, 0 leaves it out.
+      </description>
+      <arg name="id" type="new_id" interface="voidix_capture_recording"/>
+      <arg name="pointer" type="uint"/>
+    </request>
   </interface>
 
-  <interface name="voidix_capture_frame" version="1">
+  <interface name="voidix_capture_frame" version="2">
     <description summary="one picture of the screen">
       The picture is delivered once. The object may be destroyed after the answer.
     </description>
@@ -85,6 +98,66 @@
     </event>
 
     <event name="failed">
+      <arg name="reason" type="string"/>
+    </event>
+  </interface>
+
+  <interface name="voidix_capture_recording" version="2">
+    <description summary="a screen recording">
+      After `size` the program gives the buffers to draw into with `add_buffer` (2 to 8 of them, numbered from 0 in the order
+      given). The compositor draws a picture into a free buffer whenever the screen changed, at most once a refresh, and
+      sends `frame`; the buffer is then the program's until it sends `release`. While no buffer is free, changes wait (they
+      are drawn into the next buffer released). The first buffer given gets a picture at once.
+    </description>
+
+    <enum name="error">
+      <entry name="bad_buffer" value="0" summary="a buffer could not be used, or too many were given"/>
+      <entry name="bad_index" value="1" summary="release of a buffer that is not the program's"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="size">
+      <description summary="the size of the pictures">
+        Physical pixels; `refresh` is the screen's refresh rate in millihertz (the most pictures a second).
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="refresh" type="uint"/>
+    </event>
+
+    <request name="add_buffer">
+      <description summary="a buffer to draw into">
+        A GPU buffer (dma-buf) of one plane, width x height of the `size` event, format XRGB8888 (bytes B, G, R, X), with
+        the given row length, start and layout (modifier).
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="stride" type="uint"/>
+      <arg name="offset" type="uint"/>
+      <arg name="modifier_hi" type="uint"/>
+      <arg name="modifier_lo" type="uint"/>
+    </request>
+
+    <event name="frame">
+      <description summary="a buffer holds a new picture">
+        The picture in buffer `index` is finished (the GPU is done drawing it). It shows the screen at the time given, in
+        microseconds of the monotonic clock (CLOCK_MONOTONIC), split into the high and low 32 bits.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="usec_hi" type="uint"/>
+      <arg name="usec_lo" type="uint"/>
+    </event>
+
+    <request name="release">
+      <description summary="the program is done with a buffer"/>
+      <arg name="index" type="uint"/>
+    </request>
+
+    <event name="stopped">
+      <description summary="no more pictures">
+        The recording has ended on the compositor's side (the screen changed, or recording does not work). No `frame`
+        follows; the program should destroy the object.
+      </description>
       <arg name="reason" type="string"/>
     </event>
   </interface>

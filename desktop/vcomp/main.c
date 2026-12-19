@@ -150,7 +150,7 @@ static void sync_cursor(struct vcomp *v)
 	int k = v->srv ? srv_cursor_kind(v->srv) : CUR_ARROW;
 	if (k < 0 || k >= CUR_COUNT) k = CUR_ARROW;
 	if (k == v->cur_kind) return;
-	if (v->hwcur) { v->cur_kind = k; kms_cursor_shape(&v->kms, k); kms_ext_cursor_shape(&v->kms, k); v->cursor_rect = cursor_box(v); return; }
+	if (v->hwcur) { v->cur_kind = k; kms_cursor_shape(&v->kms, k); kms_ext_cursor_shape(&v->kms, k); v->cursor_rect = cursor_box(v); if (v->srv) srv_record_changed(v->srv, 1); return; }
 	region_add(&v->dmg, v->cursor_rect);
 	v->cur_kind = k;
 	v->cursor_rect = cursor_box(v);
@@ -218,6 +218,7 @@ static void move_to(struct vcomp *v, double x, double y)
 		v->cursor_rect = cursor_box(v);
 		kms_cursor_move(&v->kms, (int)(v->px * v->scale), (int)(v->py * v->scale));
 		ext_cursor_place(v);
+		if (v->srv) srv_record_changed(v->srv, 1);
 	} else {
 		region_add(&v->dmg, v->cursor_rect);
 		v->cursor_rect = cursor_box(v);
@@ -470,6 +471,69 @@ static int grab_screen(void *ctx, struct wl_client *skip, uint32_t *out, int w, 
 	return r;
 }
 
+/* Screen recordings (capture.c): the app's buffers are imported as textures and the screen is drawn into them as for
+   grab_screen, with the pointer when asked (it is a hardware one, so it is not in the scene). */
+struct rec_target { unsigned tex; void *img; int w, h; };
+
+static void *rec_import(void *ctx, int fd, int w, int h, unsigned stride, unsigned offset, uint64_t modifier)
+{
+	struct vcomp *v = ctx;
+	struct rec_target *t = calloc(1, sizeof *t);
+	if (!t) return NULL;
+	uint32_t off = offset, st = stride;
+	t->tex = gpu_dmabuf_import(&v->gpu, w, h, 0x34325258u /* XRGB8888 */, modifier, 1, &fd, &off, &st, &t->img);
+	if (!t->tex) { free(t); return NULL; }
+	t->w = w; t->h = h;
+	return t;
+}
+
+static void rec_drop(void *ctx, void *buf)
+{
+	struct vcomp *v = ctx;
+	struct rec_target *t = buf;
+	gpu_dmabuf_free(&v->gpu, t->tex, t->img);
+	free(t);
+}
+
+static int rec_render(void *ctx, void *buf, struct wl_client *skip, int pointer)
+{
+	struct vcomp *v = ctx;
+	struct gpu *g = &v->gpu;
+	struct rec_target *t = buf;
+	struct rect all = { 0, 0, t->w, t->h };
+	if (t->w != v->kms.width || t->h != v->kms.height) return -2;
+	if (gpu_target_picture(g, t->tex, all) != 0) { gpu_target_screen(g); return -2; }
+	gpu_wallpaper_draw(g, &v->background, all);
+	srv_render_capture(v->srv, skip);
+	if (pointer) gpu_draw_texture(g, v->cur_tex[v->cur_kind], cursor_box(v), GPU_STRAIGHT, 1.0f);
+	int f = gpu_fence(g);
+	gpu_target_screen(g);
+	return f;
+}
+
+static void rec_size(void *ctx, int *w, int *h, int *refresh_mhz)
+{
+	struct vcomp *v = ctx;
+	const struct drm_mode_modeinfo *m = &v->kms.mode;
+	*w = v->kms.width;
+	*h = v->kms.height;
+	long long px = (long long)m->htotal * m->vtotal;            /* the exact rate (120 Hz may be 119.98) */
+	*refresh_mhz = px > 0 && m->clock ? (int)((long long)m->clock * 1000000LL / px) : (int)m->vrefresh * 1000;
+}
+
+/* As often as the screen shows a new picture: every refresh, every second one in Power Saver. */
+static long rec_period_us(void *ctx)
+{
+	struct vcomp *v = ctx;
+	int w, h, mhz;
+	rec_size(v, &w, &h, &mhz);
+	if (mhz < 1000) mhz = 60000;
+	if (v->saver && mhz > 75000) mhz /= 2;
+	return 1000000000L / mhz;
+}
+
+static const struct srv_recorder recorder = { rec_import, rec_drop, rec_render, rec_size, rec_period_us };
+
 /* Slant is sampled at low resolution. Smoke and Night keep every pixel in a lossless palette texture.
    Custom pictures keep the original RGBA path, including smooth scaling when needed. */
 static void bg_make(struct vcomp *v, int force)
@@ -651,6 +715,7 @@ static void frame(struct vcomp *v, long now)
 		ext_stop(v);
 	}
 	region_clear(&v->dmg);
+	srv_record_changed(v->srv, 0);                   /* a recording going on takes a picture in the next round */
 	v->last_shown_ms = now;
 	v->frames++;
 	v->fps_frames++;
@@ -776,6 +841,7 @@ int main(int argc, char **argv)
 		srv_set_look(v->srv, &l);
 	}
 	srv_set_grabber(v->srv, grab_screen, v);
+	srv_set_recorder(v->srv, &recorder, v);
 	if (anim_ms >= 0) srv_set_animation_ms(v->srv, anim_ms);
 	srv_set_ping(v->srv, ping_every, ping_stuck);
 	srv_set_shell_uid(v->srv, shell_uid);

@@ -7,7 +7,27 @@
 - In Database, use Create to make a table, Design to set field types and defaults, and Form to enter records. Save applies a valid design and saves the file. View lets you return to all records after filtering.
 - In all three, File has New, Open, Save as and export. Ctrl+S saves, Ctrl+Shift+S saves a copy under a new name, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes and Ctrl+W closes with the app's normal unsaved-change check.
 - In Files, select several items to see the selection count. In Activity, click a column twice to reverse its order, or use F5 to refresh. In Terminal, Ctrl+Shift+T opens a tab, Ctrl+Tab cycles tabs and Ctrl+Shift+W ends the current session immediately.
-- In Snipping, choose a delay before selecting the capture mode. Escape cancels a countdown or selection. In either viewer, F fits the document and 1 shows actual size. Space and Shift+Space step through a PDF.
+- In Screen Recorder (Snipping until m66), choose a delay before selecting the capture mode. Escape cancels a countdown or selection. In either viewer, F fits the document and 1 shows actual size. Space and Shift+Space step through a PDF.
+
+## Screen Recorder
+
+Three pages share the top choice: **Screenshot**, **Record screen** and **Audio Recorder**. The choice is locked while a
+capture or recording runs.
+
+**Record screen** shows the screen's mode, for example 2880 × 1800 · 120 Hz, and records the whole screen at that size and
+rate. The graphics chip's own encoder makes H.264 (High profile, fixed quality, a full picture every two seconds). Our own code
+writes the headers and the MP4 file. A still screen costs almost nothing: the compositor sends a picture only when something
+changes, and the file keeps each picture's real time. Power Saver halves the rate above 75 Hz. The sound playing goes into
+the same file as lossless FLAC. Turn off **Record the sound playing** for a silent video and **Show the pointer** to hide it.
+Files go to Gallery/Videos/Recordings.
+
+**Audio Recorder** keeps the sound playing as uncompressed WAV: 48 kHz, 16-bit stereo, exactly the samples vaudio sends to the
+speakers. That is the original rate for most sources: vaudio already converts every app to that format before mixing. The volume
+setting does not change the recording, and muting does not stop it. The microphone is not used. Files go to
+Gallery/Audio/Recordings; a recording over 4 GiB becomes RF64.
+
+Stopping, closing the window, Ctrl+W or the session ending finishes and keeps the file. If the sound service goes away during
+a video, the rest of its sound track is silence.
 
 ## Writer
 

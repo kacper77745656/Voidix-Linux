@@ -14,7 +14,7 @@ Keep the window controls together at the upper left in the order Close, Maximise
 | Settings | Keep search pinned above Device, Personalisation and System. Highlight the current destination. A search result reveals both the destination and the control. |
 | Files | The current location, the selected items and the destination of a file operation. |
 | Image Viewer, PDF Viewer | The file being viewed, how to fit it to the window and how to see it at actual size. |
-| Terminal, Snipping, Activity | The active session, capture mode or selected process. Keep the header compact. |
+| Terminal, Screen Recorder, Activity | The active session, the page and capture mode or a running recording, or the selected process. Keep the header compact. |
 
 Check the smallest supported window and the normal laptop scale. A primary action that disappears at the minimum width is a navigation problem.
 
@@ -22,7 +22,7 @@ Check the smallest supported window and the normal laptop scale. A primary actio
 
 Use [A, Soft curves](balanced-organic.png) as the visual reference. Give each control the same curve at all four corners. Use simple outline icons and keep the workspace quiet.
 
-In Snipping, compare Area and Full screen side by side. Their tiles should have equal widths and matching insets. Align the icons and text across the pair. Check that the selected delay has equal space above and below it. Repeat at the smallest window size and at laptop scale.
+In Screen Recorder's Screenshot page, compare Area and Full screen side by side. Their tiles should have equal widths and matching insets. Align the icons and text across the pair. Check that the selected delay has equal space above and below it. Repeat at the smallest window size and at laptop scale.
 
 ## Check icons at toolbar size
 
@@ -30,7 +30,7 @@ Use [row 01, Refined outlines](icon-styles.png) as the reference. Keep stroke we
 
 ## Use colour to show what changed
 
-Keep surfaces neutral across apps. Use the system accent for focus, selections and primary actions. Pair status colours with a label or symbol. In Snipping, check that the selected delay still stands out by its shape and contrast when the accent changes.
+Keep surfaces neutral across apps. Use the system accent for focus, selections and primary actions. Pair status colours with a label or symbol. In Screen Recorder, check that the selected delay still stands out by its shape and contrast when the accent changes.
 
 ## Give familiar actions a stable meaning
 

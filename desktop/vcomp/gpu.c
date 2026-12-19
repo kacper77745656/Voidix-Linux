@@ -922,6 +922,35 @@ unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_
 	return t;
 }
 
+int gpu_fence(struct gpu *g)
+{
+	static int checked, ok;
+	static PFNEGLCREATESYNCKHRPROC p_create_sync;
+	static PFNEGLDESTROYSYNCKHRPROC p_destroy_sync;
+	static PFNEGLDUPNATIVEFENCEFDANDROIDPROC p_dup_fence;
+	if (!checked) {
+		checked = 1;
+		const char *e = eglQueryString(EGLDPY(g), EGL_EXTENSIONS);
+		p_create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+		p_destroy_sync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+		p_dup_fence = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+		ok = has_word(e, "EGL_ANDROID_native_fence_sync") && p_create_sync && p_destroy_sync && p_dup_fence;
+		gpu_log("gpu: fences %s", ok ? "work" : "are not available: the GPU is waited for");
+	}
+	if (ok) {
+		EGLint a[] = { EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID, EGL_NONE };
+		EGLSyncKHR sy = p_create_sync(EGLDPY(g), EGL_SYNC_NATIVE_FENCE_ANDROID, a);
+		if (sy != EGL_NO_SYNC_KHR) {
+			glFlush();                                 /* (the fence gets its file only once the work is sent) */
+			int fd = p_dup_fence(EGLDPY(g), sy);
+			p_destroy_sync(EGLDPY(g), sy);
+			if (fd >= 0) return fd;
+		}
+	}
+	glFinish();
+	return -1;
+}
+
 void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image)
 {
 	GLuint t = tex;

@@ -104,6 +104,9 @@ int gpu_dmabuf_formats(struct gpu *g, struct gpu_dmabuf_fmt *out, int max);
 unsigned gpu_dmabuf_import(struct gpu *g, int w, int h, uint32_t fourcc, uint64_t modifier, int nplanes,
                            const int *fds, const uint32_t *offsets, const uint32_t *strides, void **image);
 void gpu_dmabuf_free(struct gpu *g, unsigned tex, void *image);
+/* What was drawn so far is sent to the GPU; returns a fence (a sync file that becomes readable when the GPU has finished it)
+   for the caller to close, or -1 after waiting for the GPU (no fences here). */
+int gpu_fence(struct gpu *g);
 
 /* Pictures the GPU draws itself. gpu_picture_new makes an empty one (0 if it failed or off-screen drawing does not work);
    gpu_target_picture then sends drawing into it: `area`, a rectangle of the screen's coordinates, becomes the whole

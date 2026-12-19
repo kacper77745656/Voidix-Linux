@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. A local m66 kit adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46); it is built and dry-run but not installed. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -14,6 +14,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
+- Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Sound is vaudio's mix, listened to through a root-only monitor client, and saved as 48 kHz 16-bit WAV. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
@@ -25,6 +26,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 ## 5. Verification backlog
 
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
+- Record the screen on the laptop: 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -39,6 +41,8 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Snipping became Screen Recorder with Record screen and Audio Recorder pages. The id stays `snipping`. Encoder level is capped at 5.2 for iHD (6.0 gave corrupt P pictures). Headers still declare 6.0. QP 20, variable frame timing. Local kit m66 (core 0.46, desktop 0.93) built with vx build. Dry run, tests/recorder (GPU encode to 2880x1800 at 120 Hz, MP4, FLAC), run-mon, recorder-audio, snip-layout, snip-writer and escape passed with the packaged binaries. Not installed. The compositor's recording path is untested on hardware.
 
 - 2026-12-19 · Mistral bbdfab9 added scoped selectors, element clicks and an isolated verification worker. The live anchor script completed. Replay reached worker setTimeout. Both builds, browser suite, four fuzz runs and isolated HTTPS checks at both scales passed. No live result or new kit.
 

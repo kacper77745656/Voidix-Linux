@@ -1,7 +1,9 @@
-# Snipping (milestone 9b): pictures of the screen, an area or all of it, saved in Gallery/Pictures/Screenshots and copied. Started
-# by Windows + Shift + S (the compositor starts it) or from the home menu. One of Voidix's own apps, so it is trusted (see
-# apps/trusted) and runs as root; the compositor lets only this app take pictures of the screen.
-name    = Snipping
+# Screen Recorder (Snipping until 2026-12-19; the id stays "snipping"): pictures of the screen (Gallery/Pictures/Screenshots,
+# also copied), videos of the whole screen (Gallery/Videos/Recordings) and recordings of the sound playing (Gallery/Audio/
+# Recordings). Started by Windows + Shift + S (the compositor starts it) or from the home menu. One of Voidix's own apps, so it
+# is trusted (see apps/trusted) and runs as root; the compositor lets only this app take pictures of the screen or record it,
+# and vaudio lets root listen to the mix.
+name = Screen Recorder
 command = /usr/bin/vsnip
 icon    = vk:snip
 windows = one
