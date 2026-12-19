@@ -3,8 +3,7 @@
    Every app that plays sound has one connection to vaudio (a SOCK_SEQPACKET socket, /run/vaudio/sock) and one ring of
    sample frames in shared memory that vaudio made for it (handed over with the HELLO answer). The app writes frames into
    the ring and counts them in `written`; vaudio mixes them into the speakers and counts what it took in `played`. Both
-   counters only grow (they are positions in the ring modulo its size). The ring has one fixed format: 16-bit signed,
-   2 channels, 48000 frames per second (the plug-in in the app converts anything else before it gets here).
+   counters only grow (they are positions in the ring modulo its size). Legacy rings use signed 16-bit stereo at 48000 Hz. New playback and monitor rings use signed 32-bit stereo at the same rate; the original messages remain supported.
 
    Recording uses the same kind of connection and ring, the other way round: the app starts with
    VA_HELLO_CAPTURE, vaudio writes the microphone's frames into the ring (`written` counts them) and the app reads them
@@ -32,6 +31,7 @@
 #define VA_VERSION     1
 #define VA_RATE        48000
 #define VA_CHANNELS    2
+#define VA_FRAME32     8                       /* two signed 32-bit samples */
 #define VA_FRAME       4                       /* bytes in one frame: 2 channels x 16 bits */
 #define VA_MAGIC       0x56414131u
 #define VA_RING_FRAMES 32768                   /* what an app asks for: about 0.7 s */
@@ -54,6 +54,7 @@ struct va_ring {
 	   reaches the speakers (CLOCK_MONOTONIC, ns). Written before `written` moves past that period. */
 	_Atomic uint64_t stamp_pos;
 	_Atomic int64_t stamp_ns;
+	_Atomic uint32_t intent;                   /* 32-bit playback: started until explicitly stopped, including underruns */
 };
 
 /* One message is exactly one struct va_msg. */
@@ -70,6 +71,8 @@ enum {
 	                          is the app's start switch, `xrun` means the app did not read in time (the ring overflowed). */
 	VA_HELLO_MONITOR = 9,  /* app -> vaudio: like VA_HELLO_CAPTURE, to listen to the mix (what the speakers get). VA_ERR with EACCES
 	                          if the app may not. */
+	VA_HELLO_PLAYBACK32 = 10, /* 32-bit playback; VA_OK has the same fields */
+	VA_HELLO_MONITOR32 = 11,  /* 32-bit mix before device volume; same trust checks */
 };
 
 struct va_msg {

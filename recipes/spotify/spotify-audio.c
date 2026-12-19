@@ -1,9 +1,12 @@
 /* Private playback ABI for the packaged Linux client. The client loads
    libpulse.so.0 at runtime. Control operations complete inline under its
-   mainloop lock. ALSA's default plug handles conversion for vaudio. */
+   mainloop lock. Playback uses the native 32-bit vaudio ALSA PCM;
+   a band-limited converter handles rates other than 48 kHz. */
 #include <alsa/asoundlib.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <math.h>
+#include <limits.h>
 #include <sys/time.h>
 
 typedef struct { int format; uint32_t rate; uint8_t channels; } Spec;
@@ -40,6 +43,18 @@ typedef struct {
 } Loop;
 typedef void (*Notify)(void *, void *);
 typedef void (*Success)(void *, int, void *);
+#define OUTPUT_RATE 48000
+#define FILTER_TAPS 96
+#define MAX_FILTER_PHASES 1024
+#define INPUT_BLOCK 1024
+
+struct converter {
+	double *coeff;
+	double history[FILTER_TAPS][2];
+	unsigned next, phase, phases;
+	int started;
+};
+
 typedef struct Stream Stream;
 typedef struct {
 	Loop *loop;
@@ -64,6 +79,7 @@ struct Stream {
 	uint8_t *queue;
 	size_t target, capacity, head, used;
 	int stop, failed, running, underrun, flushing;
+	struct converter converter;
 };
 
 Loop *pa_threaded_mainloop_new(void)
@@ -190,57 +206,165 @@ size_t pa_usec_to_bytes(uint64_t us, const Spec *p)
 	return (us * p->rate / 1000000) * frame_size(p);
 }
 
-/* Only the writer touches the PCM while connected. Sleep on the condition
-   when idle and let the blocking ALSA write pace active playback. */
+/* Windowed-sinc interpolation with a bounded half-filter delay. Scaling
+   the cutoff for downsampling prevents high-frequency aliasing. The integer
+   phase accumulator has no long-run clock drift. 48 kHz bypasses the filter. */
+static int converter_init(struct converter *c, unsigned rate)
+{
+	if (rate == OUTPUT_RATE) return 0;
+	unsigned a = OUTPUT_RATE, b = rate;
+	while (b) { unsigned r = a % b; a = b; b = r; }
+	c->phases = OUTPUT_RATE / a; /* exact fractional phases for common sample rates */
+	if (c->phases > MAX_FILTER_PHASES) c->phases = MAX_FILTER_PHASES;
+	c->coeff = malloc(sizeof(double) * c->phases * FILTER_TAPS);
+	if (!c->coeff) return -1;
+	double cutoff = (rate > OUTPUT_RATE ? (double)OUTPUT_RATE / rate : 1.0) * .94;
+	for (unsigned phase = 0; phase < c->phases; phase++) {
+		double sum = 0;
+		double *a = c->coeff + phase * FILTER_TAPS;
+		double center = FILTER_TAPS / 2.0 - 1 + (double)phase / c->phases;
+		for (unsigned k = 0; k < FILTER_TAPS; k++) {
+			double x = k - center;
+			double w = .42 + .5 * cos(M_PI * x / (FILTER_TAPS / 2.0)) +
+			           .08 * cos(2 * M_PI * x / (FILTER_TAPS / 2.0));
+			a[k] = (fabs(x) < 1e-10 ? cutoff : sin(M_PI * cutoff * x) / (M_PI * x)) * w;
+			sum += a[k];
+		}
+		for (unsigned k = 0; k < FILTER_TAPS; k++) a[k] /= sum;
+	}
+	return 0;
+}
+
+static double source_sample(const void *data, int format, size_t i)
+{
+	if (format == S16LE) return ((const int16_t *)data)[i] / 32768.0;
+	if (format == S32LE) return ((const int32_t *)data)[i] / 2147483648.0;
+	double x = ((const float *)data)[i];
+	return isfinite(x) ? x : 0;
+}
+
+static int32_t wide_sample(double x)
+{
+	if (x >= 1.0) return INT32_MAX;
+	if (x <= -1.0) return INT32_MIN;
+	long long v = llrint(x * 2147483648.0);
+	return v > INT32_MAX ? INT32_MAX : (int32_t)v;
+}
+
+static unsigned convert(Stream *s, const void *data, unsigned frames, const double gain[2], int32_t *out)
+{
+	struct converter *c = &s->converter;
+	Spec p = s->info.spec;
+	unsigned n = 0;
+	for (unsigned i = 0; i < frames; i++) {
+		double l = source_sample(data, p.format, i * p.channels);
+		double r = p.channels == 2 ? source_sample(data, p.format, i * p.channels + 1) : l;
+		if (!c->coeff) {
+			out[2 * n] = wide_sample(l * gain[0]);
+			out[2 * n + 1] = wide_sample(r * gain[1]);
+			n++;
+			continue;
+		}
+		/* Extend the first sample at the left edge to avoid a startup
+		   transient on a constant signal. History persists across writes. */
+		if (!c->started) {
+			for (unsigned k = 0; k < FILTER_TAPS; k++) { c->history[k][0] = l; c->history[k][1] = r; }
+			c->started = 1;
+		}
+		c->history[c->next][0] = l;
+		c->history[c->next][1] = r;
+		c->next = (c->next + 1) % FILTER_TAPS;
+		c->phase += OUTPUT_RATE;
+		while (c->phase >= p.rate) {
+			c->phase -= p.rate;
+			const double *a = c->coeff + (uint64_t)c->phase * c->phases / OUTPUT_RATE * FILTER_TAPS;
+			double left = 0, right = 0;
+			for (unsigned k = 0; k < FILTER_TAPS; k++) {
+				const double *v = c->history[(c->next + FILTER_TAPS - 1 - k) % FILTER_TAPS];
+				left += v[0] * a[k]; right += v[1] * a[k];
+			}
+			out[2 * n] = wide_sample(left * gain[0]);
+			out[2 * n + 1] = wide_sample(right * gain[1]);
+			n++;
+		}
+	}
+	return n;
+}
+
+/* Only the writer touches the PCM and resampler after connection. Its
+   larger ALSA buffer bridges scheduling stalls without polling when idle. */
 static void *play(void *arg)
 {
 	Stream *s = arg;
-	union { int16_t i16[1024]; int32_t i32[512]; float f[512]; } block;
+	union { int16_t i16[INPUT_BLOCK * 2]; int32_t i32[INPUT_BLOCK * 2]; float f[INPUT_BLOCK * 2]; } input;
+	int32_t output[INPUT_BLOCK * 6 * 2]; /* lowest supported rate: 8 kHz */
 	pthread_mutex_lock(&s->lock);
 	while (!s->stop) {
 		if (s->flushing) {
 			snd_pcm_drop(s->pcm);
 			s->failed = snd_pcm_prepare(s->pcm) < 0;
+			s->converter.started = s->converter.next = s->converter.phase = 0;
 			s->flushing = s->running = s->underrun = 0;
 			pthread_cond_broadcast(&s->data);
 		}
+		if (s->info.corked && snd_pcm_state(s->pcm) == SND_PCM_STATE_RUNNING) {
+			if (!snd_pcm_pause(s->pcm, 1)) {
+				snd_pcm_sframes_t delay = 0;
+				if (!snd_pcm_delay(s->pcm, &delay) && delay >= 0)
+					s->timing.sink_us = delay * 1000000ULL / OUTPUT_RATE;
+				pa_gettimeofday(&s->timing.stamp);
+			}
+		}
+		else if (s->info.corked && snd_pcm_state(s->pcm) == SND_PCM_STATE_XRUN) {
+			snd_pcm_drop(s->pcm);
+			s->failed = snd_pcm_prepare(s->pcm) < 0;
+		}
+		else if (!s->info.corked && snd_pcm_state(s->pcm) == SND_PCM_STATE_PAUSED) {
+			if (!snd_pcm_pause(s->pcm, 0)) pa_gettimeofday(&s->timing.stamp);
+		}
 		if (!s->used || s->info.corked || s->failed) {
+			/* Short clips may finish before ALSA's usual start threshold. */
+			if (!s->used && !s->info.corked && !s->failed && snd_pcm_state(s->pcm) == SND_PCM_STATE_PREPARED) {
+				snd_pcm_sframes_t delay = 0;
+				if (!snd_pcm_delay(s->pcm, &delay) && delay > 0) snd_pcm_start(s->pcm);
+			}
 			pthread_cond_wait(&s->data, &s->lock);
 			continue;
 		}
 		size_t n = s->capacity - s->head;
 		if (n > s->used) n = s->used;
-		if (n > sizeof block) n = sizeof block;
-		memcpy(&block, s->queue + s->head, n);
+		if (n > INPUT_BLOCK * (size_t)s->frame) n = INPUT_BLOCK * (size_t)s->frame;
+		memcpy(&input, s->queue + s->head, n);
 		Spec p = s->info.spec;
 		double gain[2];
-		for (int i = 0; i < p.channels; i++) {
-			double v = s->info.volume.value[i] / 65536.0;
+		for (int i = 0; i < 2; i++) {
+			double v = s->info.volume.value[i % p.channels] / 65536.0;
 			gain[i] = v >= 1 ? 1 : v * v * v;
 		}
 		pthread_mutex_unlock(&s->lock);
-		for (size_t i = 0; i < n / s->frame * p.channels; i++) {
-			double g = gain[i % p.channels];
-			if (p.format == S16LE) block.i16[i] *= g;
-			else if (p.format == S32LE) block.i32[i] *= g;
-			else block.f[i] *= g;
+		unsigned frames = convert(s, &input, n / s->frame, gain, output);
+		unsigned consumed = 0;
+		int failed = 0, underrun = 0;
+		while (consumed < frames) {
+			snd_pcm_sframes_t wrote = snd_pcm_writei(s->pcm, output + 2 * consumed, frames - consumed);
+			if (wrote > 0) { consumed += (unsigned)wrote; continue; }
+			if (wrote == -EINTR) continue;
+			if (wrote < 0 && snd_pcm_recover(s->pcm, wrote, 1) == 0) { underrun = 1; continue; }
+			failed = 1;
+			break;
 		}
-		snd_pcm_sframes_t frames = snd_pcm_writei(s->pcm, &block, n / s->frame);
-		int recovered = frames < 0 && snd_pcm_recover(s->pcm, frames, 1) == 0;
 		snd_pcm_sframes_t delay = 0;
 		if (snd_pcm_delay(s->pcm, &delay) < 0 || delay < 0) delay = 0;
 		pthread_mutex_lock(&s->lock);
 		if (s->flushing) continue;
-		if (frames <= 0) {
-			s->failed = !recovered;
-			s->underrun = 1;
-			continue;
-		}
-		n = frames * s->frame;
+		if (failed) { s->failed = s->underrun = 1; continue; }
+		s->underrun |= underrun;
 		s->head = (s->head + n) % s->capacity;
 		s->used -= n;
 		s->timing.read += n;
-		s->timing.sink_us = delay * 1000000ULL / p.rate;
+		if (underrun) s->timing.since_underrun = 0;
+		s->timing.since_underrun += n;
+		s->timing.sink_us = delay * 1000000ULL / OUTPUT_RATE;
 		pa_gettimeofday(&s->timing.stamp);
 	}
 	pthread_mutex_unlock(&s->lock);
@@ -281,8 +405,6 @@ int pa_stream_connect_playback(Stream *s, const char *dev, const uint32_t *attr,
 {
 	if (s->state) return -1;
 	Spec p = s->info.spec;
-	snd_pcm_format_t fmt = p.format == S16LE ? SND_PCM_FORMAT_S16_LE :
-	                       p.format == S32LE ? SND_PCM_FORMAT_S32_LE : SND_PCM_FORMAT_FLOAT_LE;
 	s->target = pa_usec_to_bytes(250000, &p);
 	if (attr && attr[1] >= pa_usec_to_bytes(20000, &p) && attr[1] <= pa_usec_to_bytes(2000000, &p))
 		s->target = attr[1] / s->frame * s->frame;
@@ -294,8 +416,9 @@ int pa_stream_connect_playback(Stream *s, const char *dev, const uint32_t *attr,
 	s->info.corked = !!(flags & 1);
 	if (vol && vol->channels == p.channels) s->info.volume = *vol;
 	s->queue = malloc(s->capacity);
-	if (!s->queue || snd_pcm_open(&s->pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0 ||
-	    snd_pcm_set_params(s->pcm, fmt, SND_PCM_ACCESS_RW_INTERLEAVED, p.channels, p.rate, 1, 40000) < 0 ||
+	if (!s->queue || converter_init(&s->converter, p.rate) ||
+	    snd_pcm_open(&s->pcm, "voidix", SND_PCM_STREAM_PLAYBACK, 0) < 0 ||
+	    snd_pcm_set_params(s->pcm, SND_PCM_FORMAT_S32_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2, OUTPUT_RATE, 0, 200000) < 0 ||
 	    pthread_create(&s->writer, NULL, play, s)) {
 		if (s->pcm) snd_pcm_close(s->pcm);
 		s->pcm = NULL;
@@ -329,6 +452,7 @@ void pa_stream_unref(Stream *s)
 	pthread_cond_destroy(&s->data);
 	pthread_mutex_destroy(&s->lock);
 	free(s->queue);
+	free(s->converter.coeff);
 	free(s);
 }
 size_t pa_stream_writable_size(Stream *s)
@@ -368,9 +492,17 @@ int pa_stream_write(Stream *s, const void *data, size_t n, void (*release)(void 
 void *pa_stream_cork(Stream *s, int pause, Success cb, void *u)
 {
 	pthread_mutex_lock(&s->lock);
+	struct timeval now;
+	pa_gettimeofday(&now);
+	if (s->running && !s->info.corked) {
+		uint64_t elapsed = pa_timeval_diff(&now, &s->timing.stamp);
+		s->timing.sink_us = elapsed < s->timing.sink_us ? s->timing.sink_us - elapsed : 0;
+	}
+	s->timing.stamp = now;
 	s->info.corked = !!pause;
-	int start = !pause && !s->running && s->used;
-	s->running = !pause && s->used;
+	int buffered = s->used || s->timing.sink_us;
+	int start = !pause && !s->running && buffered;
+	s->running = !pause && buffered;
 	pthread_cond_signal(&s->data);
 	pthread_mutex_unlock(&s->lock);
 	if (start && s->started) s->started(s, s->start_user);
@@ -385,7 +517,9 @@ void *pa_stream_flush(Stream *s, Success cb, void *u)
 	pthread_cond_signal(&s->data);
 	while (s->flushing) pthread_cond_wait(&s->data, &s->lock);
 	s->timing.read = s->timing.written;
+	s->timing.since_underrun = 0;
 	s->timing.sink_us = 0;
+	pa_gettimeofday(&s->timing.stamp);
 	int ok = !s->failed;
 	pthread_mutex_unlock(&s->lock);
 	return complete(s, cb, u, ok);
@@ -400,10 +534,9 @@ const Timing *pa_stream_get_timing_info(Stream *s)
 	struct timeval now;
 	pa_gettimeofday(&now);
 	uint64_t elapsed = pa_timeval_diff(&now, &result.stamp);
-	result.sink_us = elapsed < result.sink_us ? result.sink_us - elapsed : 0;
+	if (result.playing) result.sink_us = elapsed < result.sink_us ? result.sink_us - elapsed : 0;
 	result.stamp = now;
 	result.synced = 1;
-	result.since_underrun = result.read;
 	return &result;
 }
 void *pa_stream_update_timing_info(Stream *s, Success cb, void *u) { return complete(s, cb, u, 1); }

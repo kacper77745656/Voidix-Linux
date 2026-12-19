@@ -185,8 +185,8 @@ VAPPS_LIB = $(VWIN_LIB) vapps/vui.o $(VKIT_OBJS) vcomp/text.o vcomp/ttf.o vcomp/
 $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
-vapps/vfiles: vapps/files.o vapps/fops.o $(VAPPS_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
+vapps/vfiles: vapps/files.o vapps/fops.o vapps/media.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lblkid -lm
 vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vsformula.o: vapps/vsformula.def
@@ -268,7 +268,7 @@ install: all pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.96
+VERSION = 0.97
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \

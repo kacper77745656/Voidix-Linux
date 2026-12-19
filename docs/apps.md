@@ -21,10 +21,11 @@ changes, and the file keeps each picture's real time. Power Saver halves the rat
 the same file as lossless FLAC. Turn off **Record the sound playing** for a silent video and **Show the pointer** to hide it.
 Files go to Gallery/Videos/Recordings.
 
-**Audio Recorder** saves the desktop mix as uncompressed 48 kHz, 16-bit stereo WAV in
-Gallery/Audio/Recordings. Files over 4 GiB use RF64. The recorder copies the mixed samples without
-further compression. The player may already have decoded, resampled or adjusted the source.
-Speaker volume and mute have no effect on the file. The microphone is unused.
+**Audio Recorder** saves the desktop mix as uncompressed 48 kHz stereo WAV in
+Gallery/Audio/Recordings. Choose 16-bit, 24-bit (default) or 32-bit PCM before recording. Files over
+4 GiB use RF64. The recorder captures the high-precision mix without further compression. The player
+may already have decoded, resampled or adjusted the source. Device volume and mute have no effect
+on the file. The microphone is unused.
 
 For a study clip, pause other apps and leave the video player unmuted at full volume. Set a comfortable
 speaker volume. Start recording, play the passage and look for **Receiving sound**. You can minimize

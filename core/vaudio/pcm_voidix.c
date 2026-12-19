@@ -1,6 +1,6 @@
 /* The ALSA plug-in that brings an app's sound to vaudio (libasound_module_pcm_voidix.so, loaded by alsa-lib in the app).
    /usr/etc/asound.conf makes it the default sound device, wrapped in alsa-lib's "plug" so that any sample format, rate
-   or channel count the app likes is converted to the one thing vaudio takes (16-bit, 2 channels, 48000 per second).
+   or channel count the app likes is converted to stereo at 48000 Hz. Playback uses 32-bit rings and capture uses 16-bit rings.
 
    The plug-in connects to vaudio (/run/vaudio/sock; vinit starts vaudio when the first connection arrives), receives a
    ring of shared memory (proto.h), copies the app's frames into it and reports the position vaudio has reached.
@@ -80,6 +80,7 @@ static int vp_start(snd_pcm_ioplug_t *io)
 	struct vp *vp = io->private_data;
 	uint64_t junk;
 	if (vp->ev >= 0) (void)!read(vp->ev, &junk, sizeof junk);
+	if (!vp->capture) atomic_store(&vp->ring->intent, 1);
 	atomic_store(&vp->ring->run, 1);
 	send_simple(vp, VA_KICK);
 	return 0;
@@ -88,9 +89,15 @@ static int vp_start(snd_pcm_ioplug_t *io)
 static int vp_stop(snd_pcm_ioplug_t *io)
 {
 	struct vp *vp = io->private_data;
+	if (!vp->capture) atomic_store(&vp->ring->intent, 0);
 	stop_taking(vp);
 	signal_ev(vp);
 	return 0;
+}
+
+static int vp_pause(snd_pcm_ioplug_t *io, int enable)
+{
+	return enable ? vp_stop(io) : vp_start(io);
 }
 
 static int vp_prepare(snd_pcm_ioplug_t *io)
@@ -120,11 +127,20 @@ static snd_pcm_sframes_t vp_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel
 	uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
 	if (w + size - p > vp->frames) return -EAGAIN;                  /* cannot happen (the buffer is never larger than the ring) */
 	const char *src = (const char *)areas->addr + ((uint64_t)areas->first + (uint64_t)areas->step * offset) / 8;
-	char *dst = (char *)r + VA_HDR;
+	int32_t *dst = (int32_t *)((char *)r + VA_HDR);
 	uint32_t pos = (uint32_t)(w % vp->frames);
 	size_t first = vp->frames - pos < size ? vp->frames - pos : size;
-	memcpy(dst + (size_t)pos * VA_FRAME, src, first * VA_FRAME);
-	if (size > first) memcpy(dst, src + first * VA_FRAME, (size - first) * VA_FRAME);
+	if (io->format == SND_PCM_FORMAT_S32_LE) {
+		memcpy(dst + 2 * (size_t)pos, src, first * VA_FRAME32);
+		if (size > first) memcpy(dst, src + first * VA_FRAME32, (size - first) * VA_FRAME32);
+	} else {
+		const int16_t *in = (const int16_t *)src;
+		for (snd_pcm_uframes_t i = 0; i < size; i++) {
+			size_t index = 2 * ((pos + i) % vp->frames);
+			dst[index] = (int32_t)in[2 * i] * 65536;
+			dst[index + 1] = (int32_t)in[2 * i + 1] * 65536;
+		}
+	}
 	atomic_store(&r->written, w + size);
 	return (snd_pcm_sframes_t)size;
 }
@@ -267,7 +283,7 @@ static int vp_close(snd_pcm_ioplug_t *io)
 }
 
 static const snd_pcm_ioplug_callback_t ops = {
-	.start = vp_start, .stop = vp_stop, .pointer = vp_pointer, .transfer = vp_transfer, .close = vp_close,
+	.start = vp_start, .stop = vp_stop, .pause = vp_pause, .pointer = vp_pointer, .transfer = vp_transfer, .close = vp_close,
 	.hw_params = vp_hw_params, .sw_params = vp_sw_params, .prepare = vp_prepare, .delay = vp_delay,
 	.poll_descriptors_count = vp_pcount, .poll_descriptors = vp_pdesc, .poll_revents = vp_prevents,
 };
@@ -287,7 +303,7 @@ static int connect_server(struct vp *vp, int capture)
 	if (s < 0) return -errno;
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-	struct va_msg m = { capture ? VA_HELLO_CAPTURE : VA_HELLO, VA_VERSION, VA_RING_FRAMES };
+	struct va_msg m = { capture ? VA_HELLO_CAPTURE : VA_HELLO_PLAYBACK32, VA_VERSION, VA_RING_FRAMES };
 	if (connect(s, (struct sockaddr *)&a, sizeof a) || send(s, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) {
 		int e = errno;
 		close(s);
@@ -308,7 +324,7 @@ static int connect_server(struct vp *vp, int capture)
 		close(s);
 		return -e;
 	}
-	size_t len = VA_HDR + (size_t)m.a * VA_FRAME;
+	size_t len = VA_HDR + (size_t)m.a * (capture ? VA_FRAME : VA_FRAME32);
 	void *map = m.a >= VA_RING_MIN && m.a <= VA_RING_MAX ? mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
 	close(fd);
 	if (map == MAP_FAILED || ((struct va_ring *)map)->magic != VA_MAGIC) {
@@ -365,13 +381,13 @@ SND_PCM_PLUGIN_DEFINE_FUNC(voidix)
 	}
 	static const unsigned access_list[] = { SND_PCM_ACCESS_MMAP_INTERLEAVED, SND_PCM_ACCESS_RW_INTERLEAVED };
 	static const unsigned access_rec[] = { SND_PCM_ACCESS_RW_INTERLEAVED };
-	static const unsigned format_list[] = { SND_PCM_FORMAT_S16_LE };
+	static const unsigned format_list[] = { SND_PCM_FORMAT_S16_LE, SND_PCM_FORMAT_S32_LE };
 	if ((err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_ACCESS, capture ? 1 : 2, capture ? access_rec : access_list)) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_FORMAT, 1, format_list)) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_FORMAT, capture ? 1 : 2, format_list)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_CHANNELS, VA_CHANNELS, VA_CHANNELS)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_RATE, VA_RATE, VA_RATE)) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 128 * VA_FRAME, 8192 * VA_FRAME)) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 512 * VA_FRAME, vp->frames * VA_FRAME)) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 128 * VA_FRAME, 8192 * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 512 * VA_FRAME, vp->frames * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIODS, 2, 64)) < 0) {
 		snd_pcm_ioplug_delete(&vp->io);                             /* closes everything through vp_close */
 		return err;

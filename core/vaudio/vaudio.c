@@ -6,15 +6,11 @@
    five seconds after the last app has left and the speakers have been released.
 
    How it runs:
-   - The speakers are opened (hw:C,0 of the first sound card) only while at least one app is playing, and let go one
+   - The selected output opens only while at least one app is playing, and is released one
      second after the last one stopped (writing silence meanwhile, so a pause between two sounds does not click).
-   - One period (20 ms) at a time: every playing app's next 960 frames are added together, clipped, written out.
+   - One period (20 ms) at a time: signed 32-bit samples are accumulated in 64 bits, saturated and converted to the output format.
    - An app whose ring runs dry is marked `xrun` and stopped (like a real sound card that was not fed in time).
-   - A TV or monitor with sound on HDMI or DisplayPort (also over USB-C) takes over from the speakers while it is connected.
-     The card's "HDMI/DP,pcm=N Jack" says a screen with sound is
-     there, and hw:C,N is opened instead of hw:C,0; while sound plays this is looked at twice a second, and a change moves
-     the sound at once (unplugged: back to the speakers). If the TV's output cannot be opened, the speakers are used until
-     it is plugged in again.
+   - Output preference is a plugged-in analog headset, a USB audio device, a connected HDMI/DisplayPort audio output, then onboard speakers. ALSA jack checks and kernel sound events update that selection.
    - /run/vaudio/playing lists the apps that are playing (the compositor does not freeze those).
    - It runs as root but gives up every capability at the start; a client can write all of its ring and all of that is
      checked before use.
@@ -51,6 +47,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <linux/netlink.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -58,6 +55,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -84,7 +82,8 @@ struct client {
 	size_t maplen;
 	uint32_t frames;
 	int capture;                     /* 1 = this one records (VA_HELLO_CAPTURE) */
-	int monitor;                     /* 1 = this one listens to the mix (VA_HELLO_MONITOR) */
+	int monitor;                     /* listens to the mix */
+	int wide;                        /* 32-bit playback or monitor ring */
 	uid_t uid;                       /* the user that connected (from the kernel) */
 	int who;                         /* WHO_* */
 	char app[64];                    /* the app's name; "" for root's programs that are not apps, "?" for an app user nobody wrote down */
@@ -103,14 +102,23 @@ static volatile sig_atomic_t quitting;
 
 /* the speakers (or the test file) */
 static snd_pcm_t *pcm;
-static int sink_fd = -1;
+static int sink_fd = -1, sink32;
+static unsigned sink_chunk; /* test: simulate short hardware writes */
+static snd_pcm_format_t hw_format = SND_PCM_FORMAT_S16_LE;
+static int external_output, output_volume = 40, output_muted;
+static int volume_fd = -1, hotplug_fd = -1;
+static unsigned pending_frames, pending_offset;
+static int pending_playing;
 static long long sink_next_ns;
 static unsigned hw_period = PERIOD;
 static long long reopen_at, last_open_fail_log;
 static char cur_dev[64];                 /* the device open now */
 static long long jack_checked;           /* when the HDMI/DP jacks were last looked at */
+static int usb_bad = -1;
 static int hdmi_bad = -1;                /* an HDMI/DP output that could not be opened (not tried again until unplugged) */
 static int idle_periods;
+static unsigned hardware_xruns;
+static long long xrun_logged;
 static char playing_now[512], recording_now[512];
 
 /* the microphone (or, in tests, the file that stands in for it) */
@@ -187,44 +195,118 @@ static int hdmi_pcm(int card)
 	return found;
 }
 
-/* The first sound card that has a playback device 0: its HDMI/DP output while a TV or monitor with sound is connected,
-   else device 0 (the speakers and the headphone jack). */
+static int headphone_connected(int card)
+{
+	char name[16];
+	snprintf(name, sizeof name, "hw:%d", card);
+	snd_ctl_t *ctl;
+	if (snd_ctl_open(&ctl, name, SND_CTL_NONBLOCK) < 0) return 0;
+	snd_ctl_elem_value_t *v;
+	snd_ctl_elem_value_alloca(&v);
+	snd_ctl_elem_value_set_interface(v, SND_CTL_ELEM_IFACE_CARD);
+	snd_ctl_elem_value_set_name(v, "Headphone Jack");
+	int connected = snd_ctl_elem_read(ctl, v) == 0 && snd_ctl_elem_value_get_boolean(v, 0);
+	snd_ctl_close(ctl);
+	return connected;
+}
+
+static int usb_card(int card)
+{
+	char path[64];
+	snprintf(path, sizeof path, "/proc/asound/card%d/usbid", card);
+	return access(path, F_OK) == 0;
+}
+
 static int find_device(char *out, size_t n)
 {
 	if (dev_override) { snprintf(out, n, "%s", dev_override); return 0; }
-	DIR *d = opendir("/dev/snd");
-	int best = -1;
+	if (usb_bad >= 0 && !usb_card(usb_bad)) usb_bad = -1;
+	DIR *dir = opendir("/dev/snd");
+	int onboard = -1, usb = -1, usb_dev = 0;
 	struct dirent *e;
-	while (d && (e = readdir(d))) {
-		int c;
+	while (dir && (e = readdir(dir))) {
+		int c, d;
 		char t;
-		if (sscanf(e->d_name, "pcmC%dD0%c", &c, &t) == 2 && t == 'p' && (best < 0 || c < best)) best = c;
+		if (sscanf(e->d_name, "pcmC%dD%d%c", &c, &d, &t) != 3 || t != 'p') continue;
+		if (usb_card(c)) {
+			if (c != usb_bad && (usb < 0 || c < usb || (c == usb && d < usb_dev))) { usb = c; usb_dev = d; }
+		} else if (d == 0 && (onboard < 0 || c < onboard)) onboard = c;
 	}
-	if (d) closedir(d);
-	if (best < 0) return -ENODEV;
-	int h = hdmi_pcm(best);
-	char p[64];
-	snprintf(p, sizeof p, "/dev/snd/pcmC%dD%dp", best, h);
-	if (h > 0 && access(p, F_OK) == 0) snprintf(out, n, "hw:%d,%d", best, h);
-	else snprintf(out, n, "hw:%d,0", best);
+	if (dir) closedir(dir);
+	if (onboard >= 0 && headphone_connected(onboard)) snprintf(out, n, "hw:%d,0", onboard);
+	else if (usb >= 0) snprintf(out, n, "hw:%d,%d", usb, usb_dev);
+	else if (onboard >= 0) {
+		int h = hdmi_pcm(onboard);
+		char path[64];
+		snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dp", onboard, h);
+		snprintf(out, n, "hw:%d,%d", onboard, h > 0 && access(path, F_OK) == 0 ? h : 0);
+	} else return -ENODEV;
 	return 0;
+}
+
+static void read_volume(void)
+{
+	FILE *f = fopen("/run/vpower/volume", "re");
+	int percent, mute;
+	if (f) {
+		if (fscanf(f, "%d%d", &percent, &mute) == 2 && percent >= 0 && percent <= 100) {
+			output_volume = percent;
+			output_muted = !!mute;
+		}
+		fclose(f);
+	}
+}
+
+static int sound_watch(void)
+{
+	int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+	if (fd < 0) return -1;
+	struct sockaddr_nl address = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+	if (bind(fd, (struct sockaddr *)&address, sizeof address)) { close(fd); return -1; }
+	return fd;
+}
+
+static void sound_event(void)
+{
+	char event[4096];
+	for (;;) {
+		struct sockaddr_nl source = {0};
+		socklen_t len = sizeof source;
+		ssize_t n = recvfrom(hotplug_fd, event, sizeof event - 1, 0, (struct sockaddr *)&source, &len);
+		if (n <= 0) break;
+		if (source.nl_pid) continue;
+		event[n] = 0;
+		for (ssize_t i = 0; i < n; i += (ssize_t)strlen(event + i) + 1)
+			if (!strcmp(event + i, "SUBSYSTEM=sound")) {
+				jack_checked = reopen_at = 0;
+				usb_bad = -1;
+				break;
+			}
+	}
 }
 
 static int hw_open_name(const char *name);
 static int hw_open(void)
 {
 	char name[64];
-	int e = find_device(name, sizeof name);
-	if (e < 0) return e;
-	e = hw_open_name(name);
-	int c, d;
-	if (e < 0 && sscanf(name, "hw:%d,%d", &c, &d) == 2 && d != 0 && !dev_override) {   /* the TV's output refused: the speakers */
-		say("vaudio: the screen's sound output %s cannot be opened (%s): the speakers instead\n", name, snd_strerror(e));
-		hdmi_bad = d;
-		snprintf(name, sizeof name, "hw:%d,0", c);
+	int e;
+	for (int tries = 0; tries < 3; tries++) {
+		if ((e = find_device(name, sizeof name)) < 0) return e;
+		int c = -1, d = 0;
+		int hardware = sscanf(name, "hw:%d,%d", &c, &d) == 2;
+		external_output = hardware && (usb_card(c) || d != 0);
 		e = hw_open_name(name);
+		if (e < 0 && hardware && usb_card(c)) {
+			char plug[64];
+			snprintf(plug, sizeof plug, "plughw:%d,%d", c, d);
+			e = hw_open_name(plug);
+		}
+		if (!e) { snprintf(cur_dev, sizeof cur_dev, "%s", name); return 0; }
+		if (dev_override || !hardware || !external_output) return e;
+		if (usb_card(c)) usb_bad = c;
+		else hdmi_bad = d;
+		say("vaudio: external sound output unavailable, trying another output\n");
 	}
-	if (e == 0) snprintf(cur_dev, sizeof cur_dev, "%s", name);
 	return e;
 }
 
@@ -236,25 +318,34 @@ static int hw_open_name(const char *name)
 	snd_pcm_hw_params_t *hw;
 	snd_pcm_hw_params_alloca(&hw);
 	snd_pcm_uframes_t ps = PERIOD, bs = HW_BUFFER;
-	if ((e = snd_pcm_hw_params_any(p, hw)) < 0 ||
-	    (e = snd_pcm_hw_params_set_access(p, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0 ||
-	    (e = snd_pcm_hw_params_set_format(p, hw, SND_PCM_FORMAT_S16_LE)) < 0 ||
-	    (e = snd_pcm_hw_params_set_channels(p, hw, VA_CHANNELS)) < 0 ||
-	    (e = snd_pcm_hw_params_set_rate(p, hw, VA_RATE, 0)) < 0 ||
-	    (e = snd_pcm_hw_params_set_period_size_near(p, hw, &ps, NULL)) < 0 ||
-	    (e = snd_pcm_hw_params_set_buffer_size_near(p, hw, &bs)) < 0 ||
-	    (e = snd_pcm_hw_params(p, hw)) < 0) { snd_pcm_close(p); return e; }
-	if (ps == 0 || ps > MAX_PERIOD) { snd_pcm_close(p); return -EINVAL; }
+	const snd_pcm_format_t formats[] = { SND_PCM_FORMAT_S32_LE, SND_PCM_FORMAT_S24_LE,
+	                                     SND_PCM_FORMAT_S24_3LE, SND_PCM_FORMAT_S16_LE };
+	for (unsigned i = 0; i < sizeof formats / sizeof formats[0]; i++) {
+		ps = PERIOD; bs = HW_BUFFER;
+		if ((e = snd_pcm_hw_params_any(p, hw)) < 0 ||
+		    (e = snd_pcm_hw_params_set_access(p, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0 ||
+		    (e = snd_pcm_hw_params_set_format(p, hw, formats[i])) < 0 ||
+		    (e = snd_pcm_hw_params_set_channels(p, hw, VA_CHANNELS)) < 0 ||
+		    (e = snd_pcm_hw_params_set_rate(p, hw, VA_RATE, 0)) < 0 ||
+		    (e = snd_pcm_hw_params_set_period_size_near(p, hw, &ps, NULL)) < 0 ||
+		    (e = snd_pcm_hw_params_set_buffer_size_near(p, hw, &bs)) < 0 ||
+		    (e = snd_pcm_hw_params(p, hw)) < 0) continue;
+		hw_format = formats[i];
+		break;
+	}
+	if (e < 0) { snd_pcm_close(p); return e; }
+	if (!ps || ps > MAX_PERIOD) { snd_pcm_close(p); return -EINVAL; }
 	snd_pcm_sw_params_t *sw;
 	snd_pcm_sw_params_alloca(&sw);
 	if ((e = snd_pcm_sw_params_current(p, sw)) < 0 ||
 	    (e = snd_pcm_sw_params_set_avail_min(p, sw, ps)) < 0 ||
-	    (e = snd_pcm_sw_params_set_start_threshold(p, sw, ps * 2)) < 0 ||
-	    (e = snd_pcm_sw_params(p, sw)) < 0) { snd_pcm_close(p); return e; }
-	if ((e = snd_pcm_prepare(p)) < 0) { snd_pcm_close(p); return e; }
+	    (e = snd_pcm_sw_params_set_start_threshold(p, sw, ps * 2 < bs ? ps * 2 : bs)) < 0 ||
+	    (e = snd_pcm_sw_params(p, sw)) < 0 ||
+	    (e = snd_pcm_prepare(p)) < 0) { snd_pcm_close(p); return e; }
 	pcm = p;
 	hw_period = (unsigned)ps;
-	say("vaudio: speakers opened (%s, period %lu frames, buffer %lu)\n", name, (unsigned long)ps, (unsigned long)bs);
+	say("vaudio: output opened (%s, %s, %d significant bits, period %lu frames, buffer %lu)\n",
+	    name, snd_pcm_format_name(hw_format), snd_pcm_hw_params_get_sbits(hw), (unsigned long)ps, (unsigned long)bs);
 	return 0;
 }
 
@@ -285,33 +376,91 @@ static void be_close(void)
 }
 
 /* 1 = a period can be written now, 0 = not yet, -1 = the speakers are gone. */
-static int be_room(void)
+static void hardware_xrun(void)
+{
+	hardware_xruns++;
+	long long now = now_ms();
+	if (!xrun_logged || now - xrun_logged >= 5000) {
+		say("vaudio: hardware playback underruns: %u\n", hardware_xruns);
+		xrun_logged = now;
+	}
+}
+
+static int be_room(unsigned need)
 {
 	if (sink_path) return now_ns() >= sink_next_ns;
 	snd_pcm_sframes_t a = snd_pcm_avail_update(pcm);
 	if (a == -EPIPE) {                                  /* ran empty (we were late): start over */
-		snd_pcm_prepare(pcm);
+		hardware_xrun();
+		if (snd_pcm_prepare(pcm) < 0) return -1;
 		a = snd_pcm_avail_update(pcm);
 	} else if (a == -ESTRPIPE) {
 		int r;
-		while ((r = snd_pcm_resume(pcm)) == -EAGAIN) usleep(1000);
+		r = snd_pcm_resume(pcm);
+		if (r == -EAGAIN) return 0;
 		if (r < 0) snd_pcm_prepare(pcm);
 		a = snd_pcm_avail_update(pcm);
 	}
 	if (a < 0) return -1;
-	return a >= (snd_pcm_sframes_t)hw_period;
+	return a >= (snd_pcm_sframes_t)need;
 }
 
-static int be_write(const int16_t *buf)
+static int32_t sample24(int32_t v)
 {
+	int64_t rounded = ((int64_t)v + 128) >> 8;
+	return rounded > 8388607 ? 8388607 : (int32_t)rounded;
+}
+
+static int16_t sample16(int32_t v)
+{
+	int64_t rounded = ((int64_t)v + 32768) >> 16;
+	return rounded > 32767 ? 32767 : (int16_t)rounded;
+}
+
+/* Write only what the device accepted. The caller retains the rest of the
+   mixed period, without advancing the input rings again. */
+static int be_write(const int32_t *buf, unsigned frames)
+{
+	union { int32_t i32[MAX_PERIOD * 2]; int16_t i16[MAX_PERIOD * 2]; unsigned char packed[MAX_PERIOD * 6]; } out;
 	if (sink_path) {
-		sink_next_ns += (long long)hw_period * 1000000000LL / VA_RATE;
-		return write(sink_fd, buf, (size_t)hw_period * VA_FRAME) < 0 ? -1 : 0;
+		if (sink_chunk && frames > sink_chunk) frames = sink_chunk;
+		const void *data = buf;
+		size_t len = (size_t)frames * VA_FRAME32;
+		if (!sink32) {
+			for (unsigned i = 0; i < frames * 2; i++) out.i16[i] = sample16(buf[i]);
+			data = out.i16;
+			len = (size_t)frames * VA_FRAME;
+		}
+		const char *p = data;
+		while (len) {
+			ssize_t n = write(sink_fd, p, len);
+			if (n < 0 && errno == EINTR) continue;
+			if (n <= 0) return -1;
+			p += n; len -= n;
+		}
+		sink_next_ns += (long long)frames * 1000000000LL / VA_RATE;
+		return (int)frames;
 	}
-	snd_pcm_sframes_t n = snd_pcm_writei(pcm, buf, hw_period);
-	if (n == -EPIPE) { snd_pcm_prepare(pcm); n = snd_pcm_writei(pcm, buf, hw_period); }
-	if (n == -EAGAIN) return 0;
-	return n < 0 ? -1 : 0;
+	/* The onboard codec implements Master volume in hardware. USB and HDMI
+	   may have no such control. Apply the system volume before conversion. */
+	int64_t gain = external_output ? (output_muted ? 0 : output_volume * output_volume * output_volume) : 1000000;
+	for (unsigned i = 0; i < frames * 2; i++) {
+		int32_t sample = (int32_t)((int64_t)buf[i] * gain / 1000000);
+		if (hw_format == SND_PCM_FORMAT_S32_LE) out.i32[i] = sample;
+		else if (hw_format == SND_PCM_FORMAT_S24_LE) out.i32[i] = sample24(sample);
+		else if (hw_format == SND_PCM_FORMAT_S24_3LE) {
+			uint32_t v = (uint32_t)sample24(sample);
+			out.packed[3 * i] = v; out.packed[3 * i + 1] = v >> 8; out.packed[3 * i + 2] = v >> 16;
+		} else out.i16[i] = sample16(sample);
+	}
+	snd_pcm_sframes_t n = snd_pcm_writei(pcm, &out, frames);
+	if (n == -EPIPE) {
+		hardware_xrun();
+		if (snd_pcm_prepare(pcm) < 0) return -1;
+		n = snd_pcm_writei(pcm, &out, frames);
+	}
+	if (n == -EAGAIN || n == -EINTR) return 0;
+	return n < 0 ? -1 : (int)n;
 }
 
 static unsigned be_latency(void)
@@ -406,7 +555,7 @@ static void tick(struct client *c)
 static int mic_is_on(void);
 static int may_record(const struct client *c);
 
-static void hello(struct client *c, const struct va_msg *m, int capture, int monitor)
+static void hello(struct client *c, const struct va_msg *m, int capture, int monitor, int wide)
 {
 	if (m->a != VA_VERSION) { send_msg(c->fd, VA_ERR, EPROTO, 0, -1); return; }
 	if (monitor && !may_record(c)) {
@@ -429,7 +578,7 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 		}
 	}
 	uint32_t frames = m->b < VA_RING_MIN ? VA_RING_MIN : m->b > VA_RING_MAX ? VA_RING_MAX : m->b;
-	size_t len = VA_HDR + (size_t)frames * VA_FRAME;
+	size_t len = VA_HDR + (size_t)frames * (wide ? VA_FRAME32 : VA_FRAME);
 	int mfd = memfd_create("vaudio-ring", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (mfd < 0) { send_msg(c->fd, VA_ERR, (uint32_t)errno, 0, -1); return; }
 	void *map = MAP_FAILED;
@@ -446,6 +595,7 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 	c->frames = frames;
 	c->capture = capture;
 	c->monitor = monitor;
+	c->wide = wide;
 	if (monitor) say("vaudio: %s listens to the mix\n", c->app[0] ? c->app : "-");
 	c->ring->magic = VA_MAGIC;
 	c->ring->frames = frames;
@@ -467,13 +617,19 @@ static void client_messages(struct client *c)
 		if (r != sizeof m) continue;
 		switch (m.type) {
 		case VA_HELLO:
-			if (!c->ring) hello(c, &m, 0, 0);
+			if (!c->ring) hello(c, &m, 0, 0, 0);
 			break;
 		case VA_HELLO_CAPTURE:
-			if (!c->ring) hello(c, &m, 1, 0);
+			if (!c->ring) hello(c, &m, 1, 0, 0);
 			break;
 		case VA_HELLO_MONITOR:
-			if (!c->ring) hello(c, &m, 0, 1);
+			if (!c->ring) hello(c, &m, 0, 1, 0);
+			break;
+		case VA_HELLO_PLAYBACK32:
+			if (!c->ring) hello(c, &m, 0, 0, 1);
+			break;
+		case VA_HELLO_MONITOR32:
+			if (!c->ring) hello(c, &m, 0, 1, 1);
 			break;
 		case VA_STOP:
 			if (c->ring) {
@@ -513,9 +669,9 @@ static void accept_clients(int lfd)
 /* ---- mixing -------------------------------------------------------------------------------------------------------- */
 
 /* Mix the next period of every playing client into out. Returns how many clients are (still) playing. */
-static int mix(int16_t *out)
+static int mix(int32_t *out)
 {
-	static int32_t acc[MAX_PERIOD * 2];
+	static int64_t acc[MAX_PERIOD * 2];
 	int playing = 0;
 	memset(acc, 0, (size_t)hw_period * 2 * sizeof acc[0]);
 	for (int i = 0; i < MAX_CLIENTS; i++) {
@@ -536,16 +692,23 @@ static int mix(int16_t *out)
 		}
 		c->fed = 1;
 		playing++;
-		const int16_t *d = (const int16_t *)((const char *)r + VA_HDR);
+		const void *d = (const char *)r + VA_HDR;
 		for (uint32_t k = 0; k < n; k++) {
 			uint64_t idx = (p + k) % c->frames;
-			acc[2 * k] += d[2 * idx];
-			acc[2 * k + 1] += d[2 * idx + 1];
+			if (c->wide) {
+				const int32_t *v = d;
+				acc[2 * k] += v[2 * idx];
+				acc[2 * k + 1] += v[2 * idx + 1];
+			} else {
+				const int16_t *v = d;
+				acc[2 * k] += (int32_t)v[2 * idx] * 65536;
+				acc[2 * k + 1] += (int32_t)v[2 * idx + 1] * 65536;
+			}
 		}
 		atomic_store(&r->played, p + n);
 		tick(c);
 	}
-	for (unsigned k = 0; k < hw_period * 2; k++) out[k] = acc[k] > 32767 ? 32767 : acc[k] < -32768 ? -32768 : (int16_t)acc[k];
+	for (unsigned k = 0; k < hw_period * 2; k++) out[k] = acc[k] > INT32_MAX ? INT32_MAX : acc[k] < INT32_MIN ? INT32_MIN : (int32_t)acc[k];
 	return playing;
 }
 
@@ -567,7 +730,8 @@ static void publish_apps(int capture, int force)
 	size_t len = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
-		if (c->fd < 0 || !c->ring || !!(c->capture || c->monitor) != !!capture || !atomic_load(&c->ring->run)) continue;
+		if (c->fd < 0 || !c->ring || !!(c->capture || c->monitor) != !!capture ||
+		    (!atomic_load(&c->ring->run) && (capture || !c->wide || !atomic_load(&c->ring->intent)))) continue;
 		const char *name = c->app;
 		if (c->monitor) {
 			if (!name[0]) name = "-";
@@ -815,9 +979,10 @@ static void cap_deliver(const int16_t *buf, uint32_t n)
 /* Listening to the mix: each period that goes to the speakers is copied, untouched, to every listener's ring, with where it
    sits in the ring and when it reaches the speakers (now plus what is still in their buffer). A listener that does not read
    in time loses that period (`xrun` is set and stays set until the app clears it) and keeps listening. */
-static void mon_deliver(const int16_t *buf, uint32_t n)
+static void mon_deliver(const int32_t *buf, uint32_t n, long long at)
 {
-	long long at = -1;
+	static int16_t narrow[MAX_PERIOD * 2];
+	int converted = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
 		if (c->fd < 0 || !c->ring || !c->monitor) continue;
@@ -828,12 +993,21 @@ static void mon_deliver(const int16_t *buf, uint32_t n)
 		uint32_t win = atomic_load(&r->window);
 		uint32_t lim = win >= 1 && win < c->frames ? win : c->frames;
 		if (w - p + n > lim) { atomic_store(&r->xrun, 1); tick(c); continue; }
-		if (at < 0) at = now_ns() + (long long)be_latency() * 1000000000LL / VA_RATE;
+		const void *samples = buf;
+		unsigned frame = VA_FRAME32;
+		if (!c->wide) {
+			if (!converted) {
+				for (uint32_t k = 0; k < 2 * n; k++) narrow[k] = sample16(buf[k]);
+				converted = 1;
+			}
+			samples = narrow;
+			frame = VA_FRAME;
+		}
 		char *dst = (char *)r + VA_HDR;
 		uint32_t pos = (uint32_t)(w % c->frames);
 		size_t first = c->frames - pos < n ? c->frames - pos : n;
-		memcpy(dst + (size_t)pos * VA_FRAME, buf, first * VA_FRAME);
-		if (n > first) memcpy(dst, (const char *)buf + first * VA_FRAME, (n - first) * VA_FRAME);
+		memcpy(dst + (size_t)pos * frame, samples, first * frame);
+		if (n > first) memcpy(dst, (const char *)samples + first * frame, (n - first) * frame);
 		atomic_store(&r->stamp_pos, w);
 		atomic_store(&r->stamp_ns, at);
 		atomic_store(&r->written, w + n);
@@ -896,7 +1070,13 @@ static void cap_cycle(long long now)
 static void cycle(long long now)
 {
 	if (!be_is_open()) {
-		if (!any_running() || now < reopen_at) return;
+		if (pending_frames && !any_running()) {
+			int connected = 0;
+			for (int i = 0; i < MAX_CLIENTS; i++)
+				if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && !cl[i].monitor) connected = 1;
+			if (!connected) pending_frames = pending_offset = 0;
+		}
+		if ((!any_running() && !pending_frames) || now < reopen_at) return;
 		int e = be_open();
 		jack_checked = now;
 		if (e < 0) {
@@ -910,31 +1090,43 @@ static void cycle(long long now)
 		jack_checked = now;
 		char want[64];
 		int c, d;
-		if (hdmi_bad >= 0 && sscanf(cur_dev, "hw:%d,%d", &c, &d) == 2) {
+		if (hdmi_bad >= 0 && sscanf(cur_dev, "hw:%d,%d", &c, &d) == 2 && !usb_card(c)) {
 			int saved = hdmi_bad;
 			hdmi_bad = -1;
 			if (hdmi_pcm(c) != saved) saved = -1;              /* the screen that refused is gone: it may be tried again */
 			hdmi_bad = saved;
 		}
 		if (find_device(want, sizeof want) == 0 && strcmp(want, cur_dev)) {
-			say("vaudio: sound moves from %s to %s (a screen with sound was %s)\n", cur_dev, want, strcmp(want + strlen(want) - 2, ",0") ? "plugged in" : "unplugged");
+			say("vaudio: sound output changed\n");
 			be_close();
 			reopen_at = now;
 			return;
 		}
 	}
-	static int16_t buf[MAX_PERIOD * 2];
+	static int32_t buf[MAX_PERIOD * 2];
 	for (int guard = 0; guard < 16; guard++) {
-		int room = be_room();
+		unsigned need = pending_frames ? pending_frames - pending_offset : hw_period;
+		if (need > hw_period) need = hw_period;
+		int room = be_room(need);
 		if (room < 0) { say("vaudio: the speakers stopped answering, will try again\n"); be_close(); reopen_at = now + 500; return; }
 		if (!room) break;
-		int playing = mix(buf);
-		mon_deliver(buf, hw_period);
-		if (be_write(buf) < 0) { say("vaudio: cannot write to the speakers\n"); be_close(); reopen_at = now + 500; return; }
-		idle_periods = playing ? 0 : idle_periods + 1;
+		if (!pending_frames) {
+			pending_playing = mix(buf);
+			pending_frames = hw_period;
+			pending_offset = 0;
+		}
+		long long at = now_ns() + (long long)be_latency() * 1000000000LL / VA_RATE;
+		int wrote = be_write(buf + 2 * pending_offset, need);
+		if (wrote < 0) { say("vaudio: cannot write to the speakers\n"); be_close(); reopen_at = now + 500; return; }
+		if (!wrote) break;
+		mon_deliver(buf + 2 * pending_offset, (uint32_t)wrote, at);
+		pending_offset += (unsigned)wrote;
+		if (pending_offset < pending_frames) continue;
+		pending_frames = pending_offset = 0;
+		idle_periods = pending_playing ? 0 : idle_periods + 1;
 		if ((long long)idle_periods * hw_period * 1000 / VA_RATE >= linger_ms) { be_close(); return; }
 	}
-	unsigned lat = be_latency();
+	unsigned lat = be_latency() + (pending_frames ? pending_frames - pending_offset : 0);
 	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && cl[i].ring && !cl[i].capture && !cl[i].monitor) atomic_store(&cl[i].ring->latency, lat);
 }
 
@@ -966,6 +1158,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--listen") && i + 1 < argc) listen_path = argv[++i];
 		else if (!strcmp(argv[i], "--sink") && i + 1 < argc) sink_path = argv[++i];
+		else if (!strcmp(argv[i], "--sink32") && i + 1 < argc) { sink_path = argv[++i]; sink32 = 1; }
+		else if (!strcmp(argv[i], "--sink-chunk") && i + 1 < argc) sink_chunk = (unsigned)atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--device") && i + 1 < argc) dev_override = argv[++i];
 		else if (!strcmp(argv[i], "--playing") && i + 1 < argc) playing_path = argv[++i];
 		else if (!strcmp(argv[i], "--app") && i + 1 < argc) test_app = argv[++i];
@@ -979,7 +1173,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--trusted-file") && i + 1 < argc) trusted_file = argv[++i];
 		else if (!strcmp(argv[i], "--uids") && i + 1 < argc) uids_file = argv[++i];
 		else {
-			fprintf(stderr, "usage: vaudio [--listen PATH] [--sink FILE] [--device NAME] [--playing PATH] [--app NAME] [--idle-ms N] [--linger-ms N]\n"
+			fprintf(stderr, "usage: vaudio [--listen PATH] [--sink FILE|--sink32 FILE] [--sink-chunk N] [--device NAME] [--playing PATH] [--app NAME] [--idle-ms N] [--linger-ms N]\n"
 			                "              [--capture-source FILE] [--capture-device NAME] [--mic PATH] [--recording PATH] [--trusted-dir DIR] [--trusted-file FILE] [--uids FILE]\n");
 			return 2;
 		}
@@ -999,16 +1193,26 @@ int main(int argc, char **argv)
 	}
 	if (lfd < 0) return 1;
 	drop_privileges();
+	if (!sink_path) {
+		read_volume();
+		hotplug_fd = sound_watch();
+		volume_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+		if (volume_fd >= 0 && inotify_add_watch(volume_fd, "/run/vpower", IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+			close(volume_fd); volume_fd = -1;
+		}
+	}
 	publish_apps(0, 1);
 	publish_apps(1, 1);
 	long long idle_since = now_ms();               /* since when nothing is connected and the speakers are released; -1 = busy */
 
 	while (!quitting) {
-		struct pollfd p[1 + MAX_CLIENTS + 8];
-		int who[1 + MAX_CLIENTS + 8];
+		struct pollfd p[3 + MAX_CLIENTS + 8];
+		int who[3 + MAX_CLIENTS + 8];
 		int n = 0;
 		p[n] = (struct pollfd){ .fd = lfd, .events = POLLIN };
 		who[n++] = -1;
+		if (volume_fd >= 0) { p[n] = (struct pollfd){ volume_fd, POLLIN, 0 }; who[n++] = -4; }
+		if (hotplug_fd >= 0) { p[n] = (struct pollfd){ hotplug_fd, POLLIN, 0 }; who[n++] = -5; }
 		for (int i = 0; i < MAX_CLIENTS; i++)
 			if (cl[i].fd >= 0) { p[n] = (struct pollfd){ .fd = cl[i].fd, .events = POLLIN }; who[n++] = i; }
 		int nhw = 0;
@@ -1029,7 +1233,7 @@ int main(int argc, char **argv)
 		if (be_is_open()) {
 			if (sink_path) WAKE((sink_next_ns - now_ns()) / 1000000 + 1);
 			else WAKE(200);
-		} else if (any_running()) WAKE(reopen_at - now);
+		} else if (any_running() || pending_frames) WAKE(reopen_at - now);
 		else if (!nclients() && !cap_is_open() && idle_since >= 0) WAKE(idle_since + idle_ms - now);
 		if (cap_is_open()) WAKE(cap_source_path ? (csrc_next_ns - now_ns()) / 1000000 + 1 : 100);      /* also: looks at the microphone switch */
 		for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0 && !cl[i].ring) WAKE(cl[i].since_ms + HELLO_MS - now);
@@ -1037,6 +1241,13 @@ int main(int argc, char **argv)
 		now = now_ms();
 
 		if (p[0].revents & POLLIN) accept_clients(lfd);
+		for (int k = 1; k < n; k++) if (p[k].revents & POLLIN) {
+			if (who[k] == -4) {
+				char events[4096];
+				while (read(volume_fd, events, sizeof events) > 0) {}
+				read_volume();
+			} else if (who[k] == -5) sound_event();
+		}
 		for (int k = 1; k < n; k++)
 			if (who[k] >= 0 && (p[k].revents & (POLLIN | POLLHUP | POLLERR))) client_messages(&cl[who[k]]);
 		for (int i = 0; i < MAX_CLIENTS; i++)
@@ -1051,6 +1262,8 @@ int main(int argc, char **argv)
 	}
 	be_close();
 	cap_close();
+	if (volume_fd >= 0) close(volume_fd);
+	if (hotplug_fd >= 0) close(hotplug_fd);
 	for (int i = 0; i < MAX_CLIENTS; i++) if (cl[i].fd >= 0) drop_client(&cl[i]);
 	unlink(playing_path);
 	unlink(recording_path);

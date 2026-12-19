@@ -12,7 +12,7 @@
  *     made on the graphics chip; the chip's own encoder makes H.264 of them (rec_video.c, our headers rec_h264.c), and the
  *     sound playing goes in as lossless FLAC (rec_flac.c), both in an MP4 file (rec_mp4.c). Optional: the sound, the pointer.
  *   - Audio Recorder: the sound playing (every app, what the speakers get: vaudio's mix, rec_sound.c) as an uncompressed
- *     WAV file, 48000 Hz 16-bit stereo, bit for bit. No microphone.
+ *     WAV file, 48000 Hz stereo, with 16-, 24- or 32-bit PCM. No microphone.
  * The window itself is never in a picture or a video. Pictures go to ~/Gallery/Pictures/Screenshots as "Screenshot N.png",
  * videos to ~/Gallery/Videos/Recordings as "Recording N.mp4", sound to ~/Gallery/Audio/Recordings as "Recording N.wav" (the
  * next number after the highest there). Closing the window (or the app being stopped) ends a recording and keeps it.
@@ -612,12 +612,14 @@ static void vr_start(void)
 /* -- the sound recording: a WAV file -- */
 
 static void ar_stop(const char *why);
+static int audio_precision = 1; /* 24-bit WAV by default */
+static const unsigned audio_bits[] = { 16, 24, 32 };
 
 static void ar_ready(struct vwin *w, int fd, void *ud)
 {
 	(void)w; (void)fd; (void)ud;
 	if (!ar.on) return;
-	if (rs_take(&ar.rs, wav_put, &ar.wav) < 0) ar_stop("the sound service ended");
+	if (rs_take32(&ar.rs, wav_put32, &ar.wav) < 0) ar_stop("the sound service ended");
 	else if (ar.wav.err) ar_stop(NULL);
 }
 
@@ -625,8 +627,8 @@ static void ar_stop(const char *why)
 {
 	if (!ar.on) return;
 	long long end = rs_now_ns(), t0 = ar.rs.t0;
-	if (rs_take(&ar.rs, wav_put, &ar.wav) < 0) why = "the sound service ended";
-	rs_pad_to(&ar.rs, end, wav_put, &ar.wav);
+	if (rs_take32(&ar.rs, wav_put32, &ar.wav) < 0) why = "the sound service ended";
+	rs_pad_to32(&ar.rs, end, wav_put32, &ar.wav);
 	vwin_unwatch_fd(win, ar.rs.fd);
 	rs_close(&ar.rs);
 	uint64_t bytes = ar.wav.bytes + 80;
@@ -651,10 +653,10 @@ static void ar_start(void)
 	memset(&ar, 0, sizeof ar);
 	int fd = rec_new_file(dir, "Recording", "wav", ar.name, sizeof ar.name);
 	if (fd < 0) { rec_say(P_SOUND, 1, "Could not make the file: %s.", strerror(errno)); return; }
-	int e = rs_open(&ar.rs, rs_now_ns());
+	int e = rs_open32(&ar.rs, rs_now_ns());
 	if (!e && vwin_watch_fd(win, ar.rs.fd, ar_ready, NULL)) e = -EMFILE;
 	if (!e) {
-		e = wav_begin(&ar.wav, fd);
+		e = wav_begin_bits(&ar.wav, fd, audio_bits[audio_precision]);
 		if (e) vwin_unwatch_fd(win, ar.rs.fd);
 	}
 	if (e) {
@@ -849,7 +851,7 @@ static void page_video(int M, int W)
 		vui_text(&ui, M, S_(137), S_(20), "The whole screen at its full resolution and refresh rate", S_(13), C_TEXT2, VK_REGULAR, W);
 	}
 	int idle = !recording();
-	if (switch_row(M, S_(173), W, "Record the sound playing", "Lossless, the same bits the speakers get", want_sound, idle)) want_sound = !want_sound;
+	if (switch_row(M, S_(173), W, "Record the sound playing", "Lossless 16-bit stereo mix", want_sound, idle)) want_sound = !want_sound;
 	if (switch_row(M, S_(221), W, "Show the pointer", NULL, want_pointer, idle)) want_pointer = !want_pointer;
 	if (vr.on) { if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Stop recording", 2, 1)) vr_stop(NULL); }
 	else if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Start recording", 1, idle)) vr_start();
@@ -863,11 +865,11 @@ static void page_sound(int M, int W)
 		clock_line(M, S_(105), W);
 		char size[32], line[120];
 		size_text(size, sizeof size, ar.wav.bytes + 80);
-		snprintf(line, sizeof line, "WAV  \xc2\xb7  48 kHz  \xc2\xb7  16-bit stereo  \xc2\xb7  %s", size);
+		snprintf(line, sizeof line, "WAV  \xc2\xb7  48 kHz  \xc2\xb7  %u-bit stereo  \xc2\xb7  %s", ar.wav.bits, size);
 		vui_text(&ui, M, S_(137), S_(20), line, S_(13), C_TEXT2, VK_REGULAR, W);
 	} else {
 		vui_text(&ui, M, S_(105), S_(32), "The sound playing", S_(23), C_TEXT, VK_SEMIBOLD, W);
-		vui_text(&ui, M, S_(137), S_(20), "Uncompressed WAV  \xc2\xb7  48 kHz  \xc2\xb7  16-bit stereo", S_(13), C_TEXT2, VK_REGULAR, W);
+		vui_text(&ui, M, S_(137), S_(20), "Uncompressed WAV  \xc2\xb7  48 kHz stereo", S_(13), C_TEXT2, VK_REGULAR, W);
 	}
 	if (ar.on) {
 		int recent = ar.rs.last_signal_ns && rs_now_ns() - ar.rs.last_signal_ns < 1500000000LL;
@@ -875,9 +877,11 @@ static void page_sound(int M, int W)
 		                     ar.rs.last_signal_ns ? "Currently silent" : "Waiting for sound";
 		vui_text(&ui, M, S_(173), S_(20), status, S_(14), ar.rs.lost ? C_DANGER : C_TEXT, VK_SEMIBOLD, W);
 	} else {
-		vui_text(&ui, M, S_(173), S_(20), "Records all apps before speaker volume and mute.", S_(13), C_TEXT2, VK_REGULAR, W);
+		static const char *const formats[] = { "16-bit", "24-bit", "32-bit" };
+		int choice = vui_choice(&ui, R(M, S_(169), W, S_(32)), formats, 3, audio_precision, !recording(), C_PANEL);
+		if (choice >= 0) audio_precision = choice;
 	}
-	vui_text(&ui, M, S_(193), S_(20), "Keep the player unmuted. No microphone audio.", S_(13), C_TEXT2, VK_REGULAR, W);
+	vui_text(&ui, M, S_(211), S_(20), "Records all apps before speaker volume and mute.", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (ar.on) { if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Stop recording", 2, 1)) ar_stop(NULL); }
 	else if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Start recording", 1, !recording())) ar_start();
 	if (rec_msg_page == P_SOUND) vui_text(&ui, M, S_(299), S_(26), rec_msg, S_(13), rec_msg_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);

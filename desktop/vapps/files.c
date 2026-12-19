@@ -16,6 +16,7 @@
  */
 #define _GNU_SOURCE
 #include "fops.h"
+#include "media.h"
 #include "vui.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -59,6 +60,8 @@ static char *path(const char *fmt, ...)
 static struct vwin *win;
 static struct vui ui;
 static void rearm(void);
+static void scan_drives(void);
+static int media_fd = -1, sidebar_scroll;
 static int search_fid = -1, modal_fid = -1;      /* the widget numbers of the text fields drawn in this picture */
 static char *home = vk_nothing;           /* (vk_set texts: the memory they need, 2026-12-06) */
 static int dbg;                           /* VFILES_DEBUG: say what happens on stderr (for the tests) */
@@ -352,6 +355,7 @@ static int load_folder(void)
 	int in_home = !strcmp(cwd, home);
 	for (int i = 0; i < n; i++) {
 		if (in_home && !strcmp(e[i].name, "Trash")) continue;     /* the Trash is shown as a place of its own */
+		if (media_for(cwd) && (e[i].link || e[i].type == FT_OTHER)) continue;
 		if (!pick_shows(e[i].name, e[i].type)) continue;
 		char p[PATH_MAX];
 		if (pj(p, sizeof p, cwd, e[i].name)) continue;
@@ -412,6 +416,7 @@ static void search_sync(void)
 		const struct fhit *x = &h[search_nrows_seen];
 		const char *xp = fsearch_path(srch, x);
 		if (in_home && !strncmp(xp, "Trash/", 6)) continue;
+		if (media_for(search_root) && x->type == FT_OTHER) continue;
 		if (!pick_shows(base_of(xp), x->type)) continue;
 		char p[PATH_MAX], sub[512];
 		size_t xl = strlen(xp);
@@ -498,7 +503,8 @@ static int enter_folder(const char *p, int push)
 {
 	char rp[PATH_MAX];
 	if (!realpath(p, rp)) { say("Cannot open that folder: %s", strerror(errno)); return -1; }
-	if (!fops_inside(home, rp)) { say("That link leads outside your home folder."); return -1; }
+	struct media *m = media_for(rp);
+	if (!fops_inside(home, rp) && (!m || !m->mounted)) { say("That folder is outside your files and connected drives."); return -1; }
 	struct stat st;
 	if (stat(rp, &st) || !S_ISDIR(st.st_mode)) { say("That is not a folder."); return -1; }
 	if (push) hist_push();
@@ -546,6 +552,8 @@ static void go_up(void)
 	if (view == V_SEARCH) { reset_view(); view = V_FOLDER; refresh(); return; }
 	if (view == V_TRASH) { enter_folder(home, 1); return; }
 	if (!strcmp(cwd, home)) return;
+	struct media *m = media_for(cwd);
+	if (m && !strcmp(cwd, m->mountpoint)) { enter_folder(home, 1); return; }
 	char t[PATH_MAX];
 	snprintf(t, sizeof t, "%s", cwd);
 	char *sl = strrchr(t, '/');
@@ -669,6 +677,17 @@ static void child_run(const struct jobspec *js, int out)
 	signal(SIGINT, SIG_IGN);
 	signal(SIGPIPE, SIG_IGN);
 	out_fd = out;
+	/* Hold the volumes for the lifetime of this child, including measurement.
+	   Eject in any Files window must wait for the transfer to finish. */
+	for (int i = 0; i < media_count; i++) {
+		int uses = fops_inside(media[i].mountpoint, js->dst);
+		for (int j = 0; !uses && j < js->n; j++) uses = fops_inside(media[i].mountpoint, js->p[j]);
+		if (uses && media_pin(media[i].mountpoint) < 0) {
+			child_error(media[i].label, errno);
+			say_parent("D 1\n");
+			return;
+		}
+	}
 	uint64_t total = 0;
 	int bytes_kind = js->kind == J_COPY || js->kind == J_MOVE || js->kind == J_OPENCOPY;
 	/* A same-filesystem move is a rename. Avoid walking directory trees just
@@ -711,7 +730,21 @@ static void child_run(const struct jobspec *js, int out)
 			}
 			if (!lstat(src, &st) && S_ISDIR(st.st_mode) && fops_inside(src, js->dst)) { r = -1; e = EINVAL; break; }
 			if (fops_unique(js->dst, nm, u, sizeof u) || pj(dst, sizeof dst, js->dst, u)) { r = -1; e = ENAMETOOLONG; break; }
-			r = js->kind == J_MOVE ? fops_move(src, dst, child_progress, NULL) : fops_copy(src, dst, child_progress, NULL);
+			struct media *from = media_for(src), *to = media_for(dst);
+			if ((from || to) && !(js->kind == J_MOVE && from == to)) {
+				r = fops_import(src, dst, child_progress, NULL);
+				if (!r && js->kind == J_MOVE) {
+					int target = open(js->dst, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+					if (target < 0) r = -1;
+					else {
+						r = syncfs(target);
+						int saved = errno;
+						close(target);
+						errno = saved;
+					}
+					if (!r) r = fops_remove(src, NULL, NULL);
+				}
+			} else r = js->kind == J_MOVE ? fops_move(src, dst, child_progress, NULL) : fops_copy(src, dst, child_progress, NULL);
 			e = errno;
 			if (!r && js->share) fops_share(dst, APPS_GID);
 			if (!r && js->kind == J_OPENCOPY) say_parent("R %s\n", dst);
@@ -763,6 +796,13 @@ static int job_visible(void) { return job.active && vwin_now_ms() - job.start >=
 static int job_start(struct jobspec *js, const char *launch_id, int launch_cls)
 {
 	if (job.active) { say("Wait until the current job has finished."); return -1; }
+	for (int i = -1; i < js->n; i++) {
+		const char *p = i < 0 ? js->dst : js->p[i];
+		if (fops_inside(MEDIA_DIR, p)) {
+			struct media *m = media_for(p);
+			if (!m || !m->mounted) { say("The drive is no longer mounted."); return -1; }
+		}
+	}
 	int pp[2];
 	if (pipe2(pp, O_CLOEXEC)) { say("Cannot start: %s", strerror(errno)); return -1; }
 	pid_t pid = fork();
@@ -824,6 +864,7 @@ static void job_finish(void)
 	int stt = 0;
 	waitpid(job.pid, &stt, 0);
 	job.active = 0;
+	scan_drives();
 	int bad = job.failed || job.nerr || (WIFSIGNALED(stt) || (WIFEXITED(stt) && WEXITSTATUS(stt)));
 	refresh();
 	if (job.cancelled) say("Cancelled.");
@@ -917,7 +958,7 @@ static void open_target(const char *file, const char *id, uint32_t token)
 	if (ai < 0) { show_message("Cannot open the file", "The app \"%s\" is not installed.", id); return; }
 	if (has_ctrl(file)) { show_message("Cannot open the file", "The file's name has odd characters in it."); return; }
 	int cls = app_class(ai);
-	if (cls == 2) { vwin_drag_deliver(win, token, id, file); return; }
+	if (cls == 2 && (!media_for(file) || apps[ai].root)) { vwin_drag_deliver(win, token, id, file); return; }
 	char dl[PATH_MAX];
 	pj(dl, sizeof dl, home, "Downloads");
 	if (fops_inside(dl, file)) {                                    /* already where the app can reach it */
@@ -1032,6 +1073,13 @@ static void start_simple_job(int kind, char **list, int n, const char *dst, int 
 	if (job_start(&js, NULL, 0)) free_list(list, n);
 }
 
+static int protected_item(const char *p)
+{
+	struct media *m = media_for(p);
+	if (m && m->mounted) return !strcmp(p, m->mountpoint);
+	return fops_protected(home, p);
+}
+
 static int can_edit(void) { return (view == V_FOLDER || view == V_SEARCH) && !job.active; }
 
 static void do_action(int act)
@@ -1056,7 +1104,7 @@ static void do_action(int act)
 		char **l = collect_selected(&n);
 		if (act == A_CUT)
 			for (int i = 0; i < n; i++)
-				if (fops_protected(home, l[i])) { say("\"%s\" is a standard folder and cannot be moved.", base_of(l[i])); free_list(l, n); return; }
+				if (protected_item(l[i])) { say("\"%s\" is a standard folder and cannot be moved.", base_of(l[i])); free_list(l, n); return; }
 		clip_clear();
 		clip = l;
 		nclip = n;
@@ -1083,7 +1131,7 @@ static void do_action(int act)
 	case A_RENAME: {
 		int i = first_sel();
 		if (ns != 1 || !can_edit()) break;
-		if (fops_protected(home, row_path(&rows[i]))) { say("\"%s\" is a standard folder and cannot be renamed.", row_name(&rows[i])); break; }
+		if (protected_item(row_path(&rows[i]))) { say("\"%s\" is a standard folder and cannot be renamed.", row_name(&rows[i])); break; }
 		vk_set(&modal_target, "%s", row_path(&rows[i]));
 		snprintf(modal_field, sizeof modal_field, "%s", row_name(&rows[i]));
 		snprintf(modal_title, sizeof modal_title, "Rename");
@@ -1107,10 +1155,11 @@ static void do_action(int act)
 	}
 	case A_TRASH: {
 		if (!ns || !can_edit()) break;
+		if (media_for(cwd)) { say("Use Delete permanently to remove files from this drive."); break; }
 		int n;
 		char **l = collect_selected(&n);
 		for (int i = 0; i < n; i++)
-			if (fops_protected(home, l[i])) { say("\"%s\" is a standard folder and cannot be deleted.", base_of(l[i])); free_list(l, n); return; }
+			if (protected_item(l[i])) { say("\"%s\" is a standard folder and cannot be deleted.", base_of(l[i])); free_list(l, n); return; }
 		start_simple_job(J_TRASH, l, n, NULL, 0);
 		break;
 	}
@@ -1123,7 +1172,7 @@ static void do_action(int act)
 		break;
 	}
 	case A_DELFOREVER: {
-		if (view != V_TRASH || !ns || job.active) break;
+		if ((view != V_TRASH && !media_for(cwd)) || !ns || job.active) break;
 		snprintf(modal_title, sizeof modal_title, "Delete for good");
 		if (ns == 1) snprintf(modal_text, sizeof modal_text, "Delete \"%s\" for good?\nThis cannot be undone.", row_name(&rows[first_sel()]));
 		else snprintf(modal_text, sizeof modal_text, "Delete these %d items for good?\nThis cannot be undone.", ns);
@@ -1192,9 +1241,29 @@ static void drag_begin(void)
 
 /* Can the dragged things go into dir? Not into themselves or their own folders, and a move to where they all are
    already would do nothing. */
+static int drop_copy(const char *dir, int ctrl)
+{
+	if (ctrl) return 1;
+	struct media *dest = media_for(dir);
+	for (int i = 0; i < drag_n; i++)
+		if (media_for(drag_list[i]) != dest) return 1;
+	return 0;
+}
+
 static int drop_ok(const char *dir, int trash, int copy)
 {
-	if (trash) return 1;
+	if (trash) {
+		for (int i = 0; i < drag_n; i++) if (media_for(drag_list[i])) return 0;
+		return 1;
+	}
+	copy = drop_copy(dir, copy);
+	/* Do not follow a folder symlink out of the displayed volume. */
+	struct media *m = media_for(dir);
+	if (m && m->readonly) return 0;
+	if (m && m->mounted) {
+		char real[PATH_MAX];
+		if (!realpath(dir, real) || !fops_inside(m->mountpoint, real)) return 0;
+	}
 	int all_there = 1;
 	for (int i = 0; i < drag_n; i++) {
 		if (fops_inside(drag_list[i], dir)) return 0;
@@ -1256,9 +1325,18 @@ static void drop_on(int z, int copy)
 	int trash = drops[z].trash;
 	const char *dir = DROP_PATH(z);
 	if (!drop_ok(dir, trash, copy)) return;
+	if (!trash) {
+		copy = drop_copy(dir, copy);
+		struct media *m = media_for(dir);
+		if (m && !m->mounted && media_mount(m)) {
+			show_message("Cannot open drive", "%s: %s", m->label, strerror(errno));
+			return;
+		}
+		if (m && m->readonly) { say("This drive is read-only."); return; }
+	}
 	if (trash || !copy)
 		for (int i = 0; i < drag_n; i++)
-			if (fops_protected(home, drag_list[i])) { say("\"%s\" is a standard folder and cannot be %s.", base_of(drag_list[i]), trash ? "deleted" : "moved"); return; }
+			if (protected_item(drag_list[i])) { say("\"%s\" is a standard folder and cannot be %s.", base_of(drag_list[i]), trash ? "deleted" : "moved"); return; }
 	char **l = drag_list;
 	int n = drag_n;
 	drag_list = NULL;
@@ -1275,9 +1353,11 @@ static void draw_drag_label(struct vk_canvas *c, int x, int y)
 	if (drag_n == 1) snprintf(what, sizeof what, "\"%s\"", base_of(drag_list[0]));
 	else snprintf(what, sizeof what, "%d items", drag_n);
 	if (drop_hot >= 0) {
-		int trash = drops[drop_hot].trash, copy = (win->mods & VW_CTRL) && !trash;
+		int trash = drops[drop_hot].trash;
 		const char *p = DROP_PATH(drop_hot);
-		snprintf(t, sizeof t, "%s %s to %s", copy ? "Copy" : "Move", what, trash ? "the Trash" : !strcmp(p, home) ? "Home" : base_of(p));
+		int copy = !trash && drop_copy(p, (win->mods & VW_CTRL) != 0);
+		struct media *m = media_for(p);
+		snprintf(t, sizeof t, "%s %s to %s", copy ? "Copy" : "Move", what, trash ? "the Trash" : !strcmp(p, home) ? "Home" : m && !strcmp(p, m->mountpoint) ? m->label : base_of(p));
 	} else snprintf(t, sizeof t, "%s", what);
 	int px = S(&ui, 13), pad = S(&ui, 10), h = S(&ui, 28);
 	int tw = vk_text_width(ui.font, VK_REGULAR, px, t), maxw = S(&ui, 420);
@@ -1391,6 +1471,7 @@ static void modal_ok(void)
 		return;
 	}
 	if (modal != M_NAME) return;
+	if (media_for(cwd) && !media_for(cwd)->mounted) { modal = M_NONE; return; }
 	if (!valid_name(modal_field)) {
 		snprintf(modal_text, sizeof modal_text, "That name cannot be used: it is empty or has a slash or odd characters in it.");
 		return;
@@ -1412,7 +1493,7 @@ static void modal_ok(void)
 		if (pj(dst, sizeof dst, dir, modal_field)) { snprintf(modal_text, sizeof modal_text, "That name is too long."); return; }
 		struct stat st;
 		if (!lstat(dst, &st)) { snprintf(modal_text, sizeof modal_text, "Something with that name is already here."); return; }
-		if (rename(modal_target, dst)) { snprintf(modal_text, sizeof modal_text, "%s", strerror(errno)); return; }
+		if (renameat2(AT_FDCWD, modal_target, AT_FDCWD, dst, RENAME_NOREPLACE)) { snprintf(modal_text, sizeof modal_text, "%s", strerror(errno)); return; }
 	}
 	snprintf(pending_select, sizeof pending_select, "%s", modal_field);
 	modal = M_NONE;
@@ -1445,7 +1526,8 @@ static void menu_show(int x, int y, int on_item)
 		menu_add("Cut", A_CUT, !busy, 1);
 		menu_add("Copy", A_COPY, !busy, 0);
 		menu_add("Rename", A_RENAME, one && !busy, 0);
-		menu_add("Move to the Trash", A_TRASH, !busy, 1);
+		if (media_for(cwd)) menu_add("Delete permanently", A_DELFOREVER, !busy, 1);
+		else menu_add("Move to the Trash", A_TRASH, !busy, 1);
 	} else {
 		menu_add("New folder", A_NEWFOLDER, view == V_FOLDER && !busy, 0);
 		menu_add("Paste", A_PASTE, view == V_FOLDER && nclip > 0 && !busy, 0);
@@ -1509,7 +1591,13 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 {
 	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
 	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
-	int y = S(&ui, LOOK_TOP);                               /* below the window buttons (draw: vui_top_area), level with the actions */
+	int y = S(&ui, LOOK_TOP);
+	int places_count = (int)(sizeof places / sizeof places[0]) - !!pick_sock[0];
+	int scrolling = media_count > 0;
+	if (scrolling) {
+		vui_scroll_begin(&ui, R(0, y, sw, c->h - y), S(&ui, 48) * (places_count + media_count) + S(&ui, 30), &sidebar_scroll);
+	}
+	/* below the window buttons (draw: vui_top_area), level with the actions */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
@@ -1530,9 +1618,44 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 				if (!cur || view == V_SEARCH) enter_folder(p, 1);
 			}
 		}
-		vk_icon(c, places[i].icon, r.x + S(&ui, 12), r.y + (r.h - S(&ui, 22)) / 2, S(&ui, 22), cur ? C_LIGHT : C_TEXT2);
+		vk_icon(ui.cv, places[i].icon, VX(&ui, r.x + S(&ui, 12)), VY(&ui, r.y + (r.h - S(&ui, 22)) / 2), S(&ui, 22), cur ? C_LIGHT : C_TEXT2);
 		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, places[i].name, S(&ui, 14), cur ? C_LIGHT : C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
 		y += S(&ui, 48);
+	}
+	if (scrolling) {
+		vui_text(&ui, S(&ui, 22), y, S(&ui, 28), "Drives", S(&ui, 13), C_TEXT2, VK_SEMIBOLD, sw - S(&ui, 40));
+		y += S(&ui, 30);
+		for (int i = 0; i < media_count; i++) {
+			struct media *m = &media[i];
+			struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
+			int cur = view != V_TRASH && media_for(cwd) == m;
+			int ew = m->mounted ? S(&ui, 49) : 0;
+			struct vui_rect name = R(r.x, r.y, r.w - ew, r.h);
+			if (vui_row(&ui, name, cur, S(&ui, 10)) && !job.active) {
+				if (media_mount(m)) show_message("Cannot open drive", "%s: %s", m->label, strerror(errno));
+				else {
+					enter_folder(m->mountpoint, 1);
+					if (m->readonly) say("This drive is read-only.");
+				}
+			}
+			drop_zone(name, m->mountpoint, 0, S(&ui, 10));
+			vk_icon(ui.cv, VK_ICON_FOLDER, VX(&ui, r.x + S(&ui, 12)), VY(&ui, r.y + S(&ui, 11)), S(&ui, 22), C_TEXT2);
+			vui_text(&ui, r.x + S(&ui, 44), r.y, S(&ui, 26), m->label, S(&ui, 14), C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, name.w - S(&ui, 48));
+			vui_text(&ui, r.x + S(&ui, 44), r.y + S(&ui, 22), S(&ui, 17),
+			         m->readonly ? "Read-only" : m->mounted ? "Connected" : "Open drive",
+			         S(&ui, 12), C_TEXT2, VK_REGULAR, name.w - S(&ui, 48));
+			if (m->mounted && vui_button(&ui, R(r.x + r.w - ew, r.y + S(&ui, 6), ew, S(&ui, 32)),
+			                            "Eject", 0, !job.active && !drag_on)) {
+				if (cur) { search_stop(); }
+				if (media_eject(m)) show_message("Cannot eject drive", "%s: %s", m->label, strerror(errno));
+				else {
+					if (cur) enter_folder(home, 0);
+					say("Volume ejected. Eject any other volumes on this drive before unplugging.");
+				}
+			}
+			y += S(&ui, 48);
+		}
+		vui_scroll_end(&ui);
 	}
 }
 
@@ -1541,12 +1664,14 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 {
 	if (view == V_TRASH) { vui_text(&ui, x0 + S(&ui, 8), y, h, "Trash", S(&ui, 15), C_TEXT, VK_SEMIBOLD, maxw); return; }
 	const char *base = view == V_SEARCH ? search_root : cwd;
-	const char *rel = base + strlen(home);
+	struct media *m = media_for(base);
+	const char *folder_root = m ? m->mountpoint : home;
+	const char *rel = base + strlen(folder_root);
 	if (*rel == '/') rel++;
 	char seg[16][256], full[16][PATH_MAX];
 	int n = 0;
-	snprintf(seg[0], sizeof seg[0], "Home");
-	snprintf(full[0], sizeof full[0], "%s", home);
+	snprintf(seg[0], sizeof seg[0], "%s", m ? m->label : "Home");
+	snprintf(full[0], sizeof full[0], "%s", folder_root);
 	n = 1;
 	for (const char *p = rel; *p && n < 16;) {
 		const char *e = strchr(p, '/');
@@ -1715,7 +1840,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (tbtn(&ax, ay, "Paste", VK_ICON_PASTE, view == V_FOLDER && nclip > 0 && !busy)) do_action(A_PASTE);
 		toolbar_gap(&ax, ay);
 		if (tbtn(&ax, ay, "Rename", VK_ICON_RENAME, ns == 1 && !busy)) do_action(A_RENAME);
-		if (tbtn(&ax, ay, "Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(A_TRASH);
+		if (tbtn(&ax, ay, media_for(cwd) ? "Delete" : "Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(media_for(cwd) ? A_DELFOREVER : A_TRASH);
 	}
 	if (ns && c->w - ax > S(&ui,150)) {
 		char count[40];
@@ -2062,7 +2187,32 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 }
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_resized(struct vwin *w) { ui.s = w->scale; }
-static void on_focus(struct vwin *w, int has) { (void)w; if (has) ui.blink0 = vwin_now_ms(); vwin_redraw(win); }
+static void scan_drives(void)
+{
+	if (root[0]) return;  /* Headless tests use their own root. */
+	if (drag_on) { drag_end(); drag_swallow = 1; }
+	media_scan();
+	if (fops_inside(MEDIA_DIR, modal_target) && (!media_for(modal_target) || !media_for(modal_target)->mounted)) modal = M_NONE;
+	if (fops_inside(MEDIA_DIR, cwd) && (!media_for(cwd) || !media_for(cwd)->mounted)) {
+		modal = M_NONE;
+		enter_folder(home, 0);
+		say("The drive has been disconnected.");
+	}
+	vwin_redraw(win);
+}
+
+static void on_media(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)ud;
+	if (media_event(fd)) scan_drives();
+}
+
+static void on_focus(struct vwin *w, int has)
+{
+	(void)w;
+	if (has) { ui.blink0 = vwin_now_ms(); scan_drives(); }
+	vwin_redraw(win);
+}
 
 static void move_cursor(int to, int extend)
 {
@@ -2119,7 +2269,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	case KEY_BACKSPACE: go_up(); break;
 	case KEY_LEFT: if (alt) go_back(); break;
 	case KEY_RIGHT: if (alt && ns == 1) open_row(first_sel()); break;
-	case KEY_DELETE: do_action(view == V_TRASH || shift ? A_DELFOREVER : A_TRASH); break;
+	case KEY_DELETE: do_action(view == V_TRASH || media_for(cwd) || shift ? A_DELFOREVER : A_TRASH); break;
 	case KEY_F2: do_action(A_RENAME); break;
 	case KEY_F5: do_action(A_REFRESH); break;
 	case KEY_ESC: if (view == V_SEARCH) go_back(); else for (int i = 0; i < nrows; i++) rows[i].sel = 0; break;
@@ -2172,7 +2322,17 @@ int main(int argc, char **argv)
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	load_apps();
 	vk_set(&cwd, "%s", home);
+	if (!root[0]) {
+		media_fd = media_watch();
+		if (media_fd >= 0) vwin_watch_fd(win, media_fd, on_media, NULL);
+		media_scan();
+	}
 	if (start && enter_folder(start, 0)) vk_set(&cwd, "%s", home);
+	if (!root[0]) {
+		media_fd = media_watch();
+		if (media_fd >= 0) vwin_watch_fd(win, media_fd, on_media, NULL);
+		media_scan();
+	}
 	if (start_trash && !pick_sock[0]) enter_trash(0);
 	else if (!start) load_folder();
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;
@@ -2180,6 +2340,8 @@ int main(int argc, char **argv)
 	rearm();
 	vwin_run(win);
 	if (job.active) { kill(job.pid, SIGTERM); waitpid(job.pid, NULL, 0); }
+	if (media_fd >= 0) close(media_fd);
+	free(media);
 	vwin_destroy(win);
 	return 0;
 }

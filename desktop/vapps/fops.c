@@ -205,7 +205,7 @@ static int mkdir_p(const char *path, mode_t mode)
 
 /* ---- a running count, a progress report and cancelling ---------------------------------------------------------------------- */
 
-struct run { fops_progress cb; void *ud; uint64_t done, reported; };
+struct run { fops_progress cb; void *ud; uint64_t done, reported; int import, created; };
 
 static int report(struct run *r, uint64_t add, int force)
 {
@@ -319,33 +319,41 @@ static int copy_rec(const char *src, const char *dst, struct run *run, int depth
 	struct stat st;
 	if (lstat(src, &st)) return -1;
 	if (S_ISLNK(st.st_mode)) {
+		if (run->import) { errno = EOPNOTSUPP; return -1; }
 		char t[PATH_MAX];
 		ssize_t n = readlink(src, t, sizeof t - 1);
 		if (n < 0) return -1;
 		t[n] = 0;
-		return symlink(t, dst);
+		int r = symlink(t, dst);
+		if (!r && !depth) run->created = 1;
+		return r;
 	}
 	if (S_ISREG(st.st_mode)) {
 		int in = open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
 		if (in < 0) return -1;
 		int out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 		if (out < 0) { int e = errno; close(in); errno = e; return -1; }
+		if (!depth) run->created = 1;
 		int r = copy_data(in, out, run);
 		int e = errno;
 		close(in);
 		if (!r) {
 			struct timespec ts[2] = { st.st_atim, st.st_mtim };
-			(void)!fchown(out, st.st_uid, st.st_gid);
-			fchmod(out, st.st_mode & 07777);
+			if (!run->import) (void)!fchown(out, st.st_uid, st.st_gid);
+			fchmod(out, run->import ? 0644 : st.st_mode & 07777);
 			futimens(out, ts);
 		}
 		if (close(out) && !r) { e = errno; r = -1; }
 		if (r) { unlink(dst); errno = e; }
 		return r;
 	}
-	if (!S_ISDIR(st.st_mode)) return 0;                  /* sockets, devices, pipes: skipped */
+	if (!S_ISDIR(st.st_mode)) {
+		if (run->import) { errno = EOPNOTSUPP; return -1; }
+		return 0;
+	}
 	if (depth > MAX_DEPTH) { errno = ELOOP; return -1; }
 	if (mkdir(dst, 0700)) return -1;
+	if (!depth) run->created = 1;
 	DIR *d = opendir(src);
 	if (!d) return -1;
 	struct dirent *e;
@@ -364,30 +372,40 @@ static int copy_rec(const char *src, const char *dst, struct run *run, int depth
 	closedir(d);
 	if (!r) {
 		struct timespec ts[2] = { st.st_atim, st.st_mtim };
-		(void)!chown(dst, st.st_uid, st.st_gid);
-		chmod(dst, st.st_mode & 07777);
+		if (!run->import) (void)!chown(dst, st.st_uid, st.st_gid);
+		chmod(dst, run->import ? 0755 : st.st_mode & 07777);
 		utimensat(AT_FDCWD, dst, ts, 0);
 	} else errno = saved;
 	return r;
 }
 
-int fops_copy(const char *src, const char *dst, fops_progress progress, void *ud)
+static int copy(const char *src, const char *dst, fops_progress progress, void *ud, int import)
 {
 	struct stat st;
 	if (lstat(src, &st)) return -1;
 	if (S_ISDIR(st.st_mode) && fops_inside(src, dst)) { errno = EINVAL; return -1; }       /* a folder into itself */
 	struct stat dt;
 	if (!lstat(dst, &dt)) { errno = EEXIST; return -1; }
-	struct run run = { progress, ud, 0, 0 };
+	struct run run = { progress, ud, 0, 0, import };
 	int r = copy_rec(src, dst, &run, 0);
 	if (r) {
 		int e = errno;
-		fops_remove(dst, NULL, NULL);                        /* no half copies */
+		if (run.created) fops_remove(dst, NULL, NULL);       /* remove only our own incomplete copy */
 		errno = e;
 		return -1;
 	}
 	report(&run, 0, 1);
 	return 0;
+}
+
+int fops_copy(const char *src, const char *dst, fops_progress progress, void *ud)
+{
+	return copy(src, dst, progress, ud, 0);
+}
+
+int fops_import(const char *src, const char *dst, fops_progress progress, void *ud)
+{
+	return copy(src, dst, progress, ud, 1);
 }
 
 int fops_move(const char *src, const char *dst, fops_progress progress, void *ud)
@@ -396,7 +414,7 @@ int fops_move(const char *src, const char *dst, fops_progress progress, void *ud
 	if (lstat(src, &st)) return -1;
 	if (S_ISDIR(st.st_mode) && fops_inside(src, dst)) { errno = EINVAL; return -1; }
 	if (!lstat(dst, &dt)) { errno = EEXIST; return -1; }
-	if (!rename(src, dst)) return 0;
+	if (!renameat2(AT_FDCWD, src, AT_FDCWD, dst, RENAME_NOREPLACE)) return 0;
 	if (errno != EXDEV) return -1;
 	if (fops_copy(src, dst, progress, ud)) return -1;
 	return fops_remove(src, NULL, NULL);

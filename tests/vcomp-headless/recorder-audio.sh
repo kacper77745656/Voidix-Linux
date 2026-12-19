@@ -41,6 +41,12 @@ cat > "$T/script" <<SCRIPT
 7400 quit
 SCRIPT
 # With MINIMIZE=1 give the recorder a test uid and a mock cgroup so hh applies the desktop freeze rules.
+case "${BITS:-24}" in
+	16) sed -i '/1100 rshot/a 1150 click 525 455' "$T/script" ;;
+	24) ;;
+	32) sed -i '/1100 rshot/a 1150 click 900 455' "$T/script" ;;
+	*) echo "invalid WAV precision"; exit 1 ;;
+esac
 set -- "${VSNIP:-$B/desktop/vapps/vsnip}"
 if [ "${MINIMIZE:-0}" = 1 ]; then
 	mkdir -p "$T/apps/snipping"
@@ -91,9 +97,14 @@ if [ "${STALL:-0}" = 1 ]; then
 	grep -Fq "Audio dropped. Saved incomplete clip" "$T/app.log"
 else
 	python3 -I "$REPO/tests/audio/wavcheck.py" "$w" "$T/out.raw" 0.3 1.2 3.1 3.9
-	python3 -I - "$w" "$T/pat.raw" <<'PY'
-import pathlib, sys
-assert pathlib.Path(sys.argv[2]).read_bytes() in pathlib.Path(sys.argv[1]).read_bytes()[80:]
+	python3 -I - "$w" "$T/pat.raw" "${BITS:-24}" <<'PY'
+import pathlib, struct, sys
+wav = pathlib.Path(sys.argv[1]).read_bytes()
+bits = int(sys.argv[3])
+assert struct.unpack_from("<H", wav, 70)[0] == bits
+raw = pathlib.Path(sys.argv[2]).read_bytes()
+wide = b"".join(b"\0" * (bits // 8 - 2) + raw[i:i+2] for i in range(0, len(raw), 2))
+assert wide in wav[80:]
 PY
 fi
 grep -Fq 'No sound detected. Recording 2.wav is silent.' "$T/app.log"

@@ -57,6 +57,13 @@ Use Snipping and Writer as the reference task. Take a capture, dismiss Snipping,
 - Check the saved result. Reopen it without the source app running and verify the content and its position. For Writer, compare the embedded PNG with the original.
 - Keep the destination's permissions intact. Test with the access that the real app has.
 
+### Copy to a removable drive
+
+Plug in a USB drive or SSD and open Files. Supported volumes appear under Drives. Click a volume to
+browse it, or drag files onto its name to copy them directly. Dragging between volumes copies files
+and folders and preserves the originals. Use Cut and Paste for an explicit move. Choose Eject on
+each mounted volume before unplugging the drive.
+
 ### Drop a file to open it
 
 Drag one file by its name or icon from Files over a visible app window. Compatible native windows show an accent outline. Release to open the file or press Esc to cancel. Leave the original in place. A clean, untitled, empty window can take the file. Keep existing documents and unfinished edits open by starting another window.

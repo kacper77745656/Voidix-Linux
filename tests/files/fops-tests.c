@@ -130,6 +130,18 @@ int main(void)
 	uint64_t bytes, items;
 	CHECK("measure counts bytes and items (folders and files)", fops_measure(p, &bytes, &items) == 0 && bytes >= 3000000 && items == 8);
 
+	/* Importing an external file must never create a setuid executable or
+	   a link to an arbitrary local path, even when Files runs as root. */
+	snprintf(p, sizeof p, "%s/Documents/tree/one.txt", H);
+	snprintf(q, sizeof q, "%s/Documents/imported.txt", H);
+	chmod(p, 04755);
+	CHECK("external import copies contents and strips special permissions", fops_import(p, q, NULL, NULL) == 0 &&
+	      stat(q, &st) == 0 && (st.st_mode & 07777) == 0644 && !strcmp(slurp(q), "one\n"));
+	snprintf(p, sizeof p, "%s/Documents/tree", H);
+	snprintf(q, sizeof q, "%s/Documents/imported folder", H);
+	CHECK("external import rejects a tree containing links or special files", fops_import(p, q, NULL, NULL) == -1 && !exists(q));
+	chmod(p, 0755);
+
 	/* ---- share ---- */
 	snprintf(q, sizeof q, "%s/Documents/tree copy", H);
 	if (geteuid() == 0) {

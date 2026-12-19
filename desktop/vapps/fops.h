@@ -37,6 +37,8 @@ typedef int (*fops_progress)(uint64_t done, void *ud);
 int fops_measure(const char *path, uint64_t *bytes, uint64_t *items);
 /* Copy a file or a whole folder to dst, which must not exist. Links are copied as links; special files are skipped. */
 int fops_copy(const char *src, const char *dst, fops_progress progress, void *ud);
+/* Import regular files and folders with safe ownership and permissions. */
+int fops_import(const char *src, const char *dst, fops_progress progress, void *ud);
 /* Move: rename, or copy then remove when the folders are on different file systems. dst must not exist. */
 int fops_move(const char *src, const char *dst, fops_progress progress, void *ud);
 /* Remove a file or a whole folder for good (links are removed, not followed). */

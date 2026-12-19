@@ -1,6 +1,6 @@
 name        = spotify
 version     = 1.3.12.2781.g1dd5c2566d12
-release     = 7
+release     = 8
 description = Spotify desktop client for Linux (official testing build)
 license     = Proprietary (https://www.spotify.com/legal/end-user-agreement/)
 url         = https://www.spotify.com/download/linux/
@@ -11,4 +11,4 @@ build-needs = chromium alsa-lib
 needs       = gtk3 alsa-lib mesa inter-font tzdata ca-certificates nss nspr gcc-libs libudev-zero libxshmfence dbus libwayland libxkbcommon at-spi2-core libdrm chromium
 strip       = no
 source      = spotify-audio.c
-sha256      = 6002bb753f38300b92994c10fd33aea9149395a06e8336a9d0949ba542ab5c62
+sha256      = 77af6df90c79153150e4c8b62ced17692ab45d07857d9232d36192303a4f70b9

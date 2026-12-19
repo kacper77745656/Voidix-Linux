@@ -24,11 +24,12 @@ long long rs_now_ns(void)
 	return t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
-int rs_open(struct rs *s, long long t0)
+static int open_monitor(struct rs *s, long long t0, int wide)
 {
 	memset(s, 0, sizeof *s);
 	s->fd = -1;
 	s->t0 = t0;
+	s->wide = wide;
 	const char *path = getenv("VAUDIO_SOCKET");
 	if (!path || !*path) path = VA_SOCKET;
 	int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
@@ -36,7 +37,7 @@ int rs_open(struct rs *s, long long t0)
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
 	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { int e = errno; close(fd); return -e; }
-	struct va_msg m = { VA_HELLO_MONITOR, VA_VERSION, RS_RATE };          /* a ring of one second */
+	struct va_msg m = { wide ? VA_HELLO_MONITOR32 : VA_HELLO_MONITOR, VA_VERSION, RS_RATE };          /* a ring of one second */
 	if (send(fd, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) { int e = errno; close(fd); return -e; }
 	char ctl[CMSG_SPACE(sizeof(int))] = { 0 };
 	struct iovec iov = { &m, sizeof m };
@@ -52,7 +53,7 @@ int rs_open(struct rs *s, long long t0)
 		return r != (ssize_t)sizeof m ? -EPROTO : m.type == VA_ERR ? -(int)m.a : -EPROTO;
 	}
 	struct stat st;
-	size_t len = VA_HDR + (size_t)m.a * VA_FRAME;
+	size_t len = VA_HDR + (size_t)m.a * (wide ? VA_FRAME32 : VA_FRAME);
 	if (m.a < VA_RING_MIN || m.a > VA_RING_MAX || fstat(rfd, &st) || (size_t)st.st_size < len) { close(rfd); close(fd); return -EPROTO; }
 	void *map = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0);
 	close(rfd);
@@ -68,12 +69,16 @@ int rs_open(struct rs *s, long long t0)
 	return 0;
 }
 
-static void silence(struct rs *s, uint64_t n, rs_put put, void *ud)
+int rs_open(struct rs *s, long long t0) { return open_monitor(s, t0, 0); }
+int rs_open32(struct rs *s, long long t0) { return open_monitor(s, t0, 1); }
+
+static void silence(struct rs *s, uint64_t n, rs_put put, rs_put32 put32, void *ud)
 {
-	static const int16_t zero[2 * 1024];
+	static const int32_t zero[2 * 1024];
 	while (n) {
 		uint32_t k = n > 1024 ? 1024 : (uint32_t)n;
-		put(ud, zero, k);
+		if (s->wide) put32(ud, zero, k);
+		else put(ud, (const int16_t *)zero, k);
 		s->out += k;
 		n -= k;
 	}
@@ -82,7 +87,7 @@ static void silence(struct rs *s, uint64_t n, rs_put put, void *ud)
 /* Where frame `out` belongs in time. */
 static long long out_ns(const struct rs *s) { return s->t0 + (long long)(s->out * 1000000000ULL / RS_RATE); }
 
-int rs_take(struct rs *s, rs_put put, void *ud)
+static int take(struct rs *s, rs_put put, rs_put32 put32, void *ud)
 {
 	if (s->fd < 0) return -1;
 	int ended = 0;             /* drain frames already published even if the mixer disconnected */
@@ -108,16 +113,23 @@ int rs_take(struct rs *s, rs_put put, void *ud)
 	long long sn = atomic_load(&r->stamp_ns);
 	long long at = sn - (long long)(((int64_t)sp - (int64_t)p) * 1000000000LL / RS_RATE);
 	long long hole = at - out_ns(s);
-	if (sn > 0 && hole > GAP_NS) silence(s, (uint64_t)(hole * RS_RATE / 1000000000LL), put, ud);
-	const int16_t *d = (const int16_t *)((const char *)r + VA_HDR);
+	if (sn > 0 && hole > GAP_NS) silence(s, (uint64_t)(hole * RS_RATE / 1000000000LL), put, put32, ud);
+	const void *d = (const char *)r + VA_HDR;
 	while (p < w) {
 		uint32_t pos = (uint32_t)(p % s->frames);
 		uint32_t n = s->frames - pos;
 		if (n > w - p) n = (uint32_t)(w - p);
-		const int16_t *samples = d + 2 * (size_t)pos;
-		for (uint32_t i = 0; i < 2 * n; i++)
-			if (samples[i]) { s->last_signal_ns = rs_now_ns(); break; }
-		put(ud, samples, n);
+		if (s->wide) {
+			const int32_t *samples = (const int32_t *)d + 2 * (size_t)pos;
+			for (uint32_t i = 0; i < 2 * n; i++)
+				if (samples[i]) { s->last_signal_ns = rs_now_ns(); break; }
+			put32(ud, samples, n);
+		} else {
+			const int16_t *samples = (const int16_t *)d + 2 * (size_t)pos;
+			for (uint32_t i = 0; i < 2 * n; i++)
+				if (samples[i]) { s->last_signal_ns = rs_now_ns(); break; }
+			put(ud, samples, n);
+		}
 		s->out += n;
 		p += n;
 	}
@@ -125,11 +137,17 @@ int rs_take(struct rs *s, rs_put put, void *ud)
 	return ended;
 }
 
-void rs_pad_to(struct rs *s, long long until, rs_put put, void *ud)
+int rs_take(struct rs *s, rs_put put, void *ud) { return take(s, put, NULL, ud); }
+int rs_take32(struct rs *s, rs_put32 put, void *ud) { return take(s, NULL, put, ud); }
+
+static void pad_to(struct rs *s, long long until, rs_put put, rs_put32 put32, void *ud)
 {
 	long long hole = until - out_ns(s);
-	if (hole > GAP_NS) silence(s, (uint64_t)(hole * RS_RATE / 1000000000LL), put, ud);
+	if (hole > GAP_NS) silence(s, (uint64_t)(hole * RS_RATE / 1000000000LL), put, put32, ud);
 }
+
+void rs_pad_to(struct rs *s, long long until, rs_put put, void *ud) { pad_to(s, until, put, NULL, ud); }
+void rs_pad_to32(struct rs *s, long long until, rs_put32 put, void *ud) { pad_to(s, until, NULL, put, ud); }
 
 void rs_close(struct rs *s)
 {
@@ -161,8 +179,9 @@ static int write_all(int fd, const void *buf, size_t n)
 	return 0;
 }
 
-static void head(unsigned char *h, uint64_t bytes)
+static void head(unsigned char *h, uint64_t bytes, unsigned bits)
 {
+	unsigned frame = RS_CHANNELS * bits / 8;
 	int big = bytes + WAV_HEAD - 8 > 0xffffffffULL;
 	memcpy(h, big ? "RF64" : "RIFF", 4);
 	le32(h + 4, big ? 0xffffffffu : (uint32_t)(bytes + WAV_HEAD - 8));
@@ -170,27 +189,31 @@ static void head(unsigned char *h, uint64_t bytes)
 	memcpy(h + 12, big ? "ds64" : "JUNK", 4);
 	le32(h + 16, 28);
 	memset(h + 20, 0, 28);
-	if (big) { le64(h + 20, bytes + WAV_HEAD - 8); le64(h + 28, bytes); le64(h + 36, bytes / 4); }
+	if (big) { le64(h + 20, bytes + WAV_HEAD - 8); le64(h + 28, bytes); le64(h + 36, bytes / frame); }
 	memcpy(h + 48, "fmt ", 4);
 	le32(h + 52, 16);
 	le16(h + 56, 1);                                  /* PCM */
 	le16(h + 58, RS_CHANNELS);
 	le32(h + 60, RS_RATE);
-	le32(h + 64, RS_RATE * 4);
-	le16(h + 68, 4);
-	le16(h + 70, 16);
+	le32(h + 64, RS_RATE * frame);
+	le16(h + 68, frame);
+	le16(h + 70, bits);
 	memcpy(h + 72, "data", 4);
 	le32(h + 76, big ? 0xffffffffu : (uint32_t)bytes);
 }
 
-int wav_begin(struct wav *w, int fd)
+int wav_begin_bits(struct wav *w, int fd, unsigned bits)
 {
+	if (bits != 16 && bits != 24 && bits != 32) return -EINVAL;
 	memset(w, 0, sizeof *w);
 	w->fd = fd;
+	w->bits = bits;
 	unsigned char h[WAV_HEAD];
-	head(h, 0);
+	head(h, 0, bits);
 	return write_all(fd, h, sizeof h);
 }
+
+int wav_begin(struct wav *w, int fd) { return wav_begin_bits(w, fd, 16); }
 
 static void wav_flush(struct wav *w)
 {
@@ -198,11 +221,9 @@ static void wav_flush(struct wav *w)
 	w->used = 0;
 }
 
-void wav_put(void *ud, const int16_t *frames, uint32_t n)
+static void wav_buffer(struct wav *w, const void *data, size_t len)
 {
-	struct wav *w = ud;
-	size_t len = (size_t)n * 4;
-	const unsigned char *src = (const unsigned char *)frames;          /* little-endian already (x86, arm64) */
+	const unsigned char *src = data;
 	while (len) {
 		size_t k = sizeof w->buf - w->used < len ? sizeof w->buf - w->used : len;
 		memcpy(w->buf + w->used, src, k);
@@ -212,11 +233,39 @@ void wav_put(void *ud, const int16_t *frames, uint32_t n)
 	}
 }
 
+void wav_put(void *ud, const int16_t *frames, uint32_t n)
+{
+	wav_buffer(ud, frames, (size_t)n * 4);
+}
+
+void wav_put32(void *ud, const int32_t *frames, uint32_t n)
+{
+	struct wav *w = ud;
+	unsigned char packed[1024 * 8];
+	while (n) {
+		unsigned k = n < 1024 ? n : 1024;
+		unsigned bytes = w->bits / 8;
+		for (unsigned i = 0; i < 2 * k; i++) {
+			int64_t v = frames[i];
+			if (w->bits < 32) {
+				unsigned shift = 32 - w->bits;
+				v = (v + (1LL << (shift - 1))) >> shift;
+				int64_t max = (1LL << (w->bits - 1)) - 1;
+				if (v > max) v = max;
+			}
+			for (unsigned j = 0; j < bytes; j++) packed[i * bytes + j] = (uint32_t)v >> (8 * j);
+		}
+		wav_buffer(w, packed, (size_t)k * 2 * bytes);
+		frames += 2 * k;
+		n -= k;
+	}
+}
+
 int wav_end(struct wav *w)
 {
 	wav_flush(w);
 	unsigned char h[WAV_HEAD];
-	head(h, w->bytes);
+	head(h, w->bytes, w->bits);
 	int e = w->err ? -w->err : 0;
 	for (size_t off = 0; !e && off < sizeof h; ) {
 		ssize_t n = pwrite(w->fd, h + off, sizeof h - off, (off_t)off);

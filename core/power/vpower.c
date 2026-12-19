@@ -497,6 +497,8 @@ static void snd_find(void)
 	if (snd.fd >= 0) return;
 	for (int c = 0; c < 32; c++) {
 		char path[300];
+		snprintf(path, sizeof path, "%s/card%d/usbid", p_asound, c);
+		if (!access(path, F_OK)) continue; /* vaudio controls external USB playback volume */
 		snprintf(path, sizeof path, "%s/controlC%d", p_snd, c);
 		int fd = open(path, O_RDWR | O_CLOEXEC);
 		if (fd < 0) continue;
@@ -546,7 +548,7 @@ static void snd_find(void)
    card, when it appears. */
 static unsigned snd_cards_done;                 /* bit per card already set up */
 
-static void snd_setup_card(int fd)
+static void snd_setup_card(int fd, int usb)
 {
 	struct snd_ctl_elem_list list;
 	memset(&list, 0, sizeof list);
@@ -570,6 +572,7 @@ static void snd_setup_card(int fd)
 		val.id = in.id;
 		long v;
 		if (is_bool && ends_with(name, "Capture Switch")) { v = 0; mics++; }
+		else if (usb) continue;
 		else if ((in.type == SNDRV_CTL_ELEM_TYPE_INTEGER || in.type == SNDRV_CTL_ELEM_TYPE_BOOLEAN) &&
 		         (!strcmp(name, "Speaker Playback Switch") || !strcmp(name, "Headphone Playback Switch"))) v = 1;
 		else if (in.type == SNDRV_CTL_ELEM_TYPE_INTEGER &&
@@ -590,7 +593,8 @@ static void snd_setup_all(void)
 		snprintf(path, sizeof path, "%s/controlC%d", p_snd, c);
 		int fd = open(path, O_RDWR | O_CLOEXEC);
 		if (fd < 0) continue;
-		snd_setup_card(fd);
+		snprintf(path, sizeof path, "%s/card%d/usbid", p_asound, c);
+		snd_setup_card(fd, !access(path, F_OK));
 		close(fd);
 		snd_cards_done |= 1u << c;
 	}
@@ -607,6 +611,14 @@ static long percent_steps(long range, int percent)
 
 static void snd_apply_volume(void)
 {
+	char path[320], tmp[330];
+	snprintf(path, sizeof path, "%s/volume", p_sock_dir);
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	FILE *f = fopen(tmp, "w");
+	if (f) {
+		fprintf(f, "%d %d\n", volume, muted);
+		if (!fclose(f)) rename(tmp, path);
+	}
 	snd_find();
 	if (snd.fd < 0) return;
 	snd_write(snd.vol_id, snd.vcount, snd.vmin + percent_steps(snd.vmax - snd.vmin, volume));

@@ -2,6 +2,13 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m73 (2026-12-19, local preview; new boot file)
+- Spotify buffers 200 ms at the ALSA connection and uses Voidix's own band-limited converter when the music is not at 48 kHz. The mixer preserves 32-bit samples, retains unwritten parts of a period and uses 24-/32-bit device formats where supported [spotify, voidix-core].
+- USB Audio Class headphones, DACs and audio interfaces are supported by the boot file. The mixer prefers a connected analog headset, USB audio, HDMI/DisplayPort, then onboard speakers. System volume and mute apply to USB and HDMI audio [EFI, voidix-core].
+- Audio Recorder offers 16-, 24- and 32-bit PCM WAV at 48 kHz, with 24-bit selected by default. The mix is captured before device volume [voidix-desktop, voidix-core].
+- Files shows USB drives and removable volumes in its sidebar. Click a drive to open it, or drag files and folders between drives and the usual folders to copy them. Eject a volume before unplugging [voidix-desktop].
+- The boot file adds MBR and Apple partition tables and exFAT, ext2, XFS, Btrfs, HFS and HFS+ drivers. FAT32, NTFS and ext4 remain supported. Files opens HFS and HFS+ read-only [EFI].
+
 ## m72 (2026-12-19, local preview)
 - Fixed a buffering stall when Spotify sends a block larger than the remaining space before playback. Signed-in playback still needs a hardware check [spotify].
 

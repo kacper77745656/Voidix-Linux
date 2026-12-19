@@ -1,6 +1,6 @@
 /* Test client for listening to the mix (VA_HELLO_MONITOR, 2026-12-19), speaking vaudio's protocol directly.
-     mon SOCK play FILE         plays a raw file (16-bit stereo 48000) and ends when it has all been taken
-     mon SOCK listen OUT SECS   listens for SECS seconds, writes what it gets to OUT and, on stdout, one line per batch:
+     mon SOCK play|play32 FILE         plays a raw file (16-bit stereo 48000) and ends when it has all been taken
+     mon SOCK listen|listen32 OUT SECS   listens for SECS seconds, writes what it gets to OUT and, on stdout, one line per batch:
                                 "batch POS FRAMES STAMP_POS STAMP_NS XRUN"; exit 3 if the hello was refused (errno on stdout) */
 #include "../../core/vaudio/proto.h"
 #include <errno.h>
@@ -33,7 +33,7 @@ static struct va_ring *open_ring(int s, uint32_t type, uint32_t *frames)
 	for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) if (c->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(c), sizeof fd);
 	if (m.type != VA_OK || fd < 0) { printf("refused errno %u\n", m.a); return NULL; }
 	*frames = m.a;
-	void *p = mmap(NULL, VA_HDR + (size_t)m.a * VA_FRAME, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	void *p = mmap(NULL, VA_HDR + (size_t)m.a * (type == VA_HELLO_PLAYBACK32 || type == VA_HELLO_MONITOR32 ? VA_FRAME32 : VA_FRAME), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	close(fd);
 	return p == MAP_FAILED ? NULL : p;
 }
@@ -46,10 +46,12 @@ int main(int argc, char **argv)
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", argv[1]);
 	if (connect(s, (struct sockaddr *)&a, sizeof a)) { perror("connect"); return 1; }
 	uint32_t frames = 0;
-	if (!strcmp(argv[2], "play")) {
+	int wide = !strcmp(argv[2], "play32") || !strcmp(argv[2], "listen32");
+	unsigned frame = wide ? VA_FRAME32 : VA_FRAME;
+	if (!strcmp(argv[2], "play") || !strcmp(argv[2], "play32")) {
 		FILE *f = fopen(argv[3], "rb");
 		if (!f) return 1;
-		struct va_ring *r = open_ring(s, VA_HELLO, &frames);
+		struct va_ring *r = open_ring(s, wide ? VA_HELLO_PLAYBACK32 : VA_HELLO, &frames);
 		if (!r) return 3;
 		char *data = (char *)r + VA_HDR;
 		atomic_store(&r->run, 1);
@@ -59,12 +61,12 @@ int main(int argc, char **argv)
 			uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
 			if (eof && p >= w) break;
 			uint32_t room = frames - (uint32_t)(w - p);
-			int16_t buf[2 * 4096];
+			int32_t buf[2 * 4096];
 			if (!eof && room) {
 				size_t want = room > 4096 ? 4096 : room;
-				size_t n = fread(buf, VA_FRAME, want, f);
+				size_t n = fread(buf, frame, want, f);
 				if (n < want) eof = 1;
-				for (size_t i = 0; i < n; i++) memcpy(data + ((w + i) % frames) * VA_FRAME, (char *)buf + i * VA_FRAME, VA_FRAME);
+				for (size_t i = 0; i < n; i++) memcpy(data + ((w + i) % frames) * frame, (char *)buf + i * frame, frame);
 				atomic_store(&r->written, w + n);
 				if (!kicked++) send(s, &k, sizeof k, 0);              /* like the plug-in: vaudio looks at the ring now */
 			}
@@ -75,7 +77,7 @@ int main(int argc, char **argv)
 	}
 	FILE *out = fopen(argv[3], "wb");
 	double secs = argc > 4 ? atof(argv[4]) : 1;
-	struct va_ring *r = open_ring(s, VA_HELLO_MONITOR, &frames);
+	struct va_ring *r = open_ring(s, wide ? VA_HELLO_MONITOR32 : VA_HELLO_MONITOR, &frames);
 	if (!r) return 3;
 	const char *data = (const char *)r + VA_HDR;
 	atomic_store(&r->run, 1);
@@ -96,7 +98,7 @@ int main(int argc, char **argv)
 		if (w == p) continue;
 		uint64_t sp = atomic_load(&r->stamp_pos);
 		long long sn = atomic_load(&r->stamp_ns);
-		for (uint64_t i = p; i < w; i++) fwrite(data + (i % frames) * VA_FRAME, VA_FRAME, 1, out);
+		for (uint64_t i = p; i < w; i++) fwrite(data + (i % frames) * frame, frame, 1, out);
 		printf("batch %llu %llu %llu %lld %u\n", (unsigned long long)p, (unsigned long long)(w - p), (unsigned long long)sp, sn, (unsigned)atomic_load(&r->xrun));
 		atomic_store(&r->played, w);
 	}
