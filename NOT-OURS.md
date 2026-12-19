@@ -10,6 +10,10 @@ How to read the "Replace?" column (one person's rough effort, not a promise):
 Where a package runs: **system** (every boot), **desktop**, **browser** (only for LibreWolf), **build** (only on the build
 root when packages are built; not needed to use Voidix), **tool** (a command for the user or for checks).
 
+## Spotify desktop client
+
+The m69 recipe downloads Spotify’s proprietary Linux amd64 client from [Spotify’s testing repository](https://repository.spotify.com/dists/testing/non-free/binary-amd64/Packages). The recipe pins the version and SHA-256. The executable, bundled Chromium Embedded Framework, app icon and other vendor resources stay in the downloaded package and local build output. See [Spotify’s terms](https://www.spotify.com/legal/end-user-agreement/) and the bundled `Apps/native-licenses.html` for third-party notices. The kit contains only the recipe and Voidix integration.
+
 ## Optional local browser components
 
 Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3112.0) for protected playback. The module is installed separately from the kit. The local download from Google was checked against the SHA-512 in [Mozilla’s Widevine manifest](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/content/gmp-sources/widevinecdm.json).

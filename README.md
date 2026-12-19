@@ -2,7 +2,7 @@
 
 Voidix is a Linux distribution built around a small, event-driven desktop. The package manager, init system, Wayland compositor, desktop shell, UI toolkit and native apps are written in C. The current device profile targets the Samsung Galaxy Book5 Pro 14 (940XHA, Intel Lunar Lake).
 
-**Status · m64, pre-1.0.** The desktop runs on the reference hardware. The general-purpose installer is in development. The scripts in `install/` include disk partitioning tools for a specific layout. Running them on another system can destroy data.
+**Status · m69, pre-1.0.** The [Spotify preview kit](https://github.com/kacper77745656/Voidix-Linux/tree/artifacts/update-2026.12.19-m69) requires m68. The desktop runs on the reference hardware. The general-purpose installer is in development. The scripts in `install/` include disk partitioning tools for a specific layout. Running them on another system can destroy data.
 
 ## Inside the system
 

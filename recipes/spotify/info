@@ -1,0 +1,12 @@
+name        = spotify
+version     = 1.3.12.2781.g1dd5c2566d12
+release     = 3
+description = Spotify desktop client for Linux (official testing build)
+license     = Proprietary (https://www.spotify.com/legal/end-user-agreement/)
+url         = https://www.spotify.com/download/linux/
+# Spotify testing, binary-amd64. Fetch directly from the vendor at build time.
+source      = https://repository.spotify.com/pool/non-free/s/spotify-client/spotify-client_1.3.12.2781.g1dd5c2566d12_amd64.deb
+sha256      = c93a8778219af5df4dc44220522d16b2ca187ecdeec57731cadb2cfc57ca96b8
+build-needs = chromium
+needs       = gtk3 alsa-lib mesa inter-font tzdata ca-certificates nss nspr gcc-libs libudev-zero libxshmfence dbus libwayland libxkbcommon at-spi2-core libdrm chromium
+strip       = no

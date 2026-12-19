@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m69 (2026-12-19, Spotify preview for m68)
+- Added Spotify to Home using the official Linux desktop client, with its own sandbox and network permission. Sign-in and playback still need hardware checks [spotify].
+
 ## m68 (2026-12-19, local preview)
 - Chromium now detects a separately installed Widevine module each time it starts, enabling protected audio playback [chromium].
 

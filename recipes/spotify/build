@@ -1,0 +1,66 @@
+[ -z "$VX_HOST" ] || exit 1
+# Only extract the vendor payload. No Debian maintainer scripts or apt keys.
+ar p spotify-client_*_amd64.deb data.tar.gz | tar -xz --no-same-owner usr/share/spotify
+mkdir -p "$DEST/usr/share/apps" "$DEST/usr/bin" "$DEST/usr/lib"
+mv usr/share/spotify "$DEST/usr/lib/"
+app="$DEST/usr/lib/spotify"
+rm -rf "$app/apt-keys"
+chmod -R go-w "$app"
+test -x "$app/spotify"
+test -s "$app/icons/spotify-linux-256.png"
+
+# Voidix has no indicator tray. Supply the three imported calls privately.
+# Return a real GObject so the client's reference counting still works.
+mkdir "$app/tray"
+cat > tray.c <<'C'
+extern void *g_object_new(unsigned long type, const char *property, ...);
+extern unsigned long g_object_get_type(void);
+
+void *app_indicator_new_with_path(const char *id, const char *icon, int category, const char *path)
+{
+	return g_object_new(g_object_get_type(), (void *)0);
+}
+void app_indicator_set_menu(void *indicator, void *menu) {}
+void app_indicator_set_status(void *indicator, int status) {}
+C
+${CC:-gcc} $CFLAGS -shared -fPIC tray.c -Wl,-soname,libayatana-appindicator3.so.1 $LDFLAGS -o "$app/tray/libayatana-appindicator3.so.1"
+for lib in libayatana-indicator3.so.7 libayatana-ido3-0.4.so.0 libdbusmenu-glib.so.4; do
+	${CC:-gcc} $CFLAGS -shared -fPIC -x c /dev/null -Wl,-soname,"$lib" $LDFLAGS -o "$app/tray/$lib"
+done
+
+cat > "$DEST/usr/bin/spotify" <<'SH'
+#!/bin/sh
+export GDK_BACKEND=wayland
+export FONTCONFIG_PATH=/usr/share/fontconfig
+export LD_LIBRARY_PATH=/usr/lib/spotify/tray
+export PATH=/usr/lib/spotify/bin:/usr/bin
+exec /usr/lib/spotify/spotify --ozone-platform=wayland --disable-gpu
+SH
+# vapp populates /etc by app ID. Keep the login browser on Voidix policies.
+policy="$DEST/usr/share/voidix/app-etc/spotify"
+mkdir -p "$policy"
+cp -r /usr/share/voidix/app-etc/chromium/chromium "$policy/"
+# The browser runs in Spotify's sandbox with a separate profile. Never pass
+# arbitrary files, schemes or command-line switches to either application.
+mkdir "$app/bin"
+cat > "$app/bin/xdg-open" <<'SH'
+#!/bin/sh
+[ "$#" = 1 ] || exit 1
+case "$1" in
+	https://accounts.spotify.com/*|https://www.spotify.com/*|https://login.spotify.com/*)
+		unset LD_LIBRARY_PATH
+		exec /usr/bin/chromium --incognito "$1" ;;
+	spotify:login:*|spotify:auth:*)
+		exec /usr/lib/spotify/spotify --ozone-platform=wayland --disable-gpu --uri="$1" ;;
+	*) exit 1 ;;
+esac
+SH
+chmod 755 "$DEST/usr/bin/spotify" "$app/bin/xdg-open"
+cat > "$DEST/usr/share/apps/spotify.app" <<'APP'
+name = Spotify
+windows = one
+command = /usr/bin/spotify
+icon = /usr/lib/spotify/icons/spotify-linux-256.png
+titlebar = app
+scroll = 0.5
+APP
