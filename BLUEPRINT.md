@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. A local m66 kit adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46); it is built and dry-run but not installed. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. Local m66 is installed for the next start, with m65 as fallback. It adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -26,7 +26,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 ## 5. Verification backlog
 
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
-- Record the screen on the laptop: 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
+- After restarting into m66, record the screen on the laptop: 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -42,7 +42,9 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
-- 2026-12-19 · Snipping became Screen Recorder with Record screen and Audio Recorder pages. The id stays `snipping`. Encoder level is capped at 5.2 for iHD (6.0 gave corrupt P pictures). Headers still declare 6.0. QP 20, variable frame timing. Local kit m66 (core 0.46, desktop 0.93) built with vx build. Dry run, tests/recorder (GPU encode to 2880x1800 at 120 Hz, MP4, FLAC), run-mon, recorder-audio, snip-layout, snip-writer and escape passed with the packaged binaries. Not installed. The compositor's recording path is untested on hardware.
+- 2026-12-19 · Installed local m66 as system version 102 for the next start, with 101 (m65) as fallback. The kit built natively with vx build. The installed vsnip is byte-identical to the tested package. Screen recording on hardware waits for the restart. Public kit remains m64.
+
+- 2026-12-19 · Snipping became Screen Recorder with Record screen and Audio Recorder pages. The id stays `snipping`. Encoder level is capped at 5.2 for iHD (6.0 gave corrupt P pictures). Headers still declare 6.0. QP 20, variable frame timing. Local kit m66 (core 0.46, desktop 0.93) built with vx build. Dry run, tests/recorder (GPU encode to 2880x1800 at 120 Hz, MP4, FLAC), run-mon, recorder-audio, snip-layout, snip-writer and escape passed with the packaged binaries. The compositor's recording path is untested on hardware.
 
 - 2026-12-19 · Mistral bbdfab9 added scoped selectors, element clicks and an isolated verification worker. The live anchor script completed. Replay reached worker setTimeout. Both builds, browser suite, four fuzz runs and isolated HTTPS checks at both scales passed. No live result or new kit.
 
