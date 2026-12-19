@@ -25,6 +25,32 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
+### V-Media — music production
+
+V-Media is the planned new name and direction for V-Editor. The installed m75 app still edits one PCM WAV per window. The single-waveform layout is in development. The production tools below are proposals. The first goal is to let someone open a recording, loop a phrase, change its timing and tone, compare it with the original and export a new WAV.
+
+#### What to borrow
+
+| Reference | What works | Reported friction and design response |
+| --- | --- | --- |
+| GarageBand for Mac | [Tracks, loops, instruments, Drummer and the piano roll](https://support.apple.com/guide/garageband/welcome/mac) let people build a song around a recording. [Smart Controls](https://support.apple.com/guide/garageband/gbndf553bab8/mac) put a few useful sound controls within reach for each instrument. | [Macworld](https://www.macworld.com/article/668212/garageband-for-mac-10-4-6-review.html) found level adjustments cumbersome when mixing. [Some users](https://www.reddit.com/r/GarageBand/comments/1keu77g/) want more control over effects routing. Keep level and meter visible, show effects in processing order and let users expand each effect for precise settings. |
+| FL Studio | The [step sequencer](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm), piano roll and [Playlist](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/playlist.htm) make it easy to build a beat, reuse patterns and arrange variations alongside audio and automation. | [Users describe confusion](https://www.reddit.com/r/FL_Studio/comments/1i7ttou) about which mixer channel controls a clip in the flexible [routing workflow](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/basics_workflow.htm). Follow the idea behind FL Studio’s Track Mode. Give each track a matching mixer strip by default and show its output. |
+
+Both apps let musicians hear a short idea in context and refine it before arranging the whole piece. In V-Media, keep a loop playing while controls change. A useful first test is whether someone can soften a harsh vocal and compare two reverb settings without losing their place.
+
+#### First workflow
+
+1. **Find the phrase.** Keep Voidix’s charcoal surfaces, Inter and muted accent. Put playback, loop and time at the top, track controls on the left and a time ruler above the clips. Draw one waveform using both channels’ peaks, preserving stereo even when the channels have opposite polarity. Keep the selection and playhead visible above a collapsible lower panel.
+2. **Edit the clip.** Keep trim, delete, undo, redo and zoom. Add split, move, duplicate, clip gain in dB, fade handles and short crossfades at joins. Label the lower panel with the selected clip or track so the scope of an edit is clear.
+3. **Change timing and pitch.** Offer speed as a multiplier and pitch in semitones with fine tuning in cents. By default changing speed preserves pitch, and changing pitch preserves duration. A linked tape mode changes both together, as in [FL Studio’s resampling and stretching modes](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings_sampler.htm). Show the resulting duration before export.
+4. **Shape the track.** Start with volume, pan, a peak meter with clipping indication, three-band EQ with a sweepable mid frequency, and reverb with mix, decay and tone. Give each effect bypass, reset and editable numeric values. Allow reordering and a single switch to compare the whole chain with dry audio. Follow with a high-pass filter, compression and delay.
+5. **Save and export.** Keep source audio untouched. Save edits and settings in a reopenable project. Preview and WAV export should use the same processing order. Preserve the existing byte-copy path for unprocessed cuts. Let the user include the reverb tail in a rendered export.
+
+#### Checks and later work
+
+- Test a right-only signal and opposite-polarity stereo. Check that 2× speed halves duration without changing pitch, +12 semitones doubles frequency at fixed duration, and linked 2× does both. Listen for artifacts on vocals, drums and full mixes. Compare preview with export, check bypass and undo, and verify idle workers sleep.
+- Build toward multitrack recording, mute and solo, reusable loops, a beat grid, step sequencer, piano roll, automation and shared effects sends. Make linked repeats distinguishable from independent copies. Choose a stretching implementation and project format separately after quality, CPU and compatibility checks.
+
 ## 4. Road to 1.0
 
 1. Complete the installer. Driver selection and kernel generation work on the reference profile. Remaining work includes live USB creation, hardware scanning, firmware selection, encrypted disk setup and the graphical installer. Validate AMD support and boot on a dedicated test drive.
@@ -52,6 +78,8 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Documented the V-Media direction and proposed audio editing workflow after reviewing GarageBand and FL Studio. Documentation only, no kit or runtime tests.
 
 - 2026-12-19 · Built local m75 with vx build. Staged package verification, kit dry run and plain builds passed. Headless V-Music checks covered WAV, FLAC, MP3, Opus, playlists, automatic advance, ratings, filtering, persistence and seek. The isolated vaudio pause and resume check preserved all 96,000 stereo 32-bit frames. No system installation or hardware playback check.
 
