@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. The running m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). Local m77 adds portable V-Media projects, track recording and arrangement, patterns and automation (desktop 0.101, core 0.48, FFmpeg release 4). Neither preview is installed. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. The running m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). Local m77 adds portable V-Media projects, track recording and arrangement, patterns and automation (desktop 0.101, core 0.48, FFmpeg release 4). Local m77 is installed as generation 111 for the next restart, with running m75 (110) as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -72,6 +72,8 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Installed local m77 as generation 111 with m75 (110) as fallback. Kit checksum and staged package verification passed. All 234 staged payload files and symlinks matched the installed generation, including release metadata. The old V-Editor launcher and binary are absent. Hardware playback and recording await restart.
 
 - 2026-12-19 · Built local m77 with vx build. Plain builds, Escape, staged verification, kit dry run, PCM, RF64, timing, effects and arrangement tests passed. Packaged preview, export and portable project round trips passed at 1× and 2×. Private vaudio tests covered synthetic mic input, blocked mix capture, backing playback and switch-off during overdub. No system installation or hardware recording test.
 
