@@ -1,7 +1,7 @@
 name        = ffmpeg
 version     = 8.1.2
-release     = 3
-description = FFmpeg decoder libraries with VA-API, local WAV, FLAC, MP3 and Ogg demuxers and audio conversion. No programs, network or encoders.
+release     = 4
+description = FFmpeg libraries for local playback, audio conversion and timing filters. No programs, network or encoders.
 license     = LGPL-2.1-or-later
 url         = https://ffmpeg.org/
 # Source from the Debian pool (ffmpeg.org can't be reached from the build workspace). 8.1.2 and not 9.0.2: both work with

@@ -1,4 +1,4 @@
-/* cc -Idesktop/vapps tests/veditor.c desktop/vapps/editwav.c -o /tmp/test-veditor */
+/* cc -Idesktop/vapps tests/vmedia.c desktop/vapps/editwav.c -o /tmp/test-vmedia */
 #include "editwav.h"
 #include <assert.h>
 #include <stdio.h>
@@ -72,7 +72,7 @@ static void long_recording(void)
 
 int main(void)
 {
-	char dir[]="/tmp/veditor-test.XXXXXX";
+	char dir[]="/tmp/vmedia-test.XXXXXX";
 	assert(mkdtemp(dir) && !chdir(dir));
 	long_recording();
 	for (int bits=16;bits<=32;bits+=8)
@@ -84,5 +84,5 @@ int main(void)
 	assert(sample32((unsigned char[]){1,0,0,128},32)==INT32_MIN+1);
 	assert(sample32((unsigned char[]){1,0,128},24)==INT32_MIN+256);
 	assert(!chdir("/") && !rmdir(dir));
-	puts("V-Editor: RF64 and 18 PCM edit and export cases passed");
+	puts("V-Media: RF64 and 18 PCM edit and export cases passed");
 }

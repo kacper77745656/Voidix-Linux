@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m70 fixed scaled window updates and Spotify login. Local m71 adds a private Spotify playback adapter for vaudio and moves the window buttons clear of navigation. The running m72 (generation 108) changes how the adapter accepts the last block before playback. Local m73 is installed as generation 109 for the next restart, with m72 (108) as fallback. It adds removable storage, higher-precision playback and recording, a larger Spotify playback buffer and USB audio drivers. The boot file also adds exFAT and other filesystems; the previous EFI is saved. Local m74 (desktop 0.98) adds V-Editor for WAV audio. It is built separately and has not been installed. Local m75 includes V-Editor and adds V-Music (desktop 0.99, FFmpeg 8.1.2 release 3). It is not installed. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. The running m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). It is not installed. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -20,14 +20,16 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 - Chromium recreates its Widevine location hint in the memory profile at startup if the app account has a separate installation in `~/.config/WidevineCdm`. Component updates remain disabled.
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
 - Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Audio Recorder saves vaudio’s mix before device volume as 48 kHz stereo WAV in selectable 16-, 24- or 32-bit PCM (default 24-bit). Video captures the 16-bit mix. On an unlocked desktop, vcomp keeps minimized Screen Recorder active during capture using vaudio’s recording list or the active video session. The app reports silence and dropped audio. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
-- V-Music is a sandboxed local player. FFmpeg reads regular files through private I/O with no network protocols. The playback worker converts mono or stereo samples to signed 32-bit at the source rate for ALSA and vaudio. Audio writes drive the vinyl animation and progress bar. The app saves library paths, playlist membership and ratings in its private home. Files keeps WAV assigned to V-Editor and also offers it for drops on V-Music.
-- V-Editor runs sandboxed. Files handles WAV drops and opening recordings via Downloads. Edits reference original frame ranges. Preview sends signed 32-bit audio to the default ALSA device. Export streams the retained source bytes directly to a new WAV in Downloads. Playback, waveform scanning and export run on demand with pipe notifications.
+- V-Music is a sandboxed local player. FFmpeg reads regular files through private I/O with no network protocols. The playback worker converts mono or stereo samples to signed 32-bit at the source rate for ALSA and vaudio. Audio writes drive the vinyl animation and progress bar. The app saves library paths, playlist membership and ratings in its private home. Files keeps WAV assigned to V-Media and also offers it for drops on V-Music.
+- V-Media runs sandboxed. Files handles WAV drops and opening recordings via Downloads. Edits reference original frame ranges. Preview sends signed 32-bit audio to the default ALSA device. Export copies unprocessed cuts byte for byte. Processed WAV export shares the playback renderer. Playback, waveform scanning and export run on demand with pipe notifications.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
 ### V-Media — music production
 
-V-Media is the planned new name and direction for V-Editor. The installed m75 app still edits one PCM WAV per window. The single-waveform layout is in development. The production tools below are proposals. The first goal is to let someone open a recording, loop a phrase, change its timing and tone, compare it with the original and export a new WAV.
+The first m76 preview edits one PCM WAV per window. A single waveform shows the outer peaks of both channels. The timeline uses source time and Length shows the rendered duration. Loop repeats a selection or plays from the cursor to the end. Track settings share the cut history. FFmpeg handles time stretching and pitch changes while the native mixer applies linked compression, EQ, gain, stereo balance, edge fades, reverb and echo. Playback reads live mix changes at audio block boundaries. Timing and bypass changes require stopped playback. Processing ends at the track boundary.
+
+The workflow below includes future work. Split, move, duplicate, crossfades, a meter, precise numeric entry, per-effect bypass and reordering, project files and optional effect tails remain open.
 
 #### What to borrow
 
@@ -49,7 +51,7 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 #### Checks and later work
 
 - Test a right-only signal and opposite-polarity stereo. Check that 2× speed halves duration without changing pitch, +12 semitones doubles frequency at fixed duration, and linked 2× does both. Listen for artifacts on vocals, drums and full mixes. Compare preview with export, check bypass and undo, and verify idle workers sleep.
-- Build toward multitrack recording, mute and solo, reusable loops, a beat grid, step sequencer, piano roll, automation and shared effects sends. Make linked repeats distinguishable from independent copies. Choose a stretching implementation and project format separately after quality, CPU and compatibility checks.
+- Build toward multitrack recording, mute and solo, reusable loops, a beat grid, step sequencer, piano roll, automation and shared effects sends. Make linked repeats distinguishable from independent copies. Measure stretching quality and CPU use on hardware. Decide the project format separately.
 
 ## 4. Road to 1.0
 
@@ -59,7 +61,7 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 ## 5. Verification backlog
 
 - Check V-Music playback on hardware with a long playlist, minimized playback, headset and USB DAC changes, and opening files from Gallery and removable storage.
-- Check V-Editor with a long m73 Audio Recorder file, including opening from Gallery through Files, listening on a USB DAC, and exporting to Downloads. Video editing is future work.
+- Check V-Media with a long m73 Audio Recorder file, including opening from Gallery through Files, listening on a USB DAC, and exporting to Downloads. Listen for stretching artifacts, loop seams, clipping and lag during live effect changes. Check that the renamed launcher and WAV association work in the sandbox.
 - Spotify reached a signed-in desktop on m70 but playback failed at the start of a track. On m71 the signed-in client loaded the adapter but stayed paused with one frame free and no frames sent to vaudio. On m72 signed-in playback starts but intermittent audio cuts and lag were reported. On m73 verify long signed-in playback, seeking, pause and resume while minimized, wired headset and USB DAC hotplug and volume, and the device bit depth and rate on hardware. Check menu access, QR and browser sign-in, browser callback, relaunch and logout on hardware. Separately check protected playback in Chromium on m68.
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
 - Verify external drive hotplug, FAT/exFAT/NTFS and Linux filesystem copies, drive-to-drive transfer and safe eject on hardware.
@@ -78,6 +80,8 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Built local m76 with vx build. V-Media adds a single waveform and whole-track processing. Plain builds, Escape checks, staged verification and kit dry run passed. RF64, 18 PCM cases, timing, gain, balance and fade tests passed. Packaged preview and WAV export matched at 1× and 2× for cuts and double speed. No system installation or hardware listening test.
 
 - 2026-12-19 · Documented the V-Media direction and proposed audio editing workflow after reviewing GarageBand and FL Studio. Documentation only, no kit or runtime tests.
 

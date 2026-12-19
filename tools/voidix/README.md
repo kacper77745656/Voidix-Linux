@@ -46,3 +46,24 @@ python3 tests/vcomp-headless/vmusic.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
 sh tests/vcomp-headless/vmusic-mixer.sh
 ```
+
+## V-Media
+
+Use FFmpeg 8.1.2 release 4 from m76 for timing changes. On m75, stage the new
+FFmpeg package first and set F to its usr directory. Set LD_LIBRARY_PATH to
+"$F/lib" and EXTRA_LDFLAGS to "-L$F/lib -Wl,-rpath-link,$F/lib" for plain
+builds and tests. Set APP to the staged vmedia executable for package checks.
+
+After building the desktop and hh, run the following from the repository root.
+
+```sh
+T=$(mktemp -d)
+cc -Idesktop/vapps tests/vmedia.c desktop/vapps/editwav.c -o "$T/pcm"
+cc -Idesktop/vapps tests/mediafx.c desktop/vapps/mediafx.c desktop/vapps/editwav.c \
+  $EXTRA_LDFLAGS -lavfilter -lavutil -lm -o "$T/fx"
+"$T/pcm" && "$T/fx"
+for scale in 1 2; do
+  HH_SCALE=$scale sh tests/vcomp-headless/vmedia.sh
+  HH_SCALE=$scale FX=1 sh tests/vcomp-headless/vmedia.sh
+done
+```

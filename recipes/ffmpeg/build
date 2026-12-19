@@ -4,10 +4,12 @@
 # media through GStreamer, whose FFmpeg plugin (gst-libav) decodes in software what the GPU does not (the GPU decodes through
 # GStreamer's VA-API plugin), so the open formats LibreWolf carried itself are here now; gst-libav also links libavformat and
 # libavfilter. Release 3 adds local audio demuxers and swresample for Opus and V-Music.
+# Release 4 enables local speed and pitch processing in V-Media.
 CONFIG_SITE= ./configure --prefix=/usr --libdir=/usr/lib \
 	--disable-everything --disable-programs --disable-doc --disable-debug --disable-static --enable-shared --enable-pic \
 	--disable-avdevice --disable-swscale --enable-swresample \
 	--disable-network --disable-autodetect \
+	--enable-filter=atempo,asetrate,aresample,aformat,abuffer,abuffersink \
 	--enable-avcodec --enable-avutil --enable-avformat --enable-avfilter \
 	--enable-decoder=h264,hevc,vp8,vp9,aac,aac_latm,mp3,mp3float,opus,vorbis,flac,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le \
 	--enable-demuxer=wav,flac,mp3,ogg \

@@ -1,0 +1,21 @@
+#ifndef MEDIAFX_H
+#define MEDIAFX_H
+#include "editwav.h"
+
+enum { SPEED, PITCH, FINE, TAPE, GAIN, PAN, FADE_IN, FADE_OUT,
+       LOW, MID, HIGH, FREQ, WET, DECAY, DELAY, ECHO,
+       THRESHOLD, RATIO, ATTACK, RELEASE, PARAMS };
+struct effects { int v[PARAMS]; };
+#define DEFAULT_FX ((struct effects){.v={[SPEED]=100,[FREQ]=1000,[DECAY]=60,[DELAY]=250, \
+                        [THRESHOLD]=-18,[RATIO]=1,[ATTACK]=10,[RELEASE]=120}})
+struct render {
+	const struct source *s;
+	const struct cut *cut;
+	Frame a,b;
+	struct effects fx;
+	void (*update)(struct effects *);
+};
+Frame duration(Frame n,int speed);
+int process_audio(void *ctx,wave_sink sink,void *out);
+int save_mix(struct render *r,const char *path);
+#endif

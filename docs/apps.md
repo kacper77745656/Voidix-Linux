@@ -56,9 +56,9 @@ Keys 1–5 rate the current song and 0 clears it. The filters show exactly the c
 **All** includes unrated tracks too. The private library stores up to 16,384 paths and 64 playlists.
 It saves automatically, leaving embedded tags untouched.
 
-## V-Editor
+## V-Media
 
-From Files, open a WAV in **Gallery → Audio → Recordings** or drop it on an empty V-Editor window.
+From Files, open a WAV in **Gallery → Audio → Recordings** or drop it on an empty V-Media window.
 Files copies recordings outside Downloads into Downloads for the sandbox. **Open WAV** (Ctrl+O)
 lists WAV files in Downloads. Each window edits one file. Keep the source available until export.
 
@@ -69,11 +69,29 @@ of what you hear. Esc clears a selection when stopped. **Zoom selection** enlarg
 the entire edit. **Trim** (Ctrl+T) keeps the selected frames. Delete removes them. Ctrl+Z undoes,
 Ctrl+Shift+Z or Ctrl+Y redoes. A window holds up to 128 edits.
 
+The timeline shows source time. The **Length** display shows the processed duration.
+Stereo files share one waveform. The controls apply to the entire track, even when previewing
+a selection. **Loop** repeats the preview range. Each repeat starts with fresh effect buffers.
+
+- **Timing** changes speed from 50% to 200%, pitch by up to an octave and fine tuning by up to
+  99 cents. Press **Independent** to link speed and pitch like tape. Stop playback before
+  adjusting timing. Timing processing supports 8–192 kHz input.
+- **Mix** adjusts gain, stereo balance and fades at the beginning and end of the track.
+- **EQ** adjusts bass, mids and treble. Centre moves the two crossover frequencies together.
+- **Space** controls reverb mix and decay, delay time and echo level.
+- **Comp** controls threshold, ratio, attack and release. A 1 to 1 ratio disables compression.
+
+Adjust Mix, EQ, Space and Comp during playback. Stop to switch **Bypass** for dry preview
+and export. **Reset** restores all track controls. Ctrl+Z undoes a slider adjustment.
+Allow headroom when boosting levels. Peaks above full scale are clipped.
+
 **Export WAV** (Ctrl+S) writes the entire edit to a new name in Downloads. To export only a passage,
-trim first. V-Editor copies the original interleaved audio bytes, preserving mono or stereo, sample rate
-and 16-, 24- or 32-bit integer PCM. It reads RIFF and recorder RF64 files and writes RF64 when needed.
-It rebuilds the WAV header and omits metadata. Hard cuts can click at discontinuities. Preview conversion
-and device volume do not affect export. Video and compressed audio are outside this first version.
+trim first. With neutral controls, V-Media copies the original interleaved audio bytes. Processing
+keeps the source channel count, sample rate and 16-, 24- or 32-bit PCM format. Effects end at the
+track boundary. The app reads RIFF and recorder RF64 files and writes RF64 when needed.
+It rebuilds the WAV header and omits metadata. Hard cuts can click at discontinuities.
+Export creates a rendered WAV. Reopening it does not restore the controls or undo history.
+Video and compressed audio are outside this first version.
 
 ## Writer
 

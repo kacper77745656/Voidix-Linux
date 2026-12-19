@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m76 (2026-12-19, local preview for m75)
+- V-Editor becomes V-Media. WAV files open on one stereo-aware timeline with a time ruler, looping and a track control panel. Adjust speed and pitch independently or link them. Mix, EQ, compression, fades, reverb and delay work during playback. Undo and redo include control changes. Export renders a new WAV and keeps unprocessed edits byte-exact [voidix-desktop].
+- FFmpeg release 4 enables the local filters needed for tempo, pitch and sample rate changes [ffmpeg].
+
 ## m75 (2026-12-19, local preview)
 - V-Music plays local WAV, FLAC, MP3 and Ogg Opus files. Create playlists, set or clear one to five stars, filter by rating and seek under the spinning record. Files opens MP3, FLAC and Opus in V-Music. WAV keeps V-Editor as its default [voidix-desktop].
 - FFmpeg release 3 enables local audio demuxers, PCM decoding and libswresample for Opus and sample format conversion. Network support stays off [ffmpeg].

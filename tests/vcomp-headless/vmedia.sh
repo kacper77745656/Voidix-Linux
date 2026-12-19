@@ -3,8 +3,8 @@
 # delete the selection, undo, redo, export and compare every retained byte.
 set -eu
 B=${B:-$HOME/vwork/plain}
-APP=${APP:-$B/desktop/vapps/veditor}
-T=$(mktemp -d /tmp/veditor.XXXXXX)
+APP=${APP:-$B/desktop/vapps/vmedia}
+T=$(mktemp -d /tmp/vmedia.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/sock" "$T/Downloads" "$T/look"
 printf 'palette 4\nanim off\n' > "$T/look/look"
@@ -21,6 +21,15 @@ PY
 cat > "$T/script" <<END
 400 chord 29 24
 650 click 520 290
+$(if [ "${FX:-0}" = 1 ]; then
+cat <<'FXSCRIPT'
+950 down 482 626
+1070 move 490 626
+1160 up
+1300 key 57
+FXSCRIPT
+else
+cat <<'EDITS'
 950 down 510 410
 1050 move 930 410
 1150 up
@@ -28,6 +37,8 @@ cat > "$T/script" <<END
 1550 key 111
 1750 chord 29 44
 1950 chord 29 21
+EDITS
+fi)
 2150 chord 29 31
 2400 key 28
 2750 chord 29 17
@@ -45,15 +56,21 @@ wait "$ap"
 grep -q '^hh: 0 windows' "$T/hh.log"
 python3 - "$T" <<'PY'
 from pathlib import Path
-import wave,sys
+import os,wave,sys
 root=Path(sys.argv[1])
 def pcm(name):
     with wave.open(str(root/'Downloads'/name),'rb') as f:
         assert f.getparams()[:3]==(2,3,48000)
         return f.readframes(f.getnframes())
 src=pcm('Test.wav')
-a,b=[6*round((x-295)*96000/850) for x in (510,930)]
+if os.getenv('FX')=='1':
+    rendered=pcm('Edited.wav')
+    assert len(rendered)==len(src)//2
+    assert (root/'preview').read_bytes()==b''.join(b'\0'+rendered[i:i+3] for i in range(0,len(rendered),3))
+    print('V-Media 2x speed preview matches export')
+    sys.exit()
+a,b=[6*round((x-427)*96000/730) for x in (510,930)]
 assert pcm('Edited.wav')==src[:a]+src[b:]
 assert (root/'preview').read_bytes()==b''.join(b'\0'+src[i:i+3] for i in range(a,b,3))
-print('V-Editor preview and export passed')
+print('V-Media preview and export passed')
 PY

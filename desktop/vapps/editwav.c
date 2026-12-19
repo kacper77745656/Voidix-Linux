@@ -134,9 +134,9 @@ static int copy_pcm(void *ctx, const unsigned char *buf, int n)
 	return write(o->fd,buf,n*o->stride)==n*o->stride;
 }
 
-int export_wave(const struct source *s, const struct cut *c, const char *path)
+int write_wave(const struct source *s, Frame frames, const char *path, wave_render render, void *ctx)
 {
-	uint64_t bytes = (uint64_t)c->length*s->stride;
+	uint64_t bytes = (uint64_t)frames*s->stride;
 	int big = bytes+36+(bytes&1)>UINT32_MAX;
 	int len = big ? 80 : 44;
 	uint64_t size = bytes+len-8+(bytes&1);
@@ -149,7 +149,7 @@ int export_wave(const struct source *s, const struct cut *c, const char *path)
 		put(h+16,28,4);
 		put(h+20,size,8);
 		put(h+28,bytes,8);
-		put(h+36,c->length,8);
+		put(h+36,frames,8);
 	}
 	memcpy(f,"fmt ",4);
 	put(f+4,16,4);
@@ -163,9 +163,21 @@ int export_wave(const struct source *s, const struct cut *c, const char *path)
 	put(f+28,big?UINT32_MAX:bytes,4);
 	struct output o = {open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664),s->stride};
 	if (o.fd<0) return errno==EEXIST ? -1 : 0;
-	int ok = write(o.fd,h,len)==len && stream(s,c,0,c->length,copy_pcm,&o) &&
+	int ok = write(o.fd,h,len)==len && render(ctx,copy_pcm,&o) &&
 	         (!(bytes&1) || write(o.fd,"",1)==1) && !fsync(o.fd);
 	if (close(o.fd)) ok = 0;
 	if (!ok) unlink(path);
 	return ok;
+}
+
+struct raw { const struct source *s; const struct cut *c; };
+static int original(void *ctx, wave_sink sink, void *out)
+{
+	struct raw *r=ctx;
+	return stream(r->s,r->c,0,r->c->length,sink,out);
+}
+
+int export_wave(const struct source *s, const struct cut *c, const char *path)
+{
+	return write_wave(s,c->length,path,original,&(struct raw){s,c});
 }

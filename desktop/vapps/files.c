@@ -237,7 +237,7 @@ static int find_app(const char *id)
 
 /* Default readers, then a compatibility reader while the native package is absent. */
 static const struct { const char *ext, *app, *fallback; } openers[] = {
-	{ "wav", "veditor" },
+	{ "wav", "vmedia" },
 	{ "mp3", "vmusic" }, { "flac", "vmusic" }, { "opus", "vmusic" }, { "ogg", "vmusic" },
 	{ "txt", "writer" }, { "vxd", "writer" }, { "vxs", "spreadsheet" }, { "vxb", "database" },
 	{ "png", "image", "chromium" }, { "jpg", "image", "chromium" }, { "jpeg", "image", "chromium" },
@@ -1236,7 +1236,7 @@ static void drag_begin(void)
 	drag_on = 1;
 	/* Keep in-window moves and copies local. Only regular files have readers. */
 	const char *id = drag_n == 1 && rows[drag_row].type == FT_FILE ? opener_for(base_of(drag_list[0])) : NULL;
-	const char *alt = id && (!strcmp(id, "image") || !strcmp(id, "pdf")) ? "chromium" : id && !strcmp(id, "veditor") ? "vmusic" : "";
+	const char *alt = id && (!strcmp(id, "image") || !strcmp(id, "pdf")) ? "chromium" : id && !strcmp(id, "vmedia") ? "vmusic" : "";
 	vwin_drag_begin(win, id ? id : "", alt);
 	if (dbg) fprintf(stderr, "drag %d\n", drag_n);
 }

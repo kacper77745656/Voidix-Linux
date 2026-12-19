@@ -75,7 +75,7 @@ Drag one file by its name or icon from Files over a visible app window. Compatib
 | Database | VXB |
 | Image Viewer | PNG, JPG, JPEG, WebP |
 | V-Music | WAV, FLAC, MP3, Opus in .opus or .ogg |
-| V-Editor | WAV |
+| V-Media | WAV |
 | PDF Viewer | PDF |
 
 Files uses its normal Open with rules for access, including the Downloads copy for sandboxed readers. Browser file types go through the Chromium launcher when dropped on Chromium. Dropping a picture on Writer does not insert it. Use Paste or Insert > Picture for that.

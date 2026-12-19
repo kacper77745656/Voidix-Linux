@@ -20,6 +20,9 @@ int wav_read(struct source *s, const char *path);
 int slice(struct cut *out, const struct cut *in, Frame a, Frame b, int remove);
 int stream(const struct source *s, const struct cut *c, Frame a, Frame b,
            int (*sink)(void *, const unsigned char *, int), void *ctx);
+typedef int (*wave_sink)(void *, const unsigned char *, int);
+typedef int (*wave_render)(void *, wave_sink, void *);
+int write_wave(const struct source *, Frame, const char *, wave_render, void *);
 int export_wave(const struct source *s, const struct cut *c, const char *path);
 int32_t sample32(const unsigned char *p, int bits);
 #endif
