@@ -13,7 +13,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 - Boot uses a single EFI image and LUKS2 root. Device identifiers belong in the local build environment.
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
-- Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once.
+- Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
@@ -24,7 +24,7 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 
 ## 5. Verification backlog
 
-- Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame returned HTTP 200, but a child script raised a TypeError.
+- Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -39,6 +39,8 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Mistral bbdfab9 added scoped selectors, element clicks and an isolated verification worker. The live anchor script completed. Replay reached worker setTimeout. Both builds, browser suite, four fuzz runs and isolated HTTPS checks at both scales passed. No live result or new kit.
 
 - 2026-12-19 · Mistral 4409693 added Uint8Array subarray and slice plus page-requested intervals that pause while hidden. Both builds, full suite, JS VM fuzzing and isolated HTTPS checks at both scales passed. The live frame error at line 732 reproduced in memory. No new kit.
 
