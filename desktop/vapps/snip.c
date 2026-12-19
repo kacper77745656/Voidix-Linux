@@ -483,7 +483,7 @@ static void vr_sound(void *ud, const int16_t *frames, uint32_t n)
 static void vr_sound_ready(struct vwin *w, int fd, void *ud)
 {
 	(void)w; (void)fd; (void)ud;
-	if (!vr.sound) return;
+	if (vr.sound <= 0) return;
 	if (rs_take(&vr.rs, vr_sound, NULL) < 0) {             /* vaudio has gone: the rest is silence */
 		vwin_unwatch_fd(win, vr.rs.fd);
 		rs_close(&vr.rs);
@@ -509,7 +509,7 @@ static void vr_stop(const char *why)
 	if (vr.r) { voidix_capture_recording_destroy(vr.r); vr.r = NULL; wl_display_flush(dpy); }
 	if (vr.enc) { rv_close(vr.enc); vr.enc = NULL; }
 	if (vr.sound > 0) {
-		rs_take(&vr.rs, vr_sound, NULL);
+		if (rs_take(&vr.rs, vr_sound, NULL) < 0 && !why) why = "the sound service ended";
 		rs_pad_to(&vr.rs, end, vr_sound, NULL);
 		vwin_unwatch_fd(win, vr.rs.fd);
 		rs_close(&vr.rs);
@@ -534,6 +534,7 @@ static void vr_stop(const char *why)
 		if (!vr.pictures) { unlink(path); rec_say(P_VIDEO, 1, "Nothing was recorded%s%s.", why ? ": " : "", why ? why : ""); }
 		else if (e) rec_say(P_VIDEO, 1, "Could not finish \"%s\": %s.", vr.name, strerror(-e));
 		else if (why) rec_say(P_VIDEO, 1, "Stopped (%s). Saved \"%s\" in Videos, %s, %s.", why, vr.name, len, sz);
+		else if (vr.sound < 0 || vr.rs.lost) rec_say(P_VIDEO, 1, "Some audio was lost. Saved %s in Videos.", vr.name);
 		else rec_say(P_VIDEO, 0, "Saved \"%s\" in Videos, %s, %s.", vr.name, len, sz);
 	}
 	if (dbg) fprintf(stderr, "vsnip: screen recording ended: %lu pictures\n", vr.pictures);
@@ -593,7 +594,8 @@ static void vr_start(void)
 	vr.t0 = rs_now_ns();
 	if (want_sound) {
 		int e = rs_open(&vr.rs, vr.t0);
-		if (e == 0) { vr.sound = 1; vwin_watch_fd(win, vr.rs.fd, vr_sound_ready, NULL); flac_init(&vr.fl); }
+		if (!e && vwin_watch_fd(win, vr.rs.fd, vr_sound_ready, NULL)) { rs_close(&vr.rs); e = -EMFILE; }
+		if (!e) { vr.sound = 1; flac_init(&vr.fl); }
 		else if (dbg) fprintf(stderr, "vsnip: no sound for the video: %s\n", strerror(-e));
 	}
 	if (mp4_begin(&vr.mp, fd, 0, 0, vr.sound)) { close(fd); if (vr.sound) { vwin_unwatch_fd(win, vr.rs.fd); rs_close(&vr.rs); } rec_say(P_VIDEO, 1, "Out of memory."); return; }
@@ -614,14 +616,16 @@ static void ar_stop(const char *why);
 static void ar_ready(struct vwin *w, int fd, void *ud)
 {
 	(void)w; (void)fd; (void)ud;
-	if (ar.on && rs_take(&ar.rs, wav_put, &ar.wav) < 0) ar_stop("the sound service ended");
+	if (!ar.on) return;
+	if (rs_take(&ar.rs, wav_put, &ar.wav) < 0) ar_stop("the sound service ended");
+	else if (ar.wav.err) ar_stop(NULL);
 }
 
 static void ar_stop(const char *why)
 {
 	if (!ar.on) return;
 	long long end = rs_now_ns(), t0 = ar.rs.t0;
-	rs_take(&ar.rs, wav_put, &ar.wav);
+	if (rs_take(&ar.rs, wav_put, &ar.wav) < 0) why = "the sound service ended";
 	rs_pad_to(&ar.rs, end, wav_put, &ar.wav);
 	vwin_unwatch_fd(win, ar.rs.fd);
 	rs_close(&ar.rs);
@@ -632,6 +636,8 @@ static void ar_stop(const char *why)
 	time_text(len, sizeof len, end - t0);
 	if (e) rec_say(P_SOUND, 1, "Could not finish \"%s\": %s.", ar.name, strerror(-e));
 	else if (why) rec_say(P_SOUND, 1, "Stopped (%s). Saved \"%s\" in Audio, %s, %s.", why, ar.name, len, sz);
+	else if (ar.rs.lost) rec_say(P_SOUND, 1, "Audio dropped. Saved incomplete clip as %s.", ar.name);
+	else if (!ar.rs.last_signal_ns) rec_say(P_SOUND, 1, "No sound detected. %s is silent.", ar.name);
 	else rec_say(P_SOUND, 0, "Saved \"%s\" in Audio, %s, %s.", ar.name, len, sz);
 	ar.on = 0;
 	if (win) { rearm(); vwin_redraw(win); }
@@ -646,16 +652,20 @@ static void ar_start(void)
 	int fd = rec_new_file(dir, "Recording", "wav", ar.name, sizeof ar.name);
 	if (fd < 0) { rec_say(P_SOUND, 1, "Could not make the file: %s.", strerror(errno)); return; }
 	int e = rs_open(&ar.rs, rs_now_ns());
+	if (!e && vwin_watch_fd(win, ar.rs.fd, ar_ready, NULL)) e = -EMFILE;
+	if (!e) {
+		e = wav_begin(&ar.wav, fd);
+		if (e) vwin_unwatch_fd(win, ar.rs.fd);
+	}
 	if (e) {
+		rs_close(&ar.rs);
 		close(fd);
 		char path[PATH_MAX];
 		snprintf(path, sizeof path, "%.4000s/%.60s", dir, ar.name);
 		unlink(path);
-		rec_say(P_SOUND, 1, "%s", e == -EACCES ? "The sound service does not allow this app to listen." : "The sound service is not running.");
+		rec_say(P_SOUND, 1, "Could not start audio recording: %s.", strerror(-e));
 		return;
 	}
-	if (wav_begin(&ar.wav, fd)) { close(fd); rs_close(&ar.rs); rec_say(P_SOUND, 1, "Could not write the file."); return; }
-	vwin_watch_fd(win, ar.rs.fd, ar_ready, NULL);
 	ar.on = 1;
 	rec_msg_page = -1;
 	rearm();
@@ -859,8 +869,15 @@ static void page_sound(int M, int W)
 		vui_text(&ui, M, S_(105), S_(32), "The sound playing", S_(23), C_TEXT, VK_SEMIBOLD, W);
 		vui_text(&ui, M, S_(137), S_(20), "Uncompressed WAV  \xc2\xb7  48 kHz  \xc2\xb7  16-bit stereo", S_(13), C_TEXT2, VK_REGULAR, W);
 	}
-	vui_text(&ui, M, S_(173), S_(20), "Every app's sound, bit for bit as it goes to the speakers,", S_(13), C_TEXT2, VK_REGULAR, W);
-	vui_text(&ui, M, S_(193), S_(20), "at any volume, even muted. The microphone is not used.", S_(13), C_TEXT2, VK_REGULAR, W);
+	if (ar.on) {
+		int recent = ar.rs.last_signal_ns && rs_now_ns() - ar.rs.last_signal_ns < 1500000000LL;
+		const char *status = ar.rs.lost ? "Some audio was dropped" : recent ? "Receiving sound" :
+		                     ar.rs.last_signal_ns ? "Currently silent" : "Waiting for sound";
+		vui_text(&ui, M, S_(173), S_(20), status, S_(14), ar.rs.lost ? C_DANGER : C_TEXT, VK_SEMIBOLD, W);
+	} else {
+		vui_text(&ui, M, S_(173), S_(20), "Records all apps before speaker volume and mute.", S_(13), C_TEXT2, VK_REGULAR, W);
+	}
+	vui_text(&ui, M, S_(193), S_(20), "Keep the player unmuted. No microphone audio.", S_(13), C_TEXT2, VK_REGULAR, W);
 	if (ar.on) { if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Stop recording", 2, 1)) ar_stop(NULL); }
 	else if (vui_button(&ui, R(M, S_(255), S_(150), S_(34)), "Start recording", 1, !recording())) ar_start();
 	if (rec_msg_page == P_SOUND) vui_text(&ui, M, S_(299), S_(26), rec_msg, S_(13), rec_msg_err ? C_DANGER : C_TEXT2, VK_REGULAR, W);

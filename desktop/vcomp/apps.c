@@ -7,7 +7,7 @@
    never frozen and never ended.
      - Freezing: an app whose windows are all minimised, or while the screen is away (lock screen, rescue terminal), is
        frozen (cgroup.freeze), so it uses no processor at all. It thaws the moment one of its windows is restored (or the
-       screen comes back). A window that is only covered by other windows does not freeze its app. Not frozen: an app that is playing sound, and apps listed in
+       screen comes back). A window that is only covered by other windows does not freeze its app. Not frozen: apps playing sound, Screen Recorder during capture, and apps listed in
        /etc/voidix/background ("may run in background", set in the Settings app later; one app id per line).
      - Ending: when an app's last window closes, it gets 5 seconds; then its whole group is ended (cgroup.kill), so every
        process it started ends with it, helpers included.
@@ -68,6 +68,8 @@ static char background[2048];             /* the list file's contents */
    compositor every second for as long as it was hidden, to read the list and look through the sound cards again. */
 static char bg_file[256] = "/etc/voidix/background";
 static int bg_tried, bg_watch_ok;         /* the watch on bg_file's folder was tried; it works */
+static const char *record_file = "/run/vaudio/recording";
+static int record_watch_ok, recording_audio;
 static int bg_changed;                    /* the list changed since the last apps_tick */
 
 static long long ms_now(void)
@@ -85,6 +87,8 @@ static void setup(void)
 	if (e && e[0]) snprintf(cg_root, sizeof cg_root, "%s", e);
 	e = getenv("VCOMP_APPS_UIDS");
 	if (e && e[0]) snprintf(uids_file, sizeof uids_file, "%s", e);
+	e = getenv("VCOMP_RECORDING");
+	if (e && e[0] == '/') record_file = e;
 	e = getenv("VCOMP_BACKGROUND");
 	if (e && e[0] == '/') snprintf(bg_file, sizeof bg_file, "%s", e);
 	/* Groups a crashed compositor left frozen are thawed: nobody would ever thaw them otherwise. */
@@ -383,6 +387,20 @@ static void scan_sound(void)
 	closedir(d);
 }
 
+/* vaudio publishes listeners separately from players, even before the first sound.
+   Only Screen Recorder needs this exemption. Never grant it to other recording clients. */
+static int recorder_listening(void)
+{
+	FILE *f = fopen(record_file, "re");
+	if (!f) return 0;
+	char line[80];
+	int found = 0;
+	while (fgets(line, sizeof line, f))
+		if (!strcmp(line, "snipping\n")) { found = 1; break; }
+	fclose(f);
+	return found;
+}
+
 static void read_background(void)
 {
 	background[0] = 0;
@@ -403,8 +421,9 @@ static int bg_readable(int fd, uint32_t mask, void *data)
 		for (char *q = buf; q + sizeof(struct inotify_event) <= buf + n; ) {
 			struct inotify_event *e = (struct inotify_event *)q;
 			if (e->mask & (IN_IGNORED | IN_Q_OVERFLOW)) bg_changed = 1;
-			if (e->mask & IN_IGNORED) bg_watch_ok = 0;       /* the folder went away: back to looking every second */
-			if (e->len && !strcmp(e->name, strrchr(bg_file, '/') + 1)) bg_changed = 1;
+			if (e->mask & IN_IGNORED) bg_watch_ok = record_watch_ok = 0;       /* the folder went away: back to looking every second */
+			if (e->len && (!strcmp(e->name, strrchr(bg_file, '/') + 1) ||
+			               !strcmp(e->name, strrchr(record_file, '/') + 1))) bg_changed = 1;
 			q += sizeof *e + e->len;
 		}
 	return 0;
@@ -423,6 +442,12 @@ static void bg_watch_start(struct srv *s)
 	if (inotify_add_watch(fd, dir[0] ? dir : "/", IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE) < 0 ||
 	    !wl_event_loop_add_fd(s->loop, fd, WL_EVENT_READABLE, bg_readable, NULL)) { close(fd); return; }
 	bg_watch_ok = 1;
+	/* vaudio replaces the list by rename. Share the background watch, without a timer. */
+	if (strlen(record_file) < sizeof dir) {
+		strcpy(dir, record_file);
+		*strrchr(dir, '/') = 0;
+		record_watch_ok = inotify_add_watch(fd, dir[0] ? dir : "/", IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE) >= 0;
+	}
 }
 
 static int app_has_client(int a) { return apps[a].nclients > 0; }   /* (counted, not searched: this is asked after every event) */
@@ -507,7 +532,7 @@ void apps_tick(struct srv *s)
 		if (!p->used || !p->windows || p->visible || p->frozen) continue;
 		if ((!p->hidden_since && !p->awake_hidden) || (p->awake_hidden && p->sound_watch && now >= sound_at)) look = 1;
 	}
-	if (look) { scan_sound(); read_background(); sound_at = now + 1000; }
+	if (look) { recording_audio = recorder_listening(); scan_sound(); read_background(); sound_at = now + 1000; }
 	for (int a = 0; a < napps; a++) {
 		struct app *p = &apps[a];
 		if (!p->used) continue;
@@ -530,13 +555,14 @@ void apps_tick(struct srv *s)
 		int closing = now < p->closing_until;
 		if (closing) want_wake(p->closing_until);
 		int listed = listed_background(p->id);
-		int keep = p->visible || closing || p->sounding || listed;
+		int capturing = !s->screen_away && !strcmp(p->id, "snipping") && (s->cap.rec || recording_audio);
+		int keep = p->visible || closing || p->sounding || listed || capturing;
 		if (keep) {
 			p->hidden_since = 0;
 			p->awake_hidden = !p->visible;
 			/* hidden but awake: look again in a second, unless the list keeps it running and the list is watched */
-			p->sound_watch = !p->visible && !(listed && bg_watch_ok);
-			freeze(a, 0, p->visible ? "visible" : closing ? "closing a window" : p->sounding ? "playing sound" : "may run in background");
+			p->sound_watch = !p->visible && !(listed && bg_watch_ok) && !(capturing && (s->cap.rec || record_watch_ok));
+			freeze(a, 0, p->visible ? "visible" : closing ? "closing a window" : capturing ? "recording" : p->sounding ? "playing sound" : "may run in background");
 			if (p->sound_watch) want_wake(sound_at);
 		} else {
 			p->awake_hidden = 0;

@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m67 (2026-12-19, local preview)
+- Screen Recorder keeps capturing when minimized on the unlocked desktop. Idle windows still suspend [voidix-desktop].
+- Audio Recorder shows when sound arrives and warns if a saved WAV is silent or incomplete [voidix-desktop].
+
 ## m66 (2026-12-19, local preview)
 - Snipping is now Screen Recorder. Choose Screenshot, Record screen or Audio Recorder at the top [voidix-desktop].
 - Record screen captures the whole screen at its full resolution and refresh rate, for example 2880 × 1800 at 120 Hz, as MP4. The sound playing is included without loss. Find recordings in Gallery › Videos › Recordings [voidix-desktop, voidix-core].

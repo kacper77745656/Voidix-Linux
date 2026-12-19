@@ -21,10 +21,15 @@ changes, and the file keeps each picture's real time. Power Saver halves the rat
 the same file as lossless FLAC. Turn off **Record the sound playing** for a silent video and **Show the pointer** to hide it.
 Files go to Gallery/Videos/Recordings.
 
-**Audio Recorder** keeps the sound playing as uncompressed WAV: 48 kHz, 16-bit stereo, exactly the samples vaudio sends to the
-speakers. That is the original rate for most sources: vaudio already converts every app to that format before mixing. The volume
-setting does not change the recording, and muting does not stop it. The microphone is not used. Files go to
-Gallery/Audio/Recordings; a recording over 4 GiB becomes RF64.
+**Audio Recorder** saves the desktop mix as uncompressed 48 kHz, 16-bit stereo WAV in
+Gallery/Audio/Recordings. Files over 4 GiB use RF64. The recorder copies the mixed samples without
+further compression. The player may already have decoded, resampled or adjusted the source.
+Speaker volume and mute have no effect on the file. The microphone is unused.
+
+For a study clip, pause other apps and leave the video player unmuted at full volume. Set a comfortable
+speaker volume. Start recording, play the passage and look for **Receiving sound**. You can minimize
+the recorder while it runs. Keep the desktop unlocked. Stop saves the file and warns if the entire
+clip was silent or the recorder dropped audio.
 
 Stopping, closing the window, Ctrl+W or the session ending finishes and keeps the file. If the sound service goes away during
 a video, the rest of its sound track is silence.

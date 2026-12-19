@@ -38,13 +38,13 @@ int rs_open(struct rs *s, long long t0)
 	if (connect(fd, (struct sockaddr *)&a, sizeof a)) { int e = errno; close(fd); return -e; }
 	struct va_msg m = { VA_HELLO_MONITOR, VA_VERSION, RS_RATE };          /* a ring of one second */
 	if (send(fd, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) { int e = errno; close(fd); return -e; }
-	char ctl[CMSG_SPACE(sizeof(int))];
+	char ctl[CMSG_SPACE(sizeof(int))] = { 0 };
 	struct iovec iov = { &m, sizeof m };
 	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl };
 	ssize_t r;
 	do r = recvmsg(fd, &mh, MSG_CMSG_CLOEXEC); while (r < 0 && errno == EINTR);
 	int rfd = -1;
-	for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+	for (struct cmsghdr *c = r > 0 ? CMSG_FIRSTHDR(&mh) : NULL; c; c = CMSG_NXTHDR(&mh, c))
 		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) memcpy(&rfd, CMSG_DATA(c), sizeof rfd);
 	if (r != (ssize_t)sizeof m || m.type != VA_OK || rfd < 0) {
 		if (rfd >= 0) close(rfd);
@@ -85,14 +85,16 @@ static long long out_ns(const struct rs *s) { return s->t0 + (long long)(s->out 
 int rs_take(struct rs *s, rs_put put, void *ud)
 {
 	if (s->fd < 0) return -1;
+	int ended = 0;             /* drain frames already published even if the mixer disconnected */
 	for (;;) {                                                           /* the ticks (and the end) */
 		struct va_msg m;
 		ssize_t r = recv(s->fd, &m, sizeof m, MSG_DONTWAIT);
-		if (r == 0) return -1;
+		if (r == 0) { ended = -1; break; }
 		if (r < 0) {
 			if (errno == EINTR) continue;
 			if (errno == EAGAIN) break;
-			return -1;
+			ended = -1;
+			break;
 		}
 	}
 	atomic_store(&s->ring->tick_pending, 0);
@@ -100,7 +102,7 @@ int rs_take(struct rs *s, rs_put put, void *ud)
 	uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
 	if (w < p || w - p > s->frames) return -1;                          /* nonsense: treat as gone */
 	if (atomic_exchange(&r->xrun, 0)) s->lost = 1;
-	if (w == p) return 0;
+	if (w == p) return ended;
 	/* the time of frame p, from the latest stamp (the frames between are one run, back to back) */
 	uint64_t sp = atomic_load(&r->stamp_pos);
 	long long sn = atomic_load(&r->stamp_ns);
@@ -112,12 +114,15 @@ int rs_take(struct rs *s, rs_put put, void *ud)
 		uint32_t pos = (uint32_t)(p % s->frames);
 		uint32_t n = s->frames - pos;
 		if (n > w - p) n = (uint32_t)(w - p);
-		put(ud, d + 2 * (size_t)pos, n);
+		const int16_t *samples = d + 2 * (size_t)pos;
+		for (uint32_t i = 0; i < 2 * n; i++)
+			if (samples[i]) { s->last_signal_ns = rs_now_ns(); break; }
+		put(ud, samples, n);
 		s->out += n;
 		p += n;
 	}
 	atomic_store(&r->played, w);
-	return 0;
+	return ended;
 }
 
 void rs_pad_to(struct rs *s, long long until, rs_put put, void *ud)
@@ -213,9 +218,14 @@ int wav_end(struct wav *w)
 	unsigned char h[WAV_HEAD];
 	head(h, w->bytes);
 	int e = w->err ? -w->err : 0;
-	if (!e && pwrite(w->fd, h, sizeof h, 0) != (ssize_t)sizeof h) e = -errno;
+	for (size_t off = 0; !e && off < sizeof h; ) {
+		ssize_t n = pwrite(w->fd, h + off, sizeof h - off, (off_t)off);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) e = n < 0 ? -errno : -EIO;
+		else off += (size_t)n;
+	}
 	if (!e && fsync(w->fd) && errno != EINVAL) e = -errno;
-	close(w->fd);
+	if (close(w->fd) && !e) e = -errno;
 	w->fd = -1;
 	return e;
 }

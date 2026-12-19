@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. Local m66 is installed for the next start, with m65 as fallback. It adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is built and uninstalled. It fixes recording while minimized. The running kit is m66 with m65 as fallback. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -14,7 +14,7 @@ m64 with Mistral 0.6 remains the public kit. Local m66 is installed for the next
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
-- Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Sound is vaudio's mix, listened to through a root-only monitor client, and saved as 48 kHz 16-bit WAV. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
+- Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Audio Recorder saves vaudio’s mix before speaker volume as 48 kHz 16-bit stereo WAV. On an unlocked desktop, vcomp keeps minimized Screen Recorder active during capture using vaudio’s recording list or the active video session. The app reports silence and dropped audio. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
@@ -26,7 +26,7 @@ m64 with Mistral 0.6 remains the public kit. Local m66 is installed for the next
 ## 5. Verification backlog
 
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
-- After restarting into m66, record the screen on the laptop: 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
+- Check m67 audio capture during browser playback on a laptop, including minimizing and restoring. Check screen recording on hardware for 120 Hz pacing, Power Saver, sound sync over a long recording, an external screen, and playback in Chromium, LibreWolf and Mistral. hh cannot run the compositor side.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -41,6 +41,8 @@ m64 with Mistral 0.6 remains the public kit. Local m66 is installed for the next
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Local m67 built with vx build, dry run passed. Reproduced the minimized recorder freeze in hh. Packaged recorder passed visible and minimized WAV checks, including bit-exact ALSA playback, idle suspension, silence and forced overrun warnings. run-mon, snip-layout, snip-writer and escape passed. No installation or live browser test.
 
 - 2026-12-19 · Installed local m66 as system version 102 for the next start, with 101 (m65) as fallback. The kit built natively with vx build. The installed vsnip is byte-identical to the tested package. Screen recording on hardware waits for the restart. Public kit remains m64.
 

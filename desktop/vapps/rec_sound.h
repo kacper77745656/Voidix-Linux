@@ -19,6 +19,7 @@ struct rs {
 	uint32_t frames;
 	long long t0;                 /* the recording's start (CLOCK_MONOTONIC ns): frame 0 */
 	uint64_t out;                 /* frames handed on so far (silence included) */
+	long long last_signal_ns;     /* last batch with a nonzero sample, zero until sound arrives */
 	int lost;                     /* vaudio said the app did not read in time at least once */
 };
 
