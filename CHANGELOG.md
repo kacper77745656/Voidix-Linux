@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m65 (2026-12-19, local preview)
+- Use the JS switch in the address bar to allow inline scripts for one site. Scripts start off. Turning them off stops them across that site's tabs [mistral].
+- With JavaScript enabled for Google, Search can retry the same query once. Its cookies stay in memory even if you keep other cookies [mistral].
+- Google verification pages can show manual forms. Interactive reCAPTCHA remains unsupported and may prevent results [mistral].
+
 ## m64 (2026-12-18)
 - Mistral uses Voidix window dots on the left, roomier tabs and navigation, and a centred wind icon above search [mistral].
 - Pages, text, controls and clicks follow the display scale [mistral].
