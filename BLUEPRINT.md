@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m70 fixed scaled window updates and Spotify login. The running m71 (generation 107) adds a private Spotify playback adapter for vaudio and moves the window buttons clear of navigation. Local m72 changes how the adapter accepts the last block before playback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m70 fixed scaled window updates and Spotify login. The running m71 (generation 107) adds a private Spotify playback adapter for vaudio and moves the window buttons clear of navigation. Local m72 changes how the adapter accepts the last block before playback. Generation 108 is installed for the next restart with m71 as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -45,6 +45,8 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Installed local m72 as generation 108 for the next restart with m71 (107) as fallback. Package verification passed. Installed Spotify binary, launcher, app entry, playback adapter and release metadata matched the tested files. Signed-in playback remains open.
 
 - 2026-12-19 · Built local m72 (Spotify release 7) with vx build. The 44.1 kHz prebuffer test failed on m71 at 88,192 of 88,200 bytes and passed with the packaged m72 adapter through an isolated vaudio mixer. Package verification, release metadata comparison, launcher and link checks, resampling, pause, resume, flush, volume, queue wrap and kit dry run passed. No system installation or signed-in m72 test.
 
