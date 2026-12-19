@@ -23,7 +23,7 @@ m64 includes Mistral 0.6, an early browser preview with scaled pages, native con
 
 ## 5. Verification backlog
 
-- Check Mistral cookie persistence, touchpad input, HTTPS navigation, search and links on hardware.
+- Check Mistral cookie persistence, touchpad input, HTTPS navigation, live Google results and opening a result on hardware.
 - Compare bar previews with the shell over custom wallpapers. Check auto-hide, Home scrolling, display stability, Settings, file drops and full-screen screenshot paste into Writer.
 - Check exported documents in Word for pagination, fonts, tables and pictures. DOCX import, print preview, column sizing and image resizing remain open.
 - Verify IPv6 on a routed network and startup with a hardware clock set too far ahead.
@@ -39,5 +39,6 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-19 · Mistral development builds passed local result-click and sandbox checks. A local link opened the live Example Domain page. Google redirected a live Search retry to verification. No live results or kit. Routine testing is preapproved in both projects.
 - 2026-12-19 · The separate Mistral project passed local window checks for opt-in scripts, document events, link navigation and permission revocation across tabs. Live Google Search still returned a retry page. No kit. Voidix m64 remains on Mistral 0.6.
 - 2026-12-18 · Consolidated design decisions, test gaps and release notes for public review. Removed personal records and historical downloads. Documentation and source checks only, no kit.
