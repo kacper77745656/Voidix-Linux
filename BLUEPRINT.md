@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is built and uninstalled. It fixes recording while minimized. The running kit is m66 with m65 as fallback. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is installed for the next restart, with the running m66 as fallback. m67 fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -41,6 +41,8 @@ m64 with Mistral 0.6 remains the public kit. Local m67 (voidix-desktop 0.94) is 
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Installed local m67 as system version 103 for the next restart, with m66 (102) as fallback. Verified the release metadata and compared the installed vsnip and vcomp with the tested package.
 
 - 2026-12-19 · Local m67 built with vx build, dry run passed. Reproduced the minimized recorder freeze in hh. Packaged recorder passed visible and minimized WAV checks, including bit-exact ALSA playback, idle suspension, silence and forced overrun warnings. run-mon, snip-layout, snip-writer and escape passed. No installation or live browser test.
 
