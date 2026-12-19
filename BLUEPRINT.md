@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. Newer Mistral development builds have a manual verification script permission. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. Development builds can load static and dynamically inserted Google verification scripts after an explicit Verify action. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -39,6 +39,8 @@ m64 with Mistral 0.6 remains the public kit. The local m65 preview includes Mist
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Mistral development added dynamic verification scripts. Both builds, the browser suite, JavaScript and URL fuzzing, and isolated HTTPS tests including cancellation at both scales passed. Integrity checks, embedded verification frames and live results remain open. No new kit.
 
 - 2026-12-19 · Reproduced Google HTTP 429 after restarting into m65. Mistral development added static external scripts and scoped manual verification scripts. Both builds, full browser suite, fuzz checks and isolated HTTPS verification window tests at both scales passed. Dynamic scripts and interactive frames remain open. No new kit.
 - 2026-12-19 · Installed and verified local m65 for the next start with m64 as fallback. Native kit builds, dry run, browser suite and packaged startup, script, result-click, Settings and form tests passed. Google returned a reCAPTCHA page. Public kit remains m64.
