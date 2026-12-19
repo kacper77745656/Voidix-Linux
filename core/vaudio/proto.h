@@ -7,12 +7,12 @@
 
    Recording uses the same kind of connection and ring, the other way round: the app starts with
    VA_HELLO_CAPTURE, vaudio writes the microphone's frames into the ring (`written` counts them) and the app reads them
-   (`played` counts what it has taken). vaudio answers with an error unless the app is trusted and the microphone is
+   (`played` counts what it has taken). vaudio answers with an error unless the app has microphone access and the microphone is
    switched on (vpower says so in VA_MIC_FLAG), and ends the recording (`gone`) when the microphone is switched off.
 
    Listening to the mix (2026-12-19, for the Screen Recorder app): VA_HELLO_MONITOR asks for a ring that vaudio fills with
    exactly what it sends to the speakers, every app mixed (16-bit stereo 48000, before the volume, which the sound card
-   applies). The same apps may listen as may record (trusted apps and root's programs), but the microphone switch does not
+   applies). Only trusted or system clients may listen (trusted apps and root's programs), but the microphone switch does not
    matter: nothing is recorded from the room. A listener is named in /run/vaudio/recording like a recording app. It only
    gets frames while something plays: when the speakers are let go, nothing comes, and `stamp_pos` and `stamp_ns` say where
    each period belongs in time, so the app can fill the gaps with silence.

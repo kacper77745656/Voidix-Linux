@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. The running m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). It is not installed. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. The running m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). Local m77 adds portable V-Media projects, track recording and arrangement, patterns and automation (desktop 0.101, core 0.48, FFmpeg release 4). Neither preview is installed. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -21,15 +21,15 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 - Mistral runs inline scripts in sandboxed content processes only for sites the user enables. Google Search uses a separate in-memory cookie jar when Google scripts are enabled. Search may retry the same query once. The development verification frame supports one classic worker in a separate JavaScript realm with no independent network access.
 - Screen Recorder (app id `snipping`, binary `vsnip`) takes screenshots, records the whole screen and records the sound playing. Video uses the GPU's H.264 encoder through VA-API. Our own code writes the H.264 headers, MP4 and FLAC. Audio Recorder saves vaudio’s mix before device volume as 48 kHz stereo WAV in selectable 16-, 24- or 32-bit PCM (default 24-bit). Video captures the 16-bit mix. On an unlocked desktop, vcomp keeps minimized Screen Recorder active during capture using vaudio’s recording list or the active video session. The app reports silence and dropped audio. The capture protocol's version 2 adds `record`. Pictures follow screen changes at the panel's rate, halved in Power Saver above 75 Hz.
 - V-Music is a sandboxed local player. FFmpeg reads regular files through private I/O with no network protocols. The playback worker converts mono or stereo samples to signed 32-bit at the source rate for ALSA and vaudio. Audio writes drive the vinyl animation and progress bar. The app saves library paths, playlist membership and ratings in its private home. Files keeps WAV assigned to V-Media and also offers it for drops on V-Music.
-- V-Media runs sandboxed. Files handles WAV drops and opening recordings via Downloads. Edits reference original frame ranges. Preview sends signed 32-bit audio to the default ALSA device. Export copies unprocessed cuts byte for byte. Processed WAV export shares the playback renderer. Playback, waveform scanning and export run on demand with pipe notifications.
+- V-Media is sandboxed. vaudio recognizes the app by its assigned UID for mic input only, while the system switch is enabled. The exception does not grant system mix capture. The audio worker uses pipe notifications. Playback, waveform scans, recording and export run on demand.
 - The desktop uses charcoal surfaces, Inter, a muted blue default accent and rounded outline icons. The full bar is the default. All layouts keep Home and Quick Settings accessible.
 - [Interaction guidelines](docs/interaction-guidelines.md) cover shortcuts, file drops and cancellation. [Application notes](docs/apps.md) cover document formats, navigation and tests.
 
 ### V-Media — music production
 
-The first m76 preview edits one PCM WAV per window. A single waveform shows the outer peaks of both channels. The timeline uses source time and Length shows the rendered duration. Loop repeats a selection or plays from the cursor to the end. Track settings share the cut history. FFmpeg handles time stretching and pitch changes while the native mixer applies linked compression, EQ, gain, stereo balance, edge fades, reverb and echo. Playback reads live mix changes at audio block boundaries. Timing and bypass changes require stopped playback. Processing ends at the track boundary.
+m77 stores up to 128 clips across eight same-rate audio tracks, with frame offsets, gain and fades. One waveform combines the peaks of both channels. Track edits use source time. The VMP1 project format embeds complete PCM recordings and validated settings without resolving external paths. Never share a project when trimmed or muted content is private. Share a rendered WAV instead.
 
-The workflow below includes future work. Split, move, duplicate, crossfades, a meter, precise numeric entry, per-effect bypass and reordering, project files and optional effect tails remain open.
+The mixer supports level, pan, mute, solo, clip gain, a shared delay send and one bar of interpolated level automation per strip. Four reusable 16-step drum and pitched patterns feed a repeating eight-bar sequence. Mic takes use ALSA and play existing tracks at source speed without master effects. The first track sets output format. FFmpeg processes timing, then native compression, EQ, gain and space run in user-selected order. Master controls include bypass, numeric entry, peak metering and an optional two-second tail. See the [V-Media workflow](docs/apps.md#v-media).
 
 #### What to borrow
 
@@ -40,18 +40,10 @@ The workflow below includes future work. Split, move, duplicate, crossfades, a m
 
 Both apps let musicians hear a short idea in context and refine it before arranging the whole piece. In V-Media, keep a loop playing while controls change. A useful first test is whether someone can soften a harsh vocal and compare two reverb settings without losing their place.
 
-#### First workflow
-
-1. **Find the phrase.** Keep Voidix’s charcoal surfaces, Inter and muted accent. Put playback, loop and time at the top, track controls on the left and a time ruler above the clips. Draw one waveform using both channels’ peaks, preserving stereo even when the channels have opposite polarity. Keep the selection and playhead visible above a collapsible lower panel.
-2. **Edit the clip.** Keep trim, delete, undo, redo and zoom. Add split, move, duplicate, clip gain in dB, fade handles and short crossfades at joins. Label the lower panel with the selected clip or track so the scope of an edit is clear.
-3. **Change timing and pitch.** Offer speed as a multiplier and pitch in semitones with fine tuning in cents. By default changing speed preserves pitch, and changing pitch preserves duration. A linked tape mode changes both together, as in [FL Studio’s resampling and stretching modes](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings_sampler.htm). Show the resulting duration before export.
-4. **Shape the track.** Start with volume, pan, a peak meter with clipping indication, three-band EQ with a sweepable mid frequency, and reverb with mix, decay and tone. Give each effect bypass, reset and editable numeric values. Allow reordering and a single switch to compare the whole chain with dry audio. Follow with a high-pass filter, compression and delay.
-5. **Save and export.** Keep source audio untouched. Save edits and settings in a reopenable project. Preview and WAV export should use the same processing order. Preserve the existing byte-copy path for unprocessed cuts. Let the user include the reverb tail in a rendered export.
-
 #### Checks and later work
 
-- Test a right-only signal and opposite-polarity stereo. Check that 2× speed halves duration without changing pitch, +12 semitones doubles frequency at fixed duration, and linked 2× does both. Listen for artifacts on vocals, drums and full mixes. Compare preview with export, check bypass and undo, and verify idle workers sleep.
-- Build toward multitrack recording, mute and solo, reusable loops, a beat grid, step sequencer, piano roll, automation and shared effects sends. Make linked repeats distinguishable from independent copies. Measure stretching quality and CPU use on hardware. Decide the project format separately.
+- Measure CPU use, listen for timing artifacts, check the recording offset on a real device and test the system mic switch during an overdub. Compare the mix with the exported WAV. Test large project saves, reopening and disk-full handling.
+- Longer arrangements, variable note lengths, more pitch ranges, separate instrument sounds and per-track insert effects are possible extensions. The current piano roll uses sixteenth notes over C4–C5.
 
 ## 4. Road to 1.0
 
@@ -80,6 +72,8 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-19 · Built local m77 with vx build. Plain builds, Escape, staged verification, kit dry run, PCM, RF64, timing, effects and arrangement tests passed. Packaged preview, export and portable project round trips passed at 1× and 2×. Private vaudio tests covered synthetic mic input, blocked mix capture, backing playback and switch-off during overdub. No system installation or hardware recording test.
 
 - 2026-12-19 · Built local m76 with vx build. V-Media adds a single waveform and whole-track processing. Plain builds, Escape checks, staged verification and kit dry run passed. RF64, 18 PCM cases, timing, gain, balance and fade tests passed. Packaged preview and WAV export matched at 1× and 2× for cuts and double speed. No system installation or hardware listening test.
 

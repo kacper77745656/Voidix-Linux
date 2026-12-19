@@ -5,8 +5,8 @@
 enum { SPEED, PITCH, FINE, TAPE, GAIN, PAN, FADE_IN, FADE_OUT,
        LOW, MID, HIGH, FREQ, WET, DECAY, DELAY, ECHO,
        THRESHOLD, RATIO, ATTACK, RELEASE, PARAMS };
-struct effects { int v[PARAMS]; };
-#define DEFAULT_FX ((struct effects){.v={[SPEED]=100,[FREQ]=1000,[DECAY]=60,[DELAY]=250, \
+struct effects { int v[PARAMS],order[4],disabled,tail; };
+#define DEFAULT_FX ((struct effects){.order={4,2,1,3},.v={[SPEED]=100,[FREQ]=1000,[DECAY]=60,[DELAY]=250, \
                         [THRESHOLD]=-18,[RATIO]=1,[ATTACK]=10,[RELEASE]=120}})
 struct render {
 	const struct source *s;
@@ -14,6 +14,8 @@ struct render {
 	Frame a,b;
 	struct effects fx;
 	void (*update)(struct effects *);
+	wave_render input;
+	void *context;
 };
 Frame duration(Frame n,int speed);
 int process_audio(void *ctx,wave_sink sink,void *out);

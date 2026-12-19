@@ -67,3 +67,18 @@ for scale in 1 2; do
   HH_SCALE=$scale FX=1 sh tests/vcomp-headless/vmedia.sh
 done
 ```
+
+For m77, add the arrangement, project and input checks. Set VA to the staged
+vaudio executable to exercise the packaged microphone policy. The recording
+tests run a private vaudio with a generated capture source and output sink.
+The overdub case changes its private microphone switch during a take.
+
+```sh
+cc -Idesktop/vapps tests/arrange.c desktop/vapps/arrange.c desktop/vapps/project.c \
+  desktop/vapps/editwav.c -lm -o "$T/arrange"
+"$T/arrange"
+sh tests/vcomp-headless/vmedia-song.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-song.sh
+sh tests/vcomp-headless/vmedia-record.sh
+OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
+```

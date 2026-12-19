@@ -58,40 +58,74 @@ It saves automatically, leaving embedded tags untouched.
 
 ## V-Media
 
-From Files, open a WAV in **Gallery → Audio → Recordings** or drop it on an empty V-Media window.
-Files copies recordings outside Downloads into Downloads for the sandbox. **Open WAV** (Ctrl+O)
-lists WAV files in Downloads. Each window edits one file. Keep the source available until export.
+**Open file** (Ctrl+O) lists PCM WAVs and .vmedia projects in Downloads. Files also opens
+recordings from Gallery and copies them into Downloads for the sandbox. **New song** starts a
+16-second silent stereo track at 48 kHz, 24-bit. **Record mic** starts a take immediately.
 
-Drag across the waveform to select a range. Click to place the cursor. Left and Right move one frame,
-and Shift+Left or Shift+Right adjusts the selection end. Space previews the selection or plays from
-the cursor. Space again stops. The cursor follows frames sent to the audio device, which can be ahead
-of what you hear. Esc clears a selection when stopped. **Zoom selection** enlarges the range and F fits
-the entire edit. **Trim** (Ctrl+T) keeps the selected frames. Delete removes them. Ctrl+Z undoes,
-Ctrl+Shift+Z or Ctrl+Y redoes. A window holds up to 128 edits.
+### Arrangement and recording
 
-The timeline shows source time. The **Length** display shows the processed duration.
-Stereo files share one waveform. The controls apply to the entire track, even when previewing
-a selection. **Loop** repeats the preview range. Each repeat starts with fresh effect buffers.
+- Use **+ Track**, Ctrl+O or a WAV drop to add audio at the cursor. The first file sets the
+  project rate, channel count and export depth. Add up to eight tracks at that rate. A mono
+  project mixes stereo inputs down to mono. **More** cycles groups of three tracks.
+- A single waveform shows the peak range of both channels. Click to place the cursor, drag
+  to select and use **Zoom** to enlarge a selection. F fits the arrangement. Left and Right
+  move one frame. Shift+Left and Shift+Right adjust the selection end. Esc clears the range.
+- Select **Split** (Ctrl+B) at the cursor. Drag a clip header to move it, or drag an end dot
+  inwards to fade that edge. **Duplicate** (Ctrl+D) inserts a copy after the range. **Crossfade**
+  overlaps the nearest adjacent pair by up to 20 ms. **Trim** (Ctrl+T) keeps the selection.
+  Delete closes the gap on the selected track. Edits leave the original recordings untouched.
+  Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. The limits are 128 clips and 128 undo steps.
+- Space starts or stops preview. **Loop** repeats the selection or the range from the cursor
+  to the end. Each pass starts with fresh effect buffers. The playhead follows submitted
+  audio and can run ahead of the speakers. Click the current lower tab to collapse or expand.
+- Enable the system mic switch before pressing **Record mic**. Recording adds a stereo
+  16-bit take at the cursor. Existing tracks play at source speed without master effects.
+  Headphones help keep the backing out of the mic. Press Stop or Space to finish. The system
+  mic switch ends capture too. V-Media stays sandboxed and has no system mix capture access.
+  Keep the project open until the take is saved. Hardware timing and latency need verification.
 
-- **Timing** changes speed from 50% to 200%, pitch by up to an octave and fine tuning by up to
-  99 cents. Press **Independent** to link speed and pitch like tape. Stop playback before
-  adjusting timing. Timing processing supports 8–192 kHz input.
-- **Mix** adjusts gain, stereo balance and fades at the beginning and end of the track.
-- **EQ** adjusts bass, mids and treble. Centre moves the two crossover frequencies together.
-- **Space** controls reverb mix and decay, delay time and echo level.
-- **Comp** controls threshold, ratio, attack and release. A 1 to 1 ratio disables compression.
+### Mixer and patterns
 
-Adjust Mix, EQ, Space and Comp during playback. Stop to switch **Bypass** for dry preview
-and export. **Reset** restores all track controls. Ctrl+Z undoes a slider adjustment.
-Allow headroom when boosting levels. Peaks above full scale are clipped.
+The **Mixer** switches between the selected track and the synthesized pattern. Set level, pan,
+mute, solo and a shared 250 ms delay send. Clip gain applies to the clip at the cursor.
+Keep headroom on each strip. The mix is limited to the project PCM range before master effects.
+During playback the output meter turns red near full scale.
 
-**Export WAV** (Ctrl+S) writes the entire edit to a new name in Downloads. To export only a passage,
-trim first. With neutral controls, V-Media copies the original interleaved audio bytes. Processing
-keeps the source channel count, sample rate and 16-, 24- or 32-bit PCM format. Effects end at the
-track boundary. The app reads RIFF and recorder RF64 files and writes RF64 when needed.
-It rebuilds the WAV header and omits metadata. Hard cuts can click at discontinuities.
-Export creates a rendered WAV. Reopening it does not restore the controls or undo history.
-Video and compressed audio are outside this first version.
+**Beats** provides kick, snare and hat rows. **Piano roll** covers C4 through C5. Click a cell to
+toggle a sixteenth note. Notes in the same column play together. Choose pattern A–D to edit,
+then click a numbered bar to assign it. Bars sharing a letter play the same pattern. The
+eight bars repeat for the length of the audio. The tempo ranges from 40 to 240 BPM. Tempo
+changes grid timing and synthesized notes while WAV clips keep their position in seconds.
+**Automation** sets 16 repeating volume points for the selected track or pattern. Levels
+interpolate between points. Patterns, mixer levels and automation can change during playback.
+
+### Master effects
+
+Select **Effects** to adjust the full mix. A time selection limits preview. Click a parameter
+value while stopped to type an exact integer. Use **On/Off** to bypass the selected group.
+The arrows move a group in the signal chain. Timing always comes first. **Bypass** skips all
+master effects in preview and export. **Reset** restores master defaults.
+
+- **Timing** changes speed from 50% to 200%, pitch by ±12 semitones and fine tuning by ±99
+  cents. Click **Independent** to link speed and pitch like tape. Stop playback before
+  changing timing. Processing supports input rates from 8 to 192 kHz.
+- **Comp** adjusts linked compression threshold, ratio, attack and release.
+- **EQ** adjusts bass, mid and treble. Centre moves both crossover frequencies together.
+- **Mix** adjusts master gain, stereo balance and fades at the edges of the arrangement.
+- **Space** controls reverb mix, decay, delay time and echo level.
+
+### Saving
+
+**Save song** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
+the **complete recordings, including muted and trimmed material**, current clips, effects,
+patterns and automation. The undo stack is session-only. Use a new name for each version.
+Keep source files available until the save finishes. Reopen the project in an empty window.
+
+**Export WAV** (Ctrl+S) renders the whole arrangement for listening or sharing. The timeline
+uses source time and Length shows processed duration. With reverb or echo active, **Tail**
+can extend the render by two seconds. Unprocessed cuts preserve PCM samples. The app supports
+16-, 24- and 32-bit integer PCM, RIFF and RF64. Export rebuilds the WAV header without metadata.
+A WAV export does not save editable project state.
 
 ## Writer
 

@@ -42,6 +42,7 @@ fi)
 2150 chord 29 31
 2400 key 28
 2750 chord 29 17
+2860 click 485 330
 2950 info
 3150 quit
 END

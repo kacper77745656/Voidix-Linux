@@ -11,7 +11,7 @@
    but without the sandbox, and with the user's home folder as its own: its mount namespace shows the
    files that are root's as the app's (an idmapped mount, see home_view), except the private folders of other apps. Every other app runs in a sandbox: its own mount, process, IPC and host-name namespaces, a fresh
    root holding only /usr (read-only), a few /etc files written for it (plus the app's own from /usr/share/voidix/app-etc/ID), the devices it needs (the GPU's render node; no
-   sound card at all: its sound goes through the one socket of the mixer vaudio, and there is no microphone), /sys read-only, its own /tmp, /run and /var, its folder as
+   sound card at all: its sound goes through the one socket of the mixer vaudio, and microphone access is gated by vaudio), /sys read-only, its own /tmp, /run and /var, its folder as
    /home/app and ~/Downloads as /home/app/Downloads. If the internet was not allowed for it (/etc/voidix/network, asked by
    the shell at its first start) it also gets its own empty network: nothing to connect to.
    Voidix's own apps that must change the system's or the user's files (Settings, the files app) say `user = root` in their

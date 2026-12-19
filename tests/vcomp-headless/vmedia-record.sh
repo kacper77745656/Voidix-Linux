@@ -1,0 +1,78 @@
+#!/bin/sh
+# Private mixer, synthetic microphone and isolated desktop. No hardware input.
+set -eu
+export HH_SCALE=1
+B=${B:-$HOME/vwork/plain}
+APP=${APP:-$B/desktop/vapps/vmedia}
+T=$(mktemp -d /tmp/vmedia-record.XXXXXX)
+mkdir "$T/sock" "$T/Downloads" "$T/trusted.d"
+if [ -z "${VA:-}" ]; then
+ VA=$T/vaudio
+ cc -O2 -o "$VA" core/vaudio/vaudio.c -lasound
+fi
+cc -O2 -fPIC -DPIC -shared -o "$T/mod.so" core/vaudio/pcm_voidix.c -lasound
+printf 'pcm_type.voidix { lib "%s/mod.so" }\n' "$T" > "$T/alsa"
+cat core/vaudio/asound.conf >>"$T/alsa"
+python3 - "$T" <<'PY'
+import sys,struct,wave
+with wave.open(sys.argv[1]+'/backing.wav','wb') as w:
+    w.setparams((2,2,48000,0,'NONE',''))
+    w.writeframes(struct.pack('<hh',1000,-1000)*96000)
+open(sys.argv[1]+'/source','wb').write(struct.pack('<hh',2048,-2048)*96000)
+PY
+echo 0 >"$T/mic"
+"$VA" --listen "$T/va" --sink32 "$T/out" --app vmedia --playing "$T/playing" --recording "$T/recording" --trusted-dir "$T/trusted.d" --trusted-file "$T/trusted" --mic "$T/mic" --capture-source "$T/source" >"$T/va.log" 2>&1 &
+sp=$!
+trap 'kill "$sp" 2>/dev/null || true; wait "$sp" || true; rm -rf "$T"' EXIT
+sleep .15
+python3 - "$T" <<'PY'
+import sys,socket,struct,errno
+for req,code in [(8,errno.ENODEV),(9,errno.EACCES),(11,errno.EACCES)]:
+ with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as s:
+  s.settimeout(2)
+  s.connect(sys.argv[1]+'/va')
+  s.send(struct.pack('III',req,1,8192))
+  assert struct.unpack('III',s.recv(12))[:2]==(3,code)
+PY
+echo 1 >"$T/mic"
+if [ "${OVERDUB:-0}" = 1 ]; then
+ set -- "$T/backing.wav"
+ start="500 click 910 246"
+ stop="1450 info"
+else
+ set --
+ start="500 click 870 526"
+ stop="1450 key 57"
+fi
+cat >"$T/script" <<END
+$start
+$stop
+1850 chord 29 42 31
+2050 key 28
+2550 chord 29 17
+2800 info
+3050 quit
+END
+HH_LOOK="$T" "$B/hh" "$T/sock" /usr/share/fonts/inter "$T/script" 1440 900 >"$T/hh.log" 2>&1 &
+hp=$!
+sleep .15
+VAUDIO_SOCKET="$T/va" HOME="$T" XDG_RUNTIME_DIR="$T/sock" WAYLAND_DISPLAY=wayland-0 VWIN_LOOK_DIR="$T" ALSA_CONFIG_PATH="$T/alsa" timeout 5 "$APP" "$@" &
+ap=$!
+if [ "${OVERDUB:-0}" = 1 ]; then
+ sleep .95
+ echo 0 >"$T/mic"
+fi
+wait "$hp"
+wait "$ap"
+grep -q '^hh: 0 windows' "$T/hh.log"
+python3 - "$T" <<'PY'
+import sys,struct
+import os
+data=open(sys.argv[1]+'/Downloads/Song.vmedia','rb').read()
+if os.getenv('OVERDUB')=='1':
+    assert struct.unpack_from('<q',data,4)==(2,)
+    assert struct.pack('<ii',1000<<16,-1000<<16)*1000 in open(sys.argv[1]+'/out','rb').read()
+    print('Backing playback and mic switch-off during overdub passed')
+assert data.startswith(b'VMP1') and struct.pack('<hh',2048,-2048)*8000 in data
+print('V-Media microphone switch, monitor isolation and recorded project passed')
+PY

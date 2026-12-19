@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m77 (2026-12-19, local preview for m75)
+- V-Media adds portable projects, up to eight audio tracks, microphone takes, clip editing and fades, live mixing, master effect ordering, a step sequencer, piano roll, reusable patterns and volume automation. Save song embeds full recordings. Export WAV renders the mix [voidix-desktop].
+- The sandboxed V-Media app can use microphone input while the system microphone switch is on. System mix capture permissions are unchanged [voidix-core].
+
 ## m76 (2026-12-19, local preview for m75)
 - V-Editor becomes V-Media. WAV files open on one stereo-aware timeline with a time ruler, looping and a track control panel. Adjust speed and pitch independently or link them. Mix, EQ, compression, fades, reverb and delay work during playback. Undo and redo include control changes. Export renders a new WAV and keeps unprocessed edits byte-exact [voidix-desktop].
 - FFmpeg release 4 enables the local filters needed for tempo, pitch and sample rate changes [ffmpeg].

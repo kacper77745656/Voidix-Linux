@@ -1,0 +1,86 @@
+/* cc -Idesktop/vapps tests/arrange.c desktop/vapps/{arrange,project,editwav}.c -lm */
+#include "arrange.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static int16_t pcm[8192],got[16384],before[16384];
+static int count;
+static int fill(void *ctx,wave_sink fn,void *out)
+{
+	(void)ctx;
+	for (int i=0;i<8192;i++) pcm[i]=i+1;
+	return fn(out,(unsigned char *)pcm,4096);
+}
+static int sink(void *ctx,const unsigned char *buf,int n)
+{
+	(void)ctx;
+	assert(n>0 && n<=1024 && count+n<=8192);
+	memcpy(got+count*2,buf,n*4);
+	count+=n;
+	return 1;
+}
+static void render(struct session *d,struct song *s)
+{
+	count=0;
+	struct arrangement a={d,s,0,s->length,-1,NULL};
+	assert(arrange_stream(&a,sink,NULL) && count==s->length);
+}
+int main(void)
+{
+	char dir[]="/tmp/arrange.XXXXXX";
+	assert(mkdtemp(dir) && !chdir(dir));
+	struct source fmt={.rate=48000,.bits=16,.channels=2,.stride=4};
+	assert(write_wave(&fmt,4096,"tone.wav",fill,NULL)==1);
+	struct session d={.names={"First","Second"}};
+	struct song s={.bpm=120,.fx=DEFAULT_FX};
+	assert(wav_read(d.sources,"tone.wav") && add_track(&s,4096,0));
+	s.a=s.b=2048;
+	assert(arrange(&s,0,SPLIT,0) && s.n==2);
+	render(&d,&s);
+	assert(!memcmp(pcm,got,sizeof pcm));
+	struct song copy=s;
+	assert(arrange(&copy,0,CROSSFADE,480) && copy.length==3616);
+	render(&d,&copy);
+	assert(got[3200]>pcm[3200] && got[3200]<pcm[4160]);
+	s.a=0; s.b=2048;
+	assert(arrange(&s,0,DUPLICATE,0) && s.length==6144);
+	render(&d,&s);
+	assert(!memcmp(got,got+4096,8192));
+	assert(arrange(&s,0,REMOVE,0) && s.length==4096);
+	s.a=2048;s.b=4096;
+	assert(arrange(&s,0,MOVE,512) && s.length==4608);
+	render(&d,&s);
+	assert(!got[4100] && got[5120]==pcm[4096]);
+	assert(wav_read(d.sources+1,"tone.wav") && add_track(&s,4096,0));
+	render(&d,&s);
+	assert(got[0]==2 && got[1]==4);
+	s.mixer[1].mute=1;
+	render(&d,&s); assert(got[0]==1);
+	s.mixer[1].mute=0; s.mixer[1].solo=1;
+	render(&d,&s); assert(!memcmp(got,pcm,sizeof pcm));
+	s.mixer[1].automation[0]=-100;
+	render(&d,&s); assert(got[0]==0 && got[1000]<pcm[1000]);
+	s.mixer[1].solo=0;
+	s.steps[0]=1 | (1u<<DRUMS);
+	s.bars[3]=2;
+	s.steps[2*STEPS]=7;
+	s.mixer[0].send=50;
+	s.fx.v[GAIN]=-8;
+	render(&d,&s); assert(got[400]!=pcm[400]);
+	memcpy(before,got,count*4);
+	assert(project_save("test.vmedia",&d,&s)==1 && project_save("test.vmedia",&d,&s)==-1);
+	release_sources(&d,0,2);
+	assert(!unlink("tone.wav"));
+	struct song restored;
+	assert(project_load("test.vmedia",&d,&restored));
+	assert(restored.bars[3]==2 && restored.steps[2*STEPS]==7 && restored.mixer[0].send==50);
+	assert(restored.fx.v[GAIN]==-8 && restored.steps[0]==9);
+	render(&d,&restored); assert(!memcmp(before,got,count*4));
+	release_sources(&d,0,2);
+	assert(!truncate("test.vmedia",3000) && !project_load("test.vmedia",&d,&s));
+	assert(!unlink("test.vmedia") && !chdir("/") && !rmdir(dir));
+	puts("Arrangement, pattern, mixer, automation and portable project passed");
+}

@@ -5,7 +5,7 @@
    The plug-in connects to vaudio (/run/vaudio/sock; vinit starts vaudio when the first connection arrives), receives a
    ring of shared memory (proto.h), copies the app's frames into it and reports the position vaudio has reached.
    Recording works the same way the other way round: the ring is filled by vaudio with the microphone's
-   frames and the plug-in hands them to the app. vaudio refuses the connection unless the app is trusted and the microphone
+   frames and the plug-in hands them to the app. vaudio refuses the connection unless the app has microphone access and the microphone
    is on (snd_pcm_open fails with EACCES or ENODEV), and ends the recording when the microphone is switched off (the next
    read fails with EPIPE and snd_pcm_prepare with ENODEV: the app has to open the device again). Recording is offered with
    read/write access only (no mmap). Set VAUDIO_SOCKET to use another socket (tests). */

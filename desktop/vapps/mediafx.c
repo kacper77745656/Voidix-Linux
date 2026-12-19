@@ -46,32 +46,46 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 		double amp=gain;
 		if (in && t<in) amp*=(double)t/in;
 		if (out && c->length-t<=out) amp*=fmax(0.,(double)(c->length-1-t)/out);
-		/* Link the detector so compression cannot shift the stereo image. */
-		double peak=0;
-		for (int ch=0;samples && ch<channels;ch++) peak=fmax(peak,fabs(samples[ch]/2147483648.));
-		c->envelope+=(peak-c->envelope)*(peak>c->envelope?attack:release);
-		if (slope && c->envelope>threshold) amp*=pow(threshold/c->envelope,slope);
-		for (int ch=0;ch<channels;ch++) {
-			double x=samples?*samples++/2147483648.0:0;
-			c->low[ch]+=l*(x-c->low[ch]);
-			c->high[ch]+=h*(x-c->high[ch]);
-			x=x*mid+c->low[ch]*(bass-mid)+(x-c->high[ch])*(treble-mid);
-			x*=amp;
-			if (channels==2) x*=1-fmax(0,(ch?-1:1)*v[PAN]*0.01);
-			/* Four unequal feedback delays per channel, plus a separate echo. */
-			float *ring=c->ring+ch*c->size*5;
-			double room=0;
-			for (int j=0;j<4;j++,ring+=c->size) {
-				static const int ms[]={29,37,43,53};
-				int tap=1+rate*(ms[j]+2*ch)/1000;
-				double prev=ring[(c->head+c->size-tap)%c->size];
-				ring[c->head]=x+prev*v[DECAY]*0.01;
-				room+=prev;
+		double x[2]={0};
+		if (samples) for (int ch=0;ch<channels;ch++) x[ch]=*samples++/2147483648.;
+		for (int k=0;k<4;k++) {
+			int group=c->r.fx.order[k];
+			if (group==4) {
+				double peak=fmax(fabs(x[0]),fabs(x[1]));
+				c->envelope+=(peak-c->envelope)*(peak>c->envelope?attack:release);
+				if (slope && c->envelope>threshold) {
+					double reduction=pow(threshold/c->envelope,slope);
+					x[0]*=reduction; x[1]*=reduction;
+				}
+				continue;
 			}
-			double repeat=ring[(c->head+c->size-delay)%c->size];
-			ring[c->head]=x+repeat*0.35;
-			x=x*(1-wet)+wet*room*0.25+echo*repeat;
-			uint32_t pcm=(int32_t)llround(fmin(2147483647.,fmax(-2147483648.,x*2147483648.)));
+			for (int ch=0;ch<channels;ch++) {
+				if (group==1) {
+					x[ch]*=amp;
+					if (channels==2) x[ch]*=1-fmax(0,(ch?-1:1)*v[PAN]*0.01);
+				} else if (group==2) {
+					c->low[ch]+=l*(x[ch]-c->low[ch]);
+					c->high[ch]+=h*(x[ch]-c->high[ch]);
+					x[ch]=x[ch]*mid+c->low[ch]*(bass-mid)+(x[ch]-c->high[ch])*(treble-mid);
+				} else if (group==3) {
+					/* Four unequal feedback delays per channel, plus a separate echo. */
+					float *ring=c->ring+ch*c->size*5;
+					double room=0;
+					for (int j=0;j<4;j++,ring+=c->size) {
+						static const int ms[]={29,37,43,53};
+						int tap=1+rate*(ms[j]+2*ch)/1000;
+						double prev=ring[(c->head+c->size-tap)%c->size];
+						ring[c->head]=x[ch]+prev*v[DECAY]*0.01;
+						room+=prev;
+					}
+					double repeat=ring[(c->head+c->size-delay)%c->size];
+					ring[c->head]=x[ch]+repeat*0.35;
+					x[ch]=x[ch]*(1-wet)+wet*room*0.25+echo*repeat;
+				}
+			}
+		}
+		for (int ch=0;ch<channels;ch++) {
+			uint32_t pcm=(int32_t)llround(fmin(2147483647.,fmax(-2147483648.,x[ch]*2147483648.)));
 			for (int k=0;k<s->bits/8;k++)
 				buf[i*s->stride+ch*s->bits/8+k]=pcm>>(32-s->bits+8*k);
 		}
@@ -158,20 +172,30 @@ static int dry(const struct effects *fx)
 	       !v[LOW] && !v[MID] && !v[HIGH] && !v[WET] && !v[ECHO] && v[RATIO]==1;
 }
 
+static int read_input(struct render *r,wave_sink sink,void *out)
+{
+	if (r->input) return r->input(r->context,sink,out);
+	return stream(r->s,r->cut,r->a,r->b,sink,out);
+}
+
 int process_audio(void *ctx,wave_sink sink,void *out)
 {
 	struct render *r=ctx;
-	if (!r->update && dry(&r->fx)) return stream(r->s,r->cut,r->a,r->b,sink,out);
+	if (!r->update && dry(&r->fx)) return read_input(r,sink,out);
 	int speed=r->fx.v[SPEED];
 	struct chain c={.r=*r,.sink=sink,.out=out,.total=duration(r->b-r->a,speed),
 	                .offset=r->a?duration(r->a,speed):0,.length=duration(r->cut->length,speed),
 	                .size=r->s->rate/2+2};
 	c.ring=calloc(c.size*5*r->s->channels,sizeof(float));
-	int ok=c.ring && timing(&c) && stream(r->s,r->cut,r->a,r->b,feed,&c);
+	int ok=c.ring && timing(&c) && read_input(r,feed,&c);
 	/* Give the overlap windows silence beyond the end, then trim to the requested length. */
 	if (ok && c.graph) {
 		for (int i=0;i<r->s->rate/4 && ok && c.written<c.total;i+=1024) ok=feed(&c,NULL,1024);
 		if (ok) ok=feed(&c,NULL,0);
+		while (ok && c.written<c.total) ok=mix(&c,NULL,1024);
+	}
+	if (ok && r->fx.tail && (r->fx.v[WET] || r->fx.v[ECHO])) {
+		c.total+=2*r->s->rate;
 		while (ok && c.written<c.total) ok=mix(&c,NULL,1024);
 	}
 	free(c.ring);
@@ -183,6 +207,8 @@ int process_audio(void *ctx,wave_sink sink,void *out)
 int save_mix(struct render *r,const char *path)
 {
 	if (r->a!=0 || r->b!=r->cut->length) return 0;
-	if (dry(&r->fx)) return export_wave(r->s,r->cut,path);
-	return write_wave(r->s,duration(r->cut->length,r->fx.v[SPEED]),path,process_audio,r);
+	if (!r->input && dry(&r->fx)) return export_wave(r->s,r->cut,path);
+	Frame total=duration(r->cut->length,r->fx.v[SPEED]);
+	if (r->fx.tail && (r->fx.v[WET] || r->fx.v[ECHO])) total+=2*r->s->rate;
+	return write_wave(r->s,total,path,process_audio,r);
 }

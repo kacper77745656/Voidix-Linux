@@ -22,7 +22,7 @@
    time vaudio looks (review 2026-11-10: with the old way, a connection made by a child that had already ended looked
    like "not an app" and was allowed to record).
 
-   Recording: the same socket takes VA_HELLO_CAPTURE. Only a trusted app (the files in
+   Recording: the same socket takes VA_HELLO_CAPTURE. Microphone clients include sandboxed V-Media, trusted apps (the files in
    /usr/share/voidix/trusted.d and /etc/voidix/trusted, the same list vapp uses) and root's own programs
    (the terminal) may record, and only while vpower says the microphone is on (/run/vpower/mic holds 1); otherwise the
    connection is answered with an error (EACCES, ENODEV) and the app's recording fails. The microphone is opened only while
@@ -565,7 +565,7 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 		return;
 	}
 	if (capture) {
-		if (!may_record(c)) {
+		if (!may_record(c) && !(c->who == WHO_APP && !strcmp(c->app, "vmedia"))) {
 			if (c->who == WHO_OTHER) say("vaudio: a program of user %u asked to record: refused (not an app, not the system)\n", (unsigned)c->uid);
 			else say("vaudio: %s asked to record: refused (not a trusted app)\n", c->app);
 			send_msg(c->fd, VA_ERR, EACCES, 0, -1);
@@ -789,8 +789,8 @@ static int listed_in(const char *path, const char *id)
 }
 
 /* May this client record? Root's own programs may (the terminal, Voidix's root apps: root could open the sound card itself
-   anyway). An app may if it is trusted (the packages' own apps and the user's list); every sandboxed app is refused, and so
-   is any other user. (In tests, an app with no name stands for "not an app".) */
+   anyway). An app may if it is trusted (the packages' own apps and the user's list); hello handles the separate V-Media
+   microphone permission. Other sandboxed clients cannot record. (In tests, an app with no name stands for "not an app".) */
 static int may_record(const struct client *c)
 {
 	const char *app = c->app;

@@ -58,6 +58,28 @@ static void levels(struct render r)
 	assert(!unlink("levels.wav"));
 }
 
+static void routing(struct render r)
+{
+	struct source mix;
+	r.fx.v[ECHO]=60;
+	r.fx.v[FADE_OUT]=500;
+	r.fx.tail=1;
+	assert(save_mix(&r,"tail.wav")==1 && wav_read(&mix,"tail.wav"));
+	assert(mix.frames==192000);
+	assert(pread(mix.fd,pcm,192000*8,mix.offset)==192000*8);
+	assert(pcm[96017][0]!=0);
+	close(mix.fd);
+	assert(!unlink("tail.wav"));
+	/* Put the fade after the echo to silence the tail. */
+	r.fx.order[2]=3;
+	r.fx.order[3]=1;
+	assert(save_mix(&r,"last.wav")==1 && wav_read(&mix,"last.wav"));
+	assert(pread(mix.fd,pcm,192000*8,mix.offset)==192000*8);
+	assert(!pcm[96017][0]);
+	close(mix.fd);
+	assert(!unlink("last.wav"));
+}
+
 int main(void)
 {
 	char dir[]="/tmp/mediafx.XXXXXX";
@@ -66,8 +88,9 @@ int main(void)
 	assert(write_wave(&s,96000,"tone.wav",tone_source,NULL)==1);
 	assert(wav_read(&s,"tone.wav"));
 	struct cut cut={.length=96000,.n=1,.parts={{0,96000}}};
-	struct render r={&s,&cut,0,96000,DEFAULT_FX,NULL};
+	struct render r={&s,&cut,0,96000,DEFAULT_FX,NULL,NULL,NULL};
 	levels(r);
+	routing(r);
 	check(r,200,0,0,440);
 	check(r,50,0,0,440);
 	check(r,100,12,0,880);
