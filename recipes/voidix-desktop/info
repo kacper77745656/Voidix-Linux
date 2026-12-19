@@ -1,9 +1,9 @@
 name        = voidix-desktop
-version     = 0.97
+version     = 0.98
 release     = 1
 description = Wayland compositor, shell, UI toolkit and desktop applications
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
-source      = voidix-desktop-0.97.tar.gz
-sha256      = 71e533b3aecb6f0d1a428b3e7e1f9904b9293fb8bc2cad20dd519fd9b5d6366f
-needs       = inter-font mesa xwayland libxcb poppler libjpeg-turbo libva intel-media-driver util-linux-libs
-build-needs = util-linux util-linux-libs libva libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2
+source      = voidix-desktop-0.98.tar.gz
+sha256      = 39a476e8a829c61438e133ed84c8c4b100bfe6292690e31c144d6f99848b22bc
+needs       = inter-font mesa xwayland libxcb poppler libjpeg-turbo libva intel-media-driver util-linux-libs alsa-lib
+build-needs = util-linux util-linux-libs libva libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2 alsa-lib

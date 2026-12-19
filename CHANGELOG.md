@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m74 (2026-12-19, local preview for m73)
+- V-Editor opens mono and stereo PCM WAV files from Files or Downloads. Select and preview audio, zoom, trim or delete, undo and redo, then export a new WAV with the original sample rate, channel count and bit depth [voidix-desktop].
+
 ## m73 (2026-12-19, local preview; new boot file)
 - Spotify buffers 200 ms at the ALSA connection and uses Voidix's own band-limited converter when the music is not at 48 kHz. The mixer preserves 32-bit samples, retains unwritten parts of a period and uses 24-/32-bit device formats where supported [spotify, voidix-core].
 - USB Audio Class headphones, DACs and audio interfaces are supported by the boot file. The mixer prefers a connected analog headset, USB audio, HDMI/DisplayPort, then onboard speakers. System volume and mute apply to USB and HDMI audio [EFI, voidix-core].

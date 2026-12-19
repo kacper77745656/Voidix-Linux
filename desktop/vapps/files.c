@@ -237,6 +237,7 @@ static int find_app(const char *id)
 
 /* Default readers, then a compatibility reader while the native package is absent. */
 static const struct { const char *ext, *app, *fallback; } openers[] = {
+	{ "wav", "veditor" },
 	{ "txt", "writer" }, { "vxd", "writer" }, { "vxs", "spreadsheet" }, { "vxb", "database" },
 	{ "png", "image", "chromium" }, { "jpg", "image", "chromium" }, { "jpeg", "image", "chromium" },
 	{ "webp", "image", "chromium" }, { "gif", "chromium" },

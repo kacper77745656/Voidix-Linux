@@ -35,6 +35,25 @@ clip was silent or the recorder dropped audio.
 Stopping, closing the window, Ctrl+W or the session ending finishes and keeps the file. If the sound service goes away during
 a video, the rest of its sound track is silence.
 
+## V-Editor
+
+From Files, open a WAV in **Gallery → Audio → Recordings** or drop it on an empty V-Editor window.
+Files copies recordings outside Downloads into Downloads for the sandbox. **Open WAV** (Ctrl+O)
+lists WAV files in Downloads. Each window edits one file. Keep the source available until export.
+
+Drag across the waveform to select a range. Click to place the cursor. Left and Right move one frame,
+and Shift+Left or Shift+Right adjusts the selection end. Space previews the selection or plays from
+the cursor. Space again stops. The cursor follows frames sent to the audio device, which can be ahead
+of what you hear. Esc clears a selection when stopped. **Zoom selection** enlarges the range and F fits
+the entire edit. **Trim** (Ctrl+T) keeps the selected frames. Delete removes them. Ctrl+Z undoes,
+Ctrl+Shift+Z or Ctrl+Y redoes. A window holds up to 128 edits.
+
+**Export WAV** (Ctrl+S) writes the entire edit to a new name in Downloads. To export only a passage,
+trim first. V-Editor copies the original interleaved audio bytes, preserving mono or stereo, sample rate
+and 16-, 24- or 32-bit integer PCM. It reads RIFF and recorder RF64 files and writes RF64 when needed.
+It rebuilds the WAV header and omits metadata. Hard cuts can click at discontinuities. Preview conversion
+and device volume do not affect export. Video and compressed audio are outside this first version.
+
 ## Writer
 
 Open an existing document and choose **Insert**. Start a 2 × 2 or 3 × 3 table.
