@@ -208,13 +208,14 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 }
 
 /* What the app's description file (/usr/share/apps/ID.app, written by its package) says that the compositor needs:
-   - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no buttons over it
-    ;
+   - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no buttons over it.
+   - "buttons = X,Y": centre of the first compositor button, for apps with navigation in the corner.
    - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app. Anything else (missing, not a number, out of range) is 1.
    The app id is untrusted text: only a plain file name is looked up. */
-static void app_file_settings(const char *id, int *own_top, double *scroll)
+static void app_file_settings(const char *id, int *own_top, double *scroll, int *dot_x, int *dot_y)
 {
 	*own_top = 0;
+	*dot_x = *dot_y = 0;
 	*scroll = 1.0;
 	size_t n = strlen(id);
 	if (n == 0 || n > 64 || id[0] == '.') return;
@@ -232,7 +233,15 @@ static void app_file_settings(const char *id, int *own_top, double *scroll)
 		char k[32], v[32];
 		if (sscanf(line, " %31[a-z] = %31s", k, v) != 2) continue;
 		if (!strcmp(k, "titlebar")) *own_top = !strcmp(v, "app");
-		else if (!strcmp(k, "scroll")) {
+		else if (!strcmp(k, "buttons")) {
+			int x, y;
+			char extra;
+			if (sscanf(v, "%4d,%4d%c", &x, &y, &extra) == 2 &&
+			    x >= LOOK_DOT_STEP / 2 && x <= 512 && y >= LOOK_DOT_STEP / 2 && y <= 96) {
+				*dot_x = x;
+				*dot_y = y;
+			}
+		} else if (!strcmp(k, "scroll")) {
 			char *end;
 			double d = strtod(v, &end);
 			if (end != v && *end == 0 && d >= 0.1 && d <= 1.0) *scroll = d;
@@ -248,8 +257,11 @@ static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, cons
 	(void)c;
 	struct window *w = wl_resource_get_user_data(r);
 	snprintf(w->app_id, sizeof w->app_id, "%s", id);
-	int own;
-	app_file_settings(w->app_id, &own, &w->scroll_touchpad);
+	int own, x, y;
+	app_file_settings(w->app_id, &own, &w->scroll_touchpad, &x, &y);
+	if (w->mapped && (x != w->dot_x || y != w->dot_y)) srv_damage_window(w->srv, w);
+	w->dot_x = x;
+	w->dot_y = y;
 	if (own != w->own_top) {
 		if (w->mapped) srv_damage_window(w->srv, w);
 		w->own_top = own;

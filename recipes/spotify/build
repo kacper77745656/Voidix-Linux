@@ -28,6 +28,9 @@ for lib in libayatana-indicator3.so.7 libayatana-ido3-0.4.so.0 libdbusmenu-glib.
 	${CC:-gcc} $CFLAGS -shared -fPIC -x c /dev/null -Wl,-soname,"$lib" $LDFLAGS -o "$app/tray/$lib"
 done
 
+# Keep the playback adapter private alongside the indicator libraries.
+${CC:-gcc} $CFLAGS -shared -fPIC spotify-audio.c -Wl,-soname,libpulse.so.0 $LDFLAGS -lasound -pthread -o "$app/tray/libpulse.so.0"
+
 cat > "$DEST/usr/bin/spotify" <<'SH'
 #!/bin/sh
 export GDK_BACKEND=wayland
@@ -69,10 +72,12 @@ case "$1" in
 esac
 SH
 chmod 755 "$DEST/usr/bin/spotify" "$app/bin/xdg-open"
+# Leave room for the menu and navigation arrows.
 cat > "$DEST/usr/share/apps/spotify.app" <<'APP'
 name = Spotify
 windows = one
 command = /usr/bin/spotify
 icon = /usr/lib/spotify/icons/spotify-linux-256.png
+buttons = 160,32
 scroll = 0.5
 APP

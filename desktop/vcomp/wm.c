@@ -94,22 +94,24 @@ void srv_damage_window(struct srv *s, struct window *w)
 
 int window_corner_phys(const struct srv *s, const struct window *w) { return window_radius(w) * s->out.scale; }
 
-/* The dots' rectangles (logical), in the order of enum zone: 0 minimise, 1 maximise, 2 close. Each is the dot's square of
-   LOOK_DOT_STEP around its centre (what takes the click); left to right they are close, maximise, minimise. */
-static void button_rects(const struct window *w, struct rect out[3])
-{
-	struct rect c = window_content_rect(w);
-	static const int zone_dot[3] = { LOOK_DOT_MIN, LOOK_DOT_MAX, LOOK_DOT_CLOSE };
-	for (int i = 0; i < 3; i++) {
-		int cx = c.x + LOOK_DOT_X + zone_dot[i] * LOOK_DOT_STEP, cy = c.y + LOOK_TOP / 2;
-		out[i] = (struct rect){ cx - LOOK_DOT_STEP / 2, cy - LOOK_DOT_STEP / 2, LOOK_DOT_STEP, LOOK_DOT_STEP };
-	}
-}
-
+/* Drawing, hover damage and input must agree on the space reserved by the app. */
 static struct rect dots_rect(const struct window *w)
 {
 	struct rect c = window_content_rect(w);
-	return (struct rect){ c.x + LOOK_DOT_X - LOOK_DOT_STEP / 2, c.y + LOOK_TOP / 2 - LOOK_DOT_STEP / 2, 3 * LOOK_DOT_STEP, LOOK_DOT_STEP };
+	int x = w->dot_x ? w->dot_x : LOOK_DOT_X;
+	int y = w->dot_y ? w->dot_y : LOOK_TOP / 2;
+	int width = 3 * LOOK_DOT_STEP;
+	return (struct rect){ c.x + MAX(0, MIN(x - LOOK_DOT_STEP / 2, c.w - width)),
+	                      c.y + MAX(0, MIN(y - LOOK_DOT_STEP / 2, c.h - LOOK_DOT_STEP)),
+	                      width, LOOK_DOT_STEP };
+}
+
+static void button_rects(const struct window *w, struct rect out[3])
+{
+	struct rect r = dots_rect(w);
+	static const int zone_dot[3] = { LOOK_DOT_MIN, LOOK_DOT_MAX, LOOK_DOT_CLOSE };
+	for (int i = 0; i < 3; i++)
+		out[i] = (struct rect){ r.x + zone_dot[i] * LOOK_DOT_STEP, r.y, LOOK_DOT_STEP, LOOK_DOT_STEP };
 }
 
 static void damage_logical(struct srv *s, struct rect r) { srv_damage_phys(s, phys(s, r)); }

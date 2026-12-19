@@ -16,6 +16,7 @@ app = dest / "usr/lib/spotify"
 entry = dest / "usr/share/apps/spotify.app"
 fields = dict(line.split(" = ") for line in entry.read_text().splitlines())
 assert fields["name"] == "Spotify"
+assert fields["buttons"] == "160,32"
 assert fields["command"] == "/usr/bin/spotify"
 assert os.access(dest / fields["command"].lstrip("/"), os.X_OK)
 assert (dest / fields["icon"].lstrip("/")).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")

@@ -231,6 +231,7 @@ struct window {
 	int x, y;                               /* where the geometry's top-left corner is (logical) */
 	char title[256], app_id[128];           /* from the app: untrusted text */
 	double scroll_touchpad;                 /* the app's share of two-finger touchpad scrolling (its .app file: scroll = F), 1 = all */
+	int dot_x, dot_y;                      /* optional first button centre in logical window coordinates */
 	int own_top;                            /* the app draws its own top row with the window buttons (its .app file says
 	                                           titlebar = app): no title strip, border or corners from us */
 	int maximized, fullscreen;

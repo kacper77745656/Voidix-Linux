@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m71 (2026-12-19, local preview)
+- Added a private Spotify playback adapter that sends audio to vaudio through ALSA. Signed-in playback still needs a hardware check [spotify].
+- Moved Spotify’s window buttons away from the menu and navigation arrows [voidix-desktop, spotify].
+
 ## m70 (2026-12-19, local preview)
 - Fixed incomplete redraws in scaled windows, including Spotify’s missing sign-in controls at 2× [voidix-desktop].
 - Spotify uses Voidix window buttons and opens its sign-in page in Chromium inside Spotify’s sandbox [spotify].
