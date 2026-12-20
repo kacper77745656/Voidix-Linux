@@ -107,6 +107,23 @@ int main(void)
 	assert(read_midi("held.mid",&readback,&bpm,&beats)==2);
 	assert(readback.ties[1]==(1ULL<<39));
 	assert(!unlink("held.mid"));
+	notes.tonic=2;
+	notes.sequence[0].length[7]=64;
+	notes.sequence[0].steps[8*PATTERN_STEPS-1]=1ULL<<39;
+	notes.sequence[0].strum=1;
+	notes.sequence[0].stagger=25;
+	notes.sequence[0].attack=32;
+	notes.mixer[0].chain[1]=(struct unit){CHORUS,41,1};
+	notes.mixer[0].enabled=1<<2;
+	notes.mixer[0].curve[2][127]=95;
+	assert(project_save("rack.vmedia",&synth,&notes)==1);
+	assert(project_load("rack.vmedia",&d,&again));
+	assert(again.sequence[0].steps[511]==(1ULL<<39) && again.sequence[0].length[7]==64);
+	assert(again.sequence[0].attack==32 && again.tonic==2 && again.sequence[0].stagger==25);
+	assert(again.mixer[0].chain[1].kind==CHORUS && again.mixer[0].chain[1].bypass);
+	assert(again.mixer[0].curve[2][127]==95);
+	release_sources(&d,0,1);
+	assert(!unlink("rack.vmedia"));
 	assert(!chdir("/") && !rmdir(dir));
 	puts("Tempo, MIDI, FLAC, samples, VMP4/5, loop library, region merging and held notes passed");
 }

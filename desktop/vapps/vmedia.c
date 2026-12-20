@@ -15,13 +15,14 @@
 #include <math.h>
 #include <unistd.h>
 #include "studio_bank.h"
+#include "studio_mp3.h"
 
 static struct vui ui;
 static struct session session={.sources={{.fd=-1}}};
 #define src session.sources[0]
 static struct song history[129], frozen;
 static struct arrangement arrangement;
-enum { EFFECTS, MIXER, BEATS, ROLL, AUTOMATION, SIMPLE, WAVE };
+enum { EFFECTS, MIXER, BEATS, ROLL, AUTOMATION, SIMPLE, WAVE, RACK, CURVES };
 static int dock_size, resizing, last_hit=-1, last_x,last_y, context_clip=-1;
 static uint32_t last_time;
 static char layout_path[4352];
@@ -40,7 +41,19 @@ static pthread_t preview_thread;
 static atomic_int preview_stop;
 static int pitch_base=36, scale_lock, chord, grid_zoom, typing, step_cursor;
 static int midi_fd=-1, midi_status, midi_key=-1;
-static int export_type, autosave=1, dirty;
+static int print_mode, print_menu;
+static const char *print_names[]={"Bounce","CHOW Tape","ToTape6","ToVinyl4"};
+static int export_type, autosave=1, dirty, freezing, new_rate=48000, buffer_ms=200;
+static atomic_int buffer_frames, cpu_usage;
+static long long cpu_start;
+static Frame cpu_frames;
+
+static long long thread_time(void)
+{
+	struct timespec t;
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)) return 0;
+	return t.tv_sec*1000000000LL+t.tv_nsec;
+}
 static long long due;
 static int recovery_lock=-1, recovering;
 static char recovery_dir[4200];
@@ -54,7 +67,7 @@ static int has_copy;
 static int levels[TRACKS], master_level;
 static atomic_int peak_levels[TRACKS];
 static const char *hint;
-static const char *suffixes[]={".wav",".flac",".mid"};
+static const char *suffixes[]={".wav",".flac",".mid",".stems",".mp3"};
 static const char *snap_names[]={"Free","1/16","1/8","Beat","Bar"};
 static const char *kits[]={"Studio","Deep","Bright"};
 static char search[64];
@@ -79,7 +92,7 @@ static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS,
 static struct dirent **files;
 static int count, scroll_y;
 
-static enum { IDLE, PLAY, WRITE, SCAN, RECORD, IMPORT, BOUNCE } job;
+static enum { IDLE, PLAY, WRITE, SCAN, RECORD, IMPORT, LOOP_SAVE, LOOP_LOAD, BOUNCE } job;
 static int done[2], result;
 static pthread_t worker;
 static atomic_int cancel;
@@ -193,6 +206,9 @@ static int listen_pcm(void *ctx, const unsigned char *buf, int n)
 	if (sent>to) sent=to;
 	position=sent;
 	if (sent-notified>=src.rate/12) {
+		long long now=thread_time();
+		if (played>cpu_frames) cpu_usage=(int)lround((now-cpu_start)*1e-7*src.rate/(played-cpu_frames));
+		cpu_start=now; cpu_frames=played;
 		notified=sent;
 		if (!atomic_exchange(&pending,1)) {
 			ssize_t written=write(done[1],"+",1);
@@ -357,6 +373,7 @@ static int capture(void)
 
 static void fit(void);
 static void stop_preview(void);
+static const char *track_name(int id);
 static void insert(struct source t,const char *title,Frame at,int instrument)
 {
 	if (DOC.tracks>=TRACKS || DOC.n>=CLIPS || t.frames<1 || t.frames>MAX_FRAMES-at ||
@@ -390,7 +407,7 @@ static void insert(struct source t,const char *title,Frame at,int instrument)
 
 static void add_instrument(int instrument,int preset)
 {
-	int rate=DOC.tracks?src.rate:48000, bpm=DOC.bpm?DOC.bpm:120;
+	int rate=DOC.tracks?src.rate:new_rate, bpm=DOC.bpm?DOC.bpm:120;
 	Frame at=DOC.a, frames=beat_frame(rate,bpm,bar_beats(&DOC)*4);
 	if (DOC.tracks>=TRACKS || DOC.n>=CLIPS || !frames || at>MAX_FRAMES-frames) return;
 	struct source t={.fd=-1,.rate=rate,.bits=DOC.tracks?src.bits:24,
@@ -488,6 +505,48 @@ failed:
 	autosave=0; strcpy(message,"Recovery unavailable. Save your project manually."); refresh();
 }
 
+#ifdef VMEDIA_PRINT
+#include <sys/wait.h>
+#include <spawn.h>
+static int print_effect(struct source *t)
+{
+	char helper[4096],path[]="/tmp/vmedia-effect-XXXXXX";
+	ssize_t len=readlink("/proc/self/exe",helper,sizeof helper-40);
+	if (len<0 || len>=(int)sizeof helper-40) return 0;
+	helper[len]=0;
+	strcpy(strrchr(helper,'/')+1,"../../audio/vmedia-print");
+	char mode[12],rate[12],bits[12],nc[12],frames[32];
+	snprintf(mode,sizeof mode,"%d",print_mode);
+	snprintf(rate,sizeof rate,"%d",t->rate);
+	snprintf(bits,sizeof bits,"%d",t->bits);
+	snprintf(nc,sizeof nc,"%d",t->channels);
+	snprintf(frames,sizeof frames,"%lld",(long long)t->frames);
+	char *args[]={helper,mode,rate,bits,nc,frames,NULL};
+	int output_fd=mkstemp(path);
+	if (output_fd<0) return 0;
+	unlink(path);
+	pid_t child;
+	posix_spawn_file_actions_t actions;
+	if (posix_spawn_file_actions_init(&actions)) { close(output_fd); return 0; }
+	int ok=lseek(t->fd,0,SEEK_SET)==0 &&
+	       !posix_spawn_file_actions_adddup2(&actions,t->fd,STDIN_FILENO) &&
+	       !posix_spawn_file_actions_adddup2(&actions,output_fd,STDOUT_FILENO) &&
+	       !posix_spawn_file_actions_addclosefrom_np(&actions,3) &&
+	       !posix_spawn(&child,helper,&actions,NULL,args,environ);
+	posix_spawn_file_actions_destroy(&actions);
+	if (ok) {
+		int status;
+		pid_t result;
+		do result=waitpid(child,&status,0); while (result<0 && errno==EINTR);
+		ok=result==child && WIFEXITED(status) && !WEXITSTATUS(status) &&
+		   !fstat(output_fd,&t->original) && t->original.st_size==t->stride*t->frames;
+	}
+	if (!ok) { close(output_fd); return 0; }
+	close(t->fd); t->fd=output_fd;
+	return 1;
+}
+#endif
+
 static int bounce_pcm(void *ctx,const unsigned char *buf,int frames)
 {
 	struct source *t=ctx;
@@ -495,11 +554,62 @@ static int bounce_pcm(void *ctx,const unsigned char *buf,int frames)
 	return !cancel && write(t->fd,buf,bytes)==bytes;
 }
 
+static int write_stems(void)
+{
+	if (mkdir(output,0700)) return errno==EEXIST?-1:0;
+	int made=0;
+	char path[4700];
+	struct render stem=audio;
+	stem.fx=DEFAULT_FX;
+	frozen.master=0;
+	for (int i=0;i<frozen.tracks;i++) {
+		for (int j=0;j<=TRACKS;j++) {
+			frozen.mixer[j].mute=j!=i;
+			frozen.mixer[j].solo=j==i;
+		}
+		snprintf(path,sizeof path,"%s/%02d.wav",output,i+1);
+		if (cancel || save_mix(&stem,path)!=1) break;
+		made++;
+	}
+	if (made==frozen.tracks) return 1;
+	while (made) {
+		snprintf(path,sizeof path,"%s/%02d.wav",output,made--);
+		unlink(path);
+	}
+	rmdir(output);
+	return 0;
+}
+
+static struct song phrase_song;
+static struct session phrase_data;
+static char phrase_path[4608];
+static void add_phrase(const char *path);
+
+static int render_phrase(void)
+{
+	struct source input=phrase_data.sources[0];
+	struct cut range={.length=input.frames,.n=1,.parts={{0,input.frames}}};
+	struct render r={&input,&range,0,input.frames,DEFAULT_FX};
+	r.tempo_ratio=(double)frozen.bpm/phrase_song.bpm;
+	r.destination_rate=frozen.tracks?src.rate:input.rate;
+	int delta=frozen.tonic-phrase_song.tonic;
+	r.fx.v[PITCH]=delta>6?delta-12:delta< -6?delta+12:delta;
+	char path[]="/tmp/vmedia-loop-XXXXXX";
+	take=input; take.offset=0; take.rate=r.destination_rate; take.fd=mkstemp(path);
+	if (take.fd<0) return 0;
+	unlink(path);
+	if (!process_audio(&r,bounce_pcm,&take) || fstat(take.fd,&take.original)) return 0;
+	take.frames=take.original.st_size/take.stride;
+	return take.frames>0 && take.frames<=MAX_FRAMES-from;
+}
+
 static void *run(void *unused)
 {
 	(void)unused;
 	result=0;
-	if (job==IMPORT) {
+	if (job==LOOP_SAVE) result=project_save(phrase_path,&phrase_data,&phrase_song)==1;
+	else if (job==LOOP_LOAD) result=render_phrase();
+	else if (job==IMPORT) {
 		music_play(&decoder);
 		result=!decoder.error && !fstat(take.fd,&take.original);
 	} else if (job==BOUNCE) {
@@ -510,12 +620,19 @@ static void *run(void *unused)
 			unlink(path);
 			take.frames=to-from; take.offset=0;
 			result=arrange_stream(&arrangement,bounce_pcm,&take) && !fstat(take.fd,&take.original);
+#ifdef VMEDIA_PRINT
+			if (result && print_mode) result=print_effect(&take);
+#endif
 		}
 	}
 	else if (job==WRITE) {
 		if (project) result=project_save(output,&session,&frozen);
 		else if (export_type==1) result=write_flac(output,&audio);
 		else if (export_type==2) result=write_midi(output,&frozen,src.rate);
+		else if (export_type==3) result=write_stems();
+#ifdef VMEDIA_LAME
+		else if (export_type==4) result=write_mp3(output,&audio);
+#endif
 		else result=save_mix(&audio,output);
 	}
 	else if (job==RECORD) result=capture();
@@ -533,11 +650,15 @@ static void *run(void *unused)
 		snd_pcm_t *pcm;
 		if (!snd_pcm_open(&pcm,"default",SND_PCM_STREAM_PLAYBACK,0)) {
 			if (!snd_pcm_set_params(pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,
-			                        src.channels,src.rate,1,200000))
+			                        src.channels,src.rate,1,buffer_ms*1000)) {
+				snd_pcm_uframes_t frames,period;
+				buffer_frames=snd_pcm_get_params(pcm,&frames,&period)?0:frames;
 				do {
+					cpu_start=thread_time(); cpu_frames=0;
 					played=0; notified=position=from;
 					result=process_audio(&audio,listen_pcm,pcm);
 				} while (result && loop && !cancel);
+			}
 			if (!result || cancel) snd_pcm_drop(pcm);
 			else result=snd_pcm_drain(pcm)>=0;
 			snd_pcm_close(pcm);
@@ -583,7 +704,21 @@ static void finished(struct vwin *w, int fd, void *ud)
 		refresh(); return;
 	}
 	pthread_join(worker,NULL);
-	if (job==IMPORT) {
+	if (job==LOOP_SAVE) {
+		if (result) { add_phrase(phrase_path); strcpy(message,"Saved audio clip in Loops."); }
+		else strcpy(message,"Could not save this audio loop.");
+	} else if (job==LOOP_LOAD) {
+		release_sources(&phrase_data,0,1);
+		if (result) {
+			int first=!DOC.tracks;
+			insert(take,phrase_song.title[0],from,AUDIO_TRACK);
+			if (first) { saved=-1; dirty=1; }
+			strcpy(DOC.clips[DOC.n-1].title,phrase_song.title[0]);
+		} else {
+			if (take.fd>=0) close(take.fd);
+			strcpy(message,"Could not stretch the audio loop.");
+		}
+	} else if (job==IMPORT) {
 		if (result) {
 			take.channels=decoder.channels;
 			take.stride=take.channels*4;
@@ -597,9 +732,19 @@ static void finished(struct vwin *w, int fd, void *ud)
 		}
 	} else if (job==BOUNCE) {
 		if (result) {
-			insert(take,"Bounce",from,AUDIO_TRACK);
-			DOC.mixer[selected].mute=1;
-			strcpy(message,"Bounce added muted. Solo it and unmute to compare.");
+			int original=selected;
+			insert(take,freezing?"Frozen audio":print_names[print_mode],from,AUDIO_TRACK);
+			if (freezing) {
+				DOC.mixer[selected].frozen_from=original+1;
+				DOC.mixer[selected].solo=DOC.mixer[original].solo;
+				DOC.mixer[original].solo=0;
+				DOC.mixer[original].mute=1;
+				snprintf(DOC.title[selected],48,"Frozen %.39s",track_name(original));
+				strcpy(message,"Original muted. Right-click the frozen track to thaw.");
+			} else {
+				DOC.mixer[selected].mute=1;
+				strcpy(message,"Bounce added muted. Solo it and unmute to compare.");
+			}
 		} else {
 			if (take.fd>=0) close(take.fd);
 			strcpy(message,"Bounce failed. Check the source and free space.");
@@ -660,6 +805,7 @@ static void start(int task, Frame a, Frame b)
 	job=task;
 	if (pthread_create(&worker,NULL,run,NULL)) {
 		job=IDLE;
+		if (task==LOOP_LOAD) release_sources(&phrase_data,0,1);
 		strcpy(message,"Could not start audio work.");
 	}
 	refresh();
@@ -890,7 +1036,7 @@ static int closing(struct vwin *w)
 {
 	(void)w;
 	if (job==RECORD) { cancel=1; return 0; }
-	if (saving || job==WRITE || job==BOUNCE || job==IMPORT) return 0;
+	if (saving || job==WRITE || job==BOUNCE || job==LOOP_SAVE || job==LOOP_LOAD || job==IMPORT) return 0;
 	if (saved==index_now) return 1;
 	page=DISCARD; if (job==PLAY) cancel=1; dragging=0; refresh();
 	return 0;
@@ -1136,7 +1282,7 @@ static void action(unsigned key)
 static void key(struct vwin *w, unsigned k, uint32_t ch, int mods)
 {
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
-	if (resizing || stretching>=0 || loop_drag>=0 || saving || job==WRITE || job==BOUNCE || job==IMPORT) return;
+	if (resizing || stretching>=0 || loop_drag>=0 || saving || job==WRITE || job==BOUNCE || job==LOOP_SAVE || job==LOOP_LOAD || job==IMPORT) return;
 	if ((page==SAVE || page==NUMBER || page==RENAME || page==PATCHES || page==LIBRARY) && k!=KEY_ESC && k!=KEY_ENTER) { vui_key(&ui,k,ch,mods); return; }
 	if (typing && page==MAIN && !(mods&VW_CTRL)) {
 		static const int keys[]={KEY_A,KEY_W,KEY_S,KEY_E,KEY_D,KEY_F,KEY_T,KEY_G,KEY_Y,KEY_H,KEY_U,KEY_J,KEY_K};
@@ -1164,9 +1310,10 @@ enum { TRACK_X=212, TRACK_END=16, RULER=100, CLIP=140, LANE=68 };
 static int footer(int height)
 {
 	if (page==CONTEXT) return 156;
+	if (page==OPTIONS && collapsed) return 80;
 	if (page==ADD || page==LIBRARY || page==PATCHES || page==SOUNDS) return 294;
 	if (collapsed) return 48;
-	int minimum=panel==SIMPLE && DOC.sequence[selected].instrument>BEAT_TRACK && patch_count?272:panel==MIXER?324:panel==SIMPLE || panel==EFFECTS?202:300;
+	int minimum=panel==SIMPLE && DOC.sequence[selected].instrument>BEAT_TRACK && patch_count?272:(panel==MIXER || panel==RACK)?324:panel==SIMPLE || panel==EFFECTS?202:300;
 	int size=dock_size>minimum?dock_size:minimum;
 	int limit=height-CLIP-72;
 	return size>limit?limit:size;
@@ -1223,7 +1370,7 @@ enum { PERSONAL=128 };
 static struct saved_phrase {
 	struct phrase info;
 	struct sequence pattern;
-	char title[48];
+	char title[48],path[4608];
 	int tonic;
 	double offset,length;
 } phrases[PERSONAL];
@@ -1241,9 +1388,10 @@ static void add_phrase(const char *path)
 	struct session data={0};
 	struct song song;
 	if (!project_load(path,&data,&song)) return;
-	if (song.tracks==1 && song.n==1 && song.clips[0].pattern==1 && resolve_patches(&song)) {
+	if (song.tracks==1 && song.n==1 && (song.clips[0].pattern==1 || !song.sequence[0].instrument) && resolve_patches(&song)) {
 		struct saved_phrase *saved_loop=phrases+personal_count++;
 		struct sequence *q=song.sequence;
+		snprintf(saved_loop->path,sizeof saved_loop->path,"%s",path);
 		saved_loop->pattern=*q;
 		saved_loop->tonic=song.tonic;
 		double scale=song.bpm/(15.*data.sources[0].rate);
@@ -1268,6 +1416,16 @@ static void save_phrase(int j)
 	struct session data={.names={"Loop"}};
 	data.sources[0]=session.sources[c.track];
 	add_track(&song,c.len,0);
+	if (c.title[0]) strcpy(song.title[0],c.title);
+	else snprintf(song.title[0],48,"My loop %d",personal_count+1);
+	mkdir(loop_dir,0700);
+	snprintf(phrase_path,sizeof phrase_path,"%s/%ld-%lld.vmedia",loop_dir,(long)getpid(),vwin_now_ms());
+	if (!q->instrument) {
+		data.sources[0].offset+=c.start*data.sources[0].stride;
+		data.sources[0].frames=c.len;
+		phrase_song=song; phrase_data=data;
+		start(LOOP_SAVE,0,c.len); return;
+	}
 	song.clips[0].pattern=1;
 	song.clips[0].start=c.start;
 	struct sequence *p=song.sequence;
@@ -1279,13 +1437,8 @@ static void save_phrase(int j)
 	memcpy(p->ties,q->ties+first,PATTERN_STEPS*sizeof *p->ties);
 	memcpy(p->velocity,q->velocity+first,PATTERN_STEPS);
 	p->length[0]=pattern_steps(&DOC,q,c.pattern-1);
-	if (c.title[0]) strcpy(song.title[0],c.title);
-	else snprintf(song.title[0],48,"My loop %d",personal_count+1);
-	char path[4320];
-	mkdir(loop_dir,0700);
-	snprintf(path,sizeof path,"%s/%ld-%lld.vmedia",loop_dir,(long)getpid(),vwin_now_ms());
-	if (project_save(path,&data,&song)==1) {
-		add_phrase(path);
+	if (project_save(phrase_path,&data,&song)==1) {
+		add_phrase(phrase_path);
 		snprintf(message,sizeof message,"Saved %s in Loops.",song.title[0]);
 	} else strcpy(message,"Unable to save this loop.");
 	refresh();
@@ -1325,7 +1478,17 @@ static void place_loop(int id,Frame at)
 	if (id<LOOP_COUNT) add_instrument(info->kind,id);
 	else {
 		struct saved_phrase *p=phrases+id-LOOP_COUNT;
-		double unit=(DOC.tracks?src.rate:48000)*15./DOC.bpm;
+		if (!info->kind) {
+			DOC.a=a; DOC.b=b;
+			if (job!=IDLE) { page=MAIN; strcpy(message,"Stop playback to stretch an audio loop."); refresh(); return; }
+			page=MAIN;
+			if (!project_load(p->path,&phrase_data,&phrase_song)) { strcpy(message,"Audio loop unavailable."); refresh(); return; }
+			if (phrase_song.tracks!=1 || phrase_song.sequence[0].instrument) {
+				release_sources(&phrase_data,0,phrase_song.tracks); return;
+			}
+			stop_preview(); start(LOOP_LOAD,at,at); return;
+		}
+		double unit=(DOC.tracks?src.rate:new_rate)*15./DOC.bpm;
 		if ((p->offset+p->length)*unit>MAX_FRAMES-at || p->length*unit<1) {
 			DOC.a=a; DOC.b=b; return;
 		}
@@ -1414,7 +1577,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 		if (job==IDLE && what==VW_PTR_DOWN && button==BTN_RIGHT && y>=CLIP*s && y<bottom*s &&
 		    (hot>=0 || (x<pad && lane0+row<DOC.tracks))) {
 			select_track(lane0+row);
-			context_clip=hot;
+			context_clip=hot; print_menu=0; print_mode=0;
 			if (hot>=0) { DOC.a=DOC.b=raw; bank=DOC.clips[hot].pattern?DOC.clips[hot].pattern-1:0; }
 			page=CONTEXT; refresh(); return;
 		}
@@ -1724,11 +1887,13 @@ static void pattern_preview(struct clip c,int x,int y,int width,int height,int t
 	int low=seq->instrument==BEAT_TRACK?0:DRUMS, high=low+PADS;
 	if (low) {
 		uint64_t notes=0;
-		for (int k=0;k<PATTERN_STEPS*PATTERNS;k++) notes|=seq->steps[k];
+		int first=c.pattern?(c.pattern-1)*PATTERN_STEPS:0;
+		int end=c.pattern?first+pattern_steps(&DOC,seq,c.pattern-1):PATTERN_STEPS*PATTERNS;
+		for (int k=first;k<end;k++) notes|=seq->steps[k];
 		if (!notes) return;
 		low=__builtin_ctzll(notes);
 		high=64-__builtin_clzll(notes);
-		if (high-low<6) high=low+6;
+		if (high-low<6) { low-=(6-high+low)/2; high=low+6; }
 	}
 	for (int i=0;i<width;i+=s) {
 		Frame pos=start+(Frame)((long double)i*(right-left)/total);
@@ -1737,8 +1902,10 @@ static void pattern_preview(struct clip c,int x,int y,int width,int height,int t
 		if (f>0.84 && (k%PATTERN_STEPS+1>=pattern_steps(&DOC,seq,k/PATTERN_STEPS) || !seq->ties[k+1])) continue;
 		for (uint64_t notes=seq->steps[k];notes;notes&=notes-1) {
 			int bit=__builtin_ctzll(notes);
-			int offset=(high-1-bit)*(height-6*s)/(high-low);
-			vk_rrect(ui.cv,x+i,y+3*s+offset,s,3*s,0,C_TEXT);
+			int row=(height-6*s)/(high-low);
+			int thickness=fmin(9*s,fmax(2*s,row*.65));
+			int offset=(int)((high-.5-bit)*(height-6*s)/(high-low));
+			vk_rrect(ui.cv,x+i,y+3*s+offset-thickness/2,s,thickness,0,C_TEXT);
 		}
 	}
 }
@@ -2038,11 +2205,84 @@ static void controls(int w,int y)
 	if (!ui.down) adjusting=-1;
 }
 
+static int insert_slot, curve_id, writing, painting, previous_point, previous_value;
+
+static void curve_point(int id,int point,int value)
+{
+	struct strip *m=DOC.mixer+selected;
+	if (!(m->enabled&(1u<<id))) {
+		struct sequence *q=DOC.sequence+selected;
+		int initial=id==0?100:id==1?(m->pan+100)/2:id<6?m->chain[id-2].amount:
+		            id==6?DOC.sequence[selected].attack:id==7?DOC.sequence[selected].release:
+		            id==8?q->lfo:id==9?q->brightness:id==10?q->cutoff:id==11?(q->tune+12)*100/24:
+		            id==12?q->offset:id==13?q->shape*100/3:id==14?q->stagger*100/60:
+		            id==15?q->humanize*100/40:id==16?m->send:m->room;
+		memset(m->curve[id],initial,POINTS);
+		m->enabled|=1u<<id;
+	}
+	if (painting && point!=previous_point) {
+		int delta=point>previous_point?1:-1;
+		for (int i=previous_point;i!=point;i+=delta)
+			m->curve[id][i]=previous_value+(value-previous_value)*(i-previous_point)/(point-previous_point);
+	}
+	m->curve[id][point]=value;
+	previous_point=point; previous_value=value;
+}
+
+static void curves(int w,int h,int top)
+{
+	static const char *names[]={"Volume","Pan","FX 1","FX 2","FX 3","FX 4","Attack","Release","LFO","Bright","Filter",
+	                           "Tune","Start","Wave","Spacing","Human","Delay","Room"};
+	int width=(w-30)/12,s=ui.s,first=curve_id<11?0:11,end=first?LANES:11;
+	if (button(16+11*width,top,width-3,first?"Back":"More",0,1)) { curve_id=first?0:11; refresh(); }
+	for (int i=first;i<end;i++) if (tab_button(16+(i-first)*width,top,width-3,names[i],curve_id==i)) {
+		curve_id=i; refresh();
+	}
+	int x=TRACK_X,y=top+48,bottom=h-89,height=bottom-y,span=w-x-TRACK_END;
+	struct strip *m=DOC.mixer+selected;
+	int on=m->enabled&(1u<<curve_id);
+	label(18,y,180,track_name(selected),15,C_TEXT);
+	if (toggle(18,y+35,175,"Record moves",writing,1)) { writing^=1; refresh(); }
+	if (button(18,y+75,175,"Clear lane",0,on && (job==IDLE || job==PLAY))) {
+		checkpoint(); DOC.mixer[selected].enabled&=~(1u<<curve_id); refresh(); return;
+	}
+	vk_rrect(ui.cv,x*s,y*s,span*s,height*s,5*s,C_PANEL);
+	for (int i=1;i<16;i++) vk_rrect(ui.cv,(x+i*span/16)*s,y*s,s,height*s,0,i%4?C_TILE:C_BORDER);
+	if (on) for (int i=1;i<POINTS;i++) {
+		int a=bottom-height*m->curve[curve_id][i-1]/100,b=bottom-height*m->curve[curve_id][i]/100;
+		vk_line(ui.cv,(x+(i-1)*span/(POINTS-1))*s,a*s,(x+i*span/(POINTS-1))*s,b*s,2*s,C_LIGHT);
+	}
+	else label(x+16,y+12,span-32,"Drag to draw across the song",15,C_TEXT);
+	if (DOC.length>0 && job==PLAY) {
+		int head=x+(int)((long double)position*span/DOC.length);
+		vk_rrect(ui.cv,head*s,y*s,2*s,height*s,0,C_TEXT);
+	}
+	if (page==MAIN && (job==IDLE || job==PLAY) && (ui.down || ui.click) && vui_over(&ui,box(x,y,span,height))) {
+		if (!painting) checkpoint();
+		int pt=(int)lround((ui.mx/(double)s-x)*(POINTS-1)/span);
+		int val=(int)lround((bottom-ui.my/(double)s)*100/height);
+		if (pt>=0 && pt<POINTS && val>=0 && val<=100) {
+			curve_point(curve_id,pt,val);
+			painting=1;
+			if (ui.press || ui.click) refresh();
+			else if (job==PLAY) send_mix();
+		}
+	}
+	if (!ui.down) painting=0;
+}
+
 static void adjust(int id,int *v,int value)
 {
 	int offset=(int)((char *)v-(char *)&DOC);
 	if (knob!=id) { checkpoint(); knob=id; }
-	*(int *)((char *)&DOC+offset)=value;
+	int lane=id>=110 && id<114?id-108:id>=100 && id<=106?id-94:id==8?14:id==9?15:id==60+selected?16:id==70+selected || id==7?17:id==6 && DOC.sequence[selected].instrument>BEAT_TRACK?9:
+	         id==50+selected?1:(id==40+selected || id==10+selected)?0:-1;
+	if (writing && job==PLAY && DOC.length && lane>=0) {
+		int point=fmin(POINTS-1,(double)position*(POINTS-1)/DOC.length);
+		int amount=lane==0?fmin(100,100*pow(10,value/20.)):lane==1?(value+100)/2:
+		           lane==11?(value+12)*100/24:lane==14?value*100/60:lane==15?value*100/40:value;
+		curve_point(lane,point,amount); curve_id=lane;
+	} else *(int *)((char *)&DOC+offset)=value;
 	refresh();
 }
 
@@ -2066,6 +2306,68 @@ static void strip_slider(int id,int x,int y,int width,const char *name,int *val,
 		adjust(id,val,n+min);
 }
 
+static void rack(int w,int y)
+{
+	static const char *names[]={"Remove","Bitcrush","Tape drive","Filter","Tilt EQ","Compress","Delay","Room","Chorus","Wow"};
+	static const char *waves[]={"Original","Sine","Square","Saw"};
+	struct strip *m=DOC.mixer+selected;
+	struct sequence *q=DOC.sequence+selected;
+	int active=job==IDLE || job==PLAY;
+	int width=(w-42)/10;
+	for (int i=0;i<=WOW;i++) if (button(20+i*width,y,width-3,names[i],0,active)) {
+		checkpoint();
+		DOC.mixer[selected].chain[insert_slot]=(struct unit){i,i?45:0,0};
+		refresh(); return;
+	}
+	int col=(w-36)/4;
+	for (int j=0;j<SLOTS;j++) {
+		struct unit *u=m->chain+j;
+		int x=18+j*col;
+		char name[64];
+		snprintf(name,sizeof name,"%d  %s",j+1,u->kind?names[u->kind]:"Add effect");
+		if (tab_button(x,y+40,col-6,name,j==insert_slot)) { insert_slot=j; refresh(); }
+		if (!u->kind) continue;
+		strip_slider(110+j,x,y+81,col-7,"Amount",&u->amount,0,100);
+		if (button(x,y+125,col-92,"Bypass",u->bypass,active)) {
+			checkpoint(); DOC.mixer[selected].chain[j].bypass^=1; refresh(); return;
+		}
+		for (int d=-1;d<=1;d+=2) if (button(x+col-(d<0?87:45),y+125,38,d<0?"<":">",0,active && j+d>=0 && j+d<SLOTS)) {
+			checkpoint(); struct strip *next=DOC.mixer+selected;
+			struct unit temp=next->chain[j]; next->chain[j]=next->chain[j+d]; next->chain[j+d]=temp;
+			insert_slot=j+d; refresh(); return;
+		}
+	}
+	if (button(18,y+166,124,"Automation",0,1)) { panel=CURVES; refresh(); }
+	if (button(147,y+166,115,"Lofi preset",0,active)) {
+		checkpoint(); struct unit preset[SLOTS]={{LOWPASS,30},{SATURATE,40},{WOW,30},{CRUSH,40}};
+		memcpy(DOC.mixer[selected].chain,preset,sizeof preset); refresh(); return;
+	}
+	if (button(267,y+166,118,"Wide keys",0,active)) {
+		checkpoint(); struct unit preset[SLOTS]={{TONE_EQ,60},{CHORUS,47},{TAP_DELAY,20},{AMBIENCE,30}};
+		memcpy(DOC.mixer[selected].chain,preset,sizeof preset); refresh(); return;
+	}
+	if (q->instrument>BEAT_TRACK && !q->patch) for (int i=0;i<4;i++) {
+		if (button(400+i*115,y+166,110,waves[i],q->shape==i,active)) {
+			checkpoint();
+			if (writing && job==PLAY && DOC.length) {
+				curve_point(13,fmin(POINTS-1,(double)position*(POINTS-1)/DOC.length),i*100/3);
+				curve_id=13;
+			} else DOC.sequence[selected].shape=i;
+			refresh(); return;
+		}
+	}
+	int cell=(w-36)/6;
+	strip_slider(104,18,y+206,cell-4,"Filter",&q->cutoff,0,100);
+	if (q->instrument>BEAT_TRACK) {
+		strip_slider(100,18+cell,y+206,cell-4,"Attack",&q->attack,0,100);
+		strip_slider(101,18+2*cell,y+206,cell-4,"Release",&q->release,0,100);
+		strip_slider(102,18+3*cell,y+206,cell-4,"LFO",&q->lfo,0,100);
+		strip_slider(105,18+4*cell,y+206,cell-4,"Tune",&q->tune,-12,12);
+		if (q->patch) strip_slider(106,18+5*cell,y+206,cell-4,"Start",&q->offset,0,100);
+	}
+	if (!ui.down) knob=-1;
+}
+
 static void mixer(int w,int y)
 {
 	int s=ui.s, col=(w-24)/(DOC.tracks+1);
@@ -2081,9 +2383,13 @@ static void mixer(int w,int y)
 		level_meter(x,y+37,width,9,level);
 		strip_slider(40+i,x,y+50,width,"Volume",main?&DOC.master:&m->gain,-60,12);
 		if (main) {
-			label(x+4,y+99,width-5,"Output",13,C_TEXT2);
-			if (button(x,y+137,width,"Effects",0,1)) { panel=EFFECTS; refresh(); }
+			strip_slider(90,x,y+92,width,"Delay",&DOC.returns[0],-60,12);
+			strip_slider(91,x,y+132,width,"Room",&DOC.returns[1],-60,12);
+			if (button(x,y+181,width,"Effects",0,1)) { panel=EFFECTS; refresh(); }
 			continue;
+		}
+		if (vui_row(&ui,box(x,y+4,width,32),0,4*s)) {
+			select_track(i); advanced_track[i]=advanced=1; panel=RACK; refresh(); return;
 		}
 		if (src.channels==2) strip_slider(50+i,x,y+90,width,"Pan",&m->pan,-100,100);
 		strip_slider(60+i,x,y+130,width,"Delay",&m->send,0,100);
@@ -2145,6 +2451,16 @@ static const char *zoom_names[]={"Fit","Large","Wide"};
 static void roll_options(int w,int h)
 {
 	int y=h-76;
+	if (choice==4) {
+		for (int i=2;i<=4;i++) {
+			char text[16]; snprintf(text,sizeof text,"%d/4",i);
+			if (button(20+120*(i-2),y,114,text,bar_beats(&DOC)==i,1)) {
+				page=MAIN; tempo(DOC.bpm,i); refresh();
+			}
+		}
+		if (button(w-115,y,98,"Cancel",0,1)) action(KEY_ESC);
+		return;
+	}
 	if (choice==3) {
 		int width=(w-140)/12;
 		for (int k=0;k<12;k++) if (button(18+width*k,y,width-4,roots[k],DOC.tonic==k,1)) {
@@ -2304,9 +2620,11 @@ static void patch_browser(int w,int h)
 	if (strcmp(before,query)) { patch_page=0; refresh(); }
 	if (button(w-112,y+4,94,"Close",0,1)) action(KEY_ESC);
 	if (!add_kind && button(w-238,y+4,118,"Built-in",0,1)) { page=SOUNDS; refresh(); }
-	int width=(w-40)/12;
-	for (int i=0;i<12;i++) if (tab_button(20+i*width,y+41,width-3,groups[i],filter==i)) {
-		filter=i; patch_page=0; refresh();
+	int width=(w-72)/12,bx=20;
+	for (int i=0;i<12;i++) {
+		int size=width+(i==10?32:0);
+		if (tab_button(bx,y+41,size-3,groups[i],filter==i)) { filter=i; patch_page=0; refresh(); }
+		bx+=size;
 	}
 	struct patch *matches[PATCH_LIMIT];
 	int n=0;
@@ -2399,7 +2717,8 @@ static void grid(int w,int h)
 				if (button(x,top,87,"Align",0,active && snap>1)) quantize(snap==2?2:snap==3?4:4*bar_beats(&DOC));
 				if (vui_over(&ui,box(x,top,87,34))) hint="Align note starts to the timeline grid. Choose 1/8, Beat or Bar first.";
 			} else {
-				snprintf(t,sizeof t,"Kit  %s",kits[seq->kit]);
+				struct patch *kit=lookup(seq->patch);
+				snprintf(t,sizeof t,"Kit  %.54s",kit?kit->name:kits[seq->kit]);
 				if (button(x,top,130,t,0,active)) choose_patch(0);
 				snprintf(t,sizeof t,"Swing  %d%%",seq->swing);
 				if (!dock) label(x+143,top,96,t,14,C_TEXT);
@@ -2629,7 +2948,7 @@ static void loop_library(int w,int h)
 		label(bx+40,by+1,col-119,p->name,15,C_TEXT);
 		snprintf(text,sizeof text,"%s  ·  %d BPM%s%s",categories[p->category],p->bpm,*p->key?"  ·  ":"",p->key);
 		label(bx+12,by+36,col-24,text,13,C_TEXT);
-		if (vui_button(&ui,box(bx+col-85,by+6,68,28),"Listen",0,1)) {
+		if (vui_button(&ui,box(bx+col-85,by+6,68,28),p->kind?"Listen":"Audio",0,p->kind!=0)) {
 			struct sequence q;
 			if (i<LOOP_COUNT) seed_loop(&q,i); else personal_pattern(&q,i);
 			audition_at(&q,0,DOC.tracks?DOC.bpm:p->bpm);
@@ -2703,7 +3022,7 @@ static void edit_track(int duplicate)
 			struct clip c=DOC.clips[j]; c.track=n; DOC.clips[DOC.n++]=c;
 		}
 		DOC.sequence[n]=DOC.sequence[id];
-		DOC.mixer[n]=DOC.mixer[id];
+		DOC.mixer[n]=DOC.mixer[id]; DOC.mixer[n].frozen_from=0;
 		char name[48]; snprintf(name,sizeof name,"%.41s copy",track_name(id));
 		strcpy(DOC.title[n],name);
 		selected=n;
@@ -2728,6 +3047,9 @@ static void edit_track(int duplicate)
 				if (j+1<n) memcpy(DOC.title[j],DOC.title[j+1],48);
 				else memset(DOC.title[j],0,48);
 			}
+			int *link=&DOC.mixer[j].frozen_from;
+			if (*link==id+1) *link=0;
+			else if (*link>id+1) (*link)--;
 			for (int k=0;k<PADS;k++) {
 				int *sound=&DOC.sequence[j].pad_sound[k];
 				if (*sound==PADS+id+1) *sound=0;
@@ -2748,6 +3070,20 @@ static void popover(int w,int h)
 		vk_rrect(ui.cv,12*s,y*s,(w-24)*s,144*s,10*s,C_PANEL);
 		label(24,y+4,w-160,j<0?track_name(selected):"Selected clip",16,C_TEXT);
 		if (button(w-120,y+5,96,"Close",0,1)) { page=MAIN; refresh(); }
+#ifdef VMEDIA_PRINT
+		if (print_menu) {
+			for (int i=1;i<=3;i++) if (button(24+(i-1)*192,y+45,182,print_names[i],0,idle)) {
+				print_mode=i; freezing=0; page=MAIN;
+				Frame at=j<0?0:DOC.clips[j].at;
+				start(BOUNCE,at,j<0?DOC.length:at+DOC.clips[j].len); return;
+			}
+			label(24,y+90,w-60,"Process offline on a new muted track. Solo and unmute the result to listen.",14,C_TEXT);
+			return;
+		}
+		if (button(w-190,y+88,165,"Print FX",0,idle && DOC.tracks<TRACKS && DOC.n<CLIPS)) {
+			print_menu=1; refresh(); return;
+		}
+#endif
 		if (button(24,y+44,196,"Rename and colour",0,idle)) {
 			snprintf(rename_text,48,"%.47s",j<0?track_name(selected):DOC.clips[j].title);
 			rename_color=j<0?DOC.color[selected]:DOC.clips[j].color;
@@ -2756,9 +3092,19 @@ static void popover(int w,int h)
 		if (button(228,y+44,190,"Bounce to audio",0,idle && DOC.tracks<TRACKS && DOC.n<CLIPS)) {
 			Frame at=j<0?0:DOC.clips[j].at;
 			page=MAIN;
-			start(BOUNCE,at,j<0?DOC.length:at+DOC.clips[j].len);
+			freezing=0; start(BOUNCE,at,j<0?DOC.length:at+DOC.clips[j].len);
 		}
 		if (j<0) {
+			int original=DOC.mixer[selected].frozen_from-1;
+			if (original>=0 && button(426,y+44,190,"Thaw track",0,idle)) {
+				int solo=DOC.mixer[selected].solo;
+				edit_track(0);
+				DOC.mixer[original].mute=0; DOC.mixer[original].solo=solo;
+				open_sound(original); return;
+			}
+			if (original<0 && button(426,y+44,190,"Freeze track",0,idle && DOC.tracks<TRACKS && DOC.n<CLIPS && !DOC.mixer[selected].mute)) {
+				freezing=1; page=MAIN; start(BOUNCE,0,DOC.length); return;
+			}
 			int count=0;
 			for (int k=0;k<DOC.n;k++) count+=DOC.clips[k].track==selected;
 			if (button(24,y+88,196,"Duplicate track",0,idle && DOC.tracks<TRACKS && DOC.n+count<=CLIPS)) edit_track(1);
@@ -2769,7 +3115,7 @@ static void popover(int w,int h)
 			return;
 		}
 		struct clip c=DOC.clips[j];
-		if (button(564,y+44,192,"Save clip as loop",0,idle && c.pattern && personal_count<PERSONAL)) {
+		if (button(564,y+44,192,"Save clip as loop",0,idle && (c.pattern || !DOC.sequence[selected].instrument) && personal_count<PERSONAL)) {
 			save_phrase(j); return;
 		}
 		if (button(426,y+44,130,"Split",0,idle && DOC.a>c.at)) {
@@ -2822,8 +3168,8 @@ static void popover(int w,int h)
 	}
 	int x=DOC.tracks?12:(w-658)/2,y=DOC.tracks?139:(h-352)/2;
 	if (page==EDIT_MENU) x=160;
-	if (page==SETTINGS) x=w-674;
-	int height=page==EDIT_MENU?200:page==SETTINGS?240:284;
+	if (page==SETTINGS) { x=w-674; y=139; }
+	int height=page==EDIT_MENU?200:page==SETTINGS?356:284;
 	if (page==ADD) {
 		y=DOC.tracks?h-291:(h-height)/2;
 		idle|=job==PLAY;
@@ -2844,6 +3190,19 @@ static void popover(int w,int h)
 		label(x+20,y+104,610,"A W S E D F T G Y H U J K   ·   Enter notes on the selected instrument.",14,C_TEXT);
 		label(x+20,y+138,610,"MIDI opens the first available keyboard for input until disabled or closed.",14,C_TEXT2);
 		label(x+20,y+172,610,"Recovery saves all recordings privately every minute after edits.",14,C_TEXT2);
+		label(x+20,y+209,610,"Output   ·   vaudio system device     Playback buffer request",14,C_TEXT);
+		const int buffers[]={20,40,80,120,200};
+		for (int i=0;i<5;i++) {
+			char ms[24]; snprintf(ms,sizeof ms,"%d ms",buffers[i]);
+			if (button(x+20+i*116,y+246,110,ms,buffer_ms==buffers[i],idle)) {
+				buffer_ms=buffers[i]; buffer_frames=0; refresh();
+			}
+		}
+		char latency[160];
+		if (buffer_frames) snprintf(latency,sizeof latency,"%d Hz   ·   ALSA buffer %d frames (%.1f ms). Hardware latency unknown.",
+		                            src.rate,(int)buffer_frames,1000.*buffer_frames/src.rate);
+		else snprintf(latency,sizeof latency,"%d Hz   ·   Play once to query the ALSA buffer.",src.rate);
+		label(x+20,y+293,620,latency,14,C_TEXT);
 	} else if (page==EDIT_MENU) {
 		const char *names[]={"Copy","Paste","Cut","Duplicate","Trim","Delete","Crossfade","Zoom selection"};
 		int keys[]={KEY_C,KEY_V,KEY_X,KEY_D,KEY_T,KEY_DELETE,KEY_X,KEY_EQUAL};
@@ -2890,7 +3249,14 @@ static void popover(int w,int h)
 				audition_note(&q,mask);
 			}
 		}
-		label(x+20,y+241,620,"Import WAV, MP3, FLAC, Opus or MIDI. Microphone starts a take.",14,C_TEXT2);
+		if (!DOC.tracks) {
+			label(x+20,y+241,240,"New instrument project",14,C_TEXT);
+			int rates[]={44100,48000,96000};
+			for (int i=0;i<3;i++) {
+				char rate[32]; snprintf(rate,sizeof rate,"%d Hz",rates[i]);
+				if (button(x+262+125*i,y+240,120,rate,rates[i]==new_rate,1)) { new_rate=rates[i]; refresh(); }
+			}
+		} else label(x+20,y+241,620,"Import WAV, MP3, FLAC, Opus or MIDI. Microphone starts a take.",14,C_TEXT2);
 	}
 }
 
@@ -2929,7 +3295,7 @@ static void transport(int w)
 		value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
 	}
 	snprintf(t,sizeof t,"%d/4",beats);
-	if (button(x+454,7,52,t,0,live_edit)) tempo(DOC.bpm,beats==4?3:beats==3?2:4);
+	if (button(x+454,7,52,t,0,live_edit)) { choice=4; page=OPTIONS; refresh(); }
 	if (button(w-189,7,80,"Save",0,live_edit)) action(KEY_P);
 	if (button(w-103,7,88,"Export",0,idle)) action(KEY_S);
 	vk_rrect(ui.cv,12*s,53*s,279*s,38*s,8*s,C_PANEL);
@@ -3003,6 +3369,8 @@ static void studio(int w,int h)
 		}
 		else if (panel==SIMPLE) simple_controls(w,top+14);
 		else if (panel==EFFECTS) controls(w,top+8);
+		else if (panel==RACK) rack(w,top);
+		else if (panel==CURVES) curves(w,h,top);
 		else if (panel==MIXER) mixer(w,h-footer(h));
 		else grid(w,h);
 	}
@@ -3025,25 +3393,39 @@ static void studio(int w,int h)
 			x+=110;
 		}
 	}
+	if (advanced && !collapsed && button(16,h-76,104,"Track FX",panel==RACK,1)) { panel=RACK; refresh(); }
+	if (advanced && !collapsed && button(126,h-76,106,"Curves",panel==CURVES,1)) { panel=CURVES; refresh(); }
 	if (w<=1130 && !advanced && !collapsed)
 		label(w-297,h-42,145,recovering?"Saving…":autosave?dirty?"Pending":"Autosaved":saved==index_now?"Saved":"Unsaved",13,C_TEXT2);
 	if (kind && toggle(w-144,h-42,128,"Typing keys",typing,1)) { typing^=1; refresh(); }
 	const char *status="";
-	if (typing) status="Play A W S E D F T G Y H U J K to enter notes. Space starts playback.";
-	if (!collapsed && panel==MIXER) status="Volume in dB   ·   Pan left or right   ·   Delay and room sends in percent   ·   M mute   ·   S solo";
+
+	if (!collapsed && panel==MIXER) status="Select a channel name for Track FX. Master sets bus returns.";
+	if (panel==RACK) status="Select a slot, then an effect above it.";
+	if (writing) status="Recording control moves during playback";
 	if (!collapsed && panel==BEATS && kind) status=pad_open?"Listen to a sound, then select its name to assign it. Pitch is in semitones.":"Click a drum name to change its sound, volume or pitch.";
 	if (!collapsed && panel==ROLL && !typing) status="Drag the right edge of a note to hold it. Lock highlights the scale and snaps new notes.";
 	if (cut_tool) status="Split   ·   Click the dashed guide to divide a region. Esc exits.";
 	if (recovering) status="Saving recovery project…";
 	if (job==RECORD) status="Recording microphone   ·   Stop or Space finishes the take";
+	char layout[256]={0};
+	if (typing && kind>BEAT_TRACK) {
+		const char *keys="AWSEDFTGYHUJK";
+		int base=pitch_base>PITCHES-13?PITCHES-13:pitch_base;
+		for (int i=0;i<13;i++) snprintf(layout+strlen(layout),sizeof layout-strlen(layout),
+		                                "%c=%s ",keys[i],roots[(base+i)%12]);
+		status=layout;
+	}
 	if (hint) status=hint;
 	if (message[0]) status=message;
 	if (saving) status="Saving the project in Downloads…";
 	if (collapsed && *status) label(237,h-42,w-560,status,14,C_TEXT);
-	else if (!collapsed) label(18,h-77,w-156,status,15,C_TEXT);
+	else if (!collapsed) label(advanced?242:18,h-77,w-(advanced?380:156),status,14,C_TEXT);
 	char text[64];
-	timecode(text,sizeof text,output_length());
+	if (job==PLAY) snprintf(text,sizeof text,"DSP CPU %d%%",(int)cpu_usage);
+	else timecode(text,sizeof text,output_length());
 	if (!collapsed) label(w-130,h-77,114,text,14,C_TEXT2);
+	else if (job==PLAY) label(w-280,h-42,130,text,14,C_TEXT2);
 }
 
 static void draw(struct vwin *w,struct vk_canvas *cv)
@@ -3089,20 +3471,26 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		label(28,184,W-56,line,14,C_TEXT2);
 		if (project) label(28,282,W-56,"Includes full source recordings, even trimmed or muted audio.",14,C_TEXT2);
 		if (button(28,236,110,"Cancel",0,idle)) action(KEY_ESC);
-		if (!project && button(310,236,186,FX.tail?"Tail   +2 seconds":"Tail   Off",FX.tail,idle && !bypass && (effective().v[WET] || effective().v[ECHO]))) {
+		if (!project && export_type!=3 && export_type!=2 && button(310,236,186,FX.tail?"Tail   +2 seconds":"Tail   Off",FX.tail,idle && !bypass && (effective().v[WET] || effective().v[ECHO]))) {
 			checkpoint(); FX.tail^=1; refresh();
 		}
 		if (button(150,236,140,project?"Save project":"Export",1,idle)) save();
 		if (!project) {
-			const char *formats[]={"WAV","FLAC","MIDI"};
-			for (int i=0;i<3;i++) if (button(28+116*i,298,110,formats[i],i==export_type,idle)) {
+			const char *formats[]={"WAV","FLAC","MIDI","Stems",
+#ifdef VMEDIA_LAME
+				"MP3",
+#endif
+			};
+			for (int i=0;i<(int)(sizeof formats/sizeof *formats);i++) if (button(28+116*i,298,110,formats[i],i==export_type,idle)) {
 				export_type=i;
 				char *ext=strrchr(filename,'.');
 				if (ext) *ext=0;
-				if (strlen(filename)+6<sizeof filename) strcat(filename,suffixes[i]);
+				if (strlen(filename)+strlen(suffixes[i])<sizeof filename) strcat(filename,suffixes[i]);
 				refresh();
 			}
 			if (export_type==1) label(28,345,W-56,"FLAC   ·   Stereo 16-bit at the project rate",14,C_TEXT2);
+			if (export_type==3) label(28,345,W-56,"One full-length WAV per track including inserts and sends, before master processing.",14,C_TEXT2);
+			if (export_type==4) label(28,345,W-56,"MP3   ·   LAME   ·   Target 192 kbps",14,C_TEXT2);
 			if (export_type==2) label(28,345,W-56,"MIDI   ·   Instrument and drum regions only",14,C_TEXT2);
 		}
 	} else if (page==PICK) {

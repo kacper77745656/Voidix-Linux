@@ -41,6 +41,22 @@ int main(void)
 	assert(arrange(&s,0,SPLIT,0) && s.n==2);
 	render(&d,&s);
 	assert(!memcmp(pcm,got,sizeof pcm));
+	struct song processed=s;
+	for (int kind=CRUSH;kind<=WOW;kind++) {
+		processed.mixer[0].chain[0]=(struct unit){kind,96,0};
+		render(&d,&processed);
+		assert(memcmp(pcm,got,sizeof pcm));
+		processed.mixer[0].chain[0].bypass=1;
+		render(&d,&processed);
+		assert(!memcmp(pcm,got,sizeof pcm));
+	}
+	processed.mixer[0].enabled=3;
+	memset(processed.mixer[0].curve[0],100,POINTS);
+	render(&d,&processed);
+	assert(got[2048]==pcm[2048] && got[2049]==0);
+	memset(processed.mixer[0].curve[0],0,POINTS);
+	render(&d,&processed);
+	for (int i=0;i<8192;i++) assert(!got[i]);
 	struct song copy=s;
 	assert(arrange(&copy,0,CROSSFADE,480) && copy.length==3616);
 	render(&d,&copy);

@@ -18,6 +18,8 @@ struct render {
 	void (*update)(struct effects *);
 	wave_render input;
 	void *context;
+	double tempo_ratio; /* Optional exact loop conversion, destination BPM / source BPM. */
+	int destination_rate;
 };
 Frame duration(Frame n,int speed);
 int process_audio(void *ctx,wave_sink sink,void *out);

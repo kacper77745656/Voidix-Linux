@@ -1,0 +1,71 @@
+# V-Media listening and visual checks
+
+Launch `~/vwork/plain/desktop/vapps/vmedia` from a desktop terminal.
+Use a disposable song, stereo headphones at low volume and the
+[optional library and helpers](../tools/voidix/README.md#local-v-media-library).
+The installed kit lacks these source updates. Keep the bank available when
+reopening songs. The [workflow](apps.md#v-media) describes project limits.
+
+## 1. Layout and clips
+
+**Look.** Open Loops, add a Keys phrase and a Drums phrase, then press Esc
+if the panel is open. Click a header, then double-click each clip. Expect
+sound controls, notes and drum steps in the same dock. Drag its top edge,
+shrink the window and check that two rows still fit. Rename a clip Verse A
+from its right-click menu. Save with Ctrl+S and reopen. Check the name and
+dock height when you open the editor again.
+
+**Listen.** Press L to enable looping and Space to play. Watch the header and
+master peaks. Toggle a kick step in the drum editor. Listen for the change on
+the next pass. Undo with Ctrl+Z, redo with Ctrl+Shift+Z. Change BPM during
+playback and check both parts stay together. Stop with Space.
+
+## 2. Sounds, strum and loops
+
+**Look.** Select a pitched phrase. Open Choose sound, select Guitars and search
+for nylon. Use Like and check Favourites. Clear the search, apply Nylon Guitar
+and double-click the clip. Use Chord to stamp a triad and extend the notes.
+Right-click the clip and save it as a loop. Find it in Loops by name.
+
+**Listen.** Compare Nylon Guitar and Steel Guitar with Listen on the same
+phrase. Click the track header and compare strum Off, Down and Up with wide
+spacing. Listen for simultaneous attacks and then opposite picking orders.
+Try Tape Tine Electric Piano and Dusty Tine Electric Piano under Lofi.
+For audio, save a one-second WAV clip as a loop at 120 BPM in C, then add
+it while stopped in a 90 BPM project in D. Expect about 1.33 seconds and
+a pitch rise of two semitones. For Print FX, unmute and solo the new copy
+to hear the processed take alone.
+
+## 3. Advanced editing and mixing
+
+**Look.** Choose Advanced, open Track FX, select slot 1 and click Bitcrush.
+Add Chorus in slot 2, then swap them with an arrow. Open Curves → Pan and
+drag from the bottom left to the top right. More exposes the remaining
+parameters. Save and reopen to check the line and slot order. In Beats,
+extend to 64 steps, page to the fourth group and add a hit on the last step.
+
+**Listen.** Solo the pitched part in Mixer. Play from the beginning and
+listen for the left-to-right move. Toggle Bitcrush bypass to compare the
+rougher attack with the original. Raise the delay send and lower the delay
+return on Master to check the repeats fade out. Clear the pan lane, enable
+Record moves, play and move the selected channel's pan. Stop, disable Record
+moves and replay the recorded sweep. Unsolo to check the last drum hit.
+
+## 4. Input, playback and delivery
+
+**Look.** In a new window choose Add → 48000 Hz → Piano, choose a patch and
+press Add. Enable Typing keys in Setup. Press A, D and G in the instrument
+editor and check for three notes. Disable typing keys before using shortcuts.
+With a keyboard connected, choose Setup → Enable MIDI input and play three
+more notes. This needs vaudio access for the assigned app identity.
+Request 40 ms, play and check playback CPU and the reported ALSA buffer in
+Setup. That readout excludes unknown hardware latency.
+
+**Listen.** Compare typing and MIDI pitch, then try 20 ms and 80 ms between
+plays. Listen for clicks or delayed attacks. Stop, right-click the track and
+freeze it. Check for a muted source and an audible audio copy with the same
+timing and level. Right-click the copy and thaw. Export WAV, FLAC, MP3,
+Stems and MIDI with playback stopped. Reopen each in an empty window.
+Compare the stereo mix across audio formats, check individual numbered WAVs
+in the .stems directory and compare MIDI note timing. MIDI carries no recorded
+audio or effect chain. MP3 can include encoder padding.

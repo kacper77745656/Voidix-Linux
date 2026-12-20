@@ -10,11 +10,20 @@ struct clip {
 	char title[48];
 	int color;
 };
-struct strip { int gain, pan, mute, solo, send, room, automation[STEPS]; };
+enum { EMPTY, CRUSH, SATURATE, LOWPASS, TONE_EQ, DYNAMICS, TAP_DELAY, AMBIENCE, CHORUS, WOW };
+enum { SLOTS=4, POINTS=128, LANES=18 };
+struct unit { int kind,amount,bypass; };
+struct strip {
+	int gain, pan, mute, solo, send, room, frozen_from, automation[STEPS];
+	struct unit chain[SLOTS];
+	unsigned enabled;
+	unsigned char curve[LANES][POINTS];
+};
 enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK, BELL_TRACK, PLUCK_TRACK, PAD_TRACK, REED_TRACK };
 struct sequence {
 	int instrument, octave, kit, swing, brightness;
 	int patch, strum, stagger, humanize;
+	int shape,attack,release,lfo,cutoff,tune,offset;
 	const int16_t *samples; /* Immutable library mapping. Projects store only patch IDs. */
 	int lane_swing[PADS], lane_patch[PADS];
 	const int16_t *lane_pcm[PADS];
@@ -28,6 +37,7 @@ struct sequence {
 struct song {
 	Frame length, a,b;
 	int tracks,n,bpm, beats, master, tonic;
+	int returns[2];
 	int color[TRACKS];
 	char title[TRACKS][48];
 	struct clip clips[CLIPS];

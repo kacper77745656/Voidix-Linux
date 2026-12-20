@@ -119,3 +119,23 @@ For the other tests leave VMEDIA_LIBRARY unset. Run vmedia-dock.sh and
 vmedia-phrase.sh alongside vmedia-editor.sh at both scales. Run
 `sh tests/vcomp-headless/vmedia-recovery.sh` separately. It interrupts its
 temporary editor after the actual one-minute deadline.
+
+For the optional MP3 encoder and offline effects, run the following before
+building V-Media. These scripts check the downloads and stage files under
+`~/vwork/plain/audio`. The Airwindows release asset may rotate. A missing
+asset requires a reviewed URL and checksum update.
+
+```sh
+sh tools/voidix/sounds/lame.sh
+sh tools/voidix/sounds/effects.sh
+sh tools/voidix/bd.sh plain
+sh tools/voidix/bhh.sh plain
+for scale in 1 2; do
+    for test in rack audio-loop export print; do
+        HH_SCALE=$scale sh "tests/vcomp-headless/vmedia-$test.sh" || exit 1
+    done
+done
+```
+
+The export test requires LAME. The print test requires the separate CLAP
+helper and both plug-ins. See [manual checks](../../docs/vmedia-checks.md).

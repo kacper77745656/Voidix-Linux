@@ -137,8 +137,9 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 static int timing(struct chain *c)
 {
 	int *v=c->r.fx.v, rate=c->r.s->rate;
-	double speed=v[SPEED]*0.01, pitch=v[TAPE]?speed:exp2((v[PITCH]+v[FINE]*0.01)/12);
-	if (speed==1 && pitch==1) return 1;
+	double speed=c->r.tempo_ratio?c->r.tempo_ratio:v[SPEED]*0.01, pitch=v[TAPE]?speed:exp2((v[PITCH]+v[FINE]*0.01)/12);
+	int dest=c->r.destination_rate?c->r.destination_rate:rate;
+	if (speed==1 && pitch==1 && dest==rate) return 1;
 	if (rate<8000 || rate>192000) return 0;
 	char args[256],filters[256];
 	c->graph=avfilter_graph_alloc();
@@ -151,11 +152,11 @@ static int timing(struct chain *c)
 	if (avfilter_graph_create_filter(&c->input,avfilter_get_by_name("abuffer"),"in",args,NULL,c->graph)<0 ||
 	    avfilter_graph_create_filter(&c->output,avfilter_get_by_name("abuffersink"),"out",NULL,NULL,c->graph)<0) return 0;
 	int shifted=lround(rate*pitch);
-	snprintf(filters,sizeof filters,"asetrate=%d,aresample=%d",shifted,rate);
+	snprintf(filters,sizeof filters,"asetrate=%d,aresample=%d",shifted,dest);
 	/* Split large stretches into stages in the 0.5 to 2 range. */
 	double tempo=speed/pitch;
 	if (fabs(tempo-1)>1e-9) {
-		int stages=tempo>=0.5 && tempo<=2?1:tempo>=0.25 && tempo<=4?2:3;
+		int stages=tempo>=0.5 && tempo<=2?1:tempo>=0.25 && tempo<=4?2:tempo>=.125 && tempo<=8?3:4;
 		double step=pow(tempo,1./stages);
 		for (int i=0;i<stages;i++)
 			snprintf(filters+strlen(filters),32,",atempo=%.10f",step);
@@ -223,11 +224,15 @@ static int read_input(struct render *r,wave_sink sink,void *out)
 int process_audio(void *ctx,wave_sink sink,void *out)
 {
 	struct render *r=ctx;
-	if (!r->update && dry(&r->fx)) return read_input(r,sink,out);
+	if (!r->tempo_ratio && !r->destination_rate && !r->update && dry(&r->fx)) return read_input(r,sink,out);
 	int speed=r->fx.v[SPEED];
 	struct chain c={.r=*r,.sink=sink,.out=out,.total=duration(r->b-r->a,speed),
 	                .offset=r->a?duration(r->a,speed):0,.length=duration(r->cut->length,speed),
 	                .size=r->s->rate/2+2};
+	if (r->tempo_ratio) {
+		c.length=c.total=llround((long double)(r->b-r->a)*r->destination_rate/r->s->rate/r->tempo_ratio);
+		if (c.total<1 || c.total>((Frame)1<<45)) return 0;
+	}
 	c.ring=calloc(c.size*5*r->s->channels,sizeof(float));
 	int ok=c.ring && timing(&c) && read_input(r,feed,&c);
 	/* Give the overlap windows silence beyond the end, then trim to the requested length. */

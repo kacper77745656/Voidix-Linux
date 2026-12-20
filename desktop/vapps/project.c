@@ -1,4 +1,4 @@
-/* VMP1–8: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–9: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
@@ -161,6 +161,26 @@ static int metadata(struct io io,struct song *s,int version)
 			FIELD(s->sequence[i].lane_patch[k],0,0xfffffff);
 		}
 	}
+	if (version>=9) {
+		for (int k=0;k<2;k++) FIELD(s->returns[k],-60,12);
+		for (int i=0;i<s->tracks;i++) {
+			struct sequence *q=s->sequence+i;
+			struct strip *m=s->mixer+i;
+			FIELD(q->shape,0,3); FIELD(q->attack,0,100); FIELD(q->release,0,100);
+			FIELD(q->lfo,0,100); FIELD(q->cutoff,0,100); FIELD(q->tune,-12,12); FIELD(q->offset,0,100);
+			for (int j=0;j<SLOTS;j++) {
+				FIELD(m->chain[j].kind,0,WOW);
+				FIELD(m->chain[j].amount,0,100);
+				FIELD(m->chain[j].bypass,0,1);
+			}
+			FIELD(m->frozen_from,0,i);
+			FIELD(m->enabled,0,(1<<LANES)-1);
+			for (int j=0;j<LANES;j++) if (m->enabled&(1u<<j)) {
+				if (!data(io,m->curve[j],POINTS)) return 0;
+				for (int k=0;k<POINTS;k++) if (m->curve[j][k]>100) return 0;
+			}
+		}
+	}
 	extent(s);
 	FIELD(s->a,0,s->length);
 	FIELD(s->b,s->a,s->length);
@@ -209,6 +229,12 @@ int project_save(const char *path,const struct session *d,const struct song *son
 				if (q->steps[k] || q->velocity[k]) version=8;
 		}
 	}
+	if (s.returns[0] || s.returns[1]) version=9;
+	for (int i=0;i<s.tracks;i++) {
+		struct sequence *q=s.sequence+i;
+		if (q->shape || q->attack || q->release || q->lfo || q->cutoff || q->tune || q->offset || s.mixer[i].enabled || s.mixer[i].frozen_from) version=9;
+		for (int j=0;j<SLOTS;j++) if (s.mixer[i].chain[j].kind) version=9;
+	}
 	char magic[]="VMP1";
 	magic[3]='0'+version;
 	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
@@ -245,7 +271,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='8' && metadata(io,&s,magic[3]-'0');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='9' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "studio_dsp.h"
 
 void extent(struct song *s)
 {
@@ -190,6 +191,7 @@ double click_sample(Frame frame,int rate,int bpm,int beats)
 
 static double sample_voice(const struct sequence *seq,const int16_t *samples,int slot,double seconds)
 {
+	seconds+=seq->offset*.005;
 	if (!samples || seconds<0 || seconds>=4) return 0;
 	double pos=seconds*24000;
 	int i=pos;
@@ -204,6 +206,13 @@ static double sample_voice(const struct sequence *seq,const int16_t *samples,int
 double voice(const struct session *d,uint64_t mask,double t,double remaining,Frame frame,const struct sequence *seq)
 {
 	int instrument=seq?seq->instrument:0, octave=seq?seq->octave:4;
+	double env=1;
+	if (seq && instrument>BEAT_TRACK) {
+		if (seq->attack) env*=fmin(1,t/(seq->attack*.005));
+		if (seq->release) env*=fmin(1,remaining/(seq->release*.005));
+		if (seq->lfo) env*=1-seq->lfo*.005*(1-cos(t*2*M_PI*5));
+		if (seq->tune) t*=exp2(seq->tune/12.);
+	}
 	if (instrument==BEAT_TRACK && seq->kit) t*=seq->kit==1?0.76:1.28;
 	double x=0;
 	uint32_t u=(uint32_t)frame*747796405u+2891336453u;
@@ -252,7 +261,10 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		}
 		double phase=2*M_PI*261.625565*exp2(i/12.+(octave-4))*t;
 		double tone=sin(phase);
-		switch (instrument) {
+		if (seq && seq->shape) {
+			if (seq->shape==2) tone=(tone+sin(3*phase)/3+sin(5*phase)/5)*.8;
+			if (seq->shape==3) tone=(tone-sin(2*phase)/2+sin(3*phase)/3-sin(4*phase)/4)*.75;
+		} else switch (instrument) {
 		case PIANO_TRACK:
 			tone=(tone+0.30*sin(2*phase)*exp(-10*t)+0.12*sin(3*phase)*exp(-18*t))*exp(-5*t);
 			break;
@@ -267,7 +279,7 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		}
 		x+=0.2*(tone+seq->brightness*0.005*sin(2*phase));
 	}
-	return x*fmin(1,t*1000)*fmin(1,remaining*500);
+	return env*x*fmin(1,t*1000)*fmin(1,remaining*500);
 }
 
 /* Allow a frame of rounding at tempos whose cycle duration is fractional. */
@@ -352,6 +364,16 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 	for (int i=0;i<=TRACKS;i++) need|=s->mixer[i].send || s->mixer[i].room;
 	double *delay=need && a->lane<0?calloc(4*size,sizeof(double)):NULL;
 	if (need && a->lane<0 && !delay) return 0;
+	struct processor processors[TRACKS][SLOTS]={0};
+	double filter[TRACKS][2]={0};
+	int lines=0;
+	for (int id=0;id<TRACKS;id++) for (int j=0;j<SLOTS;j++)
+		if (a->lane<0 && (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY)) lines++;
+	float *rings=lines?calloc((size_t)lines*2*size,sizeof(float)):NULL;
+	if (lines && !rings) { free(delay); return 0; }
+	for (int id=0;id<TRACKS;id++) for (int j=0;j<SLOTS;j++)
+		if (a->lane<0 && (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY))
+			processors[id][j].line=rings+2*size*(--lines);
 	for (Frame pos=a->a;pos<a->b;) {
 		int n=a->b-pos>1024?1024:(int)(a->b-pos);
 		if (a->update) a->update(&live);
@@ -359,7 +381,7 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 		for (int i=0;i<s->tracks;i++) solo|=s->mixer[i].solo;
 		for (int i=0;i<BANKS*STEPS;i++) pattern|=s->steps[i];
 		double send[1024][2]={{0}},room[1024][2]={{0}},peaks[TRACKS]={0};
-		double mix[1024][2]={{0}};
+		double mix[1024][2]={{0}},tracks[TRACKS][1024][2]={0};
 		unsigned char buf[8192];
 		for (int j=0;j<=s->n;j++) {
 			int seq=j==s->n;
@@ -375,9 +397,22 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 			int first=c.at>pos?c.at-pos:0, last=c.at+c.len<pos+n?c.at+c.len-pos:n;
 			const struct source *src=sources+(seq?0:c.track);
 			int bytes=(last-first)*src->stride;
-			if (!generated && pread(src->fd,buf,bytes,src->offset+(c.start+pos+first-c.at)*src->stride)!=bytes) { free(delay); return 0; }
-			double peak=0;
+			if (!generated && pread(src->fd,buf,bytes,src->offset+(c.start+pos+first-c.at)*src->stride)!=bytes) { free(rings); free(delay); return 0; }
 			double gain=db(c.gain+(a->lane>=0?0:m->gain));
+			struct sequence modulated;
+			if (!seq && a->lane<0 && m->enabled) {
+				modulated=*sequence;
+				sequence=&modulated;
+				modulated.attack=automate(m,6,pos,s->length,sequence->attack);
+				modulated.release=automate(m,7,pos,s->length,sequence->release);
+				modulated.lfo=automate(m,8,pos,s->length,sequence->lfo);
+				modulated.brightness=automate(m,9,pos,s->length,sequence->brightness);
+				if (m->enabled&(1u<<11)) modulated.tune=lround(automate(m,11,pos,s->length,50)*.24)-12;
+				modulated.offset=automate(m,12,pos,s->length,sequence->offset);
+				if (m->enabled&(1u<<13)) modulated.shape=lround(automate(m,13,pos,s->length,0)*.03);
+				if (m->enabled&(1u<<14)) modulated.stagger=lround(automate(m,14,pos,s->length,0)*.6);
+				if (m->enabled&(1u<<15)) modulated.humanize=lround(automate(m,15,pos,s->length,0)*.4);
+			}
 			for (int i=first;i<last;i++) {
 				Frame rel=pos+i-c.at;
 				double level=gain, note=0;
@@ -408,8 +443,8 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 								note+=gain*voice(a->session,1ULL<<d,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence);
 							}
 						} else {
-						int k=sequence_step(s,&c,frame,rate,&f);
-						note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame);
+							int k=sequence_step(s,&c,frame,rate,&f);
+							note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame);
 						}
 					}
 					if (mask) note=voice(a->session,mask,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence);
@@ -420,23 +455,48 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 					double x=generated?note:sample32(p,src->bits)/2147483648.;
 					if (!generated && nc==1 && src->channels==2)
 						x=0.5*(x+sample32(p+src->bits/8,src->bits)/2147483648.);
-					if (nc==2 && a->lane<0) x*=1-fmax(0,(k?-1:1)*m->pan*.01);
-					mix[i][k]+=x*level;
-					if (a->level && fabs(x*level)>peak) peak=fabs(x*level);
+					if (seq || a->lane>=0) mix[i][k]+=x*level;
+					else tracks[c.track][i][k]+=x*level;
+				}
+			}
+		}
+		for (int id=0;a->lane<0 && id<s->tracks;id++) {
+			const struct strip *m=s->mixer+id;
+			if (m->mute || (solo && !m->solo)) continue;
+			for (int i=0;i<n;i++) {
+				Frame at=pos+i;
+				double volume=automate(m,0,at,s->length,100)*.01;
+				double pan=automate(m,1,at,s->length,(m->pan+100)*.5)*.02-1;
+				double cutoff=automate(m,10,at,s->length,s->sequence[id].cutoff);
+				for (int ch=0;ch<nc;ch++) {
+					double x=tracks[id][i][ch];
+					if (cutoff) {
+						filter[id][ch]+=(x-filter[id][ch])*(1-exp(-2*M_PI*18000*exp(-5*cutoff*.01)/rate));
+						x=filter[id][ch];
+					}
+					for (int j=0;j<SLOTS;j++) {
+						const struct unit *u=m->chain+j;
+						if (u->kind && !u->bypass)
+							x=insert_sample(&processors[id][j],u->kind,ch,nc,x,
+							                automate(m,2+j,at,s->length,u->amount),(double)at/rate,rate,size);
+					}
+					x*=volume;
+					if (nc==2) x*=1-fmax(0,ch?-pan:pan);
+					mix[i][ch]+=x;
+					if (a->level && fabs(x)>peaks[id]) peaks[id]=fabs(x);
 					if (delay) {
-						send[i][k]+=x*level*m->send*.01;
-						room[i][k]+=x*level*m->room*.01;
+						send[i][ch]+=x*automate(m,16,at,s->length,m->send)*.01;
+						room[i][ch]+=x*automate(m,17,at,s->length,m->room)*.01;
 					}
 				}
 			}
-			if (a->level && !seq && peak>peaks[c.track]) peaks[c.track]=peak;
 		}
 		if (a->level) for (int i=0;i<s->tracks;i++) a->level(i,(int)fmin(100,peaks[i]*100));
-		double master=a->lane<0?db(s->master):1;
+		double master=a->lane<0?db(s->master):1, echo=db(s->returns[0]),reverb=db(s->returns[1]);
 		for (int i=0;i<n;i++) for (int ch=0;ch<nc;ch++) {
 			if (delay) {
 				int p=2*((head+i)%size)+ch;
-				mix[i][ch]+=delay[p];
+				mix[i][ch]+=delay[p]*echo;
 				delay[p]=send[i][ch]+delay[p]*0.35;
 				double *space=delay+2*size;
 				double wet=0;
@@ -446,7 +506,7 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 					wet+=space[2*((head+i+size-offset)%size)+ch]*0.25;
 				}
 				space[p]=room[i][ch]+0.65*wet;
-				mix[i][ch]+=wet;
+				mix[i][ch]+=wet*reverb;
 			}
 			mix[i][ch]*=master;
 			if (a->click) mix[i][ch]+=click_sample(pos+i,rate,s->bpm,bar_beats(s));
@@ -454,10 +514,10 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 			for (int k=0;k<bytes;k++) buf[(i*nc+ch)*bytes+k]=x>>(32-8*bytes+k*8);
 		}
 		head=(head+n)%size;
-		if (!sink(out,buf,n)) { free(delay); return 0; }
+		if (!sink(out,buf,n)) { free(rings); free(delay); return 0; }
 		pos+=n;
 	}
-	free(delay);
+	free(rings); free(delay);
 	for (int i=0;i<s->tracks;i++)
 		if (!s->sequence[i].instrument && !intact(sources+i)) return 0;
 	return 1;

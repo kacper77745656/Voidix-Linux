@@ -59,7 +59,7 @@ It saves automatically, leaving embedded tags untouched.
 ## V-Media
 
 **+ Add** opens an instrument and recording chooser below the arrangement. Choose
-**Listen** to hear a sound, then click its tile to add a track. **Loops** offers 30 editable phrases
+**Listen** to hear a sound, then click its tile. With the local bank, choose a patch and press **Add**. Without it the tile creates a built-in track. **Loops** offers 30 editable phrases
 across Drums, Bass, Keys, Melody and Pads. Search by name, instrument, key or suggested
 tempo. Click a card to add at the cursor or drag it onto a bar to create a new track.
 The first loop sets the initial tempo. Subsequent previews and additions follow the
@@ -74,7 +74,7 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   Recordings stay in real time. The **Grid** starts at 1/16 and offers 1/8, Beat, Bar and Free. Hold Alt for fine positioning. The Split guide uses the exact pointer position.
 - Import WAV, MP3, FLAC or Opus. The first track sets the rate and mix format. Later
   imports are converted to the project rate. Stereo recordings mix down in a mono project.
-  A song starting with an instrument uses stereo 48 kHz, 24-bit PCM.
+  Before adding the first instrument, choose 44.1, 48 or 96 kHz in Add. The default is stereo 48 kHz, 24-bit PCM.
 - Scroll over the arrangement to reach hidden tracks. Click a name to select a track or
   its pencil to rename and recolour it. Compact headers keep names and segmented
   peak meters visible while editing. Use Mixer for volume, mute and solo. Collapse the
@@ -115,9 +115,9 @@ Simple mode offers strum direction, spacing and velocity variation for pitched s
 A short chord limits spacing so all notes can start before the next step.
 
 Set **Key** on the toolbar and Major or Minor scale lock in the piano roll.
-Right-click an instrument or beat clip and choose **Save clip as loop**.
-The private Loops library holds 128 saved patterns. Reusing one follows project
-tempo and shifts pitched notes to the selected key. Audio clips and kits that
+Right-click an instrument, beat or audio clip and choose **Save clip as loop**.
+The private Loops library holds 128 saved loops. Reusing one follows project
+tempo and shifts pitched notes to the selected key. Stop playback to add an audio loop. Audio follows tempo and key on insertion. Kits that
 refer to imported recording tracks need a project instead. On a drum lane,
 use Kit sample to borrow that lane from a different kit. A swing value of zero
 inherits the track setting.
@@ -132,7 +132,8 @@ the selection with track processing, before master effects. Unmute and solo it t
 **Make unique** copies an instrument pattern into an unused slot. **L** toggles looping,
 **R** starts or stops recording and Space starts or stops playback. Typing keys take
 priority over unmodified note shortcuts.
- Open **Choose sound** or **Choose kit** and use **Listen**
+
+Open **Choose sound** or **Choose kit** and use **Listen**
 to compare presets. Select a name to apply it. Adjust swing or brightness and
 set Space for the room effect. Switch from **Simple** to **Advanced** for additional tabs. **Mixer** shows named channels side by side with peak meters, volume,
 stereo pan, mute, solo, a 250 ms delay send and a short room send. Master volume has
@@ -152,7 +153,7 @@ clip capacity and fades allow. Older shared patterns remain accessible through a
   and pitch independently. A sample starts at the beginning of its source and stops
   at the step boundary. Mute the source track to hear it only on the pad.
 - Scroll in **Piano roll** to reach five octaves. **Key size** adjusts the visible
-  range. **Scale lock** highlights C major or C minor and moves out-of-scale clicks
+  range. **Scale lock** highlights the major or minor scale for the project key and moves out-of-scale clicks
   down. **Chord** offers single notes and triads. Choose an option in the row below
   the grid. Drag the light right edge of a note to change its length in sixteenths.
   **Align** moves note starts to the preceding division of the selected **Grid**.
@@ -165,6 +166,27 @@ clip capacity and fades allow. Older shared patterns remain accessible through a
   whether pitched parts are merged or channel 10 drums are used. Import reads
   initial tempo and supported meter in an empty song. Held notes are limited to
   a bar on import. Controllers are omitted.
+
+### Track processing
+
+In Advanced, open **Track FX**, select one of four slots and choose an effect
+above it. Change the amount, reorder slots with the arrows or bypass a slot.
+Use Original for sampled sounds. The synth alternatives are Sine, Square and Saw.
+Attack, release, filter, LFO, tuning and sample start affect the native voice.
+Master controls the delay and room returns. **Curves** edits one of 18
+parameters across the song at 128 points. Use More for the second group.
+Enable **Record moves**, play and move a supported slider on the selected
+channel. Disable recording before adjusting the mix again.
+
+Right-click an unmuted track and choose **Freeze track** to render a copy
+and mute the source. Reserve a free track and clip for this. Right-click the
+copy and choose **Thaw track** to remove it and restore the source.
+With the optional helper, **Print FX** creates a muted copy with CHOW Tape,
+ToTape6 or ToVinyl4 at fixed settings.
+
+**Setup** requests a playback buffer of 20–200 ms. Play once to see the ALSA
+buffer size. Hardware latency remains unknown. The CPU readout measures the
+playback worker. Output follows the vaudio system device.
 
 ### Master effects
 
@@ -187,9 +209,9 @@ master effects in preview and export. **Reset** restores master defaults.
 
 ### Saving
 
-**Save** (Ctrl+S or Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
+**Save** (Ctrl+S or Ctrl+Shift+S) writes a .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. Clip names and colours use VMP6. Library sounds and strum use VMP7. Long patterns, key and lane controls use VMP8. Older projects still open.
+patterns and automation. Clip names and colours use VMP6. Library sounds and strum use VMP7. Long patterns, key and lane controls use VMP8. VMP9 stores track processing, curves and freeze links. Library patches require the same external bank. Older projects still open.
 Autosave is enabled by default and can be disabled in **Setup**. A minute after
 an edit, the app saves a private recovery copy with full source recordings.
 After interruption, launch without a file to recover a project and save a copy.
@@ -197,7 +219,7 @@ Closing normally removes the recovery copy for that window.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
-**Export** offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports pitched
+**Export** offers WAV, stereo 16-bit FLAC, MIDI and Stems. Stems creates a .stems directory of numbered full-length WAV tracks before master processing. Local builds with LAME also offer MP3 at a target of 192 kbps. MIDI exports pitched
 note lengths and short drum hits. Overlapping events on one track
 can prevent MIDI export. WAV and FLAC render the whole mix. The lower time display
 shows processed duration. With reverb or echo active, **Tail**
