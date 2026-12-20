@@ -62,7 +62,7 @@ int main(void)
 	assert(project_save("song.vmedia",&d,&song)==1);
 	release_sources(&d,0,3);
 	assert(!unlink("mix.wav") && project_load("song.vmedia",&d,&song));
-	assert(song.mixer[1].room==43 && song.clips[1].pattern==8 && drums->steps[255]==32);
+	assert(song.mixer[1].room==43 && song.clips[1].pattern==8 && drums->steps[7*PATTERN_STEPS+31]==32);
 	assert(d.hits[2] && drums->pad_gain[0]==-5 && drums->pad_pitch[0]==3 && drums->length[7]==32);
 	assert(voice(&d,1,.003,.1,0,drums)!=0);
 	release_sources(&d,0,3);

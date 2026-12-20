@@ -101,3 +101,21 @@ HH_SCALE=2 sh tests/vcomp-headless/vmedia-live.sh
 sh tests/vcomp-headless/vmedia-editor.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-editor.sh
 ```
+
+### Local V-Media library
+
+On x86-64 Voidix run `sh tools/voidix/sounds/build.sh` to download verified
+sources, compile the renderer and create a personal library in
+`~/vwork/vmedia-sounds`. Allow several GB for the temporary build. Set
+`VMEDIA_LIBRARY` to use another directory for building, testing or playback.
+No plug-in is loaded by the desktop app. The offline CLAP host loads the
+pinned Surge XT build only. The resulting mono 24 kHz multisamples capture
+four seconds per key at one velocity, spaced five semitones apart. Drum kits
+contain six hits each. Higher and lower pitches use resampling. Projects save
+bank IDs, so keep the same library available or bounce and export audio.
+
+Run `sh tests/vcomp-headless/vmedia-bank.sh` after building the optional library.
+For the other tests leave VMEDIA_LIBRARY unset. Run vmedia-dock.sh and
+vmedia-phrase.sh alongside vmedia-editor.sh at both scales. Run
+`sh tests/vcomp-headless/vmedia-recovery.sh` separately. It interrupts its
+temporary editor after the actual one-minute deadline.

@@ -104,6 +104,24 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   finishes the take. Switching the mic off also ends capture. Keep the project open
   until saved. V-Media has no system mix capture access.
 
+### Local sounds and loops
+
+With the optional [local library](../tools/voidix/README.md#local-v-media-library),
+select an instrument tile, choose a category and search by name. Click a name or
+Listen to preview the selected pattern. Add creates a track and Use changes
+the existing sound. Like adds the sound to Favourites. Recent lists the last choices.
+Use Built-in to return to native synthesis. Tape and Dusty are processed GM sounds.
+Simple mode offers strum direction, spacing and velocity variation for pitched sounds.
+A short chord limits spacing so all notes can start before the next step.
+
+Set **Key** on the toolbar and Major or Minor scale lock in the piano roll.
+Right-click an instrument or beat clip and choose **Save clip as loop**.
+The private Loops library holds 128 saved patterns. Reusing one follows project
+tempo and shifts pitched notes to the selected key. Audio clips and kits that
+refer to imported recording tracks need a project instead. On a drum lane,
+use Kit sample to borrow that lane from a different kit. A swing value of zero
+inherits the track setting.
+
 ### Sound and Advanced
 
 Existing projects open with the dock collapsed. Click a track name for sound controls.
@@ -125,8 +143,8 @@ on one track share edits. The first four letters appear together, with a button 
 switch groups. VMP3 arrangements open as editable runs of each pattern where
 clip capacity and fades allow. Older shared patterns remain accessible through an audio track.
 
-- Both editors have a 1–32 step count. Click the step count to change it. Switch
-  pages to reach steps 17–32. A longer pattern extends the selected region when
+- Both editors have a 1–64 step count. Click the step count to change it. Switch
+  pages to reach the next 16 steps. A longer pattern extends the selected region when
   there is room. Click a velocity bar to adjust the whole column.
 - **Beats** has six lanes and three kits. Select a drum name to open its panel beside
   the steps. Use the arrows to browse built-in sounds and imported recordings. Each
@@ -171,7 +189,7 @@ master effects in preview and export. **Reset** restores master defaults.
 
 **Save** (Ctrl+S or Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. Clip names and colours use VMP6. Older projects still open.
+patterns and automation. Clip names and colours use VMP6. Library sounds and strum use VMP7. Long patterns, key and lane controls use VMP8. Older projects still open.
 Autosave is enabled by default and can be disabled in **Setup**. A minute after
 an edit, the app saves a private recovery copy with full source recordings.
 After interruption, launch without a file to recover a project and save a copy.

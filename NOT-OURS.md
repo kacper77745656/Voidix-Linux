@@ -140,3 +140,13 @@ so they stay as they are:
   **NTS** secure time with AES-SIV (vtime).
 - **ALSA** plug-in interface (vaudio's plug-in), **evdev** and **DRM/KMS** kernel interfaces, **cgroup2**, **UEFI** boot (the
   kernel's EFI stub), **ELF** (vx reads library names), **PNG** (vkit), **ext4** (through the kernel).
+
+## Optional V-Media developer sound bank
+
+The offline builder in tools/voidix/sounds fetches checksummed upstream files.
+Generated audio, binaries and downloaded sources remain local. Review the
+individual terms before distributing any library or derivative samples.
+
+- [FluidSynth 2.6.4](https://github.com/FluidSynth/fluidsynth) (LGPL) with [GCEM](https://github.com/kthohr/gcem) (Apache-2.0) renders [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) under its own SoundFont licence.
+- [sfizz 1.2.3](https://github.com/sfztools/sfizz) (BSD-2-Clause and bundled dependencies) renders four generated SFZ definitions.
+- [CLAP 1.2.6](https://github.com/free-audio/clap) (MIT) supplies the host interface for [Surge XT 1.3.4](https://github.com/surge-synthesizer/releases-xt) (GPL-3.0). Factory patches and wavetables have their own credits and terms.

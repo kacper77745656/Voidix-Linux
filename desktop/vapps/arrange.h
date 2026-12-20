@@ -2,7 +2,7 @@
 #define ARRANGE_H
 #include "mediafx.h"
 
-enum { TRACKS=8, CLIPS=128, STEPS=16, BANKS=4, BARS=8, NOTES=13, DRUMS=3, PITCHES=60, PADS=6, PATTERNS=8, PATTERN_STEPS=32 };
+enum { TRACKS=8, CLIPS=128, STEPS=16, BANKS=4, BARS=8, NOTES=13, DRUMS=3, PITCHES=60, PADS=6, PATTERNS=8, PATTERN_STEPS=64 };
 #define MAX_FRAMES ((Frame)1<<45)
 struct clip {
 	Frame at, start, len, fadein, fadeout;
@@ -14,6 +14,10 @@ struct strip { int gain, pan, mute, solo, send, room, automation[STEPS]; };
 enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK, BELL_TRACK, PLUCK_TRACK, PAD_TRACK, REED_TRACK };
 struct sequence {
 	int instrument, octave, kit, swing, brightness;
+	int patch, strum, stagger, humanize;
+	const int16_t *samples; /* Immutable library mapping. Projects store only patch IDs. */
+	int lane_swing[PADS], lane_patch[PADS];
+	const int16_t *lane_pcm[PADS];
 	int pad_gain[PADS], pad_pitch[PADS], pad_sound[PADS];
 	int length[PATTERNS];
 	uint64_t steps[PATTERNS*PATTERN_STEPS];
@@ -23,7 +27,7 @@ struct sequence {
 };
 struct song {
 	Frame length, a,b;
-	int tracks,n,bpm, beats, master;
+	int tracks,n,bpm, beats, master, tonic;
 	int color[TRACKS];
 	char title[TRACKS][48];
 	struct clip clips[CLIPS];

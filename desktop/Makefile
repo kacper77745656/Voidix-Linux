@@ -198,7 +198,7 @@ vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/vzip.o vap
 REC_OBJS = vapps/rec_video.o vapps/rec_h264.o vapps/rec_mp4.o vapps/rec_flac.o vapps/rec_sound.o
 vapps/rec_flac.o vapps/rec_video.o vapps/studio_io.o: vapps/rec_flac.h
 vapps/vmedia.o vapps/studio_io.o: vapps/studio_io.h
-vapps/vmedia.o: vapps/studio_loops.h
+vapps/vmedia.o: vapps/studio_loops.h vapps/studio_bank.h
 vapps/snip.o: vapps/rec_sound.h vapps/rec_video.h vapps/rec_mp4.h vapps/rec_flac.h
 vapps/rec_sound.o: vapps/rec_sound.c vapps/rec_sound.h $(VAUDIODIR)/vaudio/proto.h
 	$(CC) $(CPPFLAGS) -I$(VAUDIODIR) $(CFLAGS) $(WARN) -c -o $@ $<

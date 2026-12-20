@@ -3,6 +3,7 @@
 Settings → About displays the kit name. Package versions track individual components.
 
 ## Unreleased
+- V-Media adds an optional locally rendered sound library, strum, saved musical loops, a project key, 64-step patterns and per-lane drum sounds and swing. VMP7/8 projects with library sounds require the matching bank.
 - V-Media adds a resizable editor dock, on-demand loops, clip and track menus, VMP6 clip names and colours, peak metering and private crash recovery. Ctrl+S now saves a project. Use Export to render audio.
 
 ## m81 (2026-12-20, local preview for m78–m80)

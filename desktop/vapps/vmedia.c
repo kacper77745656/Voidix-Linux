@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <math.h>
 #include <unistd.h>
+#include "studio_bank.h"
 
 static struct vui ui;
 static struct session session={.sources={{.fd=-1}}};
@@ -74,7 +75,7 @@ static int index_now, last, saved;
 static Frame left, right, anchor;
 static int dragging;
 static char message[512], folder[4096], output[4608], filename[240];
-static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, SOUNDS, OPTIONS, CONTEXT, SNAP_MENU } page;
+static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, PATCHES, SOUNDS, OPTIONS, CONTEXT, SNAP_MENU } page;
 static struct dirent **files;
 static int count, scroll_y;
 
@@ -414,7 +415,8 @@ static void *preview_sound(void *unused)
 	if (snd_pcm_open(&pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0) goto failed;
 	int ok=snd_pcm_set_params(pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,2,48000,1,50000)>=0;
 	int step=720000/audition_bpm;
-	int length=audition_mask?10800:step*audition_beats*4;
+	int steps=audition.length[0]?audition.length[0]:audition_beats*4;
+	int length=audition_mask?10800:step*steps;
 	for (int p=0;ok && p<length && !preview_stop;) {
 		int32_t samples[1024];
 		int n=length-p>512?512:length-p;
@@ -422,7 +424,7 @@ static void *preview_sound(void *unused)
 			int frame=p+i;
 			double t=frame/48000.;
 			double value=audition_mask?voice(&session,audition_mask,t,0.225-t,frame,&audition):
-				step_sound(&session,&audition,frame/step,audition_beats*4,(frame%step)/(double)step,audition_bpm,frame);
+				step_sound(&session,&audition,frame/step,steps,(frame%step)/(double)step,audition_bpm,frame);
 			samples[i*2]=samples[i*2+1]=fmin(1,fmax(-1,value))*2147483647.;
 		}
 		int sent=snd_pcm_writei(pcm,samples,n);
@@ -631,6 +633,10 @@ static void finished(struct vwin *w, int fd, void *ud)
 static void start(int task, Frame a, Frame b)
 {
 	if (job!=IDLE) return;
+	if ((task==PLAY || task==BOUNCE || task==RECORD || (task==WRITE && !project && export_type!=2)) &&
+	    !resolve_patches(&DOC)) {
+		strcpy(message,"Missing library sounds. Choose replacements before rendering."); refresh(); return;
+	}
 	if (task==RECORD || task==PLAY) stop_preview();
 	if (task!=SCAN) message[0]=0;
 	frozen=DOC;
@@ -765,6 +771,7 @@ static void open_wave(const char *path)
 			pitch_base=DOC.sequence[0].octave>1?0:DOC.sequence[0].instrument==BASS_TRACK?12:36;
 			page=MAIN;
 			fit();
+			if (!resolve_patches(&DOC)) strcpy(message,"Missing library sounds. Select replacements before rendering.");
 		} else { strcpy(message,"Open a valid project in an empty window."); refresh(); }
 		return;
 	}
@@ -949,7 +956,7 @@ static void copy_region(int cut)
 static int in_scale(int key)
 {
 	static const int masks[]={4095,0xab5,0x5ad};
-	return (masks[scale_lock]>>(key%12))&1;
+	return (masks[scale_lock]>>((key+12-DOC.tonic)%12))&1;
 }
 
 static uint64_t stamp(int note)
@@ -1130,7 +1137,7 @@ static void key(struct vwin *w, unsigned k, uint32_t ch, int mods)
 {
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
 	if (resizing || stretching>=0 || loop_drag>=0 || saving || job==WRITE || job==BOUNCE || job==IMPORT) return;
-	if ((page==SAVE || page==NUMBER || page==RENAME || page==LIBRARY) && k!=KEY_ESC && k!=KEY_ENTER) { vui_key(&ui,k,ch,mods); return; }
+	if ((page==SAVE || page==NUMBER || page==RENAME || page==PATCHES || page==LIBRARY) && k!=KEY_ESC && k!=KEY_ENTER) { vui_key(&ui,k,ch,mods); return; }
 	if (typing && page==MAIN && !(mods&VW_CTRL)) {
 		static const int keys[]={KEY_A,KEY_W,KEY_S,KEY_E,KEY_D,KEY_F,KEY_T,KEY_G,KEY_Y,KEY_H,KEY_U,KEY_J,KEY_K};
 		for (int i=0;i<13;i++) if (keys[i]==(int)k) {
@@ -1157,9 +1164,9 @@ enum { TRACK_X=212, TRACK_END=16, RULER=100, CLIP=140, LANE=68 };
 static int footer(int height)
 {
 	if (page==CONTEXT) return 156;
-	if (page==ADD || page==LIBRARY || page==SOUNDS) return 294;
+	if (page==ADD || page==LIBRARY || page==PATCHES || page==SOUNDS) return 294;
 	if (collapsed) return 48;
-	int minimum=panel==MIXER?324:panel==SIMPLE || panel==EFFECTS?202:300;
+	int minimum=panel==SIMPLE && DOC.sequence[selected].instrument>BEAT_TRACK && patch_count?272:panel==MIXER?324:panel==SIMPLE || panel==EFFECTS?202:300;
 	int size=dock_size>minimum?dock_size:minimum;
 	int limit=height-CLIP-72;
 	return size>limit?limit:size;
@@ -1211,13 +1218,126 @@ static void select_track(int id)
 	refresh();
 }
 
+static const char *roots[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+enum { PERSONAL=128 };
+static struct saved_phrase {
+	struct phrase info;
+	struct sequence pattern;
+	char title[48];
+	int tonic;
+	double offset,length;
+} phrases[PERSONAL];
+static int personal_count;
+static char loop_dir[4200];
+
+static const struct phrase *phrase_info(int i)
+{
+	return i<LOOP_COUNT?library+i:&phrases[i-LOOP_COUNT].info;
+}
+
+static void add_phrase(const char *path)
+{
+	if (personal_count>=PERSONAL) return;
+	struct session data={0};
+	struct song song;
+	if (!project_load(path,&data,&song)) return;
+	if (song.tracks==1 && song.n==1 && song.clips[0].pattern==1 && resolve_patches(&song)) {
+		struct saved_phrase *saved_loop=phrases+personal_count++;
+		struct sequence *q=song.sequence;
+		saved_loop->pattern=*q;
+		saved_loop->tonic=song.tonic;
+		double scale=song.bpm/(15.*data.sources[0].rate);
+		saved_loop->offset=song.clips[0].start*scale;
+		saved_loop->length=song.clips[0].len*scale;
+		strcpy(saved_loop->title,song.title[0]);
+		int group=q->instrument==BEAT_TRACK?GROOVE:q->instrument==BASS_TRACK?LOW_END:KEYS;
+		saved_loop->info=(struct phrase){saved_loop->title,roots[song.tonic],song.bpm,group,q->instrument,q->kit};
+	}
+	release_sources(&data,0,song.tracks);
+}
+
+static void save_phrase(int j)
+{
+	page=MAIN;
+	struct clip c=DOC.clips[j];
+	struct sequence *q=DOC.sequence+c.track;
+	for (int i=0;i<PADS;i++) if (q->pad_sound[i]>PADS) {
+		strcpy(message,"Imported drum recordings require a full project."); refresh(); return;
+	}
+	struct song song={.bpm=DOC.bpm,.tonic=DOC.tonic,.fx=DEFAULT_FX,.beats=DOC.beats};
+	struct session data={.names={"Loop"}};
+	data.sources[0]=session.sources[c.track];
+	add_track(&song,c.len,0);
+	song.clips[0].pattern=1;
+	song.clips[0].start=c.start;
+	struct sequence *p=song.sequence;
+	*p=*q;
+	int first=(c.pattern-1)*PATTERN_STEPS;
+	memset(p->steps,0,sizeof p->steps); memset(p->ties,0,sizeof p->ties);
+	memset(p->velocity,0,sizeof p->velocity); memset(p->length,0,sizeof p->length);
+	memcpy(p->steps,q->steps+first,PATTERN_STEPS*sizeof *p->steps);
+	memcpy(p->ties,q->ties+first,PATTERN_STEPS*sizeof *p->ties);
+	memcpy(p->velocity,q->velocity+first,PATTERN_STEPS);
+	p->length[0]=pattern_steps(&DOC,q,c.pattern-1);
+	if (c.title[0]) strcpy(song.title[0],c.title);
+	else snprintf(song.title[0],48,"My loop %d",personal_count+1);
+	char path[4320];
+	mkdir(loop_dir,0700);
+	snprintf(path,sizeof path,"%s/%ld-%lld.vmedia",loop_dir,(long)getpid(),vwin_now_ms());
+	if (project_save(path,&data,&song)==1) {
+		add_phrase(path);
+		snprintf(message,sizeof message,"Saved %s in Loops.",song.title[0]);
+	} else strcpy(message,"Unable to save this loop.");
+	refresh();
+}
+
+static void personal_pattern(struct sequence *q,int id)
+{
+	struct saved_phrase *p=phrases+id-LOOP_COUNT;
+	*q=p->pattern;
+	if (q->instrument==BEAT_TRACK) return;
+	int delta=DOC.tonic-p->tonic;
+	if (delta>6) delta-=12;
+	if (delta< -6) delta+=12;
+	for (int i=0;i<PATTERN_STEPS;i++) {
+		uint64_t notes=q->steps[i],ties=q->ties[i];
+		q->steps[i]=q->ties[i]=0;
+		for (;notes;notes&=notes-1) {
+			int k=__builtin_ctzll(notes),pitch=k+delta;
+			if (pitch<DRUMS) pitch+=12;
+			if (pitch>=DRUMS+PITCHES) pitch-=12;
+			q->steps[i]|=1ULL<<pitch;
+			if (ties&(1ULL<<k)) q->ties[i]|=1ULL<<pitch;
+		}
+	}
+}
+
 static void place_loop(int id,Frame at)
 {
-	if (id<0 || id>=LOOP_COUNT || DOC.tracks>=TRACKS || DOC.n>=CLIPS) return;
-	if (!DOC.tracks) DOC.bpm=library[id].bpm;
+	if (id<0 || id>=LOOP_COUNT+personal_count || DOC.tracks>=TRACKS || DOC.n>=CLIPS) return;
+	const struct phrase *info=phrase_info(id);
+	if (!DOC.tracks) {
+		DOC.bpm=info->bpm;
+		if (id>=LOOP_COUNT) DOC.tonic=phrases[id-LOOP_COUNT].tonic;
+	}
 	Frame a=DOC.a,b=DOC.b;
 	DOC.a=DOC.b=at;
-	add_instrument(library[id].kind,id);
+	if (id<LOOP_COUNT) add_instrument(info->kind,id);
+	else {
+		struct saved_phrase *p=phrases+id-LOOP_COUNT;
+		double unit=(DOC.tracks?src.rate:48000)*15./DOC.bpm;
+		if ((p->offset+p->length)*unit>MAX_FRAMES-at || p->length*unit<1) {
+			DOC.a=a; DOC.b=b; return;
+		}
+		int before=DOC.tracks;
+		add_instrument(info->kind,-1);
+		if (DOC.tracks==before) { DOC.a=a; DOC.b=b; return; }
+		personal_pattern(DOC.sequence+selected,id);
+		struct clip *c=DOC.clips+DOC.n-1;
+		c->len=llround(p->length*unit); c->start=llround(p->offset*unit);
+		strcpy(c->title,p->title);
+		DOC.b=at+c->len; extent(&DOC); fit();
+	}
 	if (index_now && page==MAIN) { history[index_now-1].a=a; history[index_now-1].b=b; }
 }
 
@@ -1464,6 +1584,11 @@ static void scroll(struct vwin *w, int x, int y, int dy)
 		else if (loop_page) loop_page--;
 		refresh();
 	}
+	if (page==PATCHES) {
+		if (dy>0) patch_page++;
+		else if (patch_page) patch_page--;
+		refresh();
+	}
 	if (page==PICK) vui_scroll(&ui,dy);
 }
 
@@ -1504,7 +1629,8 @@ static const uint32_t colors[TRACKS]={
 static const char *track_name(int id)
 {
 	int kind=DOC.sequence[id].instrument;
-	return DOC.title[id][0]?DOC.title[id]:kind?instruments[kind]:session.names[id];
+	struct patch *p=lookup(DOC.sequence[id].patch);
+	return DOC.title[id][0]?DOC.title[id]:p?p->name:kind?instruments[kind]:session.names[id];
 }
 
 static void icon(int x,int y,int id,int size,uint32_t color)
@@ -2012,12 +2138,21 @@ static void quantize(int group)
 	refresh();
 }
 
-static const char *scales[]={"Off","C major","C minor"};
+
+static const char *scales[]={"Off","Major","Minor"};
 static const char *chords[]={"Single","Major","Minor"};
 static const char *zoom_names[]={"Fit","Large","Wide"};
 static void roll_options(int w,int h)
 {
 	int y=h-76;
+	if (choice==3) {
+		int width=(w-140)/12;
+		for (int k=0;k<12;k++) if (button(18+width*k,y,width-4,roots[k],DOC.tonic==k,1)) {
+			checkpoint(); DOC.tonic=k; page=MAIN; refresh();
+		}
+		if (button(w-115,y,98,"Cancel",0,1)) action(KEY_ESC);
+		return;
+	}
 	const char **names=choice==0?scales:choice==1?chords:zoom_names;
 	const char *titles[]={"Lock notes to scale","Stamp notes or triads","Key size"};
 	int n=choice==1 && scale_lock?2:3;
@@ -2040,6 +2175,7 @@ static void roll_options(int w,int h)
 
 static const char *pads[]={"Kick","Snare","Closed hat","Clap","Open hat","Percussion"};
 
+static void choose_patch(int kind);
 static void pad_controls(int x,int top,int active)
 {
 	int s=ui.s,p=drum_pad;
@@ -2065,11 +2201,16 @@ static void pad_controls(int x,int top,int active)
 				strcpy(message,"Could not read the sample."); refresh(); return;
 			}
 			struct sequence test=*q;
+			test.lane_patch[p]=0; test.lane_pcm[p]=NULL;
 			test.pad_sound[p]=sound+1;
 			if (apply) { checkpoint(); DOC.sequence[selected]=test; refresh(); }
 			audition_note(&test,1ULL<<p);
 		}
 	}
+	if (patch_count && vui_button(&ui,box(x+8,top+7,100,26),"Kit sample",0,active)) {
+		choose_patch(0); swap_pad=p;
+	}
+	strip_slider(82,x+115,top-3,115,"Swing",&q->lane_swing[p],0,60);
 	strip_slider(80,x+8,top+165,106,"Volume",&q->pad_gain[p],-60,12);
 	strip_slider(81,x+123,top+165,106,"Pitch",&q->pad_pitch[p],-12,12);
 }
@@ -2096,6 +2237,110 @@ static void toggle_note(struct sequence *q,int k,uint64_t hit)
 	if (!remove) audition_note(q,hit);
 }
 
+static void choose_patch(int kind)
+{
+	static const int category[]={0,8,2,7,2,4,2,4,5,6};
+	swap_pad=-1; add_kind=kind;
+	int instrument=kind?kind:DOC.sequence[selected].instrument;
+	filter=category[instrument];
+	patch_page=0; query[0]=0;
+	page=patch_count?PATCHES:SOUNDS;
+	refresh();
+}
+
+static void play_patch(struct patch *p,int apply)
+{
+	if (!map_patch(p)) { page=MAIN; strcpy(message,"Sample file unavailable."); refresh(); return; }
+	int drum=percussion(p);
+	if (swap_pad>=0) {
+		struct sequence test=DOC.sequence[selected];
+		test.lane_patch[swap_pad]=p->id; test.lane_pcm[swap_pad]=p->pcm;
+		test.pad_sound[swap_pad]=0;
+		if (apply) {
+			checkpoint(); DOC.sequence[selected]=test; page=MAIN; refresh();
+		}
+		audition_note(&test,1ULL<<swap_pad); return;
+	}
+	int kind=drum?BEAT_TRACK:!strcmp(p->category,"Bass")?BASS_TRACK:PIANO_TRACK;
+	if (apply) {
+		stop_preview();
+		if (add_kind) {
+			int before=DOC.tracks;
+			add_instrument(kind,-1);
+			if (before==DOC.tracks) return;
+		} else checkpoint();
+		struct sequence *q=DOC.sequence+selected;
+		q->patch=p->id; q->samples=p->pcm; q->kit=0;
+		p->recent=++recent; save_bank_prefs();
+		page=MAIN; refresh(); return;
+	}
+	struct sequence test={0};
+	int base=bank*PATTERN_STEPS;
+	if (DOC.tracks && DOC.sequence[selected].instrument &&
+	    drum==(DOC.sequence[selected].instrument==BEAT_TRACK)) test=DOC.sequence[selected];
+	uint64_t notes=0;
+	int length=pattern_steps(&DOC,&test,bank);
+	for (int i=0;i<length;i++) notes|=test.steps[base+i];
+	if (!notes) {
+		seed_loop(&test,drum?0:kind==BASS_TRACK?3:2);
+		test.instrument=kind;
+	} else if (base) {
+		memmove(test.steps,test.steps+base,PATTERN_STEPS*sizeof *test.steps);
+		memmove(test.ties,test.ties+base,PATTERN_STEPS*sizeof *test.ties);
+		memmove(test.velocity,test.velocity+base,PATTERN_STEPS);
+		test.length[0]=length;
+	}
+	test.patch=p->id; test.samples=p->pcm; test.kit=0;
+	audition_note(&test,0);
+}
+
+static void patch_browser(int w,int h)
+{
+	int y=h-290,s=ui.s;
+	vk_rrect(ui.cv,12*s,y*s,(w-24)*s,282*s,9*s,C_PANEL);
+	label(24,y+4,150,add_kind?"Add a track":"Choose sound",16,C_TEXT);
+	char before[64]; strcpy(before,query);
+	vui_field(&ui,box(178,y+4,226,34),query,sizeof query,0,"Search sounds");
+	if (strcmp(before,query)) { patch_page=0; refresh(); }
+	if (button(w-112,y+4,94,"Close",0,1)) action(KEY_ESC);
+	if (!add_kind && button(w-238,y+4,118,"Built-in",0,1)) { page=SOUNDS; refresh(); }
+	int width=(w-40)/12;
+	for (int i=0;i<12;i++) if (tab_button(20+i*width,y+41,width-3,groups[i],filter==i)) {
+		filter=i; patch_page=0; refresh();
+	}
+	struct patch *matches[PATCH_LIMIT];
+	int n=0;
+	for (int i=0;i<patch_count;i++) {
+		struct patch *p=patches+i;
+		if (!add_kind && percussion(p)!=(DOC.sequence[selected].instrument==BEAT_TRACK)) continue;
+		if (filter==10 && !p->favourite) continue;
+		if (filter==11 && !p->recent) continue;
+		if (filter>0 && filter<10 && strcmp(groups[filter],p->category)) continue;
+		if (*query && !strcasestr(p->name,query) && !strcasestr(p->category,query)) continue;
+		int k=n++;
+		while (filter==11 && k && matches[k-1]->recent<p->recent) { matches[k]=matches[k-1]; k--; }
+		matches[k]=p;
+	}
+	if (patch_page*4>=n) patch_page=n?(n-1)/4:0;
+	if (!n) label(24,y+98,w-60,"No matches. Choose All or clear the search.",15,C_TEXT);
+	for (int i=0;i<4 && 4*patch_page+i<n;i++) {
+		struct patch *p=matches[4*patch_page+i];
+		int top=y+80+i*39;
+		if (button(22,top,w-392,p->name,0,1)) play_patch(p,0);
+		label(w-360,top,90,p->category,14,C_TEXT);
+		if (button(w-270,top,80,"Listen",0,1)) play_patch(p,0);
+		if (button(w-184,top,76,p->favourite?"Liked":"Like",p->favourite,1)) {
+			p->favourite^=1; save_bank_prefs(); refresh();
+		}
+		if (button(w-102,top,78,add_kind?"Add":"Use",1,1)) { play_patch(p,1); return; }
+	}
+	char line[128];
+	snprintf(line,sizeof line,"%d sounds   ·   Page %d of %d   ·   Click a name to listen",n,patch_page+1,n?(n+3)/4:1);
+	label(24,y+240,w-230,line,14,C_TEXT);
+	if (button(w-199,y+240,82,"Prev",0,patch_page>0)) { patch_page--; refresh(); }
+	if (button(w-111,y+240,89,"Next",0,4*patch_page+4<n)) { patch_page++; refresh(); }
+}
+
 static void grid(int w,int h)
 {
 	static const char *notes[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
@@ -2104,7 +2349,7 @@ static void grid(int w,int h)
 	int active=job==IDLE || job==PLAY;
 	if (!seq && bank>=BANKS) bank=0;
 	int steps=seq?pattern_steps(&DOC,seq,bank):STEPS;
-	if (steps<=STEPS || panel==AUTOMATION) pattern_page=0;
+	if (pattern_page*STEPS>=steps || steps<=STEPS || panel==AUTOMATION) pattern_page=0;
 	int count=panel==AUTOMATION?STEPS:steps-pattern_page*STEPS;
 	if (count>STEPS) count=STEPS;
 	int rows=panel==BEATS?(seq?PADS:DRUMS):panel==ROLL?13:9;
@@ -2155,24 +2400,24 @@ static void grid(int w,int h)
 				if (vui_over(&ui,box(x,top,87,34))) hint="Align note starts to the timeline grid. Choose 1/8, Beat or Bar first.";
 			} else {
 				snprintf(t,sizeof t,"Kit  %s",kits[seq->kit]);
-				if (button(x,top,130,t,0,active)) { page=SOUNDS; refresh(); }
+				if (button(x,top,130,t,0,active)) choose_patch(0);
 				snprintf(t,sizeof t,"Swing  %d%%",seq->swing);
-				label(x+143,top,96,t,14,C_TEXT);
+				if (!dock) label(x+143,top,96,t,14,C_TEXT);
 				int val=seq->swing;
-				if (vui_slider(&ui,box(x+239,top,156,32),&val,60) && active)
+				if (!dock && vui_slider(&ui,box(x+239,top,156,32),&val,60) && active)
 					adjust(6,&seq->swing,val);
 				if (dock) pad_controls(w-260,top,active);
 			}
 			snprintf(t,sizeof t,"%d steps",steps);
 			if (vui_button(&ui,box(113,top+3,91,29),t,0,active)) {
 				minimum=1; maximum=PATTERN_STEPS; numeric=PARAMS+1;
-				strcpy(value_title,"Pattern length   ·   1 to 32 steps");
+				strcpy(value_title,"Pattern length   ·   1 to 64 steps");
 				value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
 			}
 			if (steps>STEPS) {
-				snprintf(t,sizeof t,"Steps %d–%d  >",pattern_page?17:1,pattern_page?steps:16);
+				snprintf(t,sizeof t,"Steps %d–%d  >",pattern_page*16+1,pattern_page*16+count);
 				if (vui_button(&ui,box(23,top+33,175,21),t,0,1)) {
-					pattern_page^=1; refresh();
+					pattern_page=(pattern_page+1)%((steps+15)/16); refresh();
 				}
 			}
 		} else {
@@ -2283,15 +2528,27 @@ static void simple_controls(int w,int y)
 	if (q->instrument) {
 		snprintf(text,sizeof text,"%s   %s",q->instrument==BEAT_TRACK?"Choose kit":"Choose sound",
 		         q->instrument==BEAT_TRACK?kits[q->kit]:instruments[q->instrument]);
+		struct patch *patch=lookup(q->patch);
+		if (patch) snprintf(text,sizeof text,"Sound   %.80s",patch->name);
 		if (button(24,y+44,col-14,text,0,enabled)) {
-			page=SOUNDS;
-			refresh();
+			choose_patch(0);
 		}
 	} else label(24,y+43,col-10,"Audio track",14,C_TEXT2);
 	if (q->instrument==BEAT_TRACK) slider(6,24+col,y+17,col-10,"Swing %",&q->swing,0,60);
 	else if (q->instrument) slider(6,24+col,y+17,col-10,"Brightness",&q->brightness,0,100);
 	else if (src.channels==2) slider(6,24+col,y+17,col-10,"Pan",&DOC.mixer[id].pan,-100,100);
 	slider(7,24+2*col,y+17,col-10,"Space",&DOC.mixer[id].room,0,100);
+	if (patch_count && q->instrument>BEAT_TRACK) {
+		const char *direction[]={"Off","Down","Up"};
+		label(24,y+91,col-10,"Strum",14,C_TEXT);
+		for (int i=0;i<3;i++) if (button(24+i*(col/3),y+121,col/3-5,direction[i],i==q->strum,enabled)) {
+			checkpoint(); DOC.sequence[id].strum=i;
+			if (!DOC.sequence[id].stagger) DOC.sequence[id].stagger=16;
+			refresh();
+		}
+		slider(8,24+col,y+101,col-10,"Spacing ms",&q->stagger,0,60);
+		slider(9,24+2*col,y+101,col-10,"Humanize %",&q->humanize,0,40);
+	}
 	if (!ui.down) knob=-1;
 }
 
@@ -2344,9 +2601,9 @@ static void loop_library(int w,int h)
 			category=i; loop_page=0; refresh();
 		}
 	}
-	int matches[LOOP_COUNT],total=0;
-	for (int i=0;i<LOOP_COUNT;i++) {
-		const struct phrase *p=library+i;
+	int matches[LOOP_COUNT+PERSONAL],total=0;
+	for (int i=0;i<LOOP_COUNT+personal_count;i++) {
+		const struct phrase *p=phrase_info(i);
 		if (category && category!=p->category+1) continue;
 		char tags[128];
 		snprintf(tags,sizeof tags,"%s %s %s %s %d",p->name,categories[p->category],instruments[p->kind],p->key,p->bpm);
@@ -2362,7 +2619,7 @@ static void loop_library(int w,int h)
 	if (!total) label(24,y+123,w-50,"No loops match. Try another sound, key or category.",16,C_TEXT);
 	for (int j=0;j<6 && loop_page*6+j<total;j++) {
 		int i=matches[loop_page*6+j];
-		const struct phrase *p=library+i;
+		const struct phrase *p=phrase_info(i);
 		int bx=22+j%3*col,by=y+82+j/3*79;
 		struct vui_rect card=box(bx,by,col-10,73);
 		vk_rrect(ui.cv,card.x,card.y,card.w,card.h,8*s,loop_drag==i?C_HOVER:C_TILE);
@@ -2374,7 +2631,7 @@ static void loop_library(int w,int h)
 		label(bx+12,by+36,col-24,text,13,C_TEXT);
 		if (vui_button(&ui,box(bx+col-85,by+6,68,28),"Listen",0,1)) {
 			struct sequence q;
-			seed_loop(&q,i);
+			if (i<LOOP_COUNT) seed_loop(&q,i); else personal_pattern(&q,i);
 			audition_at(&q,0,DOC.tracks?DOC.bpm:p->bpm);
 		}
 		if (ui.click && ui.click_x>=card.x && ui.click_x<card.x+card.w && ui.click_y>=card.y && ui.click_y<card.y+card.h && vui_over(&ui,card) && !vui_over(&ui,box(bx+col-85,by+6,68,28))) {
@@ -2412,6 +2669,7 @@ static void sounds(int w,int h)
 		label(bx+49,by+9,col-60,drums?kits[i]:instruments[kind],16,C_TEXT);
 		if (vui_row(&ui,box(bx,by,col-9,49),0,6*s)) {
 			stop_preview(); checkpoint();
+			DOC.sequence[selected].patch=0; DOC.sequence[selected].samples=NULL;
 			if (drums) DOC.sequence[selected].kit=i;
 			else DOC.sequence[selected].instrument=kind;
 			page=MAIN; refresh(); return;
@@ -2511,6 +2769,9 @@ static void popover(int w,int h)
 			return;
 		}
 		struct clip c=DOC.clips[j];
+		if (button(564,y+44,192,"Save clip as loop",0,idle && c.pattern && personal_count<PERSONAL)) {
+			save_phrase(j); return;
+		}
 		if (button(426,y+44,130,"Split",0,idle && DOC.a>c.at)) {
 			page=MAIN; action(KEY_B); return;
 		}
@@ -2548,6 +2809,7 @@ static void popover(int w,int h)
 		if (DOC.tracks && button(108,RULER,96,"Loops",1,1)) { stop_preview(); page=MAIN; refresh(); return; }
 		loop_library(w,h); return;
 	}
+	if (page==PATCHES) { patch_browser(w,h); return; }
 	if (page==SOUNDS) { sounds(w,h); return; }
 	if (page==SNAP_MENU) {
 		if (ui.press && !vui_over(&ui,box(598,94,130,195))) { page=MAIN; refresh(); return; }
@@ -2575,6 +2837,7 @@ static void popover(int w,int h)
 	if (vui_row(&ui,box(x+606,y+9,36,34),0,8*s)) { stop_preview(); page=MAIN; refresh(); }
 	icon(x+614,y+16,VK_ICON_CLOSE,20,C_TEXT);
 	if (page==SETTINGS) {
+		if (toggle(x+338,y+9,132,"Count-in",count_in,idle)) { count_in^=1; refresh(); }
 		if (button(x+16,y+59,190,typing?"Typing keys on":"Typing keys off",typing,idle)) { typing^=1; refresh(); }
 		if (button(x+220,y+59,190,midi_fd<0?"Enable MIDI input":"Disable MIDI input",midi_fd>=0,idle)) toggle_midi();
 		if (button(x+424,y+59,210,autosave?"Turn off autosave":"Turn on autosave",autosave,idle)) autosave_toggle();
@@ -2612,6 +2875,7 @@ static void popover(int w,int h)
 				if (job==PLAY && !preview) { after_play=kind==0?1:2; cancel=1; page=MAIN; refresh(); }
 				else if (kind==0) picker();
 				else if (kind==9) record();
+				else if (patch_count) choose_patch(kind);
 				else add_instrument(kind,-1);
 			}
 			sound_icon(bx+width/2-18,by+(preview?3:11),kind==9?10:kind,28,vk_blend(C_TEXT,VK_RGB(colors[i%TRACKS]),145));
@@ -2689,7 +2953,9 @@ static void transport(int w)
 	if (vui_over(&ui,box(w-189,7,80,34))) hint="Save project   ·   Ctrl S";
 	if (toggle(296,55,71,"Loop",loop,1)) { loop=!loop; refresh(); }
 	if (toggle(370,55,121,"Metronome",metronome,live_edit)) { metronome^=1; refresh(); }
-	if (toggle(494,55,98,"Count-in",count_in,live_edit)) { count_in^=1; refresh(); }
+	snprintf(t,sizeof t,"Key  %s",roots[DOC.tonic]);
+	if (button(494,55,98,t,0,live_edit)) { choice=3; page=OPTIONS; refresh(); }
+
 	snprintf(t,sizeof t,"Grid  %s",snap_names[snap]);
 	if (button(598,55,116,t,0,live_edit)) { page=SNAP_MENU; refresh(); }
 	if (vui_over(&ui,box(598,55,116,34))) hint="Set grid spacing. Hold Alt to move freely.";
@@ -2720,7 +2986,7 @@ static void studio(int w,int h)
 {
 	transport(w);
 	waveform(w,h);
-	if (page==CONTEXT || page==ADD || page==LIBRARY || page==SOUNDS) return;
+	if (page==CONTEXT || page==ADD || page==LIBRARY || page==PATCHES || page==SOUNDS) return;
 	if (!collapsed) {
 		int top=h-footer(h);
 		vk_rrect(ui.cv,12*ui.s,(top-3)*ui.s,(w-24)*ui.s,2*ui.s,0,C_BORDER);
@@ -2882,7 +3148,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		due=vwin_now_ms()+60000;
 		vwin_wake_sooner(w,due);
 	}
-	if ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=SOUNDS && page!=OPTIONS && page!=CONTEXT && page!=SNAP_MENU) || !DOC.tracks)
+	if ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=PATCHES && page!=SOUNDS && page!=OPTIONS && page!=CONTEXT && page!=SNAP_MENU) || !DOC.tracks)
 		label(20,H-38,W-40,job==WRITE?"Saving…":job==IMPORT?"Decoding audio…":message,13,C_TEXT2);
 	vui_end(&ui);
 }
@@ -2901,6 +3167,19 @@ int main(int argc,char **argv)
 		if (fscanf(prefs,"%d",&dock_size)!=1 || dock_size<202 || dock_size>8192) dock_size=0;
 		fclose(prefs);
 	}
+	open_bank(getenv("HOME")?getenv("HOME"):"/home/app");
+	snprintf(loop_dir,sizeof loop_dir,"%s/.vmedia-loops",getenv("HOME")?getenv("HOME"):"/home/app");
+	DIR *loops=opendir(loop_dir);
+	if (loops) {
+		struct dirent *entry;
+		while ((entry=readdir(loops))) {
+			const char *ext=strrchr(entry->d_name,'.');
+			if (!ext || strcmp(ext,".vmedia")) continue;
+			char path[4608]; snprintf(path,sizeof path,"%s/%s",loop_dir,entry->d_name);
+			add_phrase(path);
+		}
+		closedir(loops);
+	}
 	if (argc==2) open_wave(argv[1]);
 	else {
 		const char *home=getenv("HOME")?getenv("HOME"):"/home/app";
@@ -2911,7 +3190,7 @@ int main(int argc,char **argv)
 			if (snprintf(recovery_dir,sizeof recovery_dir,"%s/%s",home,entry->d_name)>=(int)sizeof recovery_dir) continue;
 			if (!lock_recovery()) continue;
 			if (project_load(recovery,&session,&DOC)) {
-				allocated=DOC.tracks; saved=-1; expand_patterns(); fit();
+				allocated=DOC.tracks; saved=-1; expand_patterns(); fit(); resolve_patches(&DOC);
 				strcpy(message,"Recovered after interruption. Save a copy with Ctrl S.");
 				break;
 			}

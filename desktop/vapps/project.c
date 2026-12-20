@@ -1,4 +1,4 @@
-/* VMP1–6: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–8: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
@@ -59,6 +59,7 @@ static int metadata(struct io io,struct song *s,int version)
 	FIELD(s->bpm,40,240);
 	FIELD(s->fx.disabled,0,31);
 	FIELD(s->fx.tail,0,1);
+	int stride=version>=8?PATTERN_STEPS:version>=4?32:STEPS;
 	int seen=0;
 	for (int i=0;i<4;i++) {
 		FIELD(s->fx.order[i],1,4);
@@ -78,7 +79,6 @@ static int metadata(struct io io,struct song *s,int version)
 		if (!seq->instrument) continue;
 		FIELD(seq->octave,(version>=4?1:2),6);
 		int patterns=version>=4?PATTERNS:BANKS;
-		int stride=version>=4?PATTERN_STEPS:STEPS;
 		for (int j=0;j<patterns*stride;j++) {
 			int k=j/stride*PATTERN_STEPS+j%stride;
 			if (seq->instrument==BEAT_TRACK) FIELD(seq->steps[k],0,(version>=4?63:7));
@@ -115,23 +115,32 @@ static int metadata(struct io io,struct song *s,int version)
 			if (!data(io,s->title[i],sizeof s->title[i]) || s->title[i][47]) return 0;
 			FIELD(s->mixer[i].room,0,100);
 			FIELD(q->kit,0,2);
+			if (version>=7) {
+				FIELD(q->patch,0,0xfffffff);
+				FIELD(q->strum,0,2);
+				FIELD(q->stagger,0,60);
+				FIELD(q->humanize,0,40);
+				if (q->patch && !q->instrument) return 0;
+			}
 			for (int d=0;d<PADS;d++) {
 				FIELD(q->pad_gain[d],-60,12);
 				FIELD(q->pad_pitch[d],-12,12);
 				FIELD(q->pad_sound[d],0,PADS+s->tracks);
 			}
-			for (int b=0;b<PATTERNS;b++) FIELD(q->length[b],0,PATTERN_STEPS);
+			for (int b=0;b<PATTERNS;b++) FIELD(q->length[b],0,stride);
 			FIELD(q->swing,0,60);
 			FIELD(q->brightness,0,100);
 			if (!q->instrument) continue;
 			if (version>=5 && q->instrument!=BEAT_TRACK) {
-				for (int k=0;k<PATTERNS*PATTERN_STEPS;k++) {
+				for (int j=0;j<PATTERNS*stride;j++) {
+					int k=j/stride*PATTERN_STEPS+j%stride;
 					FIELD(q->ties[k],0,INT64_MAX);
 					uint64_t common=k%PATTERN_STEPS?q->steps[k-1]&q->steps[k]:0;
 					if (q->ties[k]&~common) return 0;
 				}
 			}
-			if (!data(io,q->velocity,sizeof q->velocity)) return 0;
+			for (int b=0;b<PATTERNS;b++)
+				if (!data(io,q->velocity+b*PATTERN_STEPS,stride)) return 0;
 			for (int k=0;k<PATTERNS*PATTERN_STEPS;k++) if (q->velocity[k]>127) return 0;
 		}
 		for (int i=0;i<s->n;i++) {
@@ -143,6 +152,13 @@ static int metadata(struct io io,struct song *s,int version)
 			}
 			if (c->pattern && !s->sequence[c->track].instrument) return 0;
 			if (c->start>MAX_FRAMES-c->len) return 0;
+		}
+	}
+	if (version>=8) {
+		FIELD(s->tonic,0,11);
+		for (int i=0;i<s->tracks;i++) for (int k=0;k<PADS;k++) {
+			FIELD(s->sequence[i].lane_swing[k],0,60);
+			FIELD(s->sequence[i].lane_patch[k],0,0xfffffff);
 		}
 	}
 	extent(s);
@@ -179,6 +195,20 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	for (int i=0;i<s.tracks;i++) for (int k=0;k<PATTERNS*PATTERN_STEPS;k++)
 		if (s.sequence[i].ties[k]) version=5;
 	for (int i=0;i<s.n;i++) if (s.clips[i].color || s.clips[i].title[0]) version=6;
+	for (int i=0;i<s.tracks;i++) {
+		struct sequence *q=s.sequence+i;
+		if (q->patch || q->strum || q->stagger || q->humanize) version=7;
+	}
+	if (s.tonic) version=8;
+	for (int i=0;i<s.tracks;i++) {
+		struct sequence *q=s.sequence+i;
+		for (int k=0;k<PADS;k++) if (q->lane_swing[k] || q->lane_patch[k]) version=8;
+		for (int b=0;b<PATTERNS;b++) {
+			if (q->length[b]>32) version=8;
+			for (int k=b*PATTERN_STEPS+32;k<(b+1)*PATTERN_STEPS;k++)
+				if (q->steps[k] || q->velocity[k]) version=8;
+		}
+	}
 	char magic[]="VMP1";
 	magic[3]='0'+version;
 	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
@@ -215,7 +245,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='6' && metadata(io,&s,magic[3]-'0');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='8' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }
