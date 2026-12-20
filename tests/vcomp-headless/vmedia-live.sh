@@ -34,7 +34,6 @@ cat > "$T/script" <<END
 1110 up
 1300 click 1126 241
 1480 click 807 385
-1650 click 1000 387
 1860 key 1
 2550 click 596 241
 2750 key 57
@@ -75,6 +74,6 @@ assert fields(offset,4)==(2,1,1<<39,1<<43),fields(offset,4)
 assert fields(offset+266,3)==(1,1,5)
 clips=offset+2*266+9*21
 assert fields(clips,4)==(0,0,0,256000),fields(clips,4)
-assert next(folder.glob('Recovery-*.vmedia')).read_bytes()==data
-print('MIDI input, region repeat, live loop addition, BPM, save and recovery passed')
+assert not list(folder.glob("Recovery-*.vmedia"))
+print('MIDI input, region repeat, live loop addition, BPM, save and private storage passed')
 PY

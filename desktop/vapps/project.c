@@ -1,4 +1,4 @@
-/* VMP1–5: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–6: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
@@ -137,6 +137,10 @@ static int metadata(struct io io,struct song *s,int version)
 		for (int i=0;i<s->n;i++) {
 			struct clip *c=&s->clips[i];
 			FIELD(c->pattern,0,PATTERNS);
+			if (version>=6) {
+				FIELD(c->color,0,TRACKS);
+				if (!data(io,c->title,sizeof c->title) || c->title[47]) return 0;
+			}
 			if (c->pattern && !s->sequence[c->track].instrument) return 0;
 			if (c->start>MAX_FRAMES-c->len) return 0;
 		}
@@ -174,6 +178,7 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	if (s.master || s.beats) version=4;
 	for (int i=0;i<s.tracks;i++) for (int k=0;k<PATTERNS*PATTERN_STEPS;k++)
 		if (s.sequence[i].ties[k]) version=5;
+	for (int i=0;i<s.n;i++) if (s.clips[i].color || s.clips[i].title[0]) version=6;
 	char magic[]="VMP1";
 	magic[3]='0'+version;
 	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
@@ -210,7 +215,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='5' && metadata(io,&s,magic[3]-'0');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='6' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }

@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Unreleased
+- V-Media adds a resizable editor dock, on-demand loops, clip and track menus, VMP6 clip names and colours, peak metering and private crash recovery. Ctrl+S now saves a project. Use Export to render audio.
+
 ## m81 (2026-12-20, local preview for m78–m80)
 - V-Media shows multiple compact tracks above the editor, with segmented meters and hover handles. Matching repetitions join into regions. Drum controls dock beside the steps.
 - Preview instruments and kits before choosing. Search 30 built-in loops by category, key or tempo and drag a phrase to a bar.

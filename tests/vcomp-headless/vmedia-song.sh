@@ -29,11 +29,11 @@ cat >"$T/script" <<END
 400 click 317 289
 590 click 355 525
 820 click 510 290
-1100 click 790 420
+1100 click 790 465
 1270 chord 29 48
 1450 click 445 241
 1610 click 820 430
-1800 click 436 706
+1800 click 334 706
 1980 click 770 700
 2170 click 492 480
 2350 click 870 701
@@ -42,7 +42,7 @@ cat >"$T/script" <<END
 2850 click 585 589
 3050 chord 29 42 31
 3290 key 28
-3650 chord 29 31
+3650 click 1110 195
 3850 key 28
 4350 chord 29 17
 4550 info
@@ -53,7 +53,7 @@ test -s "$T/Downloads/Song.vmedia"
 mv "$T/Downloads/Edited.wav" "$T/before.wav"
 rm "$T/Downloads/A.wav"
 cat >"$T/script" <<END
-650 chord 29 31
+650 click 1110 195
 900 key 28
 1400 chord 29 17
 1600 info

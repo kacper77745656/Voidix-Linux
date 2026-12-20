@@ -26,11 +26,13 @@ desktop() {
 cat >"$T/script" <<END
 400 click 795 482
 680 click 590 366
-920 click 562 703
+870 click 540 344
+990 click 540 344
 1160 click 495 495
 1460 click 320 289
 1700 click 590 518
-2140 click 560 701
+2070 click 540 459
+2190 click 540 459
 2380 click 498 608
 2490 click 318 701
 2650 click 518 240
@@ -38,7 +40,7 @@ cat >"$T/script" <<END
 3100 click 570 337
 3400 chord 29 42 31
 3600 key 28
-4000 chord 29 31
+4000 click 1110 195
 4200 key 28
 4750 chord 29 17
 4900 info
@@ -71,7 +73,7 @@ with wave.open(str(root/'before.wav'),'rb') as w:
     assert any(w.readframes(6000))
 PY
 cat >"$T/script" <<END
-650 chord 29 31
+650 click 1110 195
 900 key 28
 1400 chord 29 17
 1600 info

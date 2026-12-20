@@ -129,10 +129,12 @@ int main(void)
 	strcpy(instruments.names[2],"Audio");
 	render(&instruments,&typed);
 	memcpy(before,got,count*4);
+	strcpy(typed.clips[0].title,"Verse A"); typed.clips[0].color=3;
 	assert(project_save("mixed.vmedia",&instruments,&typed)==1);
 	release_sources(&instruments,0,3);
 	assert(!unlink("tone.wav"));
 	assert(project_load("mixed.vmedia",&d,&restored));
+	assert(!strcmp(restored.clips[0].title,"Verse A") && restored.clips[0].color==3);
 	render(&d,&restored);
 	assert(!memcmp(before,got,count*4));
 	release_sources(&d,0,3);

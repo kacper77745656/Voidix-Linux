@@ -260,6 +260,7 @@ void merge_repeats(struct song *s,int track,int rate)
 		for (int j=0;j<s->n;j++) {
 			struct clip r=s->clips[j];
 			if (r.track!=track || r.pattern!=l->pattern || l->at+l->len!=r.at ||
+			    l->color!=r.color || strcmp(l->title,r.title) ||
 			    l->gain!=r.gain || r.fadein || r.fadeout || l->start>MAX_FRAMES-l->len-r.len) continue;
 			if (!cycle_boundary(l->start+l->len-r.start,period,s->bpm) ||
 			    !cycle_boundary(l->len,period,s->bpm) || !cycle_boundary(r.len,period,s->bpm)) continue;

@@ -7,6 +7,8 @@ enum { TRACKS=8, CLIPS=128, STEPS=16, BANKS=4, BARS=8, NOTES=13, DRUMS=3, PITCHE
 struct clip {
 	Frame at, start, len, fadein, fadeout;
 	int track, gain, pattern; /* 0 follows the original sequence, 1–8 loop one bank. */
+	char title[48];
+	int color;
 };
 struct strip { int gain, pan, mute, solo, send, room, automation[STEPS]; };
 enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK, BELL_TRACK, PLUCK_TRACK, PAD_TRACK, REED_TRACK };

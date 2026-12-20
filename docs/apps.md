@@ -63,7 +63,7 @@ It saves automatically, leaving embedded tags untouched.
 across Drums, Bass, Keys, Melody and Pads. Search by name, instrument, key or suggested
 tempo. Click a card to add at the cursor or drag it onto a bar to create a new track.
 The first loop sets the initial tempo. Subsequent previews and additions follow the
-project tempo. Larger windows also show six shortcuts in **Sound**.
+project tempo. Press **Loops** again or Esc to close the library.
 **Open file** (Ctrl+O) browses Downloads and its subfolders. You can also drop a recording
 or MIDI file from Files. Open a .vmedia project in an empty window.
 
@@ -71,8 +71,7 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 
 - The ruler counts bars and beats. The position display counts bars, beats and sixteenths.
   Choose 40–240 BPM and 2/4, 3/4 or 4/4. Instrument regions follow tempo and meter.
-  Recordings stay in real time. Snap starts at 1/16. Choose a beat, a bar or Free in
-  **Snap**. Hold Alt for fine positioning. The Split guide uses the exact pointer position.
+  Recordings stay in real time. The **Grid** starts at 1/16 and offers 1/8, Beat, Bar and Free. Hold Alt for fine positioning. The Split guide uses the exact pointer position.
 - Import WAV, MP3, FLAC or Opus. The first track sets the rate and mix format. Later
   imports are converted to the project rate. Stereo recordings mix down in a mono project.
   A song starting with an instrument uses stereo 48 kHz, 24-bit PCM.
@@ -88,7 +87,7 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   Adjacent full repetitions with matching pattern, phase and gain can join into a
   single region after a move, paste or duplication. Drag the end dots of recorded
   audio inwards to fade it. **Split** (C) shows a guide under the pointer. Click to
-  divide the region. Esc exits the tool. Ctrl+B splits at the playhead.
+  divide the region. Esc exits the tool. S or Ctrl+B splits at the playhead. Ctrl+scroll zooms around the pointer.
 - Ctrl+C copies a region. Ctrl+X removes it after copying if another region remains.
   Ctrl+V pastes on the original track at the playhead. Ctrl+D duplicates. **Crossfade**
   overlaps the nearest adjacent pair by up to 20 ms. Ctrl+T trims to the selection.
@@ -107,10 +106,17 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 
 ### Sound and Advanced
 
-Tracks start in **Sound**. Open **Choose sound** or **Choose kit** and use **Listen**
+Existing projects open with the dock collapsed. Click a track name for sound controls.
+Double-click a clip for its piano roll, beat grid or waveform. Drag the top divider
+to resize the dock. **Hide** collapses it. Right-click a clip or track to rename,
+recolour, duplicate, split, delete or bounce it. Bounce adds a muted recording of
+the selection with track processing, before master effects. Unmute and solo it to listen.
+**Make unique** copies an instrument pattern into an unused slot. **L** toggles looping,
+**R** starts or stops recording and Space starts or stops playback. Typing keys take
+priority over unmodified note shortcuts.
+ Open **Choose sound** or **Choose kit** and use **Listen**
 to compare presets. Select a name to apply it. Adjust swing or brightness and
-set Space for the room effect. **Advanced** opens the selected track's editor and
-additional tabs. **Mixer** shows named channels side by side with peak meters, volume,
+set Space for the room effect. Switch from **Simple** to **Advanced** for additional tabs. **Mixer** shows named channels side by side with peak meters, volume,
 stereo pan, mute, solo, a 250 ms delay send and a short room send. Master volume has
 its own strip. **Automation** interpolates between 16 repeating volume points.
 
@@ -131,8 +137,7 @@ clip capacity and fades allow. Older shared patterns remain accessible through a
   range. **Scale lock** highlights C major or C minor and moves out-of-scale clicks
   down. **Chord** offers single notes and triads. Choose an option in the row below
   the grid. Drag the light right edge of a note to change its length in sixteenths.
-  **Quantize** moves pattern note starts to the preceding eighth or beat. **Snap**
-  controls timeline positioning separately.
+  **Align** moves note starts to the preceding division of the selected **Grid**.
 - Enable **Typing keys** to play A W S E D F T G Y H U J K. **Setup** can enable
   read-only MIDI input from the first available keyboard via vaudio. This remains
   off until requested and closes on disable or exit. Notes advance step by step
@@ -164,16 +169,17 @@ master effects in preview and export. **Reset** restores master defaults.
 
 ### Saving
 
-**Save** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
+**Save** (Ctrl+S or Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. Held notes use VMP5. VMP1–4 files still open.
-**Setup** can enable autosave. It writes a separate Recovery project in Downloads
-after edits when idle. It includes full source recordings. The status shows when
-recovery is pending, saving or complete.
+patterns and automation. Clip names and colours use VMP6. Older projects still open.
+Autosave is enabled by default and can be disabled in **Setup**. A minute after
+an edit, the app saves a private recovery copy with full source recordings.
+After interruption, launch without a file to recover a project and save a copy.
+Closing normally removes the recovery copy for that window.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
-**Export** (Ctrl+S) offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports pitched
+**Export** offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports pitched
 note lengths and short drum hits. Overlapping events on one track
 can prevent MIDI export. WAV and FLAC render the whole mix. The lower time display
 shows processed duration. With reverb or echo active, **Tail**

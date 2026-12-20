@@ -21,7 +21,7 @@ PY
 cat > "$T/script" <<END
 400 chord 29 24
 550 click 520 290
-680 click 438 700
+680 click 333 700
 780 click 540 700
 $(if [ "${FX:-0}" = eq ]; then
 cat <<'EQ'
@@ -50,7 +50,7 @@ cat <<'EDITS'
 1950 chord 29 21
 EDITS
 fi)
-2150 chord 29 31
+2150 click 1110 195
 2400 key 28
 2750 chord 29 17
 2860 click 485 330
