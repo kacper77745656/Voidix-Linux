@@ -39,6 +39,19 @@ cat <<'FXSCRIPT'
 1160 up
 1300 key 57
 FXSCRIPT
+elif [ "${CONTEXT_DELETE:-0}" = 1 ]; then
+cat <<'CONTEXT'
+900 keydown 42
+950 down 510 322
+1050 move 930 322
+1150 up
+1190 keyup 42
+1300 key 57
+1490 rclick 730 367
+1590 click 380 641
+1750 chord 29 44
+1950 chord 29 21
+CONTEXT
 else
 cat <<'EDITS'
 950 down 510 367

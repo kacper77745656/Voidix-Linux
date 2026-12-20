@@ -82,6 +82,8 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 - Click the ruler to place the playhead or drag a range. **Edit** includes Zoom selection.
   F fits the arrangement. Left and Right move one frame. Shift+Left and Shift+Right
   adjust the selection end. Esc clears the range.
+- Shift-drag inside a clip to select a range on its track. Right-click inside the
+  highlighted range and choose **Delete selection** to remove it and close the gap.
 - Drag a region header to move it. Hover for the edge handles. Drag the right handle of
   an instrument region to shorten or repeat it. Thin seams show loop boundaries.
   Adjacent full repetitions with matching pattern, phase and gain can join into a

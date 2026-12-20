@@ -35,6 +35,8 @@ V-Media starts with the dock closed. Select a header for sound controls or doubl
 
 The first track sets the output format. FFmpeg decodes imports and processes timing. Native synthesis, compression, EQ, gain and space feed WAV or FLAC output. Numbered WAV stems include track processing before the master. The desktop recipe links the LAME encoder for MP3 export. ALSA mic takes use a source-speed backing without master effects. MIDI files exchange pitched note durations and short drum hits. Typing keys and read-only MIDI input are optional. vaudio checks the V-Media app identity before passing a read-only descriptor for the first available raw MIDI input. MIDI input uses descriptor readiness. See the [V-Media workflow](docs/apps.md#v-media).
 
+The source preview adds Shift-drag inside clips and a right-click Delete selection action. The edit closes the gap on the selected track and supports undo.
+
 The optional vmedia-local package installs 432 multisamples and kits in /usr/share/vmedia-sounds and three offline effects in /usr/lib/vmedia. The bank uses offline FluidSynth, sfizz and Surge XT CLAP rendering. Projects reference local multisamples. The desktop does not host live plug-ins. Personal musical and audio loops follow key and tempo. An optional offline helper prints CHOW Tape and Airwindows effects to audio. Native instruments support four inserts, 18 automation lanes and two shared sends. See the [stage checks](docs/vmedia-checks.md).
 
 #### What to borrow
@@ -84,6 +86,8 @@ For V-Media, check continuity across chord changes, assess pluck detection on re
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-20 · Added right-click deletion for selected V-Media timeline ranges and Shift-drag inside clips in the source preview. Plain build, Escape, keyboard deletion, 1×/2× context deletion and PCM export, track split and project round trip, and editor checks passed.
 
 - 2026-12-20 · Built local m86 through vx build with FFmpeg 8.1.2 release 4 and installed generation 118 with m85 as fallback. Kit checksum, dry run, plain build, Escape, staged verification, four-rate guitar fixtures and packaged 1×/2× synthetic guitar, takes and export passed. All 51 installed payload files and links matched staging. First boot and hardware listening remain open.
 

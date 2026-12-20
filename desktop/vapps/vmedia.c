@@ -24,6 +24,7 @@ static struct song history[129], frozen;
 static struct arrangement arrangement;
 enum { EFFECTS, MIXER, BEATS, ROLL, AUTOMATION, SIMPLE, WAVE, RACK, CURVES };
 static int dock_size, resizing, last_hit=-1, last_x,last_y, context_clip=-1;
+static int context_range;
 static uint32_t last_time;
 static char layout_path[4352];
 static int bank,collapsed=1,handle, advanced, snap=1, count_in;
@@ -1582,6 +1583,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 		    y>(bottom+4)*s && y<(h-76)*s) y=RULER*s;
 
 		int press=what==VW_PTR_DOWN && button==BTN_LEFT;
+		int select_range=(w->mods&VW_SHIFT) && !cut_tool;
 		Frame p=x<=pad?left:x>=pad+width?right:left+(Frame)((long double)(x-pad)*(right-left)/width+0.5L);
 		int lane=row_height(h);
 		int row=(y/s-CLIP)/lane;
@@ -1593,15 +1595,23 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 		}
 		int on_track=what!=VW_PTR_LEAVE && x>=pad && x<pad+width && y>=CLIP*s &&
 		             y<bottom*s && row>=0 && row<lanes(h) && lane0+row<DOC.tracks;
+		int on_ruler=x>=pad && x<pad+width && y>=RULER*s && y<CLIP*s;
 		int hot=on_track?track_clip(lane0+row,raw):-1;
-		if (job==IDLE && what==VW_PTR_DOWN && button==BTN_RIGHT && y>=CLIP*s && y<bottom*s &&
-		    (hot>=0 || (x<pad && lane0+row<DOC.tracks))) {
-			select_track(lane0+row);
-			context_clip=hot; print_menu=0; print_mode=0;
-			if (hot>=0) { DOC.a=DOC.b=raw; bank=DOC.clips[hot].pattern?DOC.clips[hot].pattern-1:0; }
-			page=CONTEXT; refresh(); return;
+		if (job==IDLE && !dragging && what==VW_PTR_DOWN && button==BTN_RIGHT) {
+			int whole=hot>=0 && DOC.a==DOC.clips[hot].at && DOC.b==DOC.a+DOC.clips[hot].len;
+			int in_range=raw>=DOC.a && raw<DOC.b && (on_ruler || (on_track && lane0+row==selected && !whole));
+			int on_header=x<pad && y>=CLIP*s && y<bottom*s && row<lanes(h) && lane0+row<DOC.tracks;
+			if (in_range || hot>=0 || on_header) {
+				context_range=in_range;
+				context_clip=hot; print_menu=0; print_mode=0;
+				if (!in_range) {
+					select_track(lane0+row);
+					if (hot>=0) { DOC.a=DOC.b=raw; bank=DOC.clips[hot].pattern?DOC.clips[hot].pattern-1:0; }
+				}
+				page=CONTEXT; refresh(); return;
+			}
 		}
-		if (press && on_track && hot>=0) {
+		if (press && on_track && hot>=0 && !select_range) {
 			int twice=last_hit==hot && w->ev_time-last_time<400 && abs(x-last_x)+abs(y-last_y)<8*s;
 			last_hit=hot; last_x=x; last_y=y; last_time=w->ev_time;
 			if (twice && !cut_tool) {
@@ -1642,7 +1652,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 			previous_track=selected;
 			if (on_track) {
 				selected=lane0+row;
-				int hit=clip_at(raw);
+				int hit=select_range?-1:hot;
 				if (hit>=0 && DOC.clips[hit].pattern) {
 					bank=DOC.clips[hit].pattern-1;
 					pattern_page=step_cursor=0;
@@ -1665,6 +1675,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 			}
 		}
 		if (dragging) {
+			if ((what==VW_PTR_DOWN || what==VW_PTR_UP) && button!=BTN_LEFT) return;
 			if (what==VW_PTR_LEAVE) {
 				dragging=0; moving=-1;
 				if (selected!=previous_track) select_track(selected);
@@ -1985,7 +1996,8 @@ static void waveform(int w,int h)
 		if (tick<x+width-30*s) label(tick/s+5,RULER,80,t,k%beats?12:15,k%beats?C_TEXT2:C_TEXT);
 		vk_rrect(ui.cv,tick,(CLIP-9)*s,s,(used*lane+6)*s,0,k%beats?C_TILE:C_BORDER);
 	}
-	int a=pixel(DOC.a,width),b=pixel(DOC.b,width);
+	int a=pixel(DOC.a,width);
+	int range_start=DOC.a<left?0:a, range_end=DOC.b>right?width:pixel(DOC.b,width);
 	for (int row=0;row<used;row++) {
 		int id=lane0+row,top=CLIP+lane*row,ty=top*s,lh=(lane-3)*s;
 		int enabled=job==IDLE || job==PLAY;
@@ -2090,8 +2102,11 @@ static void waveform(int w,int h)
 			}
 			if (chosen) vk_rrect(ui.cv,x+l,ty+lh-2*s,r-l-s,2*s,0,C_TEXT);
 		}
+		if (id==selected && range_end>range_start) {
+			if (q->instrument) vk_rrect_border(ui.cv,x+range_start,ty,range_end-range_start,lh,0,s,VK_RGBA(C_ACCENT,56),C_LIGHT);
+			else vk_rrect(ui.cv,x+range_start,ty,range_end-range_start,lh,0,C_ACCENT);
+		}
 		if (!q->instrument) {
-			if (b>a && id==selected) vk_rrect(ui.cv,x+a,ty,b-a,lh,0,C_ACCENT);
 			int inset=compact?0:18*s;
 			int radius=(lh-inset-6*s)/2,mid=ty+inset+radius+3*s;
 			for (int j=0;!compact && j<DOC.n;j++) {
@@ -3090,8 +3105,15 @@ static void popover(int w,int h)
 		int j=context_clip;
 		int y=h-152;
 		vk_rrect(ui.cv,12*s,y*s,(w-24)*s,144*s,10*s,C_PANEL);
-		label(24,y+4,w-160,j<0?track_name(selected):"Selected clip",16,C_TEXT);
+		label(24,y+4,w-160,context_range?"Selected range":j<0?track_name(selected):"Selected clip",16,C_TEXT);
 		if (button(w-120,y+5,96,"Close",0,1)) { page=MAIN; refresh(); }
+		if (context_range) {
+			if (button(24,y+44,196,"Delete selection",0,idle)) {
+				page=MAIN;
+				action(KEY_DELETE);
+			}
+			return;
+		}
 #ifdef VMEDIA_PRINT
 		if (print_menu) {
 			for (int i=1;i<=3;i++) if (button(24+(i-1)*192,y+45,182,print_names[i],0,idle)) {

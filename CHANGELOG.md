@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Unreleased
+- Shift-drag inside a V-Media clip to select a range. Right-click the selection to delete it and close the gap on that track.
+
 ## m86 (2026-12-20, guitar update for m84–m85)
 - Live processes the incoming performance continuously with retuned Nylon and Steel body models. Picked notes uses a separate release tail and holds pitch through short interruptions.
 
