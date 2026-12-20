@@ -6,13 +6,20 @@
 #define TRACKS 16384
 struct song {
 	char *path;
-	char title[256];
+	char title[256], artist[192], album[192], genre[96];
+	char *cover;
+	int64_t duration, added, played, modified;
+	unsigned plays;
+	int edited;
+	double gain;
+	int tagged;
 	uint64_t lists;
 	int rating;
 };
 struct library {
 	struct song songs[TRACKS];
-	int count, nlists;
+	int count, nlists, folders;
+	char roots[32][PATH_MAX];
 	char names[LISTS][80];
 	char downloads[PATH_MAX], path[PATH_MAX];
 };

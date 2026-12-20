@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* V-Music. Library and transport share one window in the app sandbox. */
 #include "vui.h"
 #include "music_library.h"
@@ -18,8 +19,17 @@
 
 static struct vui ui;
 static struct library lib;
+#include "music_tags.h"
+enum category { ALL, ALBUMS, ARTISTS, GENRES, ADDED, FAVOURITES, RECENT, RATED };
+static const char *categories[]={"Songs","Albums","Artists","Genres","Recently added","Favourites","Recently played","Rated 4+"};
+static int category, group=-1, sort_by, collapsed, side_scroll, repeat, shuffle, volume=100;
+static int play_order[TRACKS],order_count,advancing;
+static int queue[TRACKS], queued, queue_scroll, queue_drag=-1;
+static char search[192], edit_title[256], edit_artist[192], edit_album[192], edit_cover[PATH_MAX];
+static int popup, menu_x, menu_y;
+static int tools_scroll, count_play;
 static int playlist=-1, rating, current=-1, selected=-1, offset, visible[TRACKS], nvisible;
-static enum page { SONGS, PLAYLISTS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IMPORT, CHOOSE } page;
+static enum page { SONGS, PLAYLISTS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IMPORT, CHOOSE, NOW, SETTINGS, INFO, QUEUE, EQUALIZER, SPEED } page;
 static char entry[80], notice[256];
 static int writable, dirty, add_after=-1;
 static struct dirent **files;
@@ -37,15 +47,52 @@ static void save(void)
 	redraw();
 }
 
+static const char *group_name(int i)
+{
+	struct song *s=&lib.songs[i];
+	const char *name=category==ALBUMS?s->album:category==ARTISTS?s->artist:s->genre;
+	return *name?name:"Unknown";
+}
+
 static int matches(int i)
 {
 	struct song *s=&lib.songs[i];
-	return (!rating || s->rating==rating) && (playlist<0 || (s->lists&(UINT64_C(1)<<playlist)));
+	if (rating && s->rating<rating) return 0;
+	if (category==FAVOURITES && s->rating!=5) return 0;
+	if (category==RATED && s->rating<4) return 0;
+	if (category==RECENT && !s->played) return 0;
+	if (group>=0 && strcasecmp(group_name(group),group_name(i))) return 0;
+	if (playlist>=0 && !(s->lists&(UINT64_C(1)<<playlist))) return 0;
+	return !*search || strcasestr(s->title,search) || strcasestr(s->artist,search) || strcasestr(s->album,search);
+}
+
+static int compare(const void *left,const void *right)
+{
+	int a=*(const int *)left,b=*(const int *)right;
+	const struct song *x=&lib.songs[a],*y=&lib.songs[b];
+	int order=0;
+	switch (sort_by) {
+	case 0: order=strcasecmp(x->title,y->title); break;
+	case 1: order=strcasecmp(x->artist,y->artist); break;
+	case 2: order=strcasecmp(x->album,y->album); break;
+	case 3: return b-a;
+	case 4: order=y->rating-x->rating; break;
+	case 5: order=(x->plays<y->plays)-(x->plays>y->plays); break;
+	case 6: order=(x->played<y->played)-(x->played>y->played); break;
+	}
+	return order?order:a-b;
+}
+
+static void collect(void)
+{
+	nvisible=0;
+	for (int i=0;i<lib.count;i++) if (matches(i)) visible[nvisible++]=i;
+	qsort(visible,nvisible,sizeof *visible,compare);
 }
 
 static void show(enum page next)
 {
-	page=next;
+	page=next; popup=tools_scroll=0;
 	offset=0;
 	notice[0]=0;
 	vui_focus(&ui,-1);
@@ -58,17 +105,40 @@ static void show(enum page next)
 
 static void view(int list)
 {
-	playlist=list;
+	playlist=list; category=ALL; group=-1; sort_by=0; search[0]=0;
 	rating=0;
 	show(SONGS);
 }
+
+#include "music_engine.h"
+static void load_lyrics(void);
 
 static void launch(void)
 {
 	if (active || (!playing && !probe) || current<0) return;
 	audio=(struct playback){.notify=events[1],.probe=probe,.start=position,.position=position,.duration=duration};
 	snprintf(audio.path,sizeof audio.path,"%s",lib.songs[current].path);
-	if (pthread_create(&thread,NULL,music_play,&audio)) {
+	if (!probe) {
+		change_volume();
+		if (!advancing || !order_count) {
+			collect();
+			order_count=nvisible;
+			memcpy(play_order,visible,nvisible*sizeof *visible);
+		}
+		int follow=queued || repeat || shuffle;
+		for (int i=0;i+1<order_count;i++) if (play_order[i]==current) follow=1;
+		engine.follow=follow || loop_b>loop_a;
+		engine.sent=engine.initialized=0;
+		engine.last=position;
+		engine.gain=lib.songs[current].gain;
+		engine.tempo=speed*.01;
+		engine.ratio=tape?engine.tempo:exp2(pitch/12.);
+		engine.fade=loop_b>loop_a?0:crossfade;
+		audio.end=loop_b;
+		audio.context=&engine;
+		audio.output=audio_output;
+	}
+	if (pthread_create(&thread,NULL,probe?music_play:run_player,&audio)) {
 		playing=0;
 		say("Could not start the audio worker.");
 	} else active=1;
@@ -80,34 +150,54 @@ static void transport(int id,int64_t at,int play)
 	capture_pause=0;
 	if (active) audio.stop=1;
 	probe=id>=0 && !play && (current!=id || !duration);
-	if (current!=id) duration=0;
+	if (current!=id) loop_a=loop_b=-1;
+	if (current!=id) duration=id<0?0:lib.songs[id].duration;
+	int switched=current!=id;
 	current=id;
+	if (switched) load_lyrics();
 	position=at;
 	playing=play && id>=0;
 	dragging=0;
+	if (switched || !at) count_play=playing && !at;
 	if (playing || probe) { notice[0]=0; launch(); }
 	redraw();
 }
 
 static void step(int direction,int wrap)
 {
-	if (!lib.count) return;
-	int id=current<0 ? (direction>0?-1:0) : current;
-	for (int n=0;n<lib.count;n++) {
-		id+=direction;
-		if (id<0 || id>=lib.count) {
-			if (!wrap) break;
-			id=id<0?lib.count-1:0;
-		}
-		if (matches(id)) { transport(id,0,1); return; }
+	if (direction>0 && queued) {
+		int id=queue[0];
+		memmove(queue,queue+1,--queued*sizeof *queue);
+		transport(id,0,1);
+		return;
 	}
-	if (wrap) say("No songs in this view.");
+	if (!order_count || wrap) {
+		collect();
+		memcpy(play_order,visible,nvisible*sizeof *visible);
+		order_count=nvisible;
+	}
+	if (!order_count) return;
+	int i=0;
+	while (i<order_count && play_order[i]!=current) i++;
+	if (shuffle) {
+		int pick=rand()%order_count;
+		if (pick==i && order_count>1) pick=(pick+1)%order_count;
+		i=pick;
+	} else if (i==order_count) i=direction>0?0:order_count-1;
+	else i+=direction;
+	if (wrap || repeat==1) i=(i+order_count)%order_count;
+	if (i>=0 && i<order_count) {
+		advancing=1;
+		transport(play_order[i],0,1);
+		advancing=0;
+	}
 }
 
 static void toggle(void)
 {
 	if (current<0 || (!playing && !matches(current))) {
-		for (int i=0;i<lib.count;i++) if (matches(i)) { transport(i,0,1); return; }
+		collect();
+		if (nvisible) { transport(visible[0],0,1); return; }
 		say("No songs in this view.");
 	}
 	else {
@@ -115,6 +205,16 @@ static void toggle(void)
 		transport(current,position,!playing);
 		capture_pause=pause;
 	}
+}
+
+static void note_play(void)
+{
+	if (!count_play || current<0 || audio.probe) return;
+	count_play=0;
+	struct song *song=&lib.songs[current];
+	song->plays++;
+	song->played=time(NULL);
+	save();
 }
 
 static void update(struct vwin *w,int fd,void *ud)
@@ -126,6 +226,7 @@ static void update(struct vwin *w,int fd,void *ud)
 		audio.pending=0;
 		if (!audio.stop) {
 			duration=audio.duration;
+			if (audio.position>audio.start) note_play();
 			if (!dragging) position=audio.position;
 			redraw();
 		}
@@ -134,6 +235,7 @@ static void update(struct vwin *w,int fd,void *ud)
 	pthread_join(thread,NULL);
 	active=0;
 	if (audio.stop) {
+		if (engine.pcm) close_output(0);
 		if (capture_pause && !dragging) {
 			position=audio.position;
 			if (duration && position>=duration) position=0;
@@ -150,11 +252,15 @@ static void update(struct vwin *w,int fd,void *ud)
 		redraw();
 		return;
 	}
+	if (!audio.error) note_play();
 	playing=0;
 	position=0;
 	dragging=0;
 	if (audio.error) say(audio.error);
+	else if (audio.reached_end && loop_a>=0) transport(current,loop_a,1);
+	else if (repeat==2) transport(current,0,1);
 	else step(1,0);
+	if (!active && engine.pcm) close_output(1);
 	redraw();
 }
 
@@ -168,7 +274,8 @@ static void rate(int id,int value)
 static int import_path(const char *path,int play)
 {
 	int id=library_add(&lib,path);
-	if (id<0) { say("Cannot add file. Choose WAV, FLAC, MP3 or Opus."); return 0; }
+	if (id<0) { say("Cannot add file. Check the format or library size."); return 0; }
+	inspect_song(&lib.songs[id],0);
 	if (playlist>=0) lib.songs[id].lists|=UINT64_C(1)<<playlist;
 	if (play) transport(id,0,1);
 	else if (current<0) transport(id,0,0);
@@ -189,26 +296,20 @@ static int drop(struct vwin *w,const char *path)
 
 static int supported(const struct dirent *d)
 {
-	return d->d_name[0]!='.' && (d->d_type==DT_REG || d->d_type==DT_UNKNOWN) && music_file(d->d_name);
+	return d->d_name[0]!='.' && (d->d_type==DT_DIR || music_file(d->d_name));
 }
 
-static void browse(void)
-{
-	for (int i=0;i<file_count;i++) free(files[i]);
-	free(files);
-	files=NULL;
-	file_count=scandir(lib.downloads,&files,supported,alphasort);
-	show(IMPORT);
-	if (file_count<0) say("Could not open Downloads.");
-}
+#include "music_folders.h"
 
 static void add_files(int which)
 {
 	int n=0;
 	for (int i=0;i<file_count;i++) if (which<0 || i==which) {
 		char path[PATH_MAX+256];
-		snprintf(path,sizeof path,"%s/%s",lib.downloads,files[i]->d_name);
-		n+=import_path(path,0);
+		snprintf(path,sizeof path,"%s/%s",folder,files[i]->d_name);
+		if (files[i]->d_type==DT_DIR) {
+			if (which>=0 && strlen(path)<PATH_MAX) { browse_path(path); return; }
+		} else n+=import_path(path,0);
 	}
 	save();
 	view(playlist);
@@ -243,19 +344,41 @@ static void cancel_page(void)
 static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 {
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
-	if (k==KEY_ESC) { cancel_page(); return; }
+	if (k==KEY_STOP) { transport(current,0,0); return; }
+	if (k==KEY_PLAYPAUSE) { toggle(); return; }
+	if (k==KEY_NEXTSONG || k==KEY_PREVIOUSSONG) { step(k==KEY_NEXTSONG?1:-1,1); return; }
+	if (k==KEY_ESC) {
+		if (popup) { popup=0; redraw(); }
+		else if (ui.focus>=0 && page==SONGS) { vui_focus(&ui,-1); search[0]=0; redraw(); }
+		else cancel_page();
+		return;
+	}
+	if ((mods&VW_CTRL) && k==KEY_F) { show(SONGS); vui_focus_next(&ui); return; }
+	if (page==INFO || (page==SONGS && ui.focus>=0)) {
+		if (k==KEY_ENTER) vui_focus(&ui,-1);
+		else vui_key(&ui,k,ch,mods);
+		return;
+	}
 	if (page==CREATE || page==RENAME) {
 		if (k==KEY_ENTER) commit_name();
 		else vui_key(&ui,k,ch,mods);
 		return;
 	}
-	if (page!=SONGS) return;
+	if (popup) return;
 	if (mods&VW_CTRL) {
+		if (k==KEY_LEFT || k==KEY_RIGHT) step(k==KEY_LEFT?-1:1,1);
 		if (k==KEY_O) browse();
 		if (k==KEY_N) { add_after=-1; show(CREATE); }
 	} else if (k==KEY_SPACE) toggle();
-	else if (k==KEY_RIGHT) step(1,1);
-	else if (k==KEY_LEFT) step(-1,1);
+	else if ((k==KEY_LEFT || k==KEY_RIGHT) && current>=0 && duration) {
+		int64_t at=position+(k==KEY_LEFT?-5000000:5000000);
+		transport(current,at<0?0:at>=duration?duration-1:at,playing);
+	} else if (k==KEY_EQUAL || k==KEY_MINUS || k==KEY_KPPLUS || k==KEY_KPMINUS) {
+		volume+=k==KEY_MINUS || k==KEY_KPMINUS?-5:5;
+		if (volume<0) volume=0;
+		if (volume>100) volume=100;
+		change_volume();
+	}
 	else if (k>=KEY_1 && k<=KEY_5) rate(current,k-KEY_1+1);
 	else if (k==KEY_0) rate(current,0);
 }
@@ -266,17 +389,11 @@ static void scroll(struct vwin *w,int x,int y,int dy)
 	vui_scroll(&ui,dy);
 }
 
-static int split(int width)
-{
-	int left=width*53/100;
-	return left>width-330?width-330:left;
-}
-
 static void pointer(struct vwin *w,int what,int x,int y,int button)
 {
-	int s=w->scale, W=w->w/s, H=w->h/s, x0=(split(W)+38)*s, x1=(W-38)*s;
+	int s=w->scale, W=w->w/s, H=w->h/s, x0=246*s, x1=(W-246)*s;
 	if (what==VW_PTR_DOWN && button==BTN_LEFT && duration && current>=0 &&
-	    x>=x0-6*s && x<=x1+6*s && abs(y-(H-128)*s)<=13*s) dragging=1;
+	    x>=x0-6*s && x<=x1+6*s && W>=850 && H>=500 && abs(y-(H-24)*s)<=12*s && !popup) dragging=1;
 	if (dragging) {
 		if (what==VW_PTR_LEAVE) { dragging=0; redraw(); return; }
 		position=x<=x0?0:x>=x1?duration-1:(int64_t)((long double)duration*(x-x0)/(x1-x0));
@@ -338,57 +455,20 @@ static void star(float x,float y,float r,uint32_t col,int fill)
 
 static void stars(int id,int x,int y,int pitch)
 {
+	int hover=vui_over(&ui,rect(x,y,5*pitch,32));
 	for (int n=1;n<=5;n++) {
 		int value=lib.songs[id].rating;
 		int yes=n<=value;
+
 		if (row(x,y,pitch,32,0)) rate(id,n==value?0:n);
-		star(SCL(x+pitch/2)-ui.ox,SCL(y+16)+ui.shy-ui.oy,SCL(pitch*.35f),yes?VK_RGB(0xf2c778):C_TEXT2,yes);
+		if (hover || yes) star(SCL(x+pitch/2)-ui.ox,SCL(y+16)+ui.shy-ui.oy,SCL(pitch*.35f),yes?VK_RGB(0xf2c778):C_TEXT2,yes);
 		x+=pitch;
 	}
 }
 
-static void song_list(int width,int height)
-{
-	int name_width=width-(playlist<0?36:255);
-	text(20,60,name_width,36,playlist<0?"All songs":lib.names[playlist],20,C_TEXT,0);
-	if (playlist>=0) {
-		if (button(width-235,61,54,"Add",0)) show(CHOOSE);
-		if (button(width-174,61,78,"Rename",0)) show(RENAME);
-		if (button(width-88,61,72,"Delete",0)) show(DELETE_LIST);
-	}
-	for (int i=0;i<=5;i++) {
-		int x=16+(width-32)*i/6, size=(width-32)/6-3;
-		if (row(x,106,size,34,rating==i)) { rating=i; offset=0; redraw(); }
-		char label[2]={(char)('0'+i),0};
-		text(x,106,size-(i?18:0),34,i?label:"All",14,i==rating?C_LIGHT:C_TEXT2,1);
-		if (i) star(SCL(x+size/2+8),SCL(123),SCL(6),i==rating?C_LIGHT:C_TEXT2,i==rating);
-	}
-	nvisible=0;
-	for (int i=0;i<lib.count;i++) if (matches(i)) visible[nvisible++]=i;
-	if (!nvisible) {
-		text(20,height/2-8,width-40,32,rating?"No songs with this rating":"Add music or drop a song here",16,C_TEXT,1);
-		text(20,height/2+24,width-40,30,rating?"Choose All to see every rating":"WAV    FLAC    MP3    Opus",13,C_TEXT2,1);
-		return;
-	}
-	vui_scroll_begin(&ui,rect(12,154,width-24,height-198),SCL(nvisible*54),&offset);
-	for (int j=offset/SCL(54);j<nvisible && SCL(54*j)<offset+SCL(height-140);j++) {
-		int y=154+j*54, i=visible[j];
-		struct song *s=&lib.songs[i];
-		if (row(14,y,width-178,50,current==i)) {
-			if (i==current) toggle(); else transport(i,0,1);
-		}
-		text(25,y+1,width-198,26,s->title,15,i==current?C_LIGHT:C_TEXT,0);
-		const char *ext=strrchr(s->path,'.')+1;
-		text(25,y+25,width-198,22,i==current&&playing?"Playing":ext,12,C_TEXT2,0);
-		stars(i,width-158,y+9,22);
-		if (vui_kebab(&ui,rect(width-46,y+8,32,34),0)) { selected=i; show(MEMBERSHIP); }
-	}
-	vui_scroll_end(&ui);
-}
-
 static void panel(int width,int height)
 {
-	if (page==SONGS) { song_list(width,height); return; }
+
 	if (button(width-100,62,82,page==MEMBERSHIP || page==CHOOSE?"Done":"Back",0)) { cancel_page(); return; }
 	if (page==CHOOSE) {
 		text(20,62,width-126,34,"Songs in playlist",18,C_TEXT,0);
@@ -419,20 +499,18 @@ static void panel(int width,int height)
 		return;
 	}
 	int importing=page==IMPORT, member=page==MEMBERSHIP;
-	text(20,62,width-130,34,importing?"Downloads":member?"Song options":"Playlists",18,C_TEXT,0);
+	text(20,62,width-130,34,importing?folder:member?"Song options":"Playlists",18,C_TEXT,0);
 	int top=161;
 	if (importing) {
-		if (file_count>0 && button(20,110,122,"Add all",1)) { add_files(-1); return; }
-		if (file_count<=0) text(20,120,width-40,44,"No supported music in Downloads.",14,C_TEXT2,0);
+		if (button(20,110,135,"Import folder",1)) { import_folder(0); return; }
+		if (button(165,110,165,"Import and watch",0)) { import_folder(1); return; }
+		if (strcmp(folder,lib.downloads) && !strncmp(folder,lib.downloads,strlen(lib.downloads)) &&
+		    button(340,110,84,"Up",0)) { show_folder(folder); return; }
+		if (file_count<=0) text(20,120,width-40,44,"No music in this folder.",14,C_TEXT2,0);
 	} else {
 		if (member) {
 			text(20,106,width-36,30,lib.songs[selected].title,15,C_TEXT,0);
-			if (button(20,146,155,"Remove from library",0)) {
-				if (current==selected) transport(-1,0,0);
-				else if (current>selected) current--;
-				library_remove(&lib,selected); show(SONGS); save(); return;
-			}
-			top=240;
+			top=200;
 		} else if (button(20,110,104,"All songs",0)) { view(-1); return; }
 		if (button(member?20:136,top-51,146,"+ New playlist",1)) {
 			add_after=member?selected:-1;
@@ -452,7 +530,7 @@ static void panel(int width,int height)
 			break;
 		}
 		text(26,y,width-122,42,importing?files[i]->d_name:lib.names[i],14,C_TEXT,0);
-		text(width-95,y,70,42,importing?"Add":member?(on?"Remove":"Add"):"Open",13,C_LIGHT,1);
+		text(width-95,y,70,42,importing?(files[i]->d_type==DT_DIR?"Open":"Add"):member?(on?"Remove":"Add"):"Open",13,C_LIGHT,1);
 	}
 	vui_scroll_end(&ui);
 }
@@ -491,7 +569,15 @@ static void vinyl(int x,int y,int radius,double angle,double fraction)
 	vk_circle(ui.cv,cx,cy,.294*r,C_LIGHT);
 	vk_circle(ui.cv,cx,cy,.288*r,C_ACCENT);
 	double c=cos(angle),s=sin(angle);
-	for (int k=-4;k<=4;k++) {
+	struct vk_image *im=artwork(current);
+	if (im) {
+		int d=r*.28;
+		for (int j=-d;j<=d;j++) for (int i=-d;i<=d;i++) {
+			if (i*i+j*j>=d*d) continue;
+			int u=(c*i+s*j+d)*im->w/(2*d),v=(c*j-s*i+d)*im->h/(2*d);
+			vk_row(ui.cv,cy+j)[cx+i]=im->pix[v*im->w+u];
+		}
+	} else for (int k=-4;k<=4;k++) {
 		double u=k*r*.031, v=-.16*r,h=(.018+.04*fabs(cos(.8*k)))*r;
 		vk_line(ui.cv,cx+c*u-s*(v-h),cy+s*u+c*(v-h),cx+c*u-s*(v+h),cy+s*u+c*(v+h),r*.014,C_TEXT);
 	}
@@ -503,7 +589,7 @@ static void vinyl(int x,int y,int radius,double angle,double fraction)
 		vk_circle(ui.cv,cx+.939*r*cos(a),cy+.939*r*sin(a),1.25*ui.s,C_LIGHT);
 	}
 	float pivot=cx+.87*r, top=cy-.86*r;
-	double theta=current<0?0:.31+.31*fraction;
+	double theta=playing?.31+.31*fraction:-.42;
 	float joint=pivot-1.08*r*sin(theta), base=top+1.08*r*cos(theta);
 	vk_circle(ui.cv,pivot,top,.115*r,C_BORDER);
 	vk_circle(ui.cv,pivot,top,.081*r,C_BG);
@@ -520,72 +606,10 @@ static void clock_text(int x,int y,int64_t us)
 	text(x,y,60,24,buf,12,C_TEXT2,1);
 }
 
-static void triangle(int x,int y,int dir,int radius,uint32_t color)
-{
-	for (int i=0;i<2*radius*ui.s;i++) {
-		float half=SCL(radius)-i*.5f;
-		vk_line(ui.cv,SCL(x)+dir*(i-SCL(radius)),SCL(y)-half,
-		        SCL(x)+dir*(i-SCL(radius)),SCL(y)+half,1.4,color);
-	}
-}
+#include "music_lyrics.h"
+#include "music_tools.h"
+#include "music_views.h"
 
-static void deck(int left,int w,int h)
-{
-	int width=w-left, cx=left+width/2, r=(width-84)/2;
-	if (r>(h-326)/2) r=(h-326)/2;
-	if (r>230) r=230;
-	double progress=duration>0?(double)position/duration:0;
-	if (progress>1) progress=1;
-	double angle=vwin_look(ui.win)->anim==LOOK_ANIM_OFF?0:position*(M_PI/900000.);
-	vk_soft_rect(ui.cv,SCL(left+6),SCL(58),SCL(width-20),SCL(h-76),SCL(20),C_PANEL);
-	vinyl(cx,(h-194)/2,r,angle,progress);
-	text(left+25,h-242,width-50,36,current>=0?lib.songs[current].title:"Nothing playing",19,C_TEXT,1);
-	if (current>=0) stars(current,cx-75,h-200,30);
-	else text(left+26,h-200,width-52,32,"Choose a song to start",14,C_TEXT2,1);
-	int y=h-128, start=left+38, length=width-76;
-	int played=length*progress;
-	vk_rrect(ui.cv,SCL(start),SCL(y-2),SCL(length),SCL(4),SCL(2),C_BORDER);
-	if (played) vk_rrect(ui.cv,SCL(start),SCL(y-2),SCL(played),SCL(4),SCL(2),C_LIGHT);
-	vk_circle(ui.cv,SCL(start+played),SCL(y),SCL(6),C_TEXT);
-	clock_text(start-12,y-35,position);
-	clock_text(w-86,y-35,duration);
-	y=h-73;
-	for (int dir=-1;dir<=1;dir+=2) {
-		int x=cx+dir*79;
-		if (row(x-23,y-22,46,44,0)) step(dir,1);
-		triangle(x-dir*2,y,dir,7,C_TEXT);
-		vk_line(ui.cv,SCL(x+dir*7),SCL(y-7),SCL(x+dir*7),SCL(y+7),SCL(3),C_TEXT);
-	}
-	if (row(cx-29,y-29,58,58,0)) toggle();
-	vk_circle(ui.cv,SCL(cx),SCL(y),SCL(29),C_ACCENT);
-	if (playing) {
-		for (int i=-1;i<=1;i+=2)
-			vk_line(ui.cv,SCL(cx+i*5),SCL(y-8),SCL(cx+i*5),SCL(y+8),SCL(5),C_TEXT);
-	} else triangle(cx+3,y,1,10,C_TEXT);
-}
-
-static void draw(struct vwin *w,struct vk_canvas *cv)
-{
-	(void)w;
-	vui_begin(&ui,cv);
-	int width=cv->w/ui.s,height=cv->h/ui.s,left=split(width);
-	vk_fill(cv,C_BG);
-	vui_top_row(&ui,rect(0,0,width,LOOK_TOP));
-	text(LOOK_DOTS_W+6,0,115,LOOK_TOP,"V-Music",16,C_TEXT,0);
-	if (button(width-346,7,88,"Library",0)) view(-1);
-	if (button(width-250,7,102,"Playlists",0)) show(PLAYLISTS);
-	if (button(width-140,7,124,"+ Add music",1)) browse();
-	panel(left,height);
-	deck(left,width,height);
-	char status[128];
-	snprintf(status,sizeof status,"%d song%s    ·    %d playlist%s",nvisible,nvisible==1?"":"s",lib.nlists,lib.nlists==1?"":"s");
-	text(20,height-41,left-36,30,dirty?"Changes not saved. Check app storage.":notice[0]?notice:
-	     page==SONGS?status:"",13,dirty?C_DANGER:C_TEXT2,0);
-	vui_end(&ui);
-}
-
-/* Files can start a second process in our sandbox. Pass its path to the
- * existing window so there is only one library writer and one playback queue. */
 static void incoming(struct vwin *w,int fd,void *data)
 {
 	(void)w; (void)data;
@@ -619,22 +643,27 @@ static int instance(const char *home,const char *file)
 
 int main(int argc,char **argv)
 {
-	static const struct vwin_ops ops={.draw=draw,.pointer=pointer,.scroll=scroll,.key=key,.drop=drop};
+	static const struct vwin_ops ops={.timer=sleep_due,.draw=draw,.pointer=pointer,.scroll=scroll,.key=key,.drop=drop};
 	const char *home=getenv("HOME");
 	if (!home || !*home) return 1;
 	umask(0077);
 	int fd=instance(home,argc>1?argv[1]:NULL);
 	if (fd<0 || pipe(events)) return 1;
-	struct vwin *w=vwin_create("V-Music","vmusic",960,624,740,510,&ops,NULL);
+	struct vwin *w=vwin_create("V-Music","vmusic",1100,680,410,148,&ops,NULL);
 	if (!w || vwin_watch_fd(w,events[0],update,NULL) || vwin_watch_fd(w,fd,incoming,NULL)) return 1;
 	vui_init(&ui,w);
 	ui.caret_still=1;
 	writable=library_open(&lib,home);
 	dirty=!writable;
+	srand(time(NULL));
+	for (int i=0;i<lib.count;i++) inspect_song(&lib.songs[i],0);
+	if (lib.folders) watch_folders();
 	if (argc>1) { if (import_path(argv[1],1)) save(); }
 	else if (lib.count) transport(0,0,0);
 	vwin_run(w);
 	if (active) { audio.stop=1; pthread_join(thread,NULL); }
+	close_output(0);
+	reset_covers();
 	if (dirty && writable) library_save(&lib);
 	vwin_destroy(w);
 	return 0;

@@ -1,0 +1,269 @@
+#include <alsa/asoundlib.h>
+#include "music_timing.h"
+
+static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
+struct peak { int hz,gain,q; };
+struct controls {
+	int gain[10],preamp,bypass,count;
+	struct peak peaks[8];
+	int bass,width,mono,room,wet,volume,normalize;
+};
+static struct controls knobs={.width=100,.volume=100,.room=45},live;
+static pthread_mutex_t control_lock=PTHREAD_MUTEX_INITIALIZER;
+static atomic_int spectrum_on,spectrum[24],sample_rate=48000;
+
+static void analyze(const int32_t *samples,int frames,int channels,int rate)
+{
+	if (frames<64) return;
+	for (int i=0;i<24;i++) {
+		double freq=50*pow(300.,i/23.);
+		double coefficient=2*cos(2*M_PI*freq/rate);
+		double a=0,b=0;
+		for (int j=0;j<frames;j++) {
+			double value=samples[j*channels]/2147483648.+coefficient*a-b;
+			b=a; a=value;
+		}
+		double power=(a*a+b*b-coefficient*a*b)/frames/frames;
+		spectrum[i]=freq>=rate*.5?0:fmin(48,fmax(0,57+10*log10(power+1e-12)));
+	}
+}
+
+static int speed=100,pitch,tape,crossfade;
+static int64_t loop_a=-1,loop_b=-1;
+static long long deadline;
+
+static void change_volume(void)
+{
+	knobs.volume=volume;
+	pthread_mutex_lock(&control_lock);
+	live=knobs;
+	pthread_mutex_unlock(&control_lock);
+	redraw();
+}
+
+struct biquad { double b0,b1,b2,a2,z1[2],z2[2]; };
+static struct biquad coefficients(int hz,int db,int q,int rate)
+{
+	if (!db || hz*2>=rate) return (struct biquad){.b0=1};
+	double w=2*M_PI*hz/rate,a=pow(10,db/40.),alpha=sin(w)*5/q;
+	double scale=1/(1+alpha/a);
+	return (struct biquad){.b0=(1+alpha*a)*scale,.b1=-2*cos(w)*scale,
+	                        .b2=(1-alpha*a)*scale,.a2=(1-alpha/a)*scale};
+}
+
+static int filters(struct biquad *out,const struct controls *c,int rate)
+{
+	int n=0;
+	if (!c->bypass) {
+		for (int i=0;i<10;i++) if (c->gain[i]) out[n++]=coefficients(frequencies[i],c->gain[i],14,rate);
+		for (int i=0;i<c->count;i++) {
+			struct peak p=c->peaks[i];
+			out[n++]=coefficients(p.hz,p.gain,p.q,rate);
+		}
+	}
+	if (c->bass) out[n++]=coefficients(90,c->bass,7,rate);
+	return n;
+}
+
+/* The audio worker owns the device, the outgoing overlap and all filter history. */
+static struct engine {
+	snd_pcm_t *pcm;
+	int rate,channels;
+	int32_t *tail,*incoming;
+	int stored,read,overlap;
+	int64_t sent,last;
+	int fade,follow;
+	double gain,tempo,ratio;
+	struct controls applied;
+	struct biquad eq[19];
+	int bands,initialized;
+	double factor;
+	float *room;
+	int cursor;
+	AVFilterGraph *graph;
+	AVFilterContext *input,*output;
+	AVFrame *frame;
+} engine;
+
+static int32_t clip_sample(double x)
+{
+	return x>=INT32_MAX?INT32_MAX:x<=INT32_MIN?INT32_MIN:(int32_t)lrint(x);
+}
+
+static void process_block(int32_t *samples,int n)
+{
+	struct engine *e=&engine;
+	pthread_mutex_lock(&control_lock);
+	struct controls c=live;
+	pthread_mutex_unlock(&control_lock);
+	if (!e->initialized || memcmp(&c,&e->applied,sizeof c)) {
+		e->bands=filters(e->eq,&c,e->rate);
+		e->factor=c.volume*.01*pow(10,((c.normalize?e->gain:0)+(c.bypass?0:c.preamp))/20.);
+		e->applied=c;
+		e->initialized=1;
+	}
+	if (!e->bands && e->factor==1 && !c.wet && c.width==100 && !c.mono) return;
+	for (int i=0;i<n;i++) {
+		double v[2];
+		for (int ch=0;ch<e->channels;ch++) {
+			double x=samples[i*e->channels+ch]*e->factor;
+			for (int k=0;k<e->bands;k++) {
+				struct biquad *b=e->eq+k;
+				double y=b->b0*x+b->z1[ch];
+				b->z1[ch]=b->b1*(x-y)+b->z2[ch];
+				b->z2[ch]=b->b2*x-b->a2*y;
+				x=y;
+			}
+			if (c.wet && e->room) {
+				double echo=0;
+				for (int j=0;j<4;j++) {
+					int delay=e->rate*(.021+.0113*j+.001*ch)*(1+c.room*.02);
+					int k=(e->cursor+e->rate-delay)%e->rate;
+					echo+=e->room[2*k+ch]*.25;
+				}
+				e->room[e->cursor*2+ch]=x+echo*.73;
+				x+=(echo-x)*c.wet*.01;
+			}
+			v[ch]=x;
+		}
+		e->cursor=(e->cursor+1)%e->rate;
+		if (e->channels==2) {
+			double mid=(v[0]+v[1])*.5,side=c.mono?0:(v[0]-v[1])*c.width*.005;
+			v[0]=mid+side; v[1]=mid-side;
+		}
+		for (int ch=0;ch<e->channels;ch++) samples[i*e->channels+ch]=clip_sample(v[ch]);
+	}
+}
+
+static void close_output(int drain)
+{
+	struct engine *e=&engine;
+	if (e->pcm) {
+		if (drain) snd_pcm_drain(e->pcm);
+		else snd_pcm_drop(e->pcm);
+		snd_pcm_close(e->pcm);
+	}
+	free(e->tail); free(e->incoming); free(e->room);
+	e->incoming=NULL; e->overlap=0;
+	e->pcm=NULL; e->tail=NULL; e->room=NULL;
+	e->stored=e->read=e->cursor=0;
+}
+
+static int write_audio(int32_t *data,int n)
+{
+	struct engine *e=&engine;
+	while (n>0 && !audio.stop) {
+		int sent=snd_pcm_writei(e->pcm,data,n);
+		if (sent<0 && !snd_pcm_recover(e->pcm,sent,1)) continue;
+		if (sent<=0) return 0;
+		data+=sent*e->channels;
+		n-=sent;
+	}
+	return 1;
+}
+
+static int output_block(int32_t *data,int n)
+{
+	struct engine *e=&engine;
+	int channels=e->channels;
+	process_block(data,n);
+	for (int i=0;i<n && e->read<e->overlap;i++,e->read++) {
+		double mix=(e->read+1.)/e->overlap;
+		for (int ch=0;ch<channels;ch++) {
+			int k=i*channels+ch;
+			data[k]=clip_sample(data[k]*mix+e->incoming[e->read*channels+ch]*(1-mix));
+		}
+	}
+	int direct=n;
+	if (e->follow && e->fade && audio.duration>audio.start && e->read==e->overlap) {
+		int64_t total=llround((audio.duration-audio.start)*1e-6*e->rate/e->tempo);
+		int count=fmin(e->rate*e->fade,total/2);
+		int64_t start=total-count;
+		if (e->stored && e->sent>=total) {
+			if (!write_audio(e->tail,e->stored)) return 0;
+			e->stored=0;
+		}
+		if (count && e->sent+n>start && e->sent<total) {
+			direct=e->sent>=start?0:start-e->sent;
+			if (!e->tail) e->tail=malloc((size_t)count*channels*sizeof(int32_t));
+			if (!e->tail) return 0;
+			int save=n-direct;
+			if (save>count-e->stored) save=count-e->stored;
+			memcpy(e->tail+e->stored*channels,data+direct*channels,save*channels*sizeof(int32_t));
+			e->stored+=save;
+			if (save<n-direct) {
+				if (direct && !write_audio(data,direct)) return 0;
+				if (!write_audio(e->tail,e->stored)) return 0;
+				e->stored=0;
+				data+=(direct+save)*channels;
+				direct=n-direct-save;
+			}
+		}
+	}
+	if (!write_audio(data,direct)) return 0;
+	e->sent+=n;
+	snd_pcm_sframes_t delay=0;
+	if (snd_pcm_delay(e->pcm,&delay)<0 || delay<0 || delay>e->sent) delay=0;
+	int64_t pos=audio.start+(e->sent-delay)*1e6*e->tempo/e->rate;
+	audio.position=pos;
+	if (pos-e->last>=80000) {
+		e->last=pos;
+		if (spectrum_on && direct>0) analyze(data,direct,channels,e->rate);
+		if (!atomic_exchange(&audio.pending,1)) {
+			char event='+';
+			while (write(audio.notify,&event,1)<0 && errno==EINTR) {}
+		}
+	}
+
+	return 1;
+}
+
+static int audio_output(void *ctx,int32_t *samples,int n,int rate,int channels)
+{
+	struct engine *e=ctx;
+	if (!e->pcm || e->rate!=rate || e->channels!=channels) {
+		if (e->overlap && !write_audio(e->incoming,e->overlap)) return 0;
+		close_output(1);
+		e->rate=rate; e->channels=channels; sample_rate=rate;
+		if (snd_pcm_open(&e->pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
+		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,200000)<0) return 0;
+		e->room=calloc(rate*2,sizeof(float));
+		if (!e->room) return 0;
+	}
+	if (!e->graph && (e->tempo!=1 || e->ratio!=1) &&
+	    !build_timing(&e->graph,&e->input,&e->output,&e->frame,channels,rate,rate,e->tempo,e->ratio)) return 0;
+	if (!e->graph) return !n || output_block(samples,n);
+	AVFrame *f=e->frame;
+	if (n) {
+		f->format=AV_SAMPLE_FMT_S32; f->sample_rate=rate; f->nb_samples=n;
+		av_channel_layout_default(&f->ch_layout,channels);
+		if (av_frame_get_buffer(f,0)<0) return 0;
+		memcpy(f->data[0],samples,n*channels*sizeof *samples);
+	}
+	if (av_buffersrc_add_frame(e->input,n?f:NULL)<0) return 0;
+	for (;;) {
+		int result=av_buffersink_get_frame(e->output,f);
+		if (result<0) return result==AVERROR(EAGAIN) || result==AVERROR_EOF;
+		if (!output_block((int32_t *)f->data[0],f->nb_samples)) return 0;
+		av_frame_unref(f);
+	}
+}
+
+static void *run_player(void *data)
+{
+	struct engine *e=&engine;
+	music_play(data);
+	if (!audio.stop && !audio.error && !audio_output(e,NULL,0,e->rate,e->channels))
+		audio.error="Cannot finish audio processing.";
+	av_frame_free(&e->frame);
+	avfilter_graph_free(&e->graph);
+	if (audio.stop || audio.error || !e->follow) close_output(!audio.stop && !audio.error);
+	else {
+		free(e->incoming);
+		e->incoming=e->tail; e->overlap=e->stored; e->read=0;
+		e->tail=NULL; e->stored=0;
+	}
+	char event='!';
+	while (write(audio.notify,&event,1)<0 && errno==EINTR) {}
+	return NULL;
+}

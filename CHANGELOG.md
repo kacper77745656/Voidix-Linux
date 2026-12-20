@@ -2,7 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Unreleased
+## m87 (2026-12-20, local music preview)
+- V-Music adds searchable library views, album art, playlists, watched folders, queue editing, play history, timed lyrics and a compact player.
+- Playback adds graphic and parametric EQ, speed and pitch, Vinyl mode, effects, A–B repeat, sleep timer, ReplayGain and matching-format transitions. FFmpeg release 5 adds AAC and M4A reading and ALAC decoding.
 - Shift-drag inside a V-Media clip to select a range. Right-click the selection to delete it and close the gap on that track.
 
 ## m86 (2026-12-20, guitar update for m84–m85)

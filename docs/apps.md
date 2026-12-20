@@ -37,24 +37,74 @@ a video, the rest of its sound track is silence.
 
 ## V-Music
 
-Choose **Add music** (Ctrl+O) to add a file or all supported files in Downloads. You can also drop
-songs from Files into the library. Files copies tracks outside Downloads there for sandbox access.
-Keep those copies in place. MP3, FLAC and Ogg Opus open in V-Music. For WAV, use **Open with** or
-drop it on V-Music. The library uses filenames as song titles and accepts mono and stereo recordings.
+### 1. Library layout
 
-Click a song to play it. Space pauses or resumes. Left and Right step through the current view.
-Drag or click the time bar to seek. The record spins during playback unless animations are off.
-Playback advances to the next matching track and stops at the end. Closing the window stops playback.
+Use **+ Add music** in the sidebar or Settings. Choose two songs in Downloads
+with different album and artist tags. Files can also drop songs into V-Music.
+Keep the copies in Downloads for sandbox access. Use the sidebar icon next to
+the window title to collapse and restore navigation.
 
-Choose **Playlists → New playlist** (Ctrl+N), enter a name, then use **Add** to select library songs.
-Click a song again to remove it from that playlist. You can also use the three dots by a song to
-change its playlists. **Rename** and **Delete** manage the open playlist. Playlists follow library order.
-Removing a song from the library also removes its playlist entries. The audio file stays on disk.
+Search by title, artist or album. Open **Albums** and **Artists**, click a
+cover and check the results. In Songs, hover over Rating, give one track four
+stars and the other five. **Rated 4+** includes both and **Favourites** shows
+the five-star song. Click a rating again to clear it. The filter sets a minimum.
+Double-click a song to play. Click the cover at bottom left for Now Playing.
+Check that the label turns with the record and the arm lifts when paused.
 
-Click a star in the library or below the record to rate a song. Click its current rating to clear it.
-Keys 1–5 rate the current song and 0 clears it. The filters show exactly the chosen star count, or
-**All** includes unrated tracks too. The private library stores up to 16,384 paths and 64 playlists.
-It saves automatically, leaving embedded tags untouched.
+### 2. Library and playback
+
+In **+ Add music**, open a subfolder and choose **Import and watch**. Add a
+supported file to the folder while V-Music is running. Check Recently added.
+The watcher uses filesystem events and scans saved folders again at startup.
+Settings can stop all watches. The library holds 16,384 songs and 64 playlists.
+It reads the older library and saves changes separately in the app's private home.
+
+Try mono or stereo WAV, FLAC, MP3, Ogg Opus, Ogg Vorbis, AAC or M4A with AAC
+or ALAC. For WAV use Open with or drop it from Files. Embedded artwork uses the
+Voidix PNG and JPEG readers. Right-click a song and choose **Edit info**.
+Change a title, artist, album or artwork path, save and reopen. Use a path
+visible inside the sandbox such as `/home/app/Downloads/cover.jpg`. Edits apply
+to the library. **Show in folder** opens the folder in V-Music.
+
+Right-click a song and choose **Add to playlist**, then **+ New playlist**.
+Enter a name and press Enter. Use **Add** in the playlist to toggle membership.
+Right-click two songs and try **Play next** and **Add to queue**. Open Queue,
+drag a row above another and check Next. Clear empties the explicit queue.
+Playback then follows the current playing order. Right-click **Remove from
+library** to forget a song and its memberships. The recording stays on disk.
+
+For a gapless check, play two consecutive tracks with matching sample rate
+and channel count. Set crossfade to zero, then try a one-second overlap in
+Settings. The overlap is limited to half the outgoing track. Changing output
+format reopens the device. Track ReplayGain uses embedded track gain when present.
+
+### 3. Audio tools
+
+Start playback, open **EQ**, compare Flat and Bass boost, then toggle bypass.
+Adjust the preamp and ten bands. Save custom, choose another preset and load
+custom to restore the graphic settings. Parametric adds up to eight extra
+bands. Q × 10 at 14 means Q of 1.4. Check the curve as gain changes.
+
+Open **Speed / pitch**. Try 0.75x and 1.25x on a sustained note. In Independent
+mode check the pitch stays steady. Try +12 semitones at 100% speed for an octave
+up. Vinyl links speed and pitch. Compare Nightcore with Slowed + reverb and
+press Reset. Scroll for room size, reverb mix, bass, stereo width and mono.
+Set A during playback, wait a few seconds, set B and listen for repetition.
+Choose Clear loop. In Settings select 15 min and check playback pauses at the
+deadline. Off cancels the timer.
+
+### 4. Controls and lyrics
+
+Space toggles playback, arrows seek five seconds, Ctrl+arrows change tracks,
+Ctrl+F focuses search and +/− change volume. Keys 1–5 rate the current song
+and 0 clears its rating. Ctrl+O opens Downloads and Ctrl+N creates a playlist.
+Try media keys while focused. Resize below 850 logical pixels wide or 500 high
+for compact controls. Restore the larger size to browse again.
+
+Put `Song.lrc` beside `Song.wav` with lines such as `[00:01.00]First line`
+and `[00:04.00]Second line`. Start the song, open Now Playing and seek past
+four seconds. Check the second line and toggle Spectrum. Play a second song,
+then check Recently played and sort Songs by plays.
 
 ## V-Media
 

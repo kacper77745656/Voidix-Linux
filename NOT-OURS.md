@@ -78,7 +78,7 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 
 | Package | Version | Used by | Licence | Replace? |
 |---|---|---|---|---|
-| FFmpeg (libavformat, libavcodec, libavutil, libswresample, libavfilter) | 8.1.2 release 4 | V-Media uses local timing filters. V-Music opens local WAV, FLAC, MP3 and Ogg Opus. LibreWolf also uses FFmpeg for playback. | LGPL-2.1+ | large |
+| FFmpeg (libavformat, libavcodec, libavutil, libswresample, libavfilter) | 8.1.2 release 5 | V-Media and V-Music share local timing filters. V-Music reads WAV, FLAC, MP3, Ogg Opus, Vorbis, AAC and M4A with AAC or ALAC. LibreWolf also uses FFmpeg for playback. | LGPL-2.1+ | large |
 | libwayland (+ libffi, expat for the scanner) | 1.26.0 | vcomp (server), vshell and our apps (client); also every other app | MIT | medium for our own programs (the wire format is simple); other apps still bring their own use of it |
 | FreeType | 2.15.0 | Not in our programs since 2026-12-06 (our own `desktop/vcomp/ttf.c` draws Inter); stays for GTK text (LibreWolf, section 5) | FTL / GPL-2.0 | done for our programs |
 | HarfBuzz | 14.3.0 | Not in our programs since 2026-12-06 (`ttf.c` does Inter's kerning and contextual alternates); stays for GTK (section 5) | MIT | done for our programs |

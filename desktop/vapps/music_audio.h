@@ -11,10 +11,14 @@ struct playback {
 	int notify, probe;
 	int decoding, output_fd, output_rate, channels;
 	int64_t frames;
-	int64_t start;
+	int64_t start,end;
+	int reached_end;
 	_Atomic int64_t position, duration;
 	atomic_int stop, pending;
 	const char *error;
+	void (*inspect)(void *context, void *format, int stream);
+	void *context;
+	int (*output)(void *context, int32_t *samples, int frames, int rate, int channels);
 };
 void *music_play(void *data);
 #endif

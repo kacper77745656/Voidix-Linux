@@ -1,7 +1,6 @@
 /* Stream interleaved PCM through timing filters, then the track controls. */
 #include "mediafx.h"
-#include <libavfilter/buffersrc.h>
-#include <libavfilter/buffersink.h>
+#include "music_timing.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -139,41 +138,7 @@ static int timing(struct chain *c)
 	int *v=c->r.fx.v, rate=c->r.s->rate;
 	double speed=c->r.tempo_ratio?c->r.tempo_ratio:v[SPEED]*0.01, pitch=v[TAPE]?speed:exp2((v[PITCH]+v[FINE]*0.01)/12);
 	int dest=c->r.destination_rate?c->r.destination_rate:rate;
-	if (speed==1 && pitch==1 && dest==rate) return 1;
-	if (rate<8000 || rate>192000) return 0;
-	char args[256],filters[256];
-	c->graph=avfilter_graph_alloc();
-	c->frame=av_frame_alloc();
-	if (!c->graph || !c->frame) return 0;
-	c->graph->nb_threads=1;
-	snprintf(args,sizeof args,"sample_rate=%d:sample_fmt=s32:time_base=1/%d:channel_layout=%s",
-	         rate,rate,c->r.s->channels==1?"mono":"stereo");
-	if (!avfilter_get_by_name("abuffer") || !avfilter_get_by_name("abuffersink")) return 0;
-	if (avfilter_graph_create_filter(&c->input,avfilter_get_by_name("abuffer"),"in",args,NULL,c->graph)<0 ||
-	    avfilter_graph_create_filter(&c->output,avfilter_get_by_name("abuffersink"),"out",NULL,NULL,c->graph)<0) return 0;
-	int shifted=lround(rate*pitch);
-	snprintf(filters,sizeof filters,"asetrate=%d,aresample=%d",shifted,dest);
-	/* Split large stretches into stages in the 0.5 to 2 range. */
-	double tempo=speed/pitch;
-	if (fabs(tempo-1)>1e-9) {
-		int stages=tempo>=0.5 && tempo<=2?1:tempo>=0.25 && tempo<=4?2:tempo>=.125 && tempo<=8?3:4;
-		double step=pow(tempo,1./stages);
-		for (int i=0;i<stages;i++)
-			snprintf(filters+strlen(filters),32,",atempo=%.10f",step);
-	}
-	strcat(filters,",aformat=sample_fmts=s32");
-	AVFilterInOut *inputs=avfilter_inout_alloc(), *outputs=avfilter_inout_alloc();
-	int ok=0;
-	if (inputs && outputs) {
-		inputs->name=av_strdup("out"); inputs->filter_ctx=c->output;
-		outputs->name=av_strdup("in"); outputs->filter_ctx=c->input;
-		ok=inputs->name && outputs->name &&
-		   avfilter_graph_parse_ptr(c->graph,filters,&inputs,&outputs,NULL)>=0 &&
-		   avfilter_graph_config(c->graph,NULL)>=0;
-	}
-	avfilter_inout_free(&inputs);
-	avfilter_inout_free(&outputs);
-	return ok;
+	return build_timing(&c->graph,&c->input,&c->output,&c->frame,c->r.s->channels,rate,dest,speed,pitch);
 }
 
 static int feed(void *ctx,const unsigned char *buf,int n)

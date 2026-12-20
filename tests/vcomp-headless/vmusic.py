@@ -86,11 +86,12 @@ with tempfile.TemporaryDirectory() as temp:
         if song[0] in "AB":
             assert output == expected
         print(song, "passed")
-    # Rate two songs. Create a playlist from the first track's menu.
-    run(root, """450 click 673 318
-650 click 625 372
-850 click 705 316
-1050 click 334 350
+    # Rate two tracks, then create a playlist from the first row's menu.
+    run(root, """400 click 1217 307
+550 click 1183 359
+700 rclick 490 307
+850 click 550 406
+1050 click 254 276
 1250 key 50
 1350 key 23
 1450 key 45
@@ -98,36 +99,33 @@ with tempfile.TemporaryDirectory() as temp:
 1900 chord 29 17
 2150 quit
 """)
-    library = root/".vmusic-library"
+    library = root/".vmusic-library-v2"
     lines = library.read_text().splitlines()
-    assert lines[1] == "P\tmix"
+    assert lines[1] == "P\tmix", lines[:4]
     assert lines[2].startswith("S\t4\t1\t") and lines[3].startswith("S\t2\t0\t")
-    # Reopen. Filter to 2 stars, change the first visible row to 5 and return
-    # to All. Open the playlist and seek halfway into the single WAV track.
-    run(root, """450 click 450 261
-650 click 694 318
-850 click 285 261
-1050 click 995 160
-1250 click 314 320
-1450 click 974 634
-1650 key 57
-2200 chord 29 17
-2450 quit
+    # Filter to rated songs, change B to 5, then seek halfway through A in mix.
+    run(root, """400 click 1150 226
+600 click 1120 346
+800 click 1234 359
+1050 click 237 538
+1300 click 720 766
+1550 key 57
+2150 chord 29 17
+2400 quit
 """)
     assert library.read_text().splitlines()[3].startswith("S\t5\t0\t")
     assert (root/"pcm").read_bytes() == expected[len(expected)//2:]
     print("Ratings, filter, playlist, persistence and seek passed")
-    # Add C to the playlist through its Add screen. Starting A should
-    # automatically play C next, skipping B and stopping before D.
-    run(root, """450 click 995 160
-650 click 314 320
-850 click 538 216
-1050 click 310 362
-1250 click 695 215
-1450 click 340 316
+    # Add C to mix. C opens a new ALSA stream at 44.1 kHz after A at 48 kHz.
+    run(root, """400 click 237 538
+600 click 1030 180
+800 click 314 335
+1000 click 1210 190
+1250 click 480 308
+1360 click 480 308
 2150 chord 29 17
 2400 quit
 """)
     assert library.read_text().splitlines()[4].startswith("S\t0\t1\t")
     assert (root/"pcm").read_bytes() == bytes(1152*8*100)
-    print("Playlist add and automatic advance passed")
+    print("Playlist membership and automatic advance passed")

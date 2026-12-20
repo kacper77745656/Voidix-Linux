@@ -27,7 +27,7 @@ static int64_t seek_bytes(void *ctx, int64_t offset, int whence)
 
 static void signal_ui(struct playback *p, char event)
 {
-	if (p->decoding) return;
+	if (p->decoding || p->notify<0) return;
 	while (write(p->notify,&event,1)<0 && errno==EINTR) {}
 }
 
@@ -71,6 +71,17 @@ static int play_frame(struct output *o, AVFrame *f)
 			continue;
 		}
 		if (swr_convert(o->converter,&buf,n,in,n)!=n) return 0;
+		if (p->output) {
+			if (p->end>p->start) {
+				int64_t left=av_rescale(p->end-p->start,o->rate,AV_TIME_BASE)-o->sent;
+				if (left<=n) { n=left; p->reached_end=1; }
+			}
+			if (n && !p->output(p->context,o->samples,n,o->rate,o->channels)) return 0;
+			o->sent+=n;
+			if (p->reached_end) return 1;
+			i+=n;
+			continue;
+		}
 		for (int k=0;k<n && !p->stop;) {
 			snd_pcm_sframes_t sent=snd_pcm_writei(o->pcm,o->samples+k*o->channels,n-k);
 			if (sent<0 && snd_pcm_recover(o->pcm,sent,1)==0) continue;
@@ -97,6 +108,7 @@ static int allowed(enum AVCodecID codec)
 	switch (codec) {
 	case AV_CODEC_ID_PCM_U8: case AV_CODEC_ID_PCM_S16LE: case AV_CODEC_ID_PCM_S24LE:
 	case AV_CODEC_ID_PCM_S32LE: case AV_CODEC_ID_PCM_F32LE: case AV_CODEC_ID_PCM_F64LE:
+	case AV_CODEC_ID_VORBIS: case AV_CODEC_ID_ALAC: case AV_CODEC_ID_AAC:
 	case AV_CODEC_ID_MP3: case AV_CODEC_ID_OPUS: case AV_CODEC_ID_FLAC: return 1;
 	default: return 0;
 	}
@@ -144,7 +156,9 @@ void *music_play(void *data)
 	if (swr_alloc_set_opts2(&o.converter,&dec->ch_layout,AV_SAMPLE_FMT_S32,p->output_rate,
 	                        &dec->ch_layout,o.format,o.rate,0,NULL)<0 || swr_init(o.converter)<0) goto done;
 	p->duration=demux->duration>0 ? demux->duration : 0;
-	if (p->probe) { p->error=NULL; goto done; }
+	if (p->probe) {
+		if (p->inspect) p->inspect(p->context,demux,audio);
+		p->error=NULL; goto done; }
 	signal_ui(p,'+');
 	if (p->start>0) {
 		int64_t origin=o.track->start_time==AV_NOPTS_VALUE ? 0 : o.track->start_time;
@@ -156,7 +170,7 @@ void *music_play(void *data)
 		avcodec_flush_buffers(dec);
 	}
 	if (p->stop) goto done;
-	if (!p->decoding && (snd_pcm_open(&o.pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
+	if (!p->decoding && !p->output && (snd_pcm_open(&o.pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
 	    snd_pcm_set_params(o.pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,
 	                       o.channels,o.rate,1,200000)<0)) {
 		p->error="Cannot start audio. Check the output device.";
@@ -176,7 +190,9 @@ void *music_play(void *data)
 		while (!p->stop && (rc=avcodec_receive_frame(dec,frame))>=0) {
 			if (!play_frame(&o,frame)) goto done;
 			av_frame_unref(frame);
+			if (p->reached_end) break;
 		}
+		if (p->reached_end) { p->error=NULL; break; }
 		if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF) goto done;
 		if (eof) {
 			if (p->decoding) {
@@ -188,7 +204,7 @@ void *music_play(void *data)
 					o.sent+=got;
 				}
 				if (o.sent && !p->stop) { p->frames=o.sent; p->error=NULL; }
-			} else if (o.sent && !p->stop && snd_pcm_drain(o.pcm)>=0) p->error=NULL;
+			} else if (o.sent && !p->stop && (p->output || snd_pcm_drain(o.pcm)>=0)) p->error=NULL;
 			break;
 		}
 	}
@@ -211,6 +227,6 @@ done:
 	avformat_close_input(&demux);
 	if (io) { av_freep(&io->buffer); avio_context_free(&io); }
 	if (fd>=0) close(fd);
-	signal_ui(p,'!');
+	if (!p->output) signal_ui(p,'!');
 	return NULL;
 }

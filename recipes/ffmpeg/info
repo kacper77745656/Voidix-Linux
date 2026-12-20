@@ -1,6 +1,6 @@
 name        = ffmpeg
 version     = 8.1.2
-release     = 4
+release     = 5
 description = FFmpeg libraries for local playback, audio conversion and timing filters. No programs, network or encoders.
 license     = LGPL-2.1-or-later
 url         = https://ffmpeg.org/

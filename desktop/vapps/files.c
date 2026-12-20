@@ -240,6 +240,7 @@ static const struct { const char *ext, *app, *fallback; } openers[] = {
 	{ "wav", "vmedia" },
 	{ "vmedia", "vmedia" }, { "mid", "vmedia" }, { "midi", "vmedia" },
 	{ "mp3", "vmusic" }, { "flac", "vmusic" }, { "opus", "vmusic" }, { "ogg", "vmusic" },
+	{ "aac", "vmusic" }, { "m4a", "vmusic" }, { "alac", "vmusic" },
 	{ "txt", "writer" }, { "vxd", "writer" }, { "vxs", "spreadsheet" }, { "vxb", "database" },
 	{ "png", "image", "chromium" }, { "jpg", "image", "chromium" }, { "jpeg", "image", "chromium" },
 	{ "webp", "image", "chromium" }, { "gif", "chromium" },
