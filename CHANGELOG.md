@@ -2,7 +2,7 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Unreleased guitar preview
+## m86 (2026-12-20, guitar update for m84–m85)
 - Live processes the incoming performance continuously with retuned Nylon and Steel body models. Picked notes uses a separate release tail and holds pitch through short interruptions.
 
 ## m85 (2026-12-20, local guitar update for m84)
