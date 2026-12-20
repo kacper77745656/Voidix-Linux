@@ -2,8 +2,21 @@
    cross threads. Monitoring alone never creates a clip. */
 #include "guitar.h"
 static const char *guitar_names[G_COUNT]={"Clean","Nylon","Steel","Lo-fi Tape","Dusty","Drift"};
-static atomic_int guitar_tone=G_NYLON,guitar_mix=100,guitar_gain=80,guitar_record,guitar_peak;
+static atomic_int guitar_tone=G_NYLON,guitar_mix=100,guitar_gain=90,guitar_record,guitar_peak;
 static int guitar_active,guitar_error;
+static atomic_int guitar_boost=12,guitar_sampled,guitar_key,guitar_limiting;
+static const int16_t *guitar_samples[G_COUNT];
+
+static void guitar_load(void)
+{
+	/* Map before starting the capture thread. Keep real-time work free of file I/O. */
+	for (int i=0;i<patch_count;i++) {
+		struct patch *p=patches+i;
+		if (strcmp(p->category,"Guitars")) continue;
+		int tone=!strcmp(p->name,"Nylon Guitar")?G_NYLON:!strcmp(p->name,"Steel Guitar")?G_STEEL:0;
+		if (tone && map_patch(p)) guitar_samples[tone]=p->pcm;
+	}
+}
 
 static int guitar_stream(void)
 {
@@ -34,7 +47,12 @@ static int guitar_stream(void)
 		if (n==-EPIPE && snd_pcm_prepare(in)>=0) continue;
 		if (n<=0) { guitar_error=1; break; }
 		int preset=guitar_tone;
-		if (preset!=fx.preset) guitar_setup(&fx,preset,rate);
+		const int16_t *samples=guitar_sampled?guitar_samples[preset]:NULL;
+		if (preset!=fx.preset || fx.pick.bank!=samples) {
+			guitar_setup(&fx,preset,rate);
+			if (samples) { pick_setup(&fx.pick,samples,rate); fx.mix=guitar_mix*.01; }
+		}
+		fx.boost=guitar_boost;
 		int value=guitar_process(&fx,buf,n,guitar_mix,guitar_gain);
 		if (value>peak) peak=value;
 		if (guitar_record) {
@@ -57,6 +75,7 @@ static int guitar_stream(void)
 		}
 		elapsed+=n;
 		if (elapsed>=rate/24) {
+			guitar_key=fx.pick.note; guitar_limiting=fx.limited!=0;
 			guitar_peak=(peak*100+32767)/32768;
 			elapsed=peak=0;
 			if (!atomic_exchange(&pending,1) && write(done[1],"+",1)!=1) break;

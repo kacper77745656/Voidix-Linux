@@ -71,7 +71,13 @@ Compare the stereo mix across audio formats, check individual numbered WAVs
 in the .stems directory and compare MIDI note timing. MIDI carries no recorded
 audio or effect chain. MP3 can include encoder padding.
 
-## Live guitar in m84
+## Live guitar in m85
+
+Start with low headphone volume. Select Nylon and Picked notes, set Effect
+mix to 100% and start Monitor. Pick open strings one at a time. Expect E2,
+A2, D3, G3, B3 and E4. Compare Steel on the same notes. Try +6 and +12 dB
+on the same quiet phrase. Lower the gain if Limiting stays visible.
+Switch back to Strum before testing chords.
 
 From [Live guitar](apps.md#live-guitar), start Monitor. The meter should
 follow each pick. With the amp on a clean preset, play the same chord through

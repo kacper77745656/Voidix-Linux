@@ -3275,7 +3275,7 @@ static void popover(int w,int h)
 			}
 		}
 		if (button(x+20,y+240,214,"Guitar   /   USB amp",1,job==IDLE)) {
-			stop_preview(); page=GUITAR; message[0]=0; refresh();
+			stop_preview(); guitar_load(); page=GUITAR; message[0]=0; refresh();
 		}
 		if (!DOC.tracks) {
 			int rates[]={44100,48000,96000};

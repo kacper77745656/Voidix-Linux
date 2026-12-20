@@ -106,16 +106,26 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 
 ### Live guitar
 
-In m84 choose **+ Add → Guitar / USB amp** with playback stopped.
+Choose **+ Add → Guitar / USB amp** with playback stopped.
 Connect a powered Mustang Micro Plus using a USB data cable. Choose a clean
 preset with little or no reverb on the amp. Enable the Voidix microphone
 switch, close other microphone recordings and use wired headphones.
 Start with a low headphone level.
 
 **Monitor** opens the Mustang input and sends processed stereo audio to the
-system output. Try Clean, Nylon and Steel while strumming the same chord.
-Nylon softens the pick attack and Steel emphasizes it. Both shape the
-electric guitar signal. Lo-fi Tape adds saturation and pitch variation,
+system output. Input gain in m85 starts at +12 dB and reaches +30 dB.
+Raise it a few dB at a time. If the meter says Limiting often, lower the
+input gain. The stereo limiter controls peaks in the processed take.
+
+For **Nylon** or **Steel**, select **Strum** to use a resonant guitar body
+model with chords, slides and bends. **Picked notes** uses the local
+GeneralUser GS guitar samples, triggered by one clean note at a time.
+At 100% Effect mix only the sample reaches the processed output. The meter
+shows the detected note. Mute other strings between picks. Chords, rapid
+repeated notes and distorted input can confuse detection. This mode
+adds a short detection delay and rounds pitch to the nearest semitone.
+
+Lo-fi Tape adds saturation and pitch variation,
 Dusty reduces sample resolution and Drift mixes a detuned copy with the
 original. Adjust Effect mix and Output while playing. Keep the meter out of
 the red. If you hear the amp directly as well, use headphones on the

@@ -22,7 +22,12 @@ import sys,struct,wave
 with wave.open(sys.argv[1]+'/backing.wav','wb') as w:
     w.setparams((2,2,48000,0,'NONE',''))
     w.writeframes(struct.pack('<hh',1000,-1000)*96000)
-open(sys.argv[1]+'/source','wb').write(struct.pack('<hh',2048,-2048)*96000)
+import math,os
+tone=struct.pack('<hh',2048,-2048)*96000
+if os.getenv('PICKED')=='1':
+    # A quiet 220 Hz note. A successful sample replacement contains harmonics.
+    tone=b''.join(struct.pack('<hh',int(440*math.sin(i*math.pi*440/48000)),0) for i in range(96000))
+open(sys.argv[1]+'/source','wb').write(tone)
 PY
 echo 0 >"$T/mic"
 "$VA" --listen "$T/va" --sink32 "$T/out" --app vmedia --playing "$T/playing" --recording "$T/recording" --trusted-dir "$T/trusted.d" --trusted-file "$T/trusted" --mic "$T/mic" --capture-source "$T/source" >"$T/va.log" 2>&1 &
@@ -47,6 +52,14 @@ if [ "${GUITAR:-0}" = 1 ]; then
 1000 click 780 365
 1140 click 690 560
 1360 click 525 365"
+ if [ "${PICKED:-0}" = 1 ]; then
+  start="450 click 795 482
+650 click 496 563
+730 click 566 407
+790 click 460 560
+1010 click 690 560
+1300 click 655 365"
+ fi
  stop="1650 click 690 560"
 elif [ "${OVERDUB:-0}" = 1 ]; then
  set -- "$T/backing.wav"
@@ -98,7 +111,14 @@ if os.getenv('GUITAR')=='1':
     assert data.startswith(b'VMP1') and struct.unpack_from('<q',data,4)==(1,)
     out=open(sys.argv[1]+'/out','rb').read()
     # The sink also records silence after stop. Count actual monitor audio.
-    assert sum(bool(a or b) for a,b in struct.iter_unpack('<ii',out))>48000*.65
+    if os.getenv('PICKED')=='1':
+        # Input was left-only. Samples must replace it on both channels.
+        stereo=[(a,b) for a,b in struct.iter_unpack('<ii',out) if b]
+        assert len(stereo)>48000*.48 and max(abs(b) for a,b in stereo)>2000*65536
+        assert all(a==b for a,b in stereo[3000:])
+        print('Quiet picked note triggered stereo nylon and steel playback')
+    else:
+        assert sum(bool(a or b) for a,b in struct.iter_unpack('<ii',out))>48000*.65
     assert struct.pack('<hh',2048,-2048)*100 not in data
     assert 48000*4*.25<len(data)<48000*4*.85
     print('USB guitar monitor, tone switch and processed take passed')

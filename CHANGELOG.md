@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m85 (2026-12-20, local guitar update for m84)
+- V-Media adds 0–30 dB of input gain, a +12 dB default and a stereo peak limiter. Start at low headphone volume.
+- Nylon and Steel offer Strum for acoustic body modelling and Picked notes for single-note triggering with the local sample bank.
+
 ## m84 (2026-12-20, live guitar for m81–m83)
 - V-Media adds live USB monitoring and processed audio takes for Fender Mustang Micro. Clean, Nylon, Steel, Lo-fi Tape, Dusty and Drift work with chords and bends.
 - vaudio uses a dedicated capture request restricted to V-Media with the microphone switch on. Ordinary microphone recordings and Mustang capture cannot share a session.

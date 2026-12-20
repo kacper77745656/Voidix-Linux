@@ -176,9 +176,8 @@ in the same approved install transaction as the kit packages.
 
 ### Mustang Micro monitoring
 
-Use the packaged mixer, plug-in, ALSA config and editor from the same m84
-stage. The test below uses private sockets and synthetic audio. Run again
-with HH_SCALE=2. The [hardware checks](../../docs/vmedia-checks.md#live-guitar-in-m84)
+Use the packaged mixer, plug-in, ALSA config and editor from m84 or later. The test below uses private sockets and synthetic audio. Run again
+with HH_SCALE=2. The [hardware checks](../../docs/vmedia-checks.md#live-guitar-in-m85)
 need the actual amp.
 
 ```sh
@@ -187,4 +186,15 @@ cc -O2 -Idesktop/vapps tests/guitar.c -lm -o "$T/guitar"
 APP=$stage/usr/bin/vmedia VA=$stage/usr/bin/vaudio \
 VA_PLUGIN=$stage/usr/lib/alsa-lib/libasound_module_pcm_voidix.so \
 VA_CONFIG=$stage/usr/etc/asound.conf GUITAR=1 sh tests/vcomp-headless/vmedia-record.sh
+```
+
+For m85, use the m84 core with the m85 desktop. Check the installed bank's
+two guitar patches at four rates. Set PICKED=1 alongside GUITAR=1 above
+and pass VMEDIA_LIBRARY=/usr/share/vmedia-sounds for the sampled monitor test.
+
+```sh
+cc -O2 -Idesktop/vapps tests/guitar-pick.c -lm -o "$T/pick"
+for id in 151924680 28949438; do
+    "$T/pick" "/usr/share/vmedia-sounds/$(printf %07x "$id").pcm" || exit 1
+done
 ```
