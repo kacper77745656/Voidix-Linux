@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m79 (2026-12-20, local preview for m78)
+- V-Media's Add menu creates audio, voice recording, drum or piano roll tracks. The arrangement stays visible above the beat and note editors. Piano, bass, organ and synth voices have their own patterns, octave, mixer and regions.
+- The Cut tool previews the split position under the pointer and splits the clicked region. The new instrument tracks can be moved, cut, mixed, saved and exported along with audio tracks. Existing VMP1 and VMP2 projects still open [voidix-desktop].
+
 ## m78 (2026-12-20, local preview for m77)
 - V-Media fits four to eight colour-coded rows in the arrangement with mute, solo and level controls beside each waveform. Scroll to reach hidden tracks.
 - Switch between Regular and eight-band Advanced EQ during playback. Projects remember both settings. m77 projects open in Regular mode [voidix-desktop].

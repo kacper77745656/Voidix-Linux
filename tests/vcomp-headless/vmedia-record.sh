@@ -41,7 +41,8 @@ if [ "${OVERDUB:-0}" = 1 ]; then
  stop="1450 info"
 else
  set --
- start="500 click 870 526"
+ start="450 click 720 526
+650 click 920 297"
  stop="1450 key 57"
 fi
 cat >"$T/script" <<END

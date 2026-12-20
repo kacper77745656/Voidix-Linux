@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). Local m77 adds portable V-Media projects, track recording and arrangement, patterns and automation (desktop 0.101, core 0.48, FFmpeg release 4). The running system is m77. Local m78 (desktop 0.102) adds compact track rows and an eight-band Advanced EQ. It is installed as generation 112 for the next restart, with running m77 (111) as fallback. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
+The public m69 kit adds the official Spotify Linux desktop client to m68. This incremental update omits the changes in m65 through m68. Local m75 includes the local Spotify and audio updates, removable storage, V-Editor and V-Music. Local m76 renames V-Editor to V-Media and adds the first music production controls (desktop 0.100 and FFmpeg 8.1.2 release 4). Local m77 adds portable V-Media projects, track recording and arrangement, patterns and automation (desktop 0.101, core 0.48, FFmpeg release 4). Local m78 (desktop 0.102) adds compact track rows and an eight-band Advanced EQ. The running system is m78 (generation 112), with m77 (111) as fallback. Local m79 (desktop 0.103) adds the track type menu, independent beat and instrument tracks, arrangement editors and pointer-based region splitting. m67 (voidix-desktop 0.94) fixes recording while minimized. m66 adds Screen Recorder (voidix-desktop 0.93, voidix-core 0.46). The local m65 preview includes Mistral 0.7 with optional inline scripts and manual Google verification forms. Interactive reCAPTCHA is unsupported in m65. After an explicit Verify action, development builds check script integrity and cross-origin permissions and isolate the initial Google verification frame. Chromium handles web files. The reference profile uses Linux 7.3.5 with built-in drivers. Panel self-refresh and Panel Replay are disabled after flicker during redraws.
 
 ## 3. Architecture and desktop
 
@@ -27,11 +27,11 @@ The public m69 kit adds the official Spotify Linux desktop client to m68. This i
 
 ### V-Media — music production
 
-V-Media stores up to 128 clips across eight same-rate audio tracks, with frame offsets, gain and fades. One waveform combines the peaks of both channels. Track edits use source time. The VMP1 and VMP2 project formats embed complete PCM recordings and validated settings without resolving external paths. Never share a project when trimmed or muted content is private. Share a rendered WAV instead.
+V-Media stores up to 128 clips across eight tracks at the project sample rate, with frame offsets, gain and fades. One waveform combines the peaks of both channels. Track edits use source time. The VMP1, VMP2 and VMP3 project formats embed complete PCM recordings and validated settings without resolving external paths. VMP3 also stores independent sequencers and sound settings without a PCM payload for synthesized tracks. Never share a project when trimmed or muted content is private. Share a rendered WAV instead.
 
-m78 fits up to eight colour-coded rows with mute, solo and level controls. Spare rows show a WAV import action and beat preview. Regular EQ keeps the original three bands. Advanced EQ uses eight octave-spaced peaking filters from 63 Hz to 8 kHz. Projects use VMP2 when Advanced is selected or any advanced gain is nonzero. VMP1 opens with Regular EQ.
+m78 fits up to eight colour-coded rows with mute, solo and level controls. m79 replaces the WAV import action with Add, which offers PCM audio, microphone recording, beat creation and piano roll instruments. The arrangement stays above the lower editors, and Cut previews and splits the individual region under the pointer. Regular EQ keeps the original three bands. Advanced EQ uses eight octave-spaced peaking filters from 63 Hz to 8 kHz. Audio-only projects use VMP2 when Advanced is selected or any advanced gain is nonzero. VMP1 opens with Regular EQ.
 
-The mixer supports level, pan, mute, solo, clip gain, a shared delay send and one bar of interpolated level automation per strip. Four reusable 16-step drum and pitched patterns feed a repeating eight-bar sequence. Mic takes use ALSA and play existing tracks at source speed without master effects. The first track sets output format. FFmpeg processes timing, then native compression, EQ, gain and space run in user-selected order. Master controls include bypass, numeric entry, peak metering and an optional two-second tail. See the [V-Media workflow](docs/apps.md#v-media).
+The mixer supports level, pan, mute, solo, clip gain, a shared delay send and one bar of interpolated level automation per strip. Four reusable 16-step drum and pitched patterns feed a repeating eight-bar sequence. Each new instrument track has its own patterns, an octave setting and a mixer strip. Piano, bass, organ and synth use native generated voices. Existing projects retain their shared pattern. Mic takes use ALSA and play existing tracks at source speed without master effects. The first track sets output format. FFmpeg processes timing, then native compression, EQ, gain and space run in user-selected order. Master controls include bypass, numeric entry, peak metering and an optional two-second tail. See the [V-Media workflow](docs/apps.md#v-media).
 
 #### What to borrow
 
@@ -45,7 +45,7 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 #### Checks and later work
 
 - Measure CPU use, listen for timing artifacts, check the recording offset on a real device and test the system mic switch during an overdub. Compare the mix with the exported WAV. Test large project saves, reopening and disk-full handling.
-- Longer arrangements, variable note lengths, more pitch ranges, separate instrument sounds and per-track insert effects are possible extensions. The current piano roll uses sixteenth notes over C4–C5.
+- Longer arrangements, variable note lengths, multi-octave programming within a track, live instrument recording and per-track insert effects are possible extensions. The current piano roll uses sixteenth notes with the track octave adjustable from 2 to 6.
 
 ## 4. Road to 1.0
 
@@ -56,6 +56,7 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 
 - Check V-Music playback on hardware with a long playlist, minimized playback, headset and USB DAC changes, and opening files from Gallery and removable storage.
 - Compare Regular and Advanced EQ during hardware playback and listen for transients when switching modes. Check V-Media with a long m73 Audio Recorder file, including opening from Gallery through Files, listening on a USB DAC, and exporting to Downloads. Listen for stretching artifacts, loop seams, clipping and lag during live effect changes. Check that the renamed launcher and WAV association work in the sandbox.
+- Check m79 recording, instrument sounds, independent pattern tracks and pointer cuts on hardware. Compare the rendered mix with hardware playback, including moved and split instrument regions.
 - Spotify reached a signed-in desktop on m70 but playback failed at the start of a track. On m71 the signed-in client loaded the adapter but stayed paused with one frame free and no frames sent to vaudio. On m72 signed-in playback starts but intermittent audio cuts and lag were reported. On m73 verify long signed-in playback, seeking, pause and resume while minimized, wired headset and USB DAC hotplug and volume, and the device bit depth and rate on hardware. Check menu access, QR and browser sign-in, browser callback, relaunch and logout on hardware. Separately check protected playback in Chromium on m68.
 - Check Mistral cookie persistence, touchpad input and HTTPS navigation on hardware. Live Google results and opening a result remain unverified. The latest live query required reCAPTCHA. The initial frame script now finishes. Its worker still needs timer support.
 - Verify external drive hotplug, FAT/exFAT/NTFS and Linux filesystem copies, drive-to-drive transfer and safe eject on hardware.
@@ -74,6 +75,8 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-20 · Built local m79 (desktop 0.103) through vx build. Plain builds, Escape, staged package verification, kit checksum and dry run passed. PCM, RF64, effects, instrument and mixed project round trips passed. Packaged preview, export, EQ, arrangement, Add and pointer cut passed at 1× and 2×. Isolated microphone and overdub checks passed. Hardware playback and recording remain open.
 
 - 2026-12-20 · Installed local m78 as generation 112 with m77 (111) as fallback. Kit checksum and staged package verification passed. All 52 staged payload files and symlinks matched the installed generation, including release metadata. Hardware playback awaits restart.
 

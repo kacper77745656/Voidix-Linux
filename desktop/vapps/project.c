@@ -1,4 +1,5 @@
-/* VMP1 and VMP2: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–3: little-endian 64-bit fields, then length-delimited names and inline PCM.
+   VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
 #include <errno.h>
@@ -9,7 +10,7 @@
 void release_sources(struct session *d,int first,int end)
 {
 	for (int i=first;i<end;i++) {
-		close(d->sources[i].fd);
+		if (d->sources[i].fd>=0) close(d->sources[i].fd);
 		d->sources[i].fd=-1;
 	}
 }
@@ -20,7 +21,7 @@ static int data(struct io io,void *p,size_t n)
 	return (io.writing?write(io.fd,p,n):read(io.fd,p,n))==(ssize_t)n;
 }
 
-static int metadata(struct io io,struct song *s,int extended)
+static int metadata(struct io io,struct song *s,int version)
 {
 	static const int lo[ADVANCED]={50,-12,-99,0,-36,-100,0,0,-12,-12,-12,200,0,0,30,0,-48,1,1,10};
 	static const int hi[ADVANCED]={200,12,99,1,12,100,5000,5000,12,12,12,2500,100,90,500,80,0,12,100,500};
@@ -38,12 +39,23 @@ static int metadata(struct io io,struct song *s,int extended)
 	}
 	if (seen!=30) return 0;
 	for (int i=0;i<ADVANCED;i++) FIELD(s->fx.v[i],lo[i],hi[i]);
-	if (extended) {
+	if (version>=2) {
 		FIELD(s->fx.v[ADVANCED],0,1);
 		for (int i=EQ_FIRST;i<PARAMS;i++) FIELD(s->fx.v[i],-12,12);
 	}
 	for (int i=0;i<BANKS*STEPS;i++) FIELD(s->steps[i],0,65535);
 	for (int i=0;i<BARS;i++) FIELD(s->bars[i],0,BANKS-1);
+	if (version>=3) for (int i=0;i<s->tracks;i++) {
+		struct sequence *seq=&s->sequence[i];
+		FIELD(seq->instrument,AUDIO_TRACK,SYNTH_TRACK);
+		if (!seq->instrument) continue;
+		FIELD(seq->octave,2,6);
+		for (int k=0;k<BANKS*STEPS;k++) {
+			if (seq->instrument==BEAT_TRACK) FIELD(seq->steps[k],0,7);
+			else { FIELD(seq->steps[k],0,65528); if (seq->steps[k]&7) return 0; }
+		}
+		for (int k=0;k<BARS;k++) FIELD(seq->bars[k],0,BANKS-1);
+	}
 	for (int i=0;i<=TRACKS;i++) {
 		struct strip *m=&s->mixer[i];
 		FIELD(m->gain,-60,12);
@@ -90,14 +102,18 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	struct song s=*song;
 	struct io io={open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600),1};
 	if (io.fd<0) return errno==EEXIST?-1:0;
-	int extended=0;
-	for (int i=ADVANCED;i<PARAMS;i++) extended|=s.fx.v[i]!=0;
-	int ok=write(io.fd,extended?"VMP2":"VMP1",4)==4 && metadata(io,&s,extended);
+	int version=1;
+	for (int i=ADVANCED;i<PARAMS;i++) if (s.fx.v[i]) version=2;
+	for (int i=0;i<s.tracks;i++) if (s.sequence[i].instrument) version=3;
+	char magic[]="VMP1";
+	magic[3]='0'+version;
+	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source src=d->sources[i];
 		char name[256];
 		memcpy(name,d->names[i],256);
 		ok=header(io,&src,name);
+		if (s.sequence[i].instrument) continue;
 		Frame bytes=src.frames*src.stride;
 		unsigned char buf[65536];
 		for (Frame p=0;ok && p<bytes;) {
@@ -125,10 +141,15 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       (!memcmp(magic,"VMP1",4) || !memcmp(magic,"VMP2",4)) && metadata(io,&s,magic[3]=='2');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='3' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }
+		if (s.sequence[i].instrument) {
+			src->fd=-1;
+			opened++;
+			continue;
+		}
 		src->offset=lseek(io.fd,0,SEEK_CUR);
 		Frame bytes=src->frames*src->stride;
 		if (src->offset<0 || bytes>st.st_size-src->offset || lseek(io.fd,bytes,SEEK_CUR)<0 ||

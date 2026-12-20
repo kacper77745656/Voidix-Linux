@@ -28,22 +28,23 @@ desktop() {
 cat >"$T/script" <<END
 480 click 318 287
 730 click 510 290
-1050 click 790 410
-1220 chord 29 48
-1450 click 804 248
-1700 click 549 706
-1850 click 445 351
-2020 click 665 701
-2150 click 535 365
-2300 click 786 702
-2440 click 585 341
-2670 chord 29 42 31
-2940 key 28
-3300 chord 29 31
-3530 key 28
-4050 chord 29 17
-4250 info
-4450 quit
+950 click 510 290
+1300 click 790 410
+1470 chord 29 48
+1670 click 804 248
+1900 click 549 706
+2100 click 445 520
+2300 click 665 701
+2500 click 535 631
+2700 click 786 702
+2850 click 585 613
+3050 chord 29 42 31
+3290 key 28
+3650 chord 29 31
+3850 key 28
+4350 chord 29 17
+4550 info
+4750 quit
 END
 desktop before A.wav
 test -s "$T/Downloads/Song.vmedia"

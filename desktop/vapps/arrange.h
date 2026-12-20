@@ -9,12 +9,18 @@ struct clip {
 	int track, gain;
 };
 struct strip { int gain, pan, mute, solo, send, automation[STEPS]; };
+enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK };
+struct sequence {
+	int instrument, octave;
+	unsigned steps[BANKS*STEPS], bars[BARS];
+};
 struct song {
 	Frame length, a,b;
 	int tracks,n,bpm;
 	struct clip clips[CLIPS];
 	struct strip mixer[TRACKS+1];
 	unsigned steps[BANKS*STEPS], bars[BARS];
+	struct sequence sequence[TRACKS];
 	struct effects fx;
 };
 struct session {
@@ -30,6 +36,7 @@ struct arrangement {
 };
 enum operation { TRIM, REMOVE, SPLIT, DUPLICATE, CROSSFADE, MOVE };
 int arrange(struct song *,int track,int op,Frame amount);
+int split_clip(struct song *,int clip,Frame at);
 int add_track(struct song *,Frame frames,Frame at);
 void extent(struct song *);
 int arrange_stream(void *,wave_sink,void *);

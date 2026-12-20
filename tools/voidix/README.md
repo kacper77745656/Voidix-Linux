@@ -80,6 +80,8 @@ cc -Idesktop/vapps tests/arrange.c desktop/vapps/arrange.c desktop/vapps/project
 "$T/arrange"
 sh tests/vcomp-headless/vmedia-song.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-song.sh
+sh tests/vcomp-headless/vmedia-tracks.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-tracks.sh
 sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```

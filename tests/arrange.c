@@ -89,6 +89,55 @@ int main(void)
 	release_sources(&d,0,2);
 	assert(!unlink("advanced.vmedia"));
 	assert(!truncate("test.vmedia",3000) && !project_load("test.vmedia",&d,&s));
+	struct song typed={.bpm=120,.fx=DEFAULT_FX};
+	struct session instruments={.names={"Beats","Piano"}};
+	for (int i=0;i<2;i++) {
+		instruments.sources[i]=fmt;
+		instruments.sources[i].fd=-1;
+		instruments.sources[i].frames=4096;
+		assert(add_track(&typed,4096,0));
+	}
+	typed.sequence[0]=(struct sequence){.instrument=BEAT_TRACK,.octave=4,.steps={1}};
+	typed.sequence[1]=(struct sequence){.instrument=PIANO_TRACK,.octave=4,.steps={1u<<DRUMS}};
+	render(&instruments,&typed);
+	memcpy(before,got,count*4);
+	assert(split_clip(&typed,1,1800) && typed.n==3 && typed.clips[0].len==4096);
+	render(&instruments,&typed);
+	assert(!memcmp(before,got,count*4));
+	typed.mixer[0].mute=1;
+	render(&instruments,&typed);
+	assert(memcmp(before,got,count*4));
+	int16_t piano[8192];
+	memcpy(piano,got,count*4);
+	for (int kind=BASS_TRACK;kind<=SYNTH_TRACK;kind++) {
+		typed.sequence[1].instrument=kind;
+		render(&instruments,&typed);
+		assert(memcmp(piano,got,count*4));
+	}
+	typed.sequence[1].instrument=PIANO_TRACK;
+	typed.mixer[0].mute=0;
+	assert(project_save("instruments.vmedia",&instruments,&typed)==1);
+	assert(project_load("instruments.vmedia",&d,&restored));
+	assert(restored.sequence[0].instrument==BEAT_TRACK && restored.sequence[1].instrument==PIANO_TRACK);
+	assert(restored.sequence[0].steps[0]==1 && restored.sequence[1].steps[0]==1u<<DRUMS);
+	assert(d.sources[0].fd==-1 && d.sources[1].fd==-1);
+	render(&d,&restored);
+	assert(!memcmp(before,got,count*4));
+	release_sources(&d,0,2);
+	assert(write_wave(&fmt,4096,"tone.wav",fill,NULL)==1);
+	assert(wav_read(instruments.sources+2,"tone.wav") && add_track(&typed,4096,0));
+	strcpy(instruments.names[2],"Audio");
+	render(&instruments,&typed);
+	memcpy(before,got,count*4);
+	assert(project_save("mixed.vmedia",&instruments,&typed)==1);
+	release_sources(&instruments,0,3);
+	assert(!unlink("tone.wav"));
+	assert(project_load("mixed.vmedia",&d,&restored));
+	render(&d,&restored);
+	assert(!memcmp(before,got,count*4));
+	release_sources(&d,0,3);
+	assert(!unlink("mixed.vmedia"));
+	assert(!unlink("instruments.vmedia"));
 	assert(!unlink("test.vmedia") && !chdir("/") && !rmdir(dir));
-	puts("Arrangement, pattern, mixer, automation and portable project passed");
+	puts("Arrangement, independent instruments, pointer split, mixer, automation and portable projects passed");
 }

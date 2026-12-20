@@ -59,21 +59,23 @@ It saves automatically, leaving embedded tags untouched.
 ## V-Media
 
 **Open file** (Ctrl+O) lists PCM WAVs and .vmedia projects in Downloads. Files also opens
-recordings from Gallery and copies them into Downloads for the sandbox. **New song** starts a
-16-second silent stereo track at 48 kHz, 24-bit. **Record mic** starts a take immediately.
+recordings from Gallery and copies them into Downloads for the sandbox. **Add** starts a
+song with an audio file, microphone recording, beat creator or software instrument.
 
 ### Arrangement and recording
 
-- Use **+ Track**, Ctrl+O or a WAV drop to add audio at the cursor. The first file sets the
+- Use **+ Add**, Ctrl+O or a WAV drop to add audio at the cursor. The first file sets the
   project rate, channel count and export depth. Add up to eight tracks at that rate. A mono
-  project mixes stereo inputs down to mono. The arrangement fits up to eight rows.
+  project mixes stereo inputs down to mono. A song starting with an instrument uses stereo
+  48 kHz, 24-bit PCM. The arrangement fits up to eight rows.
   Scroll over the timeline or use **More** to reach hidden tracks. Click a track name to
   select it. Each header has mute (M), solo (S) and a level slider. Collapse the active
-  bottom panel to see more rows. Spare rows offer **Add WAV** and a beat preview.
+  bottom panel to see more rows. The Add menu is also available in a spare row.
 - A single waveform shows the peak range of both channels. Click to place the cursor, drag
   to select and use **Zoom** to enlarge a selection. F fits the arrangement. Left and Right
   move one frame. Shift+Left and Shift+Right adjust the selection end. Esc clears the range.
-- Select **Split** (Ctrl+B) at the cursor. Drag a clip header to move it, or drag an end dot
+- Select **Cut** (C), hover over a region to preview the split and click to cut it. Esc
+  exits the tool. Ctrl+B splits at the playhead. Drag a clip header to move it, or drag an end dot
   inwards to fade that edge. **Duplicate** (Ctrl+D) inserts a copy after the range. **Crossfade**
   overlaps the nearest adjacent pair by up to 20 ms. **Trim** (Ctrl+T) keeps the selection.
   Delete closes the gap on the selected track. Edits leave the original recordings untouched.
@@ -81,7 +83,8 @@ recordings from Gallery and copies them into Downloads for the sandbox. **New so
 - Space starts or stops preview. **Loop** repeats the selection or the range from the cursor
   to the end. Each pass starts with fresh effect buffers. The playhead follows submitted
   audio and can run ahead of the speakers. Click the current lower tab to collapse or expand.
-- Enable the system mic switch before pressing **Record mic**. Recording adds a stereo
+- Enable the system mic switch before choosing **Voice recording** in Add or pressing
+  the transport's red record button. Recording adds a stereo
   16-bit take at the cursor. Existing tracks play at source speed without master effects.
   Headphones help keep the backing out of the mic. Press Stop or Space to finish. The system
   mic switch ends capture too. V-Media stays sandboxed and has no system mix capture access.
@@ -89,16 +92,22 @@ recordings from Gallery and copies them into Downloads for the sandbox. **New so
 
 ### Mixer and patterns
 
-The **Mixer** switches between the selected track and the synthesized pattern. Set level, pan,
+The **Mixer** controls the selected track or the legacy shared pattern. Set level, pan,
 mute, solo and a shared 250 ms delay send. Clip gain applies to the clip at the cursor.
 Keep headroom on each strip. The mix is limited to the project PCM range before master effects.
 During playback the output meter turns red near full scale.
 
-**Beats** provides kick, snare and hat rows. **Piano roll** covers C4 through C5. Click a cell to
-toggle a sixteenth note. Notes in the same column play together. Choose pattern A–D to edit,
-then click a numbered bar to assign it. Bars sharing a letter play the same pattern. The
-eight bars repeat for the length of the audio. The tempo ranges from 40 to 240 BPM. Tempo
-changes grid timing and synthesized notes while WAV clips keep their position in seconds.
+Choose **Beat creator** in Add for an independent kick, snare and hat track. Choose Piano,
+Bass, Organ or Synth for an independent melodic track. Select its name to open the matching
+editor below the arrangement. The piano roll shows one octave at a time and the octave
+control transposes the track. Select the instrument name to cycle through the four sounds.
+Click a cell to toggle a sixteenth note. Notes in the same column play together. Choose
+pattern A–D to edit, then click a numbered bar to assign it. Bars sharing a letter play the
+same pattern. The eight bars repeat within the track's regions. A new instrument region
+extends to the current song end, or eight bars when starting at the end or in an empty song.
+The tempo ranges from 40 to 240 BPM. Tempo changes grid timing and synthesized notes while
+WAV clips keep their position in seconds. Existing projects retain their shared pattern,
+accessible through the Beats or Piano roll tabs on an audio track.
 **Automation** sets 16 repeating volume points for the selected track or pattern. Levels
 interpolate between points. Patterns, mixer levels and automation can change during playback.
 
@@ -125,7 +134,9 @@ master effects in preview and export. **Reset** restores master defaults.
 
 **Save song** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. The undo stack is session-only. Use a new name for each version.
+patterns and automation. Independent instrument tracks use VMP3 and store their notes
+and sounds without a recording payload. VMP1 and VMP2 projects remain compatible.
+The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
 **Export WAV** (Ctrl+S) renders the whole arrangement for listening or sharing. The timeline
