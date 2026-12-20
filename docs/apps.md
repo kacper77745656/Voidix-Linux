@@ -106,7 +106,7 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 
 ### Local sounds and loops
 
-With the optional [local library](../tools/voidix/README.md#local-v-media-library),
+With the vmedia-local package or [local library](../tools/voidix/README.md#local-v-media-library),
 select an instrument tile, choose a category and search by name. Click a name or
 Listen to preview the selected pattern. Add creates a track and Use changes
 the existing sound. Like adds the sound to Favourites. Recent lists the last choices.
@@ -219,7 +219,7 @@ Closing normally removes the recovery copy for that window.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
-**Export** offers WAV, stereo 16-bit FLAC, MIDI and Stems. Stems creates a .stems directory of numbered full-length WAV tracks before master processing. Local builds with LAME also offer MP3 at a target of 192 kbps. MIDI exports pitched
+**Export** offers WAV, stereo 16-bit FLAC, MIDI and Stems. Stems creates a .stems directory of numbered full-length WAV tracks before master processing. The installed desktop from m83 and local builds with LAME offer MP3 at a target of 192 kbps. MIDI exports pitched
 note lengths and short drum hits. Overlapping events on one track
 can prevent MIDI export. WAV and FLAC render the whole mix. The lower time display
 shows processed duration. With reverb or echo active, **Tail**

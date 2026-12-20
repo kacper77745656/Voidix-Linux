@@ -21,11 +21,32 @@ static struct patch *lookup(int id)
 
 static int percussion(struct patch *p) { return !strcmp(p->category,"Drums"); }
 
+#ifdef VMEDIA_SYSTEM
+/* Locate the read-only add-on under the same prefix as the running app. */
+static char print_path[4096];
+static void system_audio(void)
+{
+	char exe[4096];
+	ssize_t len=readlink("/proc/self/exe",exe,sizeof exe-64);
+	if (len<=0 || len>=(ssize_t)sizeof exe-64) return;
+	exe[len]=0;
+	char *base=strrchr(exe,'/');
+	if (!base) return;
+	strcpy(base,"/../share/vmedia-sounds");
+	strcpy(bank_path,exe);
+	strcpy(base,"/../lib/vmedia/vmedia-print");
+	if (access(exe,X_OK)==0) strcpy(print_path,exe);
+}
+#endif
+
 static void open_bank(const char *home)
 {
+#ifdef VMEDIA_SYSTEM
+	system_audio();
+#endif
 	const char *custom=getenv("VMEDIA_LIBRARY");
 	if (custom) snprintf(bank_path,sizeof bank_path,"%s",custom);
-	else snprintf(bank_path,sizeof bank_path,"%s/vwork/vmedia-sounds",home);
+	else if (!bank_path[0]) snprintf(bank_path,sizeof bank_path,"%s/vwork/vmedia-sounds",home);
 	char path[4200];
 	snprintf(path,sizeof path,"%s/index",bank_path);
 	FILE *f=fopen(path,"r");

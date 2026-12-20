@@ -511,10 +511,15 @@ failed:
 static int print_effect(struct source *t)
 {
 	char helper[4096],path[]="/tmp/vmedia-effect-XXXXXX";
+#ifdef VMEDIA_SYSTEM
+	if (!print_path[0]) return 0;
+	strcpy(helper,print_path);
+#else
 	ssize_t len=readlink("/proc/self/exe",helper,sizeof helper-40);
 	if (len<0 || len>=(int)sizeof helper-40) return 0;
 	helper[len]=0;
 	strcpy(strrchr(helper,'/')+1,"../../audio/vmedia-print");
+#endif
 	char mode[12],rate[12],bits[12],nc[12],frames[32];
 	snprintf(mode,sizeof mode,"%d",print_mode);
 	snprintf(rate,sizeof rate,"%d",t->rate);
@@ -3080,6 +3085,9 @@ static void popover(int w,int h)
 			label(24,y+90,w-60,"Process offline on a new muted track. Solo and unmute the result to listen.",14,C_TEXT);
 			return;
 		}
+#ifdef VMEDIA_SYSTEM
+		if (print_path[0])
+#endif
 		if (button(w-190,y+88,165,"Print FX",0,idle && DOC.tracks<TRACKS && DOC.n<CLIPS)) {
 			print_menu=1; refresh(); return;
 		}

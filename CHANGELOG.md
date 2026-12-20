@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m83 (2026-12-20, V-Media audio packaging for m81 or m82)
+- V-Media can export MP3 in the installed desktop with LAME 3.100. The first build downloads the pinned encoder source over HTTPS.
+- The installed app discovers a separate local package with 432 sounds and kits, CHOW Tape, ToTape6 and ToVinyl4. The public archive contains no personal samples or plug-in binaries.
+
 ## m82 (2026-12-20, V-Media studio preview for m81)
 - V-Media adds VMP9 sound controls, four inserts per track, drawable and recordable automation, freeze and thaw, saved audio loops, WAV stems, a playback CPU meter and buffer settings. Optional local builds support LAME MP3 export and offline CHOW Tape and Airwindows processing.
 - V-Media adds an optional locally rendered sound library, strum, saved musical loops, a project key, 64-step patterns and per-lane drum sounds and swing. VMP7/8 projects with library sounds require the matching bank.

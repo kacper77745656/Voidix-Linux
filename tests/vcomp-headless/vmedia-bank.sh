@@ -23,8 +23,14 @@ desktop() {
     wait "$ap"
     grep -q '^hh: 0 windows' "$T/hh.log"
 }
-export VMEDIA_LIBRARY=${VMEDIA_LIBRARY:-$HOME/vwork/vmedia-sounds}
-test -s "$VMEDIA_LIBRARY/index"
+if [ -n "${SYSTEM_BANK:-}" ]; then
+    unset VMEDIA_LIBRARY
+    bank=$SYSTEM_BANK
+else
+    export VMEDIA_LIBRARY=${VMEDIA_LIBRARY:-$HOME/vwork/vmedia-sounds}
+    bank=$VMEDIA_LIBRARY
+fi
+test -s "$bank/index"
 cat >"$T/script" <<END
 410 click 792 482
 630 click 704 383
@@ -56,12 +62,12 @@ cat >"$T/script" <<END
 END
 desktop after "$T/Downloads/Song.vmedia"
 cmp "$T/before.wav" "$T/Downloads/Edited.wav"
-python3 - "$T" <<'PY'
-import sys,os,wave
+python3 - "$T" "$bank" <<'PY'
+import sys,wave
 from pathlib import Path
 root=Path(sys.argv[1])
 assert (root/'Downloads/Song.vmedia').read_bytes()[:4]==b'VMP7'
-ident=next(l.split()[0] for l in (Path(os.environ['VMEDIA_LIBRARY'])/'index').read_text().splitlines() if l.endswith('Nylon Guitar') and 'Guitars' in l)
+ident=next(l.split()[0] for l in (Path(sys.argv[2])/'index').read_text().splitlines() if l.endswith('Nylon Guitar') and 'Guitars' in l)
 assert (root/'.vmedia-sounds').read_text().strip()==ident+' 1 1'
 with wave.open(str(root/'before.wav')) as f:
     assert f.getnframes()==96000 and any(f.readframes(6000))

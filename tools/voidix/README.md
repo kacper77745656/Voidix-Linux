@@ -139,3 +139,37 @@ done
 
 The export test requires LAME. The print test requires the separate CLAP
 helper and both plug-ins. See [manual checks](../../docs/vmedia-checks.md).
+
+### Installed V-Media audio
+
+The m83 desktop recipe uses LAME 3.100 from the kit build root. Building the
+public kit requires HTTPS access on the first build or the verified source in
+the vx cache. On m81 or m82 the kit round is `lame voidix-desktop` followed
+by the generated voidix-release package. The build root needs the standard
+`recipes/build-base` and FFmpeg 8.1.2 release 4.
+
+The optional vmedia-local package is built privately after the library and
+effects steps above. It installs the bank under `/usr/share/vmedia-sounds`
+and the helper and plug-ins under `/usr/lib/vmedia`. The app discovers both
+relative to its executable through the sandbox's read-only /usr mount.
+A desktop update retains this package. Keep the private recipe and .vx file
+outside public kit directories.
+
+For a prepared kit work tree with KIT, TOOLS, CACHE and WORK set as for
+build-set.sh, run from the repository root. Use a fresh work directory and
+a cache accessible to the vx build sandbox. Allow several GB of free space.
+
+```sh
+private=$(mktemp -d /var/tmp/vmedia-package.XXXXXX)
+cp recipes/build-base "$private/"
+WORK=$HOME/vwork sh tools/voidix/sounds/package.sh "$private/vmedia-local"
+vx build "$private/vmedia-local" --cache "$CACHE" --work "$WORK" \
+  --repo "$KIT/out:$TOOLS:$KIT/repo" --flags "$KIT/devices/galaxybook5pro/build.conf" \
+  --out "$private"
+```
+
+Stage the private package with the three kit packages and check `vx verify`.
+Use `APP=$stage/usr/bin/vmedia SYSTEM_BANK=$stage/usr/share/vmedia-sounds`
+for vmedia-bank.sh to check automatic discovery. Run vmedia-print.sh and
+vmedia-export.sh against that executable. Include the verified private .vx
+in the same approved install transaction as the kit packages.

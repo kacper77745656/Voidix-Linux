@@ -2,5 +2,5 @@
 # libinput (with libevdev, mtdev and libudev-zero), libwayland (with libffi),
 # Wayland's scanner only runs at build time. Viewers use Cairo and dedicated
 # decoders. vpdf loads Poppler on opening a document, so needs lists it explicitly.
-make DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS"
-make DESTDIR="$DEST" install
+make VMEDIA_SYSTEM=1 DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS"
+make VMEDIA_SYSTEM=1 DESTDIR="$DEST" install

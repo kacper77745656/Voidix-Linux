@@ -1,0 +1,8 @@
+name        = lame
+version     = 3.100
+release     = 1
+description = Static LAME MP3 encoder library for V-Media
+license     = LGPL-2.0-or-later
+url         = https://lame.sourceforge.io/
+source      = https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
+sha256      = ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e

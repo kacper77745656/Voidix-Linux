@@ -1,0 +1,5 @@
+CFLAGS="$CFLAGS -std=gnu11 -fPIC" ./configure --prefix=/usr --disable-frontend --disable-decoder --disable-shared --enable-static --disable-gtktest
+make -j"$JOBS"
+install -Dm644 include/lame.h "$DEST/usr/include/lame/lame.h"
+install -Dm644 libmp3lame/.libs/libmp3lame.a "$DEST/usr/lib/libmp3lame.a"
+install -Dm644 COPYING "$DEST/usr/share/licenses/lame/COPYING"

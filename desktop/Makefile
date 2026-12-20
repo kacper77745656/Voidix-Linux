@@ -199,6 +199,10 @@ REC_OBJS = vapps/rec_video.o vapps/rec_h264.o vapps/rec_mp4.o vapps/rec_flac.o v
 vapps/rec_flac.o vapps/rec_video.o vapps/studio_io.o: vapps/rec_flac.h
 vapps/vmedia.o vapps/studio_io.o: vapps/studio_io.h
 vapps/arrange.o: vapps/studio_dsp.h
+ifeq ($(VMEDIA_SYSTEM),1)
+vapps/vmedia.o: CPPFLAGS += -DVMEDIA_SYSTEM -DVMEDIA_PRINT -DVMEDIA_LAME -I/usr/include/lame
+vapps/vmedia: /usr/lib/libmp3lame.a
+else
 ifneq ($(wildcard ../audio/vmedia-print),)
 vapps/vmedia.o: CPPFLAGS += -DVMEDIA_PRINT
 vapps/vmedia.o: ../audio/vmedia-print
@@ -207,6 +211,7 @@ ifneq ($(wildcard ../audio/libmp3lame.a),)
 vapps/vmedia.o: CPPFLAGS += -DVMEDIA_LAME -I../audio
 vapps/vmedia.o: ../audio/lame.h
 vapps/vmedia: ../audio/libmp3lame.a
+endif
 endif
 vapps/vmedia.o: vapps/studio_mp3.h vapps/studio_loops.h vapps/studio_bank.h
 vapps/snip.o: vapps/rec_sound.h vapps/rec_video.h vapps/rec_mp4.h vapps/rec_flac.h
@@ -294,7 +299,7 @@ install: all pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) */*.o vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.106
+VERSION = 0.107
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \

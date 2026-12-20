@@ -141,7 +141,7 @@ so they stay as they are:
 - **ALSA** plug-in interface (vaudio's plug-in), **evdev** and **DRM/KMS** kernel interfaces, **cgroup2**, **UEFI** boot (the
   kernel's EFI stub), **ELF** (vx reads library names), **PNG** (vkit), **ext4** (through the kernel).
 
-## Optional V-Media developer sound bank
+## V-Media encoder and optional audio package
 
 The offline builder in tools/voidix/sounds fetches checksummed upstream files.
 Generated audio, binaries and downloaded sources remain local. Review the
@@ -150,5 +150,5 @@ individual terms before distributing any library or derivative samples.
 - [FluidSynth 2.6.4](https://github.com/FluidSynth/fluidsynth) (LGPL) with [GCEM](https://github.com/kthohr/gcem) (Apache-2.0) renders [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) under its own SoundFont licence.
 - [sfizz 1.2.3](https://github.com/sfztools/sfizz) (BSD-2-Clause and bundled dependencies) renders four generated SFZ definitions.
 - [CLAP 1.2.6](https://github.com/free-audio/clap) (MIT) supplies the host interface for [Surge XT 1.3.4](https://github.com/surge-synthesizer/releases-xt) (GPL-3.0). Factory patches and wavetables have their own credits and terms.
-- [LAME 3.100](https://lame.sourceforge.io/) (LGPL) supplies optional MP3 encoding in the local build.
+- [LAME 3.100](https://lame.sourceforge.io/) (LGPL) provides the MP3 encoder in voidix-desktop from m83. The lame recipe verifies the Debian source tarball and installs the static library, header and COPYING.
 - [CHOW Tape Model 2.11.4](https://github.com/jatinchowdhury18/AnalogTapeModel) and [Airwindows Consolidated 5f121f3](https://github.com/baconpaul/airwin2rack) supply optional CLAP effects for offline rendering. See the upstream distributions for licences and bundled component notices.

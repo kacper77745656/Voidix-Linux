@@ -1,9 +1,10 @@
 # V-Media listening and visual checks
 
-Launch `~/vwork/plain/desktop/vapps/vmedia` from a desktop terminal.
+On m83 with vmedia-local installed, launch V-Media from the desktop.
+For a plain build, run `~/vwork/plain/desktop/vapps/vmedia`.
 Use a disposable song, stereo headphones at low volume and the
 [optional library and helpers](../tools/voidix/README.md#local-v-media-library).
-The installed kit lacks these source updates. Keep the bank available when
+The public kit includes MP3 encoding. Sounds and Print FX require the local package. Keep the bank available when
 reopening songs. The [workflow](apps.md#v-media) describes project limits.
 
 ## 1. Layout and clips
