@@ -28,11 +28,12 @@ static void guitar_panel(int w,int h)
 	int tone=guitar_tone;
 	if (tone==G_NYLON || tone==G_STEEL) {
 		int have=guitar_samples[tone]!=NULL;
-		if (button(x,y+143,112,"Strum",!guitar_sampled,1)) { guitar_sampled=0; refresh(); }
-		if (button(x+120,y+143,156,"Picked notes",guitar_sampled && have,have)) { guitar_sampled=1; refresh(); }
-		const char *help=!have?"Picked notes requires the local guitar bank.":
-			guitar_sampled?"Play one note at a time to trigger guitar samples.":"Body model for chords, bends and slides.";
-		label(x+290,y+143,398,help,14,C_TEXT);
+		int mode=have?guitar_sampled:0;
+		if (button(x,y+143,108,"Live",!mode,1)) { guitar_sampled=0; refresh(); }
+		if (button(x+116,y+143,142,"Picked notes",mode==1,have)) { guitar_sampled=1; refresh(); }
+		const char *help=mode?"Sampled solo. Mute the other strings.":
+			"Follows every strum, slide and picked note.";
+		label(x+272,y+143,415,help,14,C_TEXT);
 	} else {
 		static const char *notes[G_COUNT]={"Amp signal with input gain.",NULL,NULL,
 			"Soft saturation and tape wobble.","Grainy, reduced-resolution guitar.","Detuned tape blended with your original signal."};

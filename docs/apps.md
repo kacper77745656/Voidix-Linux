@@ -117,8 +117,9 @@ system output. Input gain in m85 starts at +12 dB and reaches +30 dB.
 Raise it a few dB at a time. If the meter says Limiting often, lower the
 input gain. The stereo limiter controls peaks in the processed take.
 
-For **Nylon** or **Steel**, select **Strum** to use a resonant guitar body
-model with chords, slides and bends. **Picked notes** uses the local
+For **Nylon** or **Steel**, select **Live** (**Strum** in m85) to shape
+the incoming string sound with a resonant body model. This approximates the
+tone while keeping your chord voicings, bends and timing. **Picked notes** uses the local
 GeneralUser GS guitar samples, triggered by one clean note at a time.
 At 100% Effect mix only the sample reaches the processed output. The meter
 shows the detected note. Mute other strings between picks. Chords, rapid

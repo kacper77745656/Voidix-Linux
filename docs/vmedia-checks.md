@@ -71,6 +71,14 @@ Compare the stereo mix across audio formats, check individual numbered WAVs
 in the .stems directory and compare MIDI note timing. MIDI carries no recorded
 audio or effect chain. MP3 can include encoder padding.
 
+## Guitar preview
+
+Start at low volume with a clean amp and wired headphones on the computer.
+Choose Nylon → Live, 100% Effect mix and Monitor. The meter should show
+output level. Alternate down and up strokes, change chords mid-ring, pick
+a melody and mute the strings. Listen for gaps, extra attacks and lingering
+notes. Repeat with Steel. Compare with Clean to isolate transport dropouts.
+
 ## Live guitar in m85
 
 Start with low headphone volume. Select Nylon and Picked notes, set Effect

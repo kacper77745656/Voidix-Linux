@@ -4,7 +4,7 @@
 static const char *guitar_names[G_COUNT]={"Clean","Nylon","Steel","Lo-fi Tape","Dusty","Drift"};
 static atomic_int guitar_tone=G_NYLON,guitar_mix=100,guitar_gain=90,guitar_record,guitar_peak;
 static int guitar_active,guitar_error;
-static atomic_int guitar_boost=12,guitar_sampled,guitar_key,guitar_limiting;
+static atomic_int guitar_boost=12,guitar_sampled=0,guitar_key,guitar_limiting;
 static const int16_t *guitar_samples[G_COUNT];
 
 static void guitar_load(void)
@@ -47,10 +47,12 @@ static int guitar_stream(void)
 		if (n==-EPIPE && snd_pcm_prepare(in)>=0) continue;
 		if (n<=0) { guitar_error=1; break; }
 		int preset=guitar_tone;
-		const int16_t *samples=guitar_sampled?guitar_samples[preset]:NULL;
+		int mode=guitar_sampled;
+		const int16_t *samples=mode?guitar_samples[preset]:NULL;
 		if (preset!=fx.preset || fx.pick.bank!=samples) {
 			guitar_setup(&fx,preset,rate);
-			if (samples) { pick_setup(&fx.pick,samples,rate); fx.mix=guitar_mix*.01; }
+			if (samples) pick_setup(&fx.pick,samples,rate);
+			fx.mix=guitar_mix*.01;
 		}
 		fx.boost=guitar_boost;
 		int value=guitar_process(&fx,buf,n,guitar_mix,guitar_gain);
@@ -66,10 +68,17 @@ static int guitar_stream(void)
 			position=from+take.frames;
 		}
 		guitar_error=0;
-		for (int i=0;i<n && !cancel;) {
+		for (int i=0,retry=1;i<n && !cancel;) {
 			int sent=snd_pcm_writei(out,buf+2*i,n-i);
-			if (sent==-EPIPE && snd_pcm_prepare(out)>=0) break;
-			if (sent==-EAGAIN) break;
+			/* Retry the same frames once. Bound backpressure to one input block. */
+			if (sent==-EPIPE || sent==-EAGAIN) {
+				if (!retry) break;
+				retry=0;
+				int ready=sent==-EPIPE?snd_pcm_prepare(out):snd_pcm_wait(out,5);
+				if (ready==-EPIPE) ready=snd_pcm_prepare(out);
+				if (ready<0) { guitar_error=2; goto end; }
+				continue;
+			}
 			if (sent<=0) { guitar_error=2; goto end; }
 			i+=sent;
 		}

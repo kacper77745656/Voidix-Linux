@@ -193,8 +193,11 @@ two guitar patches at four rates. Set PICKED=1 alongside GUITAR=1 above
 and pass VMEDIA_LIBRARY=/usr/share/vmedia-sounds for the sampled monitor test.
 
 ```sh
+cc -O2 -Idesktop/vapps tests/guitar-tracking.c -lm -o "$T/track"
 cc -O2 -Idesktop/vapps tests/guitar-pick.c -lm -o "$T/pick"
 for id in 151924680 28949438; do
+    "$T/track" "/usr/share/vmedia-sounds/$(printf %07x 51846482).pcm" \
+        "/usr/share/vmedia-sounds/$(printf %07x "$id").pcm" || exit 1
     "$T/pick" "/usr/share/vmedia-sounds/$(printf %07x "$id").pcm" || exit 1
 done
 ```

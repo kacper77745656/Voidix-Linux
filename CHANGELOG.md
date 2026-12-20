@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Unreleased guitar preview
+- Live processes the incoming performance continuously with retuned Nylon and Steel body models. Picked notes uses a separate release tail and holds pitch through short interruptions.
+
 ## m85 (2026-12-20, local guitar update for m84)
 - V-Media adds 0–30 dB of input gain, a +12 dB default and a stereo peak limiter. Start at low headphone volume.
 - Nylon and Steel offer Strum for acoustic body modelling and Picked notes for single-note triggering with the local sample bank.

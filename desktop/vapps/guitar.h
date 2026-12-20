@@ -13,6 +13,7 @@ struct guitar_fx {
 	struct guitar_pick pick;
 	double low[2],attack[2],sustain[2],air[2],pre,release,limiter;
 	int boost,limited;
+	double bridge_lp,pick_lp,rise,fall,decay;
 	double tape[4096][2],phase, flutter, rate, mix, gain, held[2];
 	unsigned pos;
 	int preset;
@@ -29,13 +30,13 @@ static void guitar_band(struct guitar_eq *f, double rate,double hz,double q,doub
 static double soundboard(struct guitar_fx *g,double v,int c)
 {
 	int nylon=g->preset==G_NYLON;
-	g->attack[c]+=(fabs(v)-g->attack[c])*(fabs(v)>g->attack[c]?.12:.003);
-	g->sustain[c]+=(fabs(v)-g->sustain[c])*.0007;
+	g->attack[c]+=(fabs(v)-g->attack[c])*(fabs(v)>g->attack[c]?g->rise:g->fall);
+	g->sustain[c]+=(fabs(v)-g->sustain[c])*g->decay;
 	double transient=fmax(0,g->attack[c]-g->sustain[c])/(.015+g->attack[c]);
-	g->low[c]+=(v-g->low[c])*(nylon?.15:.26);
+	g->low[c]+=(v-g->low[c])*g->bridge_lp;
 	double pick=v-g->low[c];
-	g->air[c]+=(pick-g->air[c])*.48;
-	double bridge=nylon?g->low[c]*(1.1-.45*transient):.65*v+(1.4+transient)*g->air[c];
+	g->air[c]+=(pick-g->air[c])*g->pick_lp;
+	double bridge=nylon?g->low[c]*(.92-.32*transient):.52*v+(.95+.7*transient)*g->air[c];
 	double body=0;
 	for (int j=0;j<6;j++) {
 		struct guitar_eq *m=g->body+j;
@@ -44,27 +45,30 @@ static double soundboard(struct guitar_fx *g,double v,int c)
 		m->z2[c]=-m->b0*bridge-m->a2*y;
 		body+=y;
 	}
-	return (nylon?.66:.84)*bridge+body;
+	return ((nylon?.75:.84)*bridge+body)*(nylon?.83:.70);
 }
 
 static void guitar_setup(struct guitar_fx *g,int preset,int rate)
 {
 	/* Body resonance, midrange and pick attack. These shape the amp signal. */
 	static const double bands[G_COUNT][6]={
-		{180,0,800,0,3500,0}, {190,4,950,-2,3650,-9}, {125,2,490,-4,3500,5},
+		{180,0,800,0,3500,0}, {145,8,850,-9,2600,5}, {139,14,570,-6,3700,2},
 		{170,3,870,1,4500,-7}, {135,-6,1200,4,4200,-10}, {230,3,700,-2,3800,-4}
 	};
 	memset(g,0,sizeof *g);
 	g->rate=rate; g->preset=preset; g->pre=g->limiter=1;
 	g->release=1-exp(-12./rate);
-	static const int modes[2][6]={{98,194,288,405,575,890},{105,216,361,530,830,1440}};
+	g->bridge_lp=1-exp(-2*M_PI*(preset==G_NYLON?950:2300)/rate);
+	g->pick_lp=1-exp(-2*M_PI*5000/rate);
+	g->rise=1-exp(-6100./rate); g->fall=1-exp(-144./rate); g->decay=1-exp(-34./rate);
+	static const int modes[2][6]={{101,175,285,395,525,1070},{105,216,361,530,830,1440}};
 	for (int i=0;i<6;i++) {
 		double angle=2*M_PI*modes[preset==G_STEEL][i]/rate;
 		double a=sin(angle)/(2*(i<3?8.:5.));
 		g->body[i]=(struct guitar_eq){.b0=a*(i<3?1.3:.72)/(1+a),
 			.a1=-2*cos(angle)/(1+a),.a2=(1-a)/(1+a)};
 	}
-	for (int i=0;i<3;i++) guitar_band(&g->eq[i],rate,bands[preset][i*2],i==0?1.15:.68,bands[preset][i*2+1]);
+	for (int i=0;i<3;i++) guitar_band(&g->eq[i],rate,bands[preset][i*2],i==0?(preset==G_STEEL?.70:1.15):.68,bands[preset][i*2+1]);
 }
 static int guitar_process(struct guitar_fx *g,int16_t *buf,int frames,int blend,int volume)
 {
@@ -74,7 +78,10 @@ static int guitar_process(struct guitar_fx *g,int16_t *buf,int frames,int blend,
 	if (g->pick.bank) {
 		double power[2]={0};
 		for (int i=0;i<frames*2;i++) power[i&1]+=(double)buf[i]*buf[i];
-		channel=power[1]>power[0]*1.1;
+		/* Avoid phase changes from swapping stereo channels on each block. */
+		if (power[1]>4*power[0]) g->pick.channel=1;
+		else if (power[0]>4*power[1]) g->pick.channel=0;
+		channel=g->pick.channel;
 	}
 	for (int i=0;i<frames;i++) {
 		g->mix+=(blend*.01-g->mix)*.006;
