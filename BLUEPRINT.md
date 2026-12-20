@@ -89,6 +89,8 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-20 · Restored the Voidix palette and system accent in the V-Music source and local preview after m87. Plain build, library and playback checks, and headless theme pixel checks passed. No new kit.
+
 - 2026-12-20 · Built and staged local m87 through vx build. Plain build, Escape, dry run, package verification, 1×/2× library tests, eight audio format cases, 96,000-frame mixer check, folder events, queue reorder, matching-format gapless output, one-second crossfade, EQ, timing and V-Media range and effects checks passed. Hardware listening and desktop integration remain open.
 
 - 2026-12-20 · Added right-click deletion for selected V-Media timeline ranges and Shift-drag inside clips in the source preview. Plain build, Escape, keyboard deletion, 1×/2× context deletion and PCM export, track split and project round trip, and editor checks passed.

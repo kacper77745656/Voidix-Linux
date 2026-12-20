@@ -52,7 +52,7 @@ static void response(int x,int y,int width)
 	int rate=sample_rate;
 	int count=filters(bands,&knobs,rate);
 	int top=VY(&ui,SCL(y)),left=VX(&ui,SCL(x));
-	vk_rrect(ui.cv,left,top,SCL(width),SCL(100),SCL(8),VK_RGB(0x152740));
+	vk_rrect(ui.cv,left,top,SCL(width),SCL(100),SCL(8),C_FIELD);
 	vk_rrect(ui.cv,left,top+SCL(50),SCL(width),1,0,C_BORDER);
 	double last=0;
 	for (int i=0;i<=width;i++) {
@@ -65,7 +65,7 @@ static void response(int x,int y,int width)
 			gain+=20*log10(a/d);
 		}
 		double line=top+SCL(50)-ui.s*fmax(-49,fmin(49,gain*2.5));
-		if (i) vk_line(ui.cv,left+SCL(i-1),last,left+SCL(i),line,SCL(2),VK_RGB(0x76c8ff));
+		if (i) vk_line(ui.cv,left+SCL(i-1),last,left+SCL(i),line,SCL(2),C_LIGHT);
 		last=line;
 	}
 }

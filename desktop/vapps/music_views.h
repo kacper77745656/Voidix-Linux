@@ -3,9 +3,9 @@ static void cover(int id,int x,int y,int size)
 	int d=SCL(size),left=VX(&ui,SCL(x)),top=VY(&ui,SCL(y));
 	struct vk_image *im=artwork(id);
 	if (!im) {
-		vk_rrect(ui.cv,left,top,d,d,d/8,VK_RGB(0x243755));
-		vk_circle(ui.cv,left+d*.5,top+d*.5,d*.35,VK_RGB(0x101b30));
-		vk_circle(ui.cv,left+d*.5,top+d*.5,d*.13,VK_RGB(0x80b8ef));
+		vk_rrect(ui.cv,left,top,d,d,d/8,C_TILE);
+		vk_circle(ui.cv,left+d*.5,top+d*.5,d*.35,C_BG);
+		vk_circle(ui.cv,left+d*.5,top+d*.5,d*.13,C_LIGHT);
 		return;
 	}
 	for (int j=0;j<d;j++) {
@@ -41,7 +41,7 @@ static void library_icon(int kind,int y,uint32_t color)
 
 static void sidebar(int bottom)
 {
-	vk_rrect(ui.cv,0,SCL(48),SCL(188),SCL(bottom-48),0,VK_RGB(0x162338));
+	vk_rrect(ui.cv,0,SCL(48),SCL(188),SCL(bottom-48),0,C_PANEL);
 	if (button(12,56,164,"+ Add music",1)) browse();
 	int height=bottom-184;
 	vui_scroll_begin(&ui,rect(8,98,172,height),SCL(318+lib.nlists*32),&side_scroll);
@@ -137,7 +137,7 @@ static void song_list(int x,int w,int bottom)
 		int i=visible[j],y=172+j*52;
 		struct song *s=&lib.songs[i];
 		if (selected==i || (selected<0 && current==i))
-			vk_rrect(ui.cv,0,VY(&ui,SCL(y)),SCL(w),SCL(50),SCL(7),VK_RGB(0x233650));
+			vk_rrect(ui.cv,0,VY(&ui,SCL(y)),SCL(w),SCL(50),SCL(7),C_HOVER);
 		if (row(x,y,w-98,50,0)) {
 			selected=i;
 			if (last==i && ui.win->ev_time-clicked<420) { transport(i,0,1); last=-1; }
@@ -243,8 +243,8 @@ static int transport_icon(int x,int y,int direction)
 {
 	int hit=row(x-22,y-22,44,44,0);
 	int s=ui.s,cx=SCL(x),cy=SCL(y);
-	uint32_t color=direction?C_TEXT:VK_RGB(0x102039);
-	if (!direction) vk_circle(ui.cv,cx,cy,21*s,VK_RGB(0x94caff));
+	uint32_t color=C_TEXT;
+	if (!direction) vk_circle(ui.cv,cx,cy,21*s,C_ACCENT);
 	if (!direction && playing) {
 		for (int i=-1;i<=1;i+=2) vk_line(ui.cv,cx+i*4*s,cy-7*s,cx+i*4*s,cy+7*s,4*s,color);
 	} else {
@@ -261,7 +261,7 @@ static int transport_icon(int x,int y,int direction)
 static void player(int w,int h,int mini)
 {
 	int y=h-96,mid=w/2;
-	vk_rrect(ui.cv,0,SCL(y),SCL(w),SCL(96),0,VK_RGB(0x142239));
+	vk_rrect(ui.cv,0,SCL(y),SCL(w),SCL(96),0,C_PANEL);
 	if (row(12,y+14,68,68,0) && !mini) show(page==NOW?SONGS:NOW);
 	cover(current,14,y+16,64);
 	struct song *s=current>=0?&lib.songs[current]:NULL;
@@ -321,7 +321,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	vui_begin(&ui,cv);
 	int width=w->w/ui.s,height=w->h/ui.s,bottom=height-120;
 	int mini=width<850 || height<500;
-	vk_fill(cv,VK_RGB(0x101a2b));
+	vk_fill(cv,C_BG);
 	int click=ui.click,press=ui.press,down=ui.down,rclick=ui.rclick,overlay=popup;
 	if (overlay) ui.click=ui.press=ui.down=ui.rclick=0;
 	vui_top_row(&ui,rect(0,0,width,LOOK_TOP));
@@ -350,7 +350,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 					for (int i=0;i<24;i++) {
 						int level=spectrum[i];
 						vk_rrect(ui.cv,SCL(width/2+i*size),SCL(bottom-level),SCL(size-4),
-						         SCL(level),SCL(2),VK_RGB(0x68b7f6));
+						         SCL(level),SCL(2),C_LIGHT);
 					}
 				}
 				lyrics(width/2,bottom);
