@@ -79,7 +79,15 @@ int main(void)
 	assert(restored.bars[3]==2 && restored.steps[2*STEPS]==7 && restored.mixer[0].send==50);
 	assert(restored.fx.v[GAIN]==-8 && restored.steps[0]==9);
 	render(&d,&restored); assert(!memcmp(before,got,count*4));
+	assert(!restored.fx.v[ADVANCED]);
+	restored.fx.v[ADVANCED]=1;
+	restored.fx.v[EQ_FIRST+3]=-7;
+	assert(project_save("advanced.vmedia",&d,&restored)==1);
 	release_sources(&d,0,2);
+	assert(project_load("advanced.vmedia",&d,&restored));
+	assert(restored.fx.v[ADVANCED] && restored.fx.v[EQ_FIRST+3]==-7);
+	release_sources(&d,0,2);
+	assert(!unlink("advanced.vmedia"));
 	assert(!truncate("test.vmedia",3000) && !project_load("test.vmedia",&d,&s));
 	assert(!unlink("test.vmedia") && !chdir("/") && !rmdir(dir));
 	puts("Arrangement, pattern, mixer, automation and portable project passed");

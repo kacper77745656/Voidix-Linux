@@ -66,7 +66,10 @@ recordings from Gallery and copies them into Downloads for the sandbox. **New so
 
 - Use **+ Track**, Ctrl+O or a WAV drop to add audio at the cursor. The first file sets the
   project rate, channel count and export depth. Add up to eight tracks at that rate. A mono
-  project mixes stereo inputs down to mono. **More** cycles groups of three tracks.
+  project mixes stereo inputs down to mono. The arrangement fits up to eight rows.
+  Scroll over the timeline or use **More** to reach hidden tracks. Click a track name to
+  select it. Each header has mute (M), solo (S) and a level slider. Collapse the active
+  bottom panel to see more rows. Spare rows offer **Add WAV** and a beat preview.
 - A single waveform shows the peak range of both channels. Click to place the cursor, drag
   to select and use **Zoom** to enlarge a selection. F fits the arrangement. Left and Right
   move one frame. Shift+Left and Shift+Right adjust the selection end. Esc clears the range.
@@ -110,7 +113,11 @@ master effects in preview and export. **Reset** restores master defaults.
   cents. Click **Independent** to link speed and pitch like tape. Stop playback before
   changing timing. Processing supports input rates from 8 to 192 kHz.
 - **Comp** adjusts linked compression threshold, ratio, attack and release.
-- **EQ** adjusts bass, mid and treble. Centre moves both crossover frequencies together.
+- **EQ** has two modes. **Regular** adjusts bass, mid and treble. Centre moves both
+  crossover frequencies together. **Advanced** offers ±12 dB at 63, 125, 250, 500,
+  1000, 2000, 4000 and 8000 Hz. Bands at or above half the sample rate are inactive.
+  Switching modes preserves both sets of values. Only the selected mode affects the mix.
+  Projects using Advanced settings require m78 or later. Older projects open in Regular.
 - **Mix** adjusts master gain, stereo balance and fades at the edges of the arrangement.
 - **Space** controls reverb mix, decay, delay time and echo level.
 

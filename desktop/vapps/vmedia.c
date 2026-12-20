@@ -49,7 +49,7 @@ static struct effects effective(void)
 {
 	struct effects fx=bypass?DEFAULT_FX:FX;
 	for (int i=0;i<PARAMS;i++)
-		if (fx.disabled&(1<<(i/4))) fx.v[i]=DEFAULT_FX.v[i];
+		if (fx.disabled&(1<<(i>=ADVANCED?2:i/4))) fx.v[i]=DEFAULT_FX.v[i];
 	return fx;
 }
 
@@ -245,7 +245,6 @@ static void insert(struct source t,const char *title,Frame at)
 	snprintf(session.names[selected],256,"%s",title);
 	add_track(&DOC,t.frames,at);
 	DOC.a=DOC.b=at;
-	lane0=selected/3*3;
 	page=MAIN;
 	fit();
 }
@@ -331,7 +330,6 @@ static void start(int task, Frame a, Frame b)
 static void fit(void)
 {
 	if (selected>=DOC.tracks) selected=0;
-	lane0=selected/3*3;
 	left=0; right=DOC.length;
 	columns=0; dragging=0;
 	message[0]=0;
@@ -511,7 +509,12 @@ static void key(struct vwin *w, unsigned k, uint32_t ch, int mods)
 enum { TRACK_X=160, TRACK_END=16, RULER=104, CLIP=144 };
 #define FOOT (collapsed?86:202)
 
-static int lanes(void) { return DOC.tracks-lane0>3?3:DOC.tracks-lane0; }
+static int lanes(int height)
+{
+	int rows=(height-FOOT-CLIP)/48;
+	if (rows<1) return 1;
+	return rows>TRACKS?TRACKS:rows;
+}
 
 static int clip_at(Frame p)
 {
@@ -531,8 +534,8 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 		if (press && x>=pad && x<=pad+width && y>=RULER*s && y<w->h-FOOT*s) {
 			dragging=1; anchor=p; moving=-1; handle=0; shift=0;
 			if (y>=CLIP*s) {
-				int lane=(w->h/s-FOOT-CLIP)/lanes(), row=(y/s-CLIP)/lane;
-				if (row<lanes()) {
+				int lane=(w->h/s-FOOT-CLIP)/lanes(w->h/s), row=(y/s-CLIP)/lane;
+				if (row<lanes(w->h/s) && lane0+row<DOC.tracks) {
 					selected=lane0+row; mode=0;
 					if ((y/s-CLIP)%lane<23) {
 						moving=clip_at(p);
@@ -589,7 +592,16 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 
 static void scroll(struct vwin *w, int x, int y, int dy)
 {
-	(void)w; (void)x; (void)y;
+	(void)x;
+	if (page==MAIN && panel<2 && y>=CLIP*w->scale && y<w->h-FOOT*w->scale && !dragging) {
+		int rows=lanes(w->h/w->scale);
+		if (dy>0 && lane0+rows<DOC.tracks) lane0++;
+		else if (dy<0 && lane0>0) lane0--;
+		else return;
+		if (selected<lane0) selected=lane0;
+		if (selected>=lane0+rows) selected=lane0+rows-1;
+		refresh();
+	}
 	if (page==PICK) vui_scroll(&ui,dy);
 }
 
@@ -620,14 +632,45 @@ static int pixel(Frame frame,int width)
 	return (int)((long double)(frame-left)*width/(right-left));
 }
 
+static void adjust(int id,int *v,int value);
+
+/* Sample the pattern at screen resolution even for very long arrangements. */
+static void pattern_lane(int x,int y,int width,int height)
+{
+	int s=ui.s;
+	if (button(12,y/s+(height/s-34)/2,140,"Edit beats",0,1)) {
+		mode=1;
+		panel=2;
+		collapsed=0;
+		refresh();
+	}
+	Frame unit=(Frame)src.rate*15;
+	for (int i=0;i<width;i+=s) {
+		Frame frame=left+(Frame)((long double)i*(right-left)/width);
+		Frame step=frame*DOC.bpm/unit;
+		int pattern=DOC.bars[step/STEPS%BARS];
+		int notes=DOC.steps[pattern*STEPS+step%STEPS];
+		for (int k=0;k<DRUMS+NOTES;k++) {
+			if (notes&(1<<k)) {
+				int dy=(DRUMS+NOTES-1-k)*(height-6*s)/(DRUMS+NOTES);
+				vk_rrect(ui.cv,x+i,y+3*s+dy,s,2*s,0,C_LIGHT);
+			}
+		}
+	}
+}
+
 static void waveform(int w,int h)
 {
 	int s=ui.s, width=(w-TRACK_X-TRACK_END)*s, x=TRACK_X*s;
 	int y=CLIP*s, height=(h-FOOT-CLIP)*s;
 	char t[64];
 	if (button(12,RULER,82,"+ Track",0,job==IDLE && DOC.tracks<TRACKS)) picker();
-	if (button(98,RULER,54,"More",0,DOC.tracks>3)) {
-		lane0=lane0+3<DOC.tracks?lane0+3:0;
+	int rows=lanes(h);
+	if (selected<lane0) lane0=selected;
+	if (selected>=lane0+rows) lane0=selected-rows+1;
+	if (lane0+rows>DOC.tracks) lane0=DOC.tracks>rows?DOC.tracks-rows:0;
+	if (button(98,RULER,54,"More",0,DOC.tracks>rows)) {
+		lane0=lane0+rows<DOC.tracks?DOC.tracks-rows:0;
 		selected=lane0; refresh();
 	}
 	/* Keep ruler labels apart even when zoomed to individual frames. */
@@ -656,27 +699,45 @@ static void waveform(int w,int h)
 		return;
 	}
 	int a=pixel(DOC.a,width), b=pixel(DOC.b,width);
-	int lane=(height/s)/lanes();
-	for (int row=0;row<lanes();row++) {
+	int lane=(height/s)/rows;
+	static const uint32_t colors[TRACKS]={
+		0x396ba6,0x237966,0x7955a6,0xa65b38,0x287389,0xa34c72,0x717633,0x525cb2
+	};
+	for (int row=0;row<rows;row++) {
 		int id=lane0+row,top=CLIP+lane*row;
-		struct strip *m=&DOC.mixer[id];
-		snprintf(t,sizeof t,"Track %d",id+1);
-		if (button(12,top,140,t,selected==id,1)) { selected=id; mode=0; refresh(); }
-		if (lane>=72) {
-			if (button(12,top+35,68,"Mute",m->mute,job==IDLE || job==PLAY)) {
-				checkpoint(); DOC.mixer[id].mute^=1; refresh();
-			}
-			if (button(84,top+35,68,"Solo",m->solo,job==IDLE || job==PLAY)) {
-				checkpoint(); DOC.mixer[id].solo^=1; refresh();
-			}
-		}
-		if (lane>=105) label(16,top+70,132,session.names[id],13,C_TEXT2);
-		if (lane>=139) {
-			snprintf(t,sizeof t,"%d Hz   ·   %d bit",session.sources[id].rate,session.sources[id].bits);
-			label(16,top+99,132,t,12,C_TEXT2);
-		}
 		int ty=top*s,lh=(lane-3)*s;
-		vk_rrect(ui.cv,x,ty,width,lh,7*s,C_PANEL);
+		vk_rrect(ui.cv,x,ty,width,lh,3*s,C_PANEL);
+		if (id>=DOC.tracks) {
+			long double beat=(long double)src.rate*60/DOC.bpm;
+			if (beat*width/(right-left)>22*s)
+				for (long long k=(long long)(left/beat)+1;k*beat<right;k++)
+					vk_rrect(ui.cv,x+pixel((Frame)(k*beat),width),ty,s,lh,0,k%4?C_TILE:C_BORDER);
+			if (id==DOC.tracks+1) pattern_lane(x,ty,width,lh);
+			if (id==DOC.tracks && button(12,top+(lane-34)/2,140,"+ Add WAV",0,job==IDLE)) picker();
+			continue;
+		}
+		uint32_t color=VK_RGB(colors[id]);
+		struct strip *m=&DOC.mixer[id];
+		vk_rrect(ui.cv,12*s,ty,140*s,lh,4*s,id==selected?C_HOVER:C_PANEL);
+		vk_rrect(ui.cv,12*s,ty,4*s,lh,2*s,color);
+		snprintf(t,sizeof t,"%d   %s",id+1,session.names[id]);
+		if (vui_row(&ui,box(18,top,134,21),0,3*s)) { selected=id; mode=0; refresh(); }
+		label(21,top-6,128,t,12,C_TEXT);
+		int enabled=job==IDLE || job==PLAY;
+		if (vui_button(&ui,box(19,top+21,26,23),"M",m->mute,enabled)) {
+			checkpoint(); DOC.mixer[id].mute^=1; refresh();
+		}
+		if (vui_button(&ui,box(48,top+21,26,23),"S",m->solo,enabled)) {
+			checkpoint(); DOC.mixer[id].solo^=1; refresh();
+		}
+		int level=m->gain+60;
+		if (vui_slider(&ui,box(76,top+21,76,23),&level,72) && enabled)
+			adjust(10+id,&DOC.mixer[id].gain,level-60);
+		if (lane>=70) {
+			snprintf(t,sizeof t,"%+d dB    %d Hz",DOC.mixer[id].gain,session.sources[id].rate);
+			label(20,top+40,132,t,12,C_TEXT2);
+		}
+		if (DOC.mixer[id].mute) color=C_BORDER;
 		for (int j=0;j<DOC.n;j++) {
 			struct clip c=DOC.clips[j];
 			if (id!=c.track) continue;
@@ -689,7 +750,6 @@ static void waveform(int w,int h)
 			int l=c.at<=left?0:pixel(c.at,width);
 			int r=c.at+c.len>=right?width:pixel(c.at+c.len,width);
 			if (r-l<=s) continue;
-			uint32_t color=selected==id?C_ACCENT:C_BORDER;
 			vk_rrect(ui.cv,x+l,ty,r-l-s,lh,5*s,vk_blend(C_PANEL,color,106));
 			vk_rrect(ui.cv,x+l,ty,r-l-s,22*s,4*s,color);
 			if (r-l>44*s) {
@@ -721,6 +781,7 @@ static void waveform(int w,int h)
 			if (hi>lo) vk_rrect(ui.cv,x+i,mid-hi,1,hi-lo,0,id==selected && i>=a && i<b?C_TEXT:C_LIGHT);
 		}
 	}
+	if (!ui.down) knob=-1;
 	int cursor=x+(job==PLAY?pixel(position,width):a);
 	vk_rrect(ui.cv,cursor-s,(CLIP-6)*s,3*s,height+6*s,0,C_BG);
 	vk_rrect(ui.cv,cursor,(CLIP-6)*s,s,height+6*s,0,C_TEXT);
@@ -742,7 +803,7 @@ static void change_fx(int id,int value)
 static void controls(int w,int y)
 {
 	static const char *tabs[]={"Timing","Mix","EQ","Space","Comp"};
-	static const struct { const char *name,*unit; int min,max; } knobs[]={
+	static const struct control { const char *name,*unit; int min,max; } knobs[]={
 		{"Speed","%",50,200},{"Pitch"," st",-12,12},{"Fine"," ct",-99,99},{"Tape","",0,1},
 		{"Gain"," dB",-36,12},{"Balance","%",-100,100},{"Fade in"," ms",0,5000},{"Fade out"," ms",0,5000},
 		{"Bass"," dB",-12,12},{"Mid"," dB",-12,12},{"Treble"," dB",-12,12},{"Centre"," Hz",200,2500},
@@ -773,26 +834,49 @@ static void controls(int w,int y)
 	if (button(w-278,y+10,78,"Loop",loop,1)) { loop=!loop; refresh(); }
 	if (button(w-194,y+10,90,"Bypass",bypass,job==IDLE)) { bypass=!bypass; refresh(); }
 	if (button(w-98,y+10,74,"Reset",0,job==IDLE && !bypass)) change_fx(PARAMS,0);
-	for (int i=0;i<4;i++) {
-		int id=tab*4+i, x=24+i*col;
-		int enabled=active && !bypass && (job==IDLE || (job==PLAY && tab!=0));
+	int enabled=active && !bypass && (job==IDLE || (job==PLAY && tab!=0));
+	int start=24, bands=4;
+	if (tab==2) {
+		if (vui_button(&ui,box(22,y+48,108,28),"Regular",!FX.v[ADVANCED],enabled) && FX.v[ADVANCED])
+			change_fx(ADVANCED,0);
+		if (vui_button(&ui,box(22,y+80,108,28),"Advanced",FX.v[ADVANCED],enabled) && !FX.v[ADVANCED])
+			change_fx(ADVANCED,1);
+		start=140;
+		if (FX.v[ADVANCED]) bands=EQ_BANDS;
+		col=(w-start-16)/bands;
+	}
+	for (int i=0;i<bands;i++) {
+		int advanced=tab==2 && FX.v[ADVANCED];
+		int id=advanced?EQ_FIRST+i:tab*4+i, x=start+i*col;
+		int editable=enabled;
+		const struct control *control=&knobs[advanced?LOW:id];
+		char frequency[24];
+		if (advanced) {
+			snprintf(frequency,sizeof frequency,"%d Hz",eq_hz[i]);
+			if (2*eq_hz[i]>=src.rate) editable=0;
+		}
 		if (id==TAPE) {
-			if (button(x+4,y+62,col-12,FX.v[id]?"Tape linked":"Independent",FX.v[id],enabled))
+			if (button(x+4,y+62,col-12,FX.v[id]?"Tape linked":"Independent",FX.v[id],editable))
 				change_fx(id,!FX.v[id]);
 			continue;
 		}
-		if ((id==PITCH || id==FINE) && FX.v[TAPE]) enabled=0;
-		if (id==PAN && src.channels==1) enabled=0;
+		if ((id==PITCH || id==FINE) && FX.v[TAPE]) editable=0;
+		if (id==PAN && src.channels==1) editable=0;
+		const char *name=advanced?frequency:control->name;
 		char text[64];
-		snprintf(text,sizeof text,"%s   %d%s",knobs[id].name,FX.v[id],knobs[id].unit);
-		if (vui_button(&ui,box(x+4,y+48,col-18,27),text,0,enabled && job==IDLE)) {
-			numeric=id; minimum=knobs[id].min; maximum=knobs[id].max;
-			snprintf(value_title,sizeof value_title,"%s   (%d to %d%s)",knobs[id].name,minimum,maximum,knobs[id].unit);
+		snprintf(text,sizeof text,"%s   %d%s",name,FX.v[id],control->unit);
+		if (advanced) {
+			label(x+5,y+39,col-6,name,12,C_TEXT2);
+			snprintf(text,sizeof text,"%+d dB",FX.v[id]);
+		}
+		if (vui_button(&ui,box(x+2,y+(advanced?63:48),col-12,advanced?22:27),text,0,editable && job==IDLE)) {
+			numeric=id; minimum=control->min; maximum=control->max;
+			snprintf(value_title,sizeof value_title,"%s   (%d to %d%s)",name,minimum,maximum,control->unit);
 			value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
 		}
-		int value=FX.v[id]-knobs[id].min;
-		if (vui_slider(&ui,box(x,y+76,col-10,28),&value,knobs[id].max-knobs[id].min) && enabled)
-			change_fx(id,value+knobs[id].min);
+		int value=FX.v[id]-control->min;
+		if (vui_slider(&ui,box(x,y+(advanced?86:76),col-10,28),&value,control->max-control->min) && editable)
+			change_fx(id,value+control->min);
 	}
 	if (!ui.down) adjusting=-1;
 }

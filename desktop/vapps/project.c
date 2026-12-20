@@ -1,4 +1,4 @@
-/* VMP1: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1 and VMP2: little-endian 64-bit fields, then length-delimited names and inline PCM.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
 #include <errno.h>
@@ -20,10 +20,10 @@ static int data(struct io io,void *p,size_t n)
 	return (io.writing?write(io.fd,p,n):read(io.fd,p,n))==(ssize_t)n;
 }
 
-static int metadata(struct io io,struct song *s)
+static int metadata(struct io io,struct song *s,int extended)
 {
-	static const int lo[PARAMS]={50,-12,-99,0,-36,-100,0,0,-12,-12,-12,200,0,0,30,0,-48,1,1,10};
-	static const int hi[PARAMS]={200,12,99,1,12,100,5000,5000,12,12,12,2500,100,90,500,80,0,12,100,500};
+	static const int lo[ADVANCED]={50,-12,-99,0,-36,-100,0,0,-12,-12,-12,200,0,0,30,0,-48,1,1,10};
+	static const int hi[ADVANCED]={200,12,99,1,12,100,5000,5000,12,12,12,2500,100,90,500,80,0,12,100,500};
 	Frame v;
 #define FIELD(x,min,max) do { v=(x); if (!data(io,&v,8) || v<(min) || v>(max)) return 0; (x)=v; } while (0)
 	FIELD(s->tracks,1,TRACKS);
@@ -37,7 +37,11 @@ static int metadata(struct io io,struct song *s)
 		seen|=1<<s->fx.order[i];
 	}
 	if (seen!=30) return 0;
-	for (int i=0;i<PARAMS;i++) FIELD(s->fx.v[i],lo[i],hi[i]);
+	for (int i=0;i<ADVANCED;i++) FIELD(s->fx.v[i],lo[i],hi[i]);
+	if (extended) {
+		FIELD(s->fx.v[ADVANCED],0,1);
+		for (int i=EQ_FIRST;i<PARAMS;i++) FIELD(s->fx.v[i],-12,12);
+	}
 	for (int i=0;i<BANKS*STEPS;i++) FIELD(s->steps[i],0,65535);
 	for (int i=0;i<BARS;i++) FIELD(s->bars[i],0,BANKS-1);
 	for (int i=0;i<=TRACKS;i++) {
@@ -86,7 +90,9 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	struct song s=*song;
 	struct io io={open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600),1};
 	if (io.fd<0) return errno==EEXIST?-1:0;
-	int ok=write(io.fd,"VMP1",4)==4 && metadata(io,&s);
+	int extended=0;
+	for (int i=ADVANCED;i<PARAMS;i++) extended|=s.fx.v[i]!=0;
+	int ok=write(io.fd,extended?"VMP2":"VMP1",4)==4 && metadata(io,&s,extended);
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source src=d->sources[i];
 		char name[256];
@@ -119,7 +125,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP1",4) && metadata(io,&s);
+	       (!memcmp(magic,"VMP1",4) || !memcmp(magic,"VMP2",4)) && metadata(io,&s,magic[3]=='2');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }

@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m78 (2026-12-20, local preview for m77)
+- V-Media fits four to eight colour-coded rows in the arrangement with mute, solo and level controls beside each waveform. Scroll to reach hidden tracks.
+- Switch between Regular and eight-band Advanced EQ during playback. Projects remember both settings. m77 projects open in Regular mode [voidix-desktop].
+
 ## m77 (2026-12-19, local preview for m75)
 - V-Media adds portable projects, up to eight audio tracks, microphone takes, clip editing and fades, live mixing, master effect ordering, a step sequencer, piano roll, reusable patterns and volume automation. Save song embeds full recordings. Export WAV renders the mix [voidix-desktop].
 - The sandboxed V-Media app can use microphone input while the system microphone switch is on. System mix capture permissions are unchanged [voidix-core].

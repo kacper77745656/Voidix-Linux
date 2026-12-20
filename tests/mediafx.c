@@ -7,16 +7,21 @@
 #include <unistd.h>
 
 static int32_t tone[96000][2],pcm[192000][2];
-static int tone_source(void *unused,wave_sink sink,void *out)
+static int band_source(void *unused,wave_sink sink,void *out)
 {
 	(void)unused;
+	for (int i=0;i<96000;i+=1000)
+		if (!sink(out,(unsigned char *)&tone[i],1000)) return 0;
+	return 1;
+}
+
+static int tone_source(void *unused,wave_sink sink,void *out)
+{
 	for (int i=0;i<96000;i++) {
 		tone[i][0]=200000000*sin(2*M_PI*440*i/48000);
 		tone[i][1]=-tone[i][0];
 	}
-	for (int i=0;i<96000;i+=1000)
-		if (!sink(out,(unsigned char *)&tone[i],1000)) return 0;
-	return 1;
+	return band_source(unused,sink,out);
 }
 
 static void check(struct render r,int speed,int pitch,int tape,int expected)
@@ -56,6 +61,33 @@ static void levels(struct render r)
 	}
 	close(mix.fd);
 	assert(!unlink("levels.wav"));
+}
+
+static void graphic_eq(struct render r)
+{
+	r.input=band_source;
+	r.fx.v[ADVANCED]=1;
+	for (int band=0;band<EQ_BANDS;band++) {
+		int hz=eq_hz[band], gain=band%2?6:-6;
+		for (int i=0;i<96000;i++) {
+			tone[i][0]=200000000*sin(2*M_PI*hz*i/48000);
+			tone[i][1]=0;
+		}
+		r.fx.v[EQ_FIRST+band]=gain;
+		assert(save_mix(&r,"equalized.wav")==1);
+		struct source result;
+		assert(wav_read(&result,"equalized.wav"));
+		assert(pread(result.fd,pcm,96000*8,result.offset)==96000*8);
+		double energy=0;
+		for (int i=48000;i<96000;i++) {
+			assert(!pcm[i][1]);
+			energy+=pow(pcm[i][0]/200000000.,2);
+		}
+		assert(fabs(10*log10(energy/24000)-gain)<0.01);
+		r.fx.v[EQ_FIRST+band]=0;
+		close(result.fd);
+		assert(!unlink("equalized.wav"));
+	}
 }
 
 static void routing(struct render r)
@@ -98,6 +130,8 @@ int main(void)
 	check(r,200,0,1,880);
 	r.fx.v[RATIO]=4; r.fx.v[THRESHOLD]=-30; r.fx.v[GAIN]=-6; r.fx.v[MID]=3; r.fx.v[WET]=25; r.fx.v[ECHO]=10;
 	check(r,100,0,0,440);
+	r.fx=DEFAULT_FX;
+	graphic_eq(r);
 	close(s.fd);
 	assert(!unlink("tone.wav") && !chdir("/") && !rmdir(dir));
 }

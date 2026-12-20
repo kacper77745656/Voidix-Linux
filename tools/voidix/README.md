@@ -65,6 +65,7 @@ cc -Idesktop/vapps tests/mediafx.c desktop/vapps/mediafx.c desktop/vapps/editwav
 for scale in 1 2; do
   HH_SCALE=$scale sh tests/vcomp-headless/vmedia.sh
   HH_SCALE=$scale FX=1 sh tests/vcomp-headless/vmedia.sh
+  HH_SCALE=$scale FX=eq sh tests/vcomp-headless/vmedia.sh
 done
 ```
 

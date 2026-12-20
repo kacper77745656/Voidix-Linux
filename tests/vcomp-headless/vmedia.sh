@@ -21,7 +21,16 @@ PY
 cat > "$T/script" <<END
 400 chord 29 24
 650 click 520 290
-$(if [ "${FX:-0}" = 1 ]; then
+$(if [ "${FX:-0}" = eq ]; then
+cat <<'EQ'
+850 click 472 560
+980 click 342 630
+1110 down 819 636
+1200 move 790 636
+1280 up
+1370 key 57
+EQ
+elif [ "${FX:-0}" = 1 ]; then
 cat <<'FXSCRIPT'
 950 down 482 626
 1070 move 490 626
@@ -64,11 +73,14 @@ def pcm(name):
         assert f.getparams()[:3]==(2,3,48000)
         return f.readframes(f.getnframes())
 src=pcm('Test.wav')
-if os.getenv('FX')=='1':
+if os.getenv('FX') in ('1','eq'):
     rendered=pcm('Edited.wav')
-    assert len(rendered)==len(src)//2
+    if os.getenv('FX')=='eq':
+        assert len(rendered)==len(src) and rendered!=src
+    else:
+        assert len(rendered)==len(src)//2
     assert (root/'preview').read_bytes()==b''.join(b'\0'+rendered[i:i+3] for i in range(0,len(rendered),3))
-    print('V-Media 2x speed preview matches export')
+    print('V-Media',os.getenv('FX'),'preview matches export')
     sys.exit()
 a,b=[6*round((x-427)*96000/730) for x in (510,930)]
 assert pcm('Edited.wav')==src[:a]+src[b:]

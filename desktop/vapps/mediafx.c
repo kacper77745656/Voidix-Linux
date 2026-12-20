@@ -6,7 +6,42 @@
 #include <stdlib.h>
 #include <string.h>
 
+const int eq_hz[EQ_BANDS]={63,125,250,500,1000,2000,4000,8000};
+
+struct band {
+	double b0,b1,b2,a2,z1[2],z2[2];
+};
+
+/* Peaking biquad, approximately one octave wide. Preserve state across blocks. */
+static void tune(struct band *b,int hz,int gain,int rate)
+{
+	if (!gain || 2*hz>=rate) {
+		*b=(struct band){0};
+		return;
+	}
+	double w=2*M_PI*hz/rate, alpha=sin(w)/(2*sqrt(2.));
+	double a=pow(10.,gain/40.), norm=1+alpha/a;
+	b->b0=(1+alpha*a)/norm;
+	b->b1=-2*cos(w)/norm;
+	b->b2=(1-alpha*a)/norm;
+	b->a2=(1-alpha/a)/norm;
+}
+
+static double equalize(struct band *bands,int ch,double x)
+{
+	for (int i=0;i<EQ_BANDS;i++) {
+		struct band *b=bands+i;
+		if (!b->b0) continue;
+		double y=b->b0*x+b->z1[ch];
+		b->z1[ch]=b->b1*(x-y)+b->z2[ch];
+		b->z2[ch]=b->b2*x-b->a2*y;
+		x=y;
+	}
+	return x;
+}
+
 struct chain {
+	struct band bands[EQ_BANDS];
 	struct render r;
 	wave_sink sink;
 	void *out;
@@ -32,6 +67,9 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 	const struct source *s=c->r.s;
 	if (c->r.update) c->r.update(&c->r.fx);
 	int *v=c->r.fx.v, rate=s->rate, channels=s->channels;
+	if (v[ADVANCED]) {
+		for (int i=0;i<EQ_BANDS;i++) tune(c->bands+i,eq_hz[i],v[EQ_FIRST+i],rate);
+	} else memset(c->bands,0,sizeof c->bands);
 	double gain=db(v[GAIN]), bass=db(v[LOW]), mid=db(v[MID]), treble=db(v[HIGH]);
 	double l=1-exp(-2*M_PI*v[FREQ]*0.25/rate), h=1-exp(-2*M_PI*v[FREQ]*4/rate);
 	double threshold=db(v[THRESHOLD]), slope=1.-1./v[RATIO];
@@ -66,7 +104,8 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 				} else if (group==2) {
 					c->low[ch]+=l*(x[ch]-c->low[ch]);
 					c->high[ch]+=h*(x[ch]-c->high[ch]);
-					x[ch]=x[ch]*mid+c->low[ch]*(bass-mid)+(x[ch]-c->high[ch])*(treble-mid);
+					if (v[ADVANCED]) x[ch]=equalize(c->bands,ch,x[ch]);
+					else x[ch]=x[ch]*mid+c->low[ch]*(bass-mid)+(x[ch]-c->high[ch])*(treble-mid);
 				} else if (group==3) {
 					/* Four unequal feedback delays per channel, plus a separate echo. */
 					float *ring=c->ring+ch*c->size*5;
@@ -167,9 +206,12 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 static int dry(const struct effects *fx)
 {
 	const int *v=fx->v;
+	if (v[ADVANCED]) {
+		for (int i=EQ_FIRST;i<PARAMS;i++) if (v[i]) return 0;
+	} else if (v[LOW] || v[MID] || v[HIGH]) return 0;
 	return v[SPEED]==100 && (v[TAPE] || (!v[PITCH] && !v[FINE])) &&
 	       !v[GAIN] && !v[PAN] && !v[FADE_IN] && !v[FADE_OUT] &&
-	       !v[LOW] && !v[MID] && !v[HIGH] && !v[WET] && !v[ECHO] && v[RATIO]==1;
+	       !v[WET] && !v[ECHO] && v[RATIO]==1;
 }
 
 static int read_input(struct render *r,wave_sink sink,void *out)
