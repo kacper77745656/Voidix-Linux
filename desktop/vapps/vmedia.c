@@ -1,6 +1,8 @@
 /* V-Media. One document per window. Playback and microphone input use ALSA. */
+#define _GNU_SOURCE
 #include "vui.h"
 #include "studio_io.h"
+#include "studio_loops.h"
 #include "music_audio.h"
 #include <fcntl.h>
 #include <alsa/asoundlib.h>
@@ -38,13 +40,17 @@ static char recovery[4352], rename_text[48];
 static struct playback decoder;
 static struct clip clipboard;
 static int has_copy;
-static atomic_int levels[TRACKS];
+static int levels[TRACKS], master_level;
+static atomic_int peak_levels[TRACKS];
 static const char *hint;
 static const char *suffixes[]={".wav",".flac",".mid"};
 static const char *snap_names[]={"Free","1/16","Beat","Bar"};
 static const char *kits[]={"Studio","Deep","Bright"};
-static const char *loops[]={"Backbeat","Night drive","Glass keys","Low pulse","Sunrise","Plucked"};
-static int loop_sounds[]={BEAT_TRACK,BEAT_TRACK,PIANO_TRACK,BASS_TRACK,PAD_TRACK,PLUCK_TRACK};
+static char search[64];
+static int category,loop_page,loop_drag=-1,loop_x,loop_y,loop_moved;
+static Frame loop_at;
+static int pad_open, pad_page, choice, hot_clip=-1;
+static int stretching=-1, stretch_bit, stretch_end, stretch_first, stretch_width, stretch_x;
 static Frame fade;
 static int selected, allocated, panel=SIMPLE, project, lane0, moving=-1, mode;
 static int cut_tool, hover_clip=-1, previous_track;
@@ -58,7 +64,7 @@ static int index_now, last, saved;
 static Frame left, right, anchor;
 static int dragging;
 static char message[512], folder[4096], output[4608], filename[240];
-static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, PAD_EDIT, SNAP_MENU } page;
+static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, SOUNDS, OPTIONS, SNAP_MENU } page;
 static struct dirent **files;
 static int count, scroll_y;
 
@@ -209,7 +215,8 @@ static int temp_audio(struct source *t,int rate,int bits)
 
 static void track_level(int id,int peak)
 {
-	levels[id]=peak;
+	int previous=peak_levels[id];
+	while (peak>previous && !atomic_compare_exchange_weak(&peak_levels[id],&previous,peak)) {}
 }
 
 static int lead_in(int rate)
@@ -304,7 +311,7 @@ static void insert(struct source t,const char *title,Frame at,int instrument)
 	snprintf(session.names[selected],256,"%s",title);
 	add_track(&DOC,t.frames,at);
 	DOC.sequence[selected]=(struct sequence){.instrument=instrument,.octave=1};
-	bank=mode=collapsed=pattern_page=advanced=advanced_track[selected]=0;
+	pad_open=bank=mode=collapsed=pattern_page=advanced=advanced_track[selected]=0;
 	if (instrument) {
 		DOC.clips[DOC.n-1].pattern=1;
 		pitch_base=instrument==BASS_TRACK?12:36;
@@ -313,24 +320,6 @@ static void insert(struct source t,const char *title,Frame at,int instrument)
 	DOC.a=DOC.b=at;
 	page=MAIN;
 	fit();
-}
-
-static void seed_loop(struct sequence *q,int preset)
-{
-	static const unsigned rhythm[][STEPS]={
-		{5,0,4,0,6,0,4,1,5,0,4,0,10,0,4,0},
-		{5,0,4,32,9,0,16,0,5,0,4,1,10,4,16,0}
-	};
-	static const int melody[][8]={
-		{36,40,43,47,41,45,48,43},{12,12,19,15,17,17,24,19},
-		{36,43,48,52,41,48,53,57},{36,43,40,43,38,45,41,45}
-	};
-	memset(q->steps,0,STEPS*sizeof *q->steps);
-	for (int i=0;i<STEPS;i++) {
-		if (preset<2) q->steps[i]=rhythm[preset][i];
-		else if (!(i%2)) q->steps[i]=1ULL<<(DRUMS+melody[preset-2][i/2]);
-		q->velocity[i]=i%4?78:105;
-	}
 }
 
 static void add_instrument(int instrument,int preset)
@@ -342,7 +331,11 @@ static void add_instrument(int instrument,int preset)
 	                 .channels=DOC.tracks?src.channels:2,.frames=frames};
 	t.stride=t.bits/8*t.channels;
 	insert(t,instruments[instrument],at,instrument);
-	if (preset>=0) seed_loop(&DOC.sequence[selected],preset);
+	if (preset>=0) {
+		seed_loop(&DOC.sequence[selected],preset);
+		snprintf(DOC.title[selected],48,"%s",library[preset].name);
+		refresh();
+	}
 	DOC.b=at+frames;
 }
 
@@ -362,9 +355,9 @@ static void *preview_sound(void *unused)
 		int n=length-p>512?512:length-p;
 		for (int i=0;i<n;i++) {
 			int frame=p+i;
-			double t=(audition_mask?frame:frame%step)/48000.;
-			uint64_t mask=audition_mask?audition_mask:audition.steps[frame/step];
-			double value=voice(&session,mask,t,(audition_mask?0.225:step/48000.)-t,frame,&audition);
+			double t=frame/48000.;
+			double value=audition_mask?voice(&session,audition_mask,t,0.225-t,frame,&audition):
+				step_sound(&session,&audition,frame/step,audition_beats*4,(frame%step)/(double)step,audition_bpm,frame);
 			samples[i*2]=samples[i*2+1]=fmin(1,fmax(-1,value))*2147483647.;
 		}
 		int sent=snd_pcm_writei(pcm,samples,n);
@@ -457,7 +450,12 @@ static void finished(struct vwin *w, int fd, void *ud)
 		else strcpy(message,"Could not save project. Check the name and free space.");
 		refresh(); return;
 	}
-	if (byte=='+') { pending=0; refresh(); return; }
+	if (byte=='+') {
+		pending=0;
+		for (int i=0;i<TRACKS;i++) levels[i]=atomic_exchange(&peak_levels[i],0);
+		master_level=meter;
+		refresh(); return;
+	}
 	pthread_join(worker,NULL);
 	if (job==IMPORT) {
 		if (result) {
@@ -488,7 +486,8 @@ static void finished(struct vwin *w, int fd, void *ud)
 	} else if (!result && !cancel)
 		strcpy(message,job==PLAY?"Preview failed. Check the file and audio output.":"Cannot read waveform. Check the source file.");
 	job=IDLE;
-	for (int i=0;i<TRACKS;i++) levels[i]=0;
+	master_level=0;
+	for (int i=0;i<TRACKS;i++) levels[i]=peak_levels[i]=0;
 	if (after_play==1) picker();
 	if (after_play==2) record();
 	after_play=0;
@@ -530,15 +529,20 @@ static void stop_preview(void)
 	previewing=0;
 }
 
-static void audition_note(const struct sequence *q,uint64_t mask)
+static void audition_at(const struct sequence *q,uint64_t mask,int bpm)
 {
 	if (job!=IDLE && job!=PLAY) return;
 	stop_preview();
 	audition=*q;
-	audition_bpm=DOC.bpm?DOC.bpm:120; audition_beats=bar_beats(&DOC);
+	audition_bpm=bpm; audition_beats=bar_beats(&DOC);
 	audition_mask=mask;
 	preview_stop=0;
 	previewing=!pthread_create(&preview_thread,NULL,preview_sound,NULL);
+}
+
+static void audition_note(const struct sequence *q,uint64_t mask)
+{
+	audition_at(q,mask,DOC.bpm?DOC.bpm:120);
 }
 
 static void fit(void)
@@ -559,7 +563,7 @@ static void fit(void)
 		break;
 	}
 	columns=0; dragging=0;
-	hover_clip=-1;
+	hot_clip=hover_clip=-1;
 	message[0]=0;
 	refresh();
 }
@@ -573,6 +577,7 @@ static void edit(int op,Frame amount)
 	}
 	checkpoint();
 	DOC=next;
+	if (op==DUPLICATE) merge_repeats(&DOC,selected,src.rate);
 	fit();
 }
 
@@ -581,6 +586,7 @@ static void edit(int op,Frame amount)
 static void expand_patterns(void)
 {
 	struct song next=DOC;
+	int migrated[TRACKS]={0};
 	next.n=0;
 	for (int i=0;i<DOC.n;i++) {
 		struct clip c=DOC.clips[i];
@@ -596,6 +602,7 @@ static void expand_patterns(void)
 			next.clips[next.n++]=c;
 			continue;
 		}
+		migrated[c.track]=1;
 		Frame end=c.start+c.len;
 		for (Frame bar=first;bar<=last;bar++) {
 			Frame edge=((bar+1)*unit+DOC.bpm-1)/DOC.bpm;
@@ -607,6 +614,7 @@ static void expand_patterns(void)
 		}
 	}
 	DOC=next;
+	for (int i=0;i<DOC.tracks;i++) if (migrated[i]) merge_repeats(&DOC,i,src.rate);
 }
 
 static void open_wave(const char *path)
@@ -774,6 +782,7 @@ static void paste_clip(struct clip c,Frame at)
 	checkpoint();
 	c.at=at;
 	DOC.clips[DOC.n++]=c;
+	merge_repeats(&DOC,c.track,src.rate);
 	selected=c.track;
 	if (c.pattern) bank=c.pattern-1;
 	DOC.a=at; DOC.b=at+c.len;
@@ -819,7 +828,7 @@ static uint64_t stamp(int note)
 
 static void input_note(int key,int velocity)
 {
-	if (saving || page!=MAIN || !DOC.tracks || (job!=IDLE && job!=PLAY)) return;
+	if (stretching>=0 || saving || page!=MAIN || !DOC.tracks || (job!=IDLE && job!=PLAY)) return;
 	struct sequence *q=&DOC.sequence[selected];
 	if (!q->instrument) return;
 	int note=key-(q->octave+1)*12;
@@ -845,6 +854,7 @@ static void input_note(int key,int velocity)
 	}
 	checkpoint();
 	DOC.sequence[selected].steps[k]|=mask;
+	DOC.sequence[selected].ties[k]&=~mask;
 	DOC.sequence[selected].velocity[k]=velocity;
 	pattern_page=k%PATTERN_STEPS/STEPS;
 	step_cursor=(k%PATTERN_STEPS+1)%pattern_steps(&DOC,q,bank);
@@ -892,6 +902,19 @@ static void number_done(void)
 	else if (numeric==PARAMS+1) {
 		checkpoint();
 		DOC.sequence[selected].length[bank]=v==bar_beats(&DOC)*4?0:v;
+		int j=clip_at(DOC.a);
+		if (j>=0 && DOC.clips[j].pattern==bank+1 && !DOC.clips[j].start) {
+			struct clip *c=DOC.clips+j;
+			Frame len=beat_frame(src.rate,DOC.bpm,v);
+			int space=c->at<=MAX_FRAMES-len;
+			for (int i=0;i<DOC.n;i++) if (i!=j && DOC.clips[i].track==selected &&
+			    DOC.clips[i].at>c->at && DOC.clips[i].at<c->at+len) space=0;
+			if (space && c->len<len) {
+				c->len=len;
+				DOC.b=c->at+len;
+				extent(&DOC); fit();
+			}
+		}
 		pattern_page=0;
 	} else if (FX.v[numeric]!=v) change_fx(numeric,v);
 	refresh();
@@ -903,9 +926,10 @@ static void action(unsigned key)
 	if (saving) return;
 	if ((job==PLAY || job==RECORD) && (key==KEY_SPACE || (key==KEY_ESC && page==MAIN))) { cancel=1; return; }
 	if (key==KEY_ESC || key==KEY_SPACE) stop_preview();
+	if (key==KEY_ESC && pad_open && panel==BEATS && page==MAIN) { pad_open=0; refresh(); return; }
 	if (job!=IDLE && !(job==PLAY && (key==KEY_P || key==KEY_ESC || key==KEY_ENTER))) return;
 	if (page!=MAIN) {
-		if (key==KEY_ESC) { page=MAIN; message[0]=0; refresh(); }
+		if (key==KEY_ESC) { loop_drag=-1; page=MAIN; message[0]=0; refresh(); }
 		else if (page==SAVE && key==KEY_ENTER) save();
 		else if (page==NUMBER && key==KEY_ENTER) number_done();
 		else if (page==RENAME && key==KEY_ENTER) {
@@ -964,8 +988,8 @@ static void action(unsigned key)
 static void key(struct vwin *w, unsigned k, uint32_t ch, int mods)
 {
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
-	if (saving || job==WRITE || job==AUTO || job==IMPORT) return;
-	if ((page==SAVE || page==NUMBER || page==RENAME) && k!=KEY_ESC && k!=KEY_ENTER) { vui_key(&ui,k,ch,mods); return; }
+	if (stretching>=0 || loop_drag>=0 || saving || job==WRITE || job==AUTO || job==IMPORT) return;
+	if ((page==SAVE || page==NUMBER || page==RENAME || page==LIBRARY) && k!=KEY_ESC && k!=KEY_ENTER) { vui_key(&ui,k,ch,mods); return; }
 	if (typing && page==MAIN && !(mods&VW_CTRL)) {
 		static const int keys[]={KEY_A,KEY_W,KEY_S,KEY_E,KEY_D,KEY_F,KEY_T,KEY_G,KEY_Y,KEY_H,KEY_U,KEY_J,KEY_K};
 		for (int i=0;i<13;i++) if (keys[i]==(int)k) {
@@ -988,20 +1012,32 @@ static void key(struct vwin *w, unsigned k, uint32_t ch, int mods)
 enum { TRACK_X=212, TRACK_END=16, RULER=100, CLIP=140, LANE=68 };
 static int footer(int height)
 {
-	if (page==ADD || page==LIBRARY) return 294;
+	if (page==ADD || page==LIBRARY || page==SOUNDS) return 294;
 	if (panel==MIXER && !collapsed) return 324;
 	if (collapsed) return 78;
 	if (panel==SIMPLE || panel==EFFECTS) return 202;
 	int size=height-CLIP-(DOC.tracks?DOC.tracks:1)*LANE;
-	if (size<324) size=324;
+	if (height<700) return 300;
+	if (size<340) size=340;
 	if (size>height-CLIP-LANE) size=height-CLIP-LANE;
-	if (size>440) size=440;
+	int max=panel==ROLL?490:440;
+	if (size>max) size=max;
 	return size;
+}
+
+static int row_height(int h)
+{
+	int space=h-footer(h)-CLIP;
+	if (space<75) return 25;
+	if (space>=4*LANE) return LANE;
+	if (page!=LIBRARY && page!=ADD && page!=SOUNDS &&
+	    (panel==EFFECTS || (!advanced && DOC.tracks<=space/LANE))) return LANE;
+	return space<112?space/3:space/4;
 }
 
 static int lanes(int height)
 {
-	int rows=(height-footer(height)-CLIP)/LANE;
+	int rows=(height-footer(height)-CLIP)/row_height(height);
 	return rows<1?1:rows>TRACKS?TRACKS:rows;
 }
 
@@ -1019,7 +1055,7 @@ static int clip_at(Frame p) { return track_clip(selected,p); }
 static void select_track(int id)
 {
 	selected=id;
-	mode=0;
+	pad_open=mode=0;
 	step_cursor=bank=0;
 	int j=clip_at(DOC.a);
 	if (j>=0 && DOC.clips[j].pattern) bank=DOC.clips[j].pattern-1;
@@ -1031,14 +1067,60 @@ static void select_track(int id)
 	refresh();
 }
 
+static void place_loop(int id,Frame at)
+{
+	if (id<0 || id>=LOOP_COUNT || DOC.tracks>=TRACKS || DOC.n>=CLIPS) return;
+	if (!DOC.tracks) DOC.bpm=library[id].bpm;
+	Frame a=DOC.a,b=DOC.b;
+	DOC.a=DOC.b=at;
+	add_instrument(library[id].kind,id);
+	if (index_now && page==MAIN) { history[index_now-1].a=a; history[index_now-1].b=b; }
+}
+
 static void pointer(struct vwin *w, int what, int x, int y, int button)
 {
 	int s=w->scale,pad=TRACK_X*s,width=(w->w/s-TRACK_X-TRACK_END)*s;
 	int h=w->h/s, bottom=h-footer(h);
+	if (stretching>=0) {
+		struct sequence *q=&DOC.sequence[selected];
+		uint64_t bit=1ULL<<stretch_bit;
+		int k=stretching+(int)lround((x-stretch_x)/(double)stretch_width);
+		int limit=bank*PATTERN_STEPS+pattern_steps(&DOC,q,bank);
+		if (k>=limit) k=limit-1;
+		if (k<stretch_first) k=stretch_first;
+		if (what!=VW_PTR_LEAVE && k!=stretch_end) {
+			while (stretch_end>k) {
+				q->steps[stretch_end]&=~bit;
+				q->ties[stretch_end--]&=~bit;
+			}
+			while (stretch_end<k && !(q->steps[stretch_end+1]&bit)) {
+				q->steps[++stretch_end]|=bit;
+				q->ties[stretch_end]|=bit;
+			}
+		}
+		if (what==VW_PTR_UP || what==VW_PTR_LEAVE) {
+			stretching=-1; ui.down=ui.click=ui.press=0; ui.active=-1;
+		}
+		refresh(); return;
+	}
+	if (loop_drag>=0) {
+		int id=loop_drag;
+		if (abs(x-loop_x)+abs(y-loop_y)>6*s) loop_moved=1;
+		loop_at=-1;
+		if (DOC.tracks && x>=pad && x<=pad+width && y>=RULER*s && y<bottom*s)
+			loop_at=snap_frame(left+(Frame)((long double)(x-pad)*(right-left)/width));
+		if (what==VW_PTR_UP || what==VW_PTR_LEAVE) {
+			loop_drag=-1;
+			ui.down=ui.click=ui.press=0; ui.active=-1;
+			if (what==VW_PTR_UP && page==LIBRARY && (job==PLAY || job==IDLE) && (!loop_moved || loop_at>=0))
+				place_loop(id,loop_moved?loop_at:DOC.a);
+		}
+		refresh(); return;
+	}
 	if (!saving && page==MAIN && job==IDLE && DOC.tracks && width>0 && right>left) {
 		int press=what==VW_PTR_DOWN && button==BTN_LEFT;
 		Frame p=x<=pad?left:x>=pad+width?right:left+(Frame)((long double)(x-pad)*(right-left)/width+0.5L);
-		int lane=LANE;
+		int lane=row_height(h);
 		int row=(y/s-CLIP)/lane;
 		Frame raw=p;
 		if (!cut_tool) {
@@ -1048,6 +1130,8 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 		}
 		int on_track=what!=VW_PTR_LEAVE && x>=pad && x<pad+width && y>=CLIP*s &&
 		             y<bottom*s && row>=0 && row<lanes(h) && lane0+row<DOC.tracks;
+		int hot=on_track?track_clip(lane0+row,raw):-1;
+		if (hot!=hot_clip) { hot_clip=hot; refresh(); }
 		if (cut_tool && !dragging) {
 			int clip=on_track?track_clip(lane0+row,p):-1;
 			if (clip>=0 && p==DOC.clips[clip].at) clip=-1;
@@ -1083,7 +1167,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 				    (DOC.clips[hit].at+DOC.clips[hit].len-raw)*(long double)width/(right-left)<12*s) {
 					moving=hit;
 					handle=3;
-				} else if ((y/s-CLIP)%lane<23 || DOC.sequence[selected].instrument) {
+				} else if ((y/s-CLIP)%lane<(lane==LANE?23:10) || DOC.sequence[selected].instrument) {
 					moving=hit;
 					if (moving>=0) {
 						struct clip c=DOC.clips[moving];
@@ -1142,6 +1226,7 @@ static void pointer(struct vwin *w, int what, int x, int y, int button)
 					if (shift) {
 						checkpoint();
 						DOC.clips[moving].at+=shift;
+						merge_repeats(&DOC,c.track,src.rate);
 						DOC.a+=shift; DOC.b+=shift;
 						extent(&DOC); fit();
 					}
@@ -1166,6 +1251,7 @@ static struct sequence *track_sequence(void);
 static void scroll(struct vwin *w, int x, int y, int dy)
 {
 	(void)x;
+	if (stretching>=0 || loop_drag>=0) return;
 	if (page==MAIN && panel==ROLL && track_sequence() && !collapsed && y>=(w->h/w->scale-footer(w->h/w->scale))*w->scale) {
 		pitch_base+=dy>0?-3:3;
 		if (pitch_base<0) pitch_base=0;
@@ -1179,6 +1265,11 @@ static void scroll(struct vwin *w, int x, int y, int dy)
 		else return;
 		if (selected<lane0) select_track(lane0);
 		if (selected>=lane0+rows) select_track(lane0+rows-1);
+		refresh();
+	}
+	if (page==LIBRARY) {
+		if (dy>0) loop_page++;
+		else if (loop_page) loop_page--;
 		refresh();
 	}
 	if (page==PICK) vui_scroll(&ui,dy);
@@ -1267,7 +1358,11 @@ static void sound_icon(int x,int y,int kind,int size,uint32_t color)
 	case PAD_TRACK:
 		for (int i=0;i<4;i++) vk_rrect(ui.cv,x+(3+14*(i%2))*k,y+(3+14*(i/2))*k,12*k,12*k,3*k,color);
 		break;
-	default: vk_icon(ui.cv,kind==9?VK_ICON_MIC:kind?VK_ICON_ACTIVITY:VK_ICON_FOLDER,x,y,size*s,color);
+	case REED_TRACK:
+		LINE(6,3,12,3); LINE(12,3,21,23); LINE(9,8,15,25);
+		LINE(15,25,14,29); LINE(14,29,26,24); LINE(26,24,21,23);
+		DOT(12,11,2); DOT(15,16,2); DOT(17,21,2); break;
+	default: vk_icon(ui.cv,kind==10?VK_ICON_MIC:kind?VK_ICON_ACTIVITY:VK_ICON_FOLDER,x,y,size*s,color);
 	}
 #undef DOT
 #undef LINE
@@ -1287,8 +1382,9 @@ static int toggle(int x,int y,int width,const char *name,int on,int enabled)
 	int clicked=vui_row(&ui,r,0,6*s);
 	uint32_t tint=VK_RGB(0x61d9ab);
 	if (on) vk_rrect(ui.cv,r.x,r.y,r.w,r.h,6*s,vk_blend(C_PANEL,tint,38));
-	vk_circle(ui.cv,(x+11)*s,(y+17)*s,4*s,on?tint:C_BORDER);
-	label(x+21,y+1,width-22,name,14,enabled?on?tint:C_TEXT:C_OFF);
+	vk_rrect(ui.cv,(x+4)*s,(y+10)*s,25*s,14*s,7*s,on?tint:vk_blend(C_TILE,C_TEXT,80));
+	vk_circle(ui.cv,(x+(on?22:11))*s,(y+17)*s,5*s,on?C_BG:C_TEXT);
+	label(x+34,y+1,width-34,name,13,enabled?C_TEXT:C_OFF);
 	return clicked && enabled;
 }
 
@@ -1319,7 +1415,7 @@ static void pattern_preview(struct clip c,int x,int y,int width,int height,int t
 		Frame pos=start+(Frame)((long double)i*(right-left)/total);
 		double f;
 		int k=sequence_step(&DOC,&c,pos,src.rate,&f);
-		if (f>0.84) continue;
+		if (f>0.84 && (k%PATTERN_STEPS+1>=pattern_steps(&DOC,seq,k/PATTERN_STEPS) || !seq->ties[k+1])) continue;
 		for (uint64_t notes=seq->steps[k];notes;notes&=notes-1) {
 			int bit=__builtin_ctzll(notes);
 			int offset=(high-1-bit)*(height-6*s)/(high-low);
@@ -1328,10 +1424,23 @@ static void pattern_preview(struct clip c,int x,int y,int width,int height,int t
 	}
 }
 
+static void level_meter(int x,int y,int width,int height,int peak)
+{
+	int s=ui.s,n=width/6;
+	if (n<1) return;
+	double scale=peak>0?fmax(0,1+20*log10(peak/100.)/48):0;
+	for (int i=0;i<n;i++) {
+		uint32_t color=i==n-1?C_DANGER:i*5>=n*4?VK_RGB(0xf7cc70):VK_RGB(0x62dbac);
+		int start=i*width/n,end=(i+1)*width/n;
+		vk_rrect(ui.cv,(x+start)*s,y*s,(end-start-1)*s,height*s,s,
+		         i<n*scale?color:vk_blend(C_PANEL,color,54));
+	}
+}
+
 static void waveform(int w,int h)
 {
 	int s=ui.s,width=(w-TRACK_X-TRACK_END)*s,x=TRACK_X*s,rows=lanes(h);
-	int height=(h-footer(h)-CLIP)*s;
+	int height=(h-footer(h)-CLIP)*s,lane=row_height(h),compact=lane<LANE;
 	char t[96];
 	if (selected<lane0) lane0=selected;
 	if (selected>=lane0+rows) lane0=selected-rows+1;
@@ -1361,49 +1470,57 @@ static void waveform(int w,int h)
 	int used=DOC.tracks-lane0;
 	if (used>rows) used=rows;
 	for (int row=0;row<used;row++)
-		vk_rrect(ui.cv,x,(CLIP+LANE*row)*s,width,(LANE-3)*s,3*s,C_PANEL);
+		vk_rrect(ui.cv,x,(CLIP+lane*row)*s,width,(lane-3)*s,3*s,C_PANEL);
 	for (Frame k=first;k*beat<right;k+=stride) {
 		int tick=x+pixel((Frame)llroundl(k*beat),width);
 		if (tick<x) continue;
 		if (k%beats) snprintf(t,sizeof t,"%lld.%d",(long long)(k/beats+1),(int)(k%beats)+1);
 		else snprintf(t,sizeof t,"%lld",(long long)(k/beats+1));
 		if (tick<x+width-30*s) label(tick/s+5,RULER,80,t,k%beats?12:15,k%beats?C_TEXT2:C_TEXT);
-		vk_rrect(ui.cv,tick,(CLIP-9)*s,s,(used*LANE+6)*s,0,k%beats?C_TILE:C_BORDER);
+		vk_rrect(ui.cv,tick,(CLIP-9)*s,s,(used*lane+6)*s,0,k%beats?C_TILE:C_BORDER);
 	}
 	int a=pixel(DOC.a,width),b=pixel(DOC.b,width);
 	for (int row=0;row<used;row++) {
-		int id=lane0+row,top=CLIP+LANE*row,ty=top*s,lh=(LANE-3)*s;
+		int id=lane0+row,top=CLIP+lane*row,ty=top*s,lh=(lane-3)*s;
 		int enabled=job==IDLE || job==PLAY;
 		struct strip *m=&DOC.mixer[id];
 		struct sequence *q=&DOC.sequence[id];
 		uint32_t color=VK_RGB(colors[DOC.color[id]?DOC.color[id]-1:id]);
 		vk_rrect(ui.cv,12*s,ty,192*s,lh,6*s,id==selected?C_HOVER:C_PANEL);
 		vk_rrect(ui.cv,12*s,ty,4*s,lh,2*s,color);
-		if (vui_row(&ui,box(20,top,150,29),0,3*s)) select_track(id);
-		if (q->instrument) sound_icon(22,top+6,q->instrument,18,C_TEXT);
-		else icon(22,top+6,VK_ICON_ACTIVITY,18,C_TEXT);
-		label(46,top-2,122,track_name(id),15,C_TEXT);
-		if (vui_row(&ui,box(170,top+1,31,27),0,4*s) && job==IDLE) {
-			select_track(id);
-			snprintf(rename_text,sizeof rename_text,"%.47s",track_name(id));
-			rename_color=DOC.color[id];
-			page=RENAME; vui_focus_next(&ui); refresh();
+		if (compact) {
+			if (vui_row(&ui,box(18,top,181,lane-3),0,3*s)) select_track(id);
+			if (vui_over(&ui,box(18,top,181,lane-3))) hint="Select a track. Open Mixer for volume, pan, mute and solo.";
+			int mid=top+(lane-3)/2;
+			if (q->instrument) sound_icon(21,mid-8,q->instrument,16,C_TEXT);
+			else icon(21,mid-8,VK_ICON_ACTIVITY,16,C_TEXT);
+			label(43,mid-16,104,track_name(id),14,C_TEXT);
+			level_meter(149,mid-4,48,8,levels[id]);
+		} else {
+			if (vui_row(&ui,box(20,top,150,29),0,3*s)) select_track(id);
+			if (q->instrument) sound_icon(22,top+6,q->instrument,18,C_TEXT);
+			else icon(22,top+6,VK_ICON_ACTIVITY,18,C_TEXT);
+			label(46,top-2,122,track_name(id),15,C_TEXT);
+			if (vui_row(&ui,box(170,top+1,31,27),0,4*s) && job==IDLE) {
+				select_track(id);
+				snprintf(rename_text,sizeof rename_text,"%.47s",track_name(id));
+				rename_color=DOC.color[id];
+				page=RENAME; vui_focus_next(&ui); refresh();
+			}
+			icon(177,top+6,VK_ICON_RENAME,16,C_TEXT2);
+			if (vui_button(&ui,box(20,top+31,27,25),"M",m->mute,enabled)) {
+				checkpoint(); DOC.mixer[id].mute^=1; refresh();
+			}
+			if (vui_button(&ui,box(50,top+31,27,25),"S",m->solo,enabled)) {
+				checkpoint(); DOC.mixer[id].solo^=1; refresh();
+			}
+			int level=m->gain+60;
+			icon(86,top+35,VK_ICON_VOLUME,16,C_TEXT2);
+			if (vui_slider(&ui,box(106,top+30,92,25),&level,72) && enabled)
+				adjust(10+id,&DOC.mixer[id].gain,level-60);
+			if (vui_over(&ui,box(86,top+30,112,25))) hint="Track volume   ·   Open Mixer for pan and effects sends";
+			level_meter(22,top+57,173,6,levels[id]);
 		}
-		icon(177,top+6,VK_ICON_RENAME,16,C_TEXT2);
-		if (vui_button(&ui,box(20,top+31,27,25),"M",m->mute,enabled)) {
-			checkpoint(); DOC.mixer[id].mute^=1; refresh();
-		}
-		if (vui_button(&ui,box(50,top+31,27,25),"S",m->solo,enabled)) {
-			checkpoint(); DOC.mixer[id].solo^=1; refresh();
-		}
-		int level=m->gain+60;
-		icon(86,top+35,VK_ICON_VOLUME,16,C_TEXT2);
-		if (vui_slider(&ui,box(106,top+30,92,25),&level,72) && enabled)
-			adjust(10+id,&DOC.mixer[id].gain,level-60);
-		if (vui_over(&ui,box(86,top+30,112,25))) hint="Track volume   ·   Open Mixer for pan and effects sends";
-		vk_rrect(ui.cv,22*s,ty+59*s,173*s,3*s,0,C_TILE);
-		int peak=levels[id];
-		if (peak) vk_rrect(ui.cv,22*s,ty+59*s,173*s*peak/100,3*s,0,peak>=100?C_DANGER:VK_RGB(0x67d5ae));
 		if (m->mute) color=C_BORDER;
 		for (int j=0;j<DOC.n;j++) {
 			struct clip c=DOC.clips[j];
@@ -1420,20 +1537,21 @@ static void waveform(int w,int h)
 			if (r-l<=s) continue;
 			int chosen=selected==id && DOC.a==c.at && DOC.b==c.at+c.len;
 			vk_rrect(ui.cv,x+l,ty,r-l-s,lh,5*s,vk_blend(C_PANEL,color,chosen?172:110));
-			vk_rrect(ui.cv,x+l,ty,r-l-s,22*s,4*s,color);
-			if (r-l>50*s) {
-				if (c.pattern && r-l<112*s) snprintf(t,sizeof t,"%c",'A'+c.pattern-1);
-				else if (c.pattern) snprintf(t,sizeof t,"%c   %.60s",'A'+c.pattern-1,track_name(id));
-				else snprintf(t,sizeof t,"%.70s",track_name(id));
-				label((x+l)/s+14,top-5,(r-l)/s-28,t,13,C_TEXT);
-				if (!c.pattern) {
-					if (c.at>=left) vk_circle(ui.cv,x+l+7*s,ty+11*s,3*s,C_LIGHT);
-					if (c.at+c.len<=right) vk_circle(ui.cv,x+r-8*s,ty+11*s,3*s,C_LIGHT);
+			int hovered=(j==hot_clip || j==moving) && !cut_tool && page==MAIN && job==IDLE;
+			if (q->instrument) {
+				int inset=compact?0:18*s;
+				if (!compact) vk_rrect(ui.cv,x+l,ty,r-l-s,inset,4*s,color);
+				if (c.pattern && r-l>30*s && !compact) {
+					snprintf(t,sizeof t,"%c",'A'+c.pattern-1);
+					label((x+l)/s+8,top-7,(r-l)/s-12,t,13,C_TEXT);
 				}
+				pattern_preview(c,x+l,ty+inset,r-l,lh-inset,width);
+				if (hovered && c.pattern && c.at+c.len<=right && r-l>12*s)
+					vk_rrect(ui.cv,x+r-7*s,ty+4*s,3*s,lh-8*s,s,C_TEXT);
+			} else if (hovered && r-l>28*s) {
+				if (c.at>=left) vk_circle(ui.cv,x+l+7*s,ty+8*s,3*s,C_TEXT);
+				if (c.at+c.len<=right) vk_circle(ui.cv,x+r-8*s,ty+8*s,3*s,C_TEXT);
 			}
-			if (c.pattern && c.at+c.len<=right && r-l>12*s)
-				vk_rrect(ui.cv,x+r-7*s,ty+25*s,3*s,30*s,s,C_TEXT);
-			if (q->instrument) pattern_preview(c,x+l,ty+22*s,r-l,lh-22*s,width);
 			if (c.pattern) {
 				Frame period=(Frame)src.rate*15*pattern_steps(&DOC,q,c.pattern-1);
 				Frame start=c.start+(left>c.at?left-c.at:0);
@@ -1442,8 +1560,7 @@ static void waveform(int w,int h)
 					Frame at=c.at+(step*period+DOC.bpm/2)/DOC.bpm-c.start;
 					if (at>=c.at+c.len || at>=right) break;
 					int line=x+pixel(at,width);
-					for (int y=3;y<60;y+=7) vk_rrect(ui.cv,line,ty+y*s,2*s,4*s,0,C_TEXT);
-					if (line+24*s<x+r) icon(line/s+4,top+3,VK_ICON_RESTART,15,C_TEXT);
+					vk_rrect(ui.cv,line,ty+2*s,s,lh-4*s,0,vk_blend(color,C_TEXT,78));
 				}
 			}
 			if (c.fadein && c.at>=left) {
@@ -1457,8 +1574,8 @@ static void waveform(int w,int h)
 			if (chosen) vk_rrect(ui.cv,x+l,ty+lh-2*s,r-l-s,2*s,0,C_TEXT);
 		}
 		if (!q->instrument) {
-			if (b>a && id==selected) vk_rrect(ui.cv,x+a,ty+22*s,b-a,lh-22*s,0,C_ACCENT);
-			int radius=(lh-24*s)/2,mid=ty+22*s+radius;
+			if (b>a && id==selected) vk_rrect(ui.cv,x+a,ty,b-a,lh,0,C_ACCENT);
+			int radius=(lh-6*s)/2,mid=ty+lh/2;
 			vk_rrect(ui.cv,x,mid,width,1,0,C_BORDER);
 			for (int i=0;ready && i<width;i++) {
 				struct peak p=peaks[id*columns+i];
@@ -1467,56 +1584,56 @@ static void waveform(int w,int h)
 			}
 		}
 	}
-	if (DOC.tracks>rows && height>=(used*LANE+26)*s) {
+	if (DOC.tracks>rows && height>=(used*lane+26)*s) {
 		snprintf(t,sizeof t,"Track %d of %d   ·   Scroll to switch tracks",selected+1,DOC.tracks);
-		label(20,CLIP+used*LANE-3,380,t,13,C_TEXT2);
+		label(20,CLIP+used*lane-3,380,t,13,C_TEXT2);
 	}
-	if (job!=RECORD && height>=(used*LANE+40)*s && DOC.tracks<TRACKS && page==MAIN) {
-		int top=CLIP+used*LANE+4;
+	if (job!=RECORD && height>=(used*lane+40)*s && DOC.tracks<TRACKS && page==MAIN) {
+		int top=CLIP+used*lane+4;
 		if (vui_row(&ui,box(TRACK_X,top,width/s,35),0,6*s) && adding) { page=LIBRARY; refresh(); }
 		icon(TRACK_X+15,top+9,VK_ICON_PLUS,16,C_TEXT2);
 		label(TRACK_X+43,top,width/s-50,"Browse loops or drop an audio or MIDI file here",14,C_TEXT2);
 	}
 	if (page==MAIN && !advanced && !collapsed && adding && DOC.tracks<TRACKS &&
-	    height>=(used*LANE+164)*s && DOC.n<CLIPS) {
+	    height>=(used*lane+164)*s && DOC.n<CLIPS) {
 		int y=h-footer(h)-120, col=(w-32)/6;
 		label(20,y-34,400,"Loops   ·   Listen, then add at the playhead",15,C_TEXT);
 		for (int i=0;i<6;i++) {
 			int bx=16+i*col;
 			vk_rrect(ui.cv,bx*s,y*s,(col-6)*s,105*s,9*s,C_PANEL);
-			uint32_t color=VK_RGB(colors[loop_sounds[i]%TRACKS]);
+			uint32_t color=VK_RGB(colors[library[i].kind%TRACKS]);
 			vk_rrect(ui.cv,bx*s,y*s,(col-6)*s,4*s,2*s,color);
-			sound_icon(bx+9,y+15,loop_sounds[i],22,C_TEXT);
-			label(bx+38,y+10,col-46,loops[i],14,C_TEXT);
+			sound_icon(bx+9,y+15,library[i].kind,22,C_TEXT);
+			label(bx+38,y+10,col-46,library[i].name,14,C_TEXT);
 			if (vui_row(&ui,box(bx+6,y+51,col-59,42),0,6*s)) {
-				struct sequence q={.instrument=loop_sounds[i],.octave=1};
+				struct sequence q={.instrument=library[i].kind,.octave=1};
 				seed_loop(&q,i); audition_note(&q,0);
 			}
 			triangle(bx+12,y+65,12,0,C_LIGHT);
 			label(bx+31,y+56,col-82,"Listen",13,C_TEXT2);
 			if (vui_row(&ui,box(bx+col-51,y+51,39,42),0,6*s)) {
-				add_instrument(loop_sounds[i],i); return;
+				add_instrument(library[i].kind,i); return;
 			}
 			icon(bx+col-41,y+62,VK_ICON_PLUS,20,C_TEXT);
 		}
 	}
 	if (job==RECORD && used<rows) {
-		label(16,CLIP+used*LANE,180,"Recording",15,C_DANGER);
+		label(16,CLIP+used*lane,180,"Recording",15,C_DANGER);
 		int start=pixel(from<left?left:from,width);
 		Frame end=position;
 		int finish=pixel(end>right?right:end<left?left:end,width);
-		if (finish>start) vk_rrect(ui.cv,x+start,(CLIP+used*LANE)*s,finish-start,56*s,5*s,C_DANGER);
+		if (finish>start) vk_rrect(ui.cv,x+start,(CLIP+used*lane)*s,finish-start,(lane-6)*s,5*s,C_DANGER);
 	}
 	if (!ui.down && knob>=10) knob=-1;
 	if (cut_tool && hover_clip>=0 && hover_clip<DOC.n && job==IDLE) {
 		int id=DOC.clips[hover_clip].track;
 		int cut=x+pixel(hover_at,width);
-		int top=(CLIP+(id-lane0)*LANE)*s;
+		int top=(CLIP+(id-lane0)*lane)*s;
 		if (id>=lane0 && id<lane0+rows)
-			for (int i=0;i<LANE*s-3*s;i+=7*s) vk_rrect(ui.cv,cut,top+i,2*s,4*s,0,C_TEXT);
+			for (int i=0;i<lane*s-3*s;i+=7*s) vk_rrect(ui.cv,cut,top+i,2*s,4*s,0,C_TEXT);
 	}
 	Frame p=position;
-	if (height>(used*LANE)*s && job!=RECORD) height=used*LANE*s;
+	if (height>(used*lane)*s && job!=RECORD) height=used*lane*s;
 	int cursor=x+((job==PLAY || job==RECORD)?pixel(p>right?right:p<left?left:p,width):a);
 	if (cursor>=x && cursor<=x+width) {
 		vk_rrect(ui.cv,cursor,(CLIP-6)*s,s,height+6*s,0,C_TEXT);
@@ -1657,8 +1774,7 @@ static void mixer(int w,int y)
 		vk_rrect(ui.cv,(x-4)*s,y*s,(col-5)*s,242*s,8*s,main?C_HOVER:C_PANEL);
 		vk_rrect(ui.cv,x*s,y*s,width*s,4*s,2*s,color);
 		label(x+5,y+5,width-9,main?"Master":track_name(i),15,C_TEXT);
-		vk_rrect(ui.cv,x*s,(y+38)*s,width*s,6*s,2*s,C_FIELD);
-		if (level) vk_rrect(ui.cv,x*s,(y+38)*s,width*s*level/100,6*s,2*s,level>=100?C_DANGER:VK_RGB(0x55d59d));
+		level_meter(x,y+37,width,9,level);
 		strip_slider(40+i,x,y+50,width,"Volume",main?&DOC.master:&m->gain,-60,12);
 		if (main) {
 			label(x+4,y+99,width-5,"Output",13,C_TEXT2);
@@ -1695,44 +1811,136 @@ static void set_pattern(int i)
 	refresh();
 }
 
-static void quantize(void)
+static void quantize(int group)
 {
-	struct sequence *q=&DOC.sequence[selected];
-	int steps=4*bar_beats(&DOC);
+	int base=bank*PATTERN_STEPS, steps=pattern_steps(&DOC,&DOC.sequence[selected],bank);
+	struct sequence old=DOC.sequence[selected];
 	checkpoint();
-	for (int i=1;i<steps;i+=2) {
-		int k=bank*PATTERN_STEPS+i;
-		DOC.sequence[selected].steps[k-1]|=q->steps[k];
-		DOC.sequence[selected].steps[k]=0;
-		if (q->velocity[k]>q->velocity[k-1]) DOC.sequence[selected].velocity[k-1]=q->velocity[k];
-		DOC.sequence[selected].velocity[k]=0;
+	struct sequence *q=DOC.sequence+selected;
+	if (steps<PATTERN_STEPS) q->ties[base+steps]=0;
+	for (int i=base;i<base+steps;i++) q->steps[i]=q->ties[i]=q->velocity[i]=0;
+	for (int i=base;i<base+steps;i++) {
+		int at=i-(i-base)%group;
+		for (uint64_t notes=old.steps[i]&~old.ties[i];notes;notes&=notes-1) {
+			uint64_t bit=notes&-notes;
+			q->steps[at]|=bit; q->ties[at]&=~bit;
+			if (old.velocity[i]>q->velocity[at]) q->velocity[at]=old.velocity[i];
+			for (int n=1;i+n<base+steps && (old.ties[i+n]&bit);n++) {
+				q->steps[at+n]|=bit;
+				q->ties[at+n]|=bit;
+			}
+		}
 	}
 	refresh();
 }
 
+static const char *scales[]={"Off","C major","C minor"};
+static const char *chords[]={"Single","Major","Minor"};
+static const char *zoom_names[]={"Fit","Large","Wide"};
+static void roll_options(int w,int h)
+{
+	int y=h-76;
+	const char *align[]={"Eighth note","Beat"};
+	const char **names=choice==0?scales:choice==1?chords:choice==2?zoom_names:align;
+	const char *titles[]={"Lock notes to scale","Stamp notes or triads","Key size","Quantize starts to previous"};
+	int n=choice==3 || (choice==1 && scale_lock)?2:3;
+	int value=choice==0?scale_lock:choice==1?chord:choice==2?grid_zoom:-1;
+	vk_rrect(ui.cv,12*ui.s,y*ui.s,(w-24)*ui.s,35*ui.s,5*ui.s,C_PANEL);
+	label(24,y,236,titles[choice],14,C_TEXT);
+	for (int i=0;i<n;i++) {
+		const char *text=choice==1 && scale_lock && i?"Scale triad":names[i];
+		if (button(260+i*138,y,132,text,value==i,1)) {
+			if (!choice) { scale_lock=i; if (i && chord) chord=1; }
+			else if (choice==1) chord=i;
+			else if (choice==2) grid_zoom=i;
+			else quantize(i?4:2);
+			page=MAIN; refresh();
+		}
+	}
+	if (button(w-119,y,99,"Cancel",0,1) || (ui.press && !vui_over(&ui,box(12,y,w-24,35)))) {
+		page=MAIN; refresh();
+	}
+}
+
 static const char *pads[]={"Kick","Snare","Closed hat","Clap","Open hat","Percussion"};
+
+static void pad_controls(int x,int top,int active)
+{
+	int s=ui.s,p=drum_pad;
+	struct sequence *q=DOC.sequence+selected;
+	int list[PADS+TRACKS],n=PADS;
+	for (int i=0;i<PADS;i++) list[i]=i;
+	for (int i=0;i<DOC.tracks;i++) if (!DOC.sequence[i].instrument) list[n++]=PADS+i;
+	if (pad_page*3>=n) pad_page=0;
+	vk_rrect(ui.cv,x*s,(top+37)*s,241*s,185*s,7*s,C_BG);
+	char title[48];
+	snprintf(title,sizeof title,"Pad %d   ·   Sound",p+1);
+	label(x+9,top+36,121,title,14,C_TEXT);
+	if (vui_button(&ui,box(x+126,top+40,30,24),"<",0,pad_page>0)) { pad_page--; refresh(); }
+	if (vui_button(&ui,box(x+160,top+40,30,24),">",0,(pad_page+1)*3<n)) { pad_page++; refresh(); }
+	if (vui_row(&ui,box(x+199,top+37,36,31),0,4*s)) { pad_open=0; refresh(); }
+	icon(x+207,top+43,VK_ICON_CLOSE,17,C_TEXT);
+	for (int i=0;i<3 && i+pad_page*3<n;i++) {
+		int sound=list[i+pad_page*3],y=top+69+30*i;
+		int on=q->pad_sound[p]?q->pad_sound[p]==sound+1:sound==p;
+		int apply=vui_button(&ui,box(x+7,y,139,27),sound<PADS?pads[sound]:track_name(sound-PADS),on,active);
+		if (vui_button(&ui,box(x+150,y,83,27),"Listen",0,active) || apply) {
+			if (sound>=PADS && !cache_hit(&session,sound-PADS)) {
+				strcpy(message,"Could not read the sample."); refresh(); return;
+			}
+			struct sequence test=*q;
+			test.pad_sound[p]=sound+1;
+			if (apply) { checkpoint(); DOC.sequence[selected]=test; refresh(); }
+			audition_note(&test,1ULL<<p);
+		}
+	}
+	strip_slider(80,x+8,top+165,106,"Volume",&q->pad_gain[p],-60,12);
+	strip_slider(81,x+123,top+165,106,"Pitch",&q->pad_pitch[p],-12,12);
+}
+
+static void toggle_note(struct sequence *q,int k,uint64_t hit)
+{
+	int start=k-k%PATTERN_STEPS;
+	int remove=(q->steps[k]&hit)==hit;
+	for (uint64_t notes=hit;notes;notes&=notes-1) {
+		uint64_t bit=notes&-notes;
+		if (remove) {
+			int first=k;
+			while (first>start && (q->ties[first]&bit)) first--;
+			q->steps[first]&=~bit;
+			for (int j=first+1;j<start+PATTERN_STEPS && (q->ties[j]&bit);j++) {
+				q->steps[j]&=~bit;
+				q->ties[j]&=~bit;
+			}
+		} else {
+			q->steps[k]|=bit;
+			q->ties[k]&=~bit;
+		}
+	}
+	if (!remove) audition_note(q,hit);
+}
 
 static void grid(int w,int h)
 {
 	static const char *notes[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-	static const char *scales[]={"Chromatic","C major","C minor"};
-	static const char *chords[]={"Single","Major triad","Minor triad"};
 	struct sequence *seq=track_sequence();
 	int top=h-footer(h),bottom=h-76,s=ui.s;
 	int active=job==IDLE || job==PLAY;
 	if (!seq && bank>=BANKS) bank=0;
 	int steps=seq?pattern_steps(&DOC,seq,bank):STEPS;
-	if (steps<=STEPS || panel!=BEATS) pattern_page=0;
+	if (steps<=STEPS || panel==AUTOMATION) pattern_page=0;
 	int count=panel==AUTOMATION?STEPS:steps-pattern_page*STEPS;
 	if (count>STEPS) count=STEPS;
 	int rows=panel==BEATS?(seq?PADS:DRUMS):panel==ROLL?13:9;
 	if (panel==ROLL && seq) {
-		int fit_rows=(bottom-top-88)/(grid_zoom?27:19);
+		int fit_rows=(bottom-top-88)/(grid_zoom==1?24:grid_zoom==2?10:13);
+		rows=24;
 		if (fit_rows<1) fit_rows=1;
 		if (rows>fit_rows) rows=fit_rows;
 		if (pitch_base+rows>PITCHES) pitch_base=PITCHES-rows;
 	}
-	int cell=(w-TRACK_X-16)/count;
+	int dock=seq && panel==BEATS && pad_open;
+	int cell=(w-TRACK_X-16-(dock?254:0))/(steps>STEPS?STEPS:count);
 	int rh=(bottom-top-(seq && panel!=AUTOMATION?88:58))/rows;
 	int id=mode?TRACKS:selected;
 	if (rh>42) rh=42;
@@ -1746,7 +1954,7 @@ static void grid(int w,int h)
 		} else current=p*DOC.bpm/(src.rate*15)%STEPS;
 	}
 	vk_rrect(ui.cv,12*s,top*s,(w-24)*s,(bottom-top)*s,8*s,C_PANEL);
-	label(24,top+2,180,panel==AUTOMATION?"Volume automation":panel==ROLL?"Piano roll":"Beat creator",16,C_TEXT);
+	label(22,top+2,panel==AUTOMATION?180:90,panel==AUTOMATION?"Volume automation":panel==ROLL?"Piano roll":"Beats",16,C_TEXT);
 	if (panel!=AUTOMATION) {
 		int offset=seq && bank>=BANKS?BANKS:0;
 		for (int i=offset;i<offset+BANKS;i++) {
@@ -1757,35 +1965,40 @@ static void grid(int w,int h)
 			if (vui_button(&ui,box(TRACK_X+130,top+3,47,29),offset?"A–D":"E–H",0,active))
 				set_pattern(offset?0:BANKS);
 			int x=TRACK_X+184;
+			char t[64];
 			if (panel==ROLL) {
-				if (button(x,top,108,scales[scale_lock],scale_lock!=0,1)) {
-					scale_lock=(scale_lock+1)%3; refresh();
+				const char *names[]={scales[scale_lock],scale_lock && chord?"Scale":chords[chord],zoom_names[grid_zoom]};
+				const char *titles[]={"Scale lock","Chord","Key size"};
+				int sizes[]={162,116,118};
+				for (int j=0;j<3;j++) {
+					snprintf(t,sizeof t,"%s  %s",titles[j],names[j]);
+					if (button(x,top,sizes[j]-5,t,!j && scale_lock,active)) { choice=j; page=OPTIONS; refresh(); }
+					x+=sizes[j];
 				}
-				if (button(x+114,top,110,scale_lock && chord?"Scale triad":chords[chord],chord!=0,1)) {
-					chord=(chord+1)%(scale_lock?2:3); refresh();
-				}
-				if (button(x+230,top,70,grid_zoom?"Zoom -":"Zoom +",0,1)) { grid_zoom^=1; refresh(); }
+				if (button(x,top,87,"Quantize",0,active)) { choice=3; page=OPTIONS; refresh(); }
+				if (vui_over(&ui,box(x,top,87,34))) hint="Quantize moves notes in this pattern. Snap controls regions on the timeline.";
 			} else {
-				char t[48];
 				snprintf(t,sizeof t,"Kit  %s",kits[seq->kit]);
-				if (button(x,top,108,t,0,active)) { checkpoint(); DOC.sequence[selected].kit=(seq->kit+1)%3; refresh(); }
-				snprintf(t,sizeof t,"Swing %d%%",seq->swing);
-				label(x+117,top,92,t,13,C_TEXT);
+				if (button(x,top,130,t,0,active)) { page=SOUNDS; refresh(); }
+				snprintf(t,sizeof t,"Swing  %d%%",seq->swing);
+				label(x+143,top,96,t,14,C_TEXT);
 				int val=seq->swing;
-				if (vui_slider(&ui,box(x+197,top,84,32),&val,60) && active)
+				if (vui_slider(&ui,box(x+239,top,156,32),&val,60) && active)
 					adjust(6,&seq->swing,val);
-				snprintf(t,sizeof t,"%d steps",steps);
-				if (button(x+287,top,91,t,0,active)) {
-					minimum=1; maximum=PATTERN_STEPS; numeric=PARAMS+1;
-					strcpy(value_title,"Pattern length   ·   1 to 32 steps");
-					value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
-				}
-				if (steps>STEPS && button(x+384,top,84,pattern_page?"17–32":"1–16",0,1)) {
+				if (dock) pad_controls(w-260,top,active);
+			}
+			snprintf(t,sizeof t,"%d steps",steps);
+			if (vui_button(&ui,box(113,top+3,91,29),t,0,active)) {
+				minimum=1; maximum=PATTERN_STEPS; numeric=PARAMS+1;
+				strcpy(value_title,"Pattern length   ·   1 to 32 steps");
+				value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
+			}
+			if (steps>STEPS) {
+				snprintf(t,sizeof t,"Steps %d–%d  >",pattern_page?17:1,pattern_page?steps:16);
+				if (vui_button(&ui,box(23,top+33,175,21),t,0,1)) {
 					pattern_page^=1; refresh();
 				}
 			}
-			if (panel==ROLL && button(w-134,top,118,"Quantize 1/8",0,active)) quantize();
-			if (panel==ROLL && vui_over(&ui,box(w-134,top,118,34))) hint="Move offbeat sixteenths to the previous eighth note";
 		} else {
 			for (int i=0;i<BARS;i++) {
 				char text[]={(char)('1'+i),' ',(char)('A'+DOC.bars[i]),0};
@@ -1794,8 +2007,8 @@ static void grid(int w,int h)
 		}
 	}
 	if (seq && panel!=AUTOMATION) {
-		label(24,bottom-33,160,"Velocity",13,C_TEXT2);
-		if (panel==ROLL) label(24,top+30,172,"Scroll for octaves",12,C_TEXT2);
+		label(24,bottom-33,160,"Velocity",15,C_TEXT);
+		if (panel==ROLL && steps<=STEPS) label(24,top+28,182,"Scroll for octaves",14,C_TEXT);
 	}
 	for (int col=0;col<count;col++) {
 		char text[32];
@@ -1811,40 +2024,62 @@ static void grid(int w,int h)
 				if (panel==ROLL) {
 					snprintf(text,sizeof text,"%s%d",notes[pitch%12],(seq?seq->octave:4)+pitch/12);
 					if (vui_row(&ui,box(20,y,180,rh),0,1) && seq) audition_note(seq,stamp(pitch));
-					vk_rrect(ui.cv,(black?107:75)*s,y*s,(black?90:122)*s,(rh-1)*s,2*s,black?C_BG:C_TEXT2);
+					vk_rrect(ui.cv,74*s,y*s,123*s,rh*s,0,VK_RGB(0xdadfe7));
+					if (black) vk_rrect(ui.cv,74*s,y*s,76*s,rh*s,2*s,VK_RGB(0x20232c));
+					else vk_rrect(ui.cv,74*s,(y+rh-1)*s,123*s,s,0,VK_RGB(0x84909e));
+					if (scale_lock && in_scale(pitch)) vk_circle(ui.cv,185*s,(y+rh/2)*s,3*s,VK_RGB(0x057052));
 				} else if (panel==BEATS) {
 					int sound=seq && seq->pad_sound[row]?seq->pad_sound[row]-1:row;
 					snprintf(text,sizeof text,"%.22s",sound<PADS?pads[sound]:track_name(sound-PADS));
 					if (seq) {
 						if (vui_row(&ui,box(18,y,181,rh-1),0,4*s) && active) {
-							drum_pad=row; page=PAD_EDIT; refresh();
+							pad_open=!pad_open || drum_pad!=row;
+							drum_pad=row; pad_page=sound/3; refresh();
 						}
-						icon(173,y+(rh-16)/2,VK_ICON_SETTINGS,16,C_TEXT2);
+						icon(173,y+(rh-16)/2,VK_ICON_SETTINGS,16,dock && row==drum_pad?C_LIGHT:C_TEXT);
 					}
 				}
 				else snprintf(text,sizeof text,"%d%%",100-row*12);
-				vui_text(&ui,25*s,y*s,rh*s,text,(rh<15?11:13)*s,C_TEXT,VK_REGULAR,160*s);
+				if (rh>=12 || !black) vui_text(&ui,25*s,y*s,rh*s,text,(rh<15?11:14)*s,C_TEXT,VK_REGULAR,145*s);
 			}
 			uint64_t mask=seq?seq->steps[k]:DOC.steps[k];
 			int on=panel==AUTOMATION?DOC.mixer[id].automation[col]==-row*12:!!(mask&(1ULL<<bit));
 			struct vui_rect r=box(x,y,cell-3,rh-2);
+			int tapped=vui_row(&ui,r,0,3*s);
 			uint32_t fill=black?C_FIELD:C_TILE;
-			if (seq && panel==ROLL && scale_lock && in_scale(pitch)) fill=C_HOVER;
+			if (seq && panel==ROLL && scale_lock && in_scale(pitch)) fill=vk_blend(C_TILE,VK_RGB(0x319d83),68);
 			if (on) fill=panel==BEATS?VK_RGB(0xc27b43):VK_RGB(0x398a75);
 			vk_rrect(ui.cv,r.x,r.y,r.w,r.h,3*s,fill);
-			if (vui_row(&ui,r,0,3*s) && active) {
+			if (on && seq && panel==ROLL) {
+				uint64_t bitmask=1ULL<<bit;
+				int held=k%PATTERN_STEPS+1<steps && (seq->ties[k+1]&bitmask);
+				if (held && col+1<count)
+					vk_rrect(ui.cv,r.x+r.w-4*s,r.y,11*s,r.h,0,fill);
+				if (seq->ties[k]&bitmask && col)
+					vk_rrect(ui.cv,r.x-3*s,r.y,7*s,r.h,0,fill);
+				if (!held || col+1==count) {
+					vk_rrect(ui.cv,r.x+r.w-6*s,r.y+2*s,2*s,r.h-4*s,s,C_TEXT);
+					if (active && page==MAIN && stretching<0 && ui.press && ui.down && vui_over(&ui,box(x+cell-14,y,14,rh))) {
+						checkpoint();
+						stretch_first=k;
+						while (stretch_first%PATTERN_STEPS && (seq->ties[stretch_first]&bitmask)) stretch_first--;
+						stretch_end=stretching=k;
+						stretch_bit=bit; stretch_width=cell*s; stretch_x=ui.mx;
+						refresh(); return;
+					}
+				}
+			}
+			if (tapped && active) {
 				checkpoint();
 				if (panel==AUTOMATION) DOC.mixer[id].automation[col]=-row*12;
 				else if (seq) {
 					uint64_t hit=panel==ROLL?stamp(pitch):1ULL<<row;
-					uint64_t *notes_at=&DOC.sequence[selected].steps[k];
-					if ((*notes_at&hit)==hit) *notes_at&=~hit;
-					else { *notes_at|=hit; audition_note(&DOC.sequence[selected],hit); }
+					toggle_note(&DOC.sequence[selected],k,hit);
 					step_cursor=pattern_page*STEPS+col;
 				} else DOC.steps[k]^=1u<<bit;
 				refresh();
 			}
-			if (col==current || col%4==0) vk_rrect(ui.cv,x*s,y*s,2*s,(rh-2)*s,0,col==current?C_TEXT:C_BORDER);
+			if (col==current || (col%4==0 && !on)) vk_rrect(ui.cv,x*s,y*s,2*s,(rh-2)*s,0,col==current?C_TEXT:C_BORDER);
 		}
 		if (seq && panel!=AUTOMATION) {
 			int vel=seq->velocity[k]?seq->velocity[k]:100;
@@ -1870,12 +2105,10 @@ static void simple_controls(int w,int y)
 	int enabled=job==IDLE || job==PLAY;
 	label(24,y,col-12,track_name(id),16,C_TEXT);
 	if (q->instrument) {
-		snprintf(text,sizeof text,"%s   %s",q->instrument==BEAT_TRACK?"Kit":"Sound",
+		snprintf(text,sizeof text,"%s   %s",q->instrument==BEAT_TRACK?"Choose kit":"Choose sound",
 		         q->instrument==BEAT_TRACK?kits[q->kit]:instruments[q->instrument]);
 		if (button(24,y+44,col-14,text,0,enabled)) {
-			checkpoint();
-			if (q->instrument==BEAT_TRACK) DOC.sequence[id].kit=(q->kit+1)%3;
-			else DOC.sequence[id].instrument=q->instrument==REED_TRACK?PIANO_TRACK:q->instrument+1;
+			page=SOUNDS;
 			refresh();
 		}
 	} else label(24,y+43,col-10,"Audio track",14,C_TEXT2);
@@ -1925,9 +2158,111 @@ static void autosave_toggle(void)
 	refresh();
 }
 
+/* Dock pickers below the tracks. A library card can be dragged to any bar
+   to start a new track, without obscuring the drop target. */
+static void loop_library(int w,int h)
+{
+	int y=h-290,s=ui.s,col=(w-40)/3;
+	vk_rrect(ui.cv,12*s,y*s,(w-24)*s,282*s,9*s,C_PANEL);
+	label(24,y+5,153,"Loop library",17,C_TEXT);
+	char before[64];
+	strcpy(before,search);
+	vui_field(&ui,box(170,y+6,225,34),search,sizeof search,0,"Search loops or key");
+	if (strcmp(before,search)) { loop_page=0; refresh(); }
+	if (button(406,y+6,122,"Instruments",0,1)) { page=ADD; refresh(); }
+	if (button(w-99,y+6,75,"Close",0,1)) { stop_preview(); page=MAIN; refresh(); }
+	for (int i=0;i<=5;i++) {
+		if (tab_button(20+i*90,y+42,86,i?categories[i-1]:"All",category==i)) {
+			category=i; loop_page=0; refresh();
+		}
+	}
+	int matches[LOOP_COUNT],total=0;
+	for (int i=0;i<LOOP_COUNT;i++) {
+		const struct phrase *p=library+i;
+		if (category && category!=p->category+1) continue;
+		char tags[128];
+		snprintf(tags,sizeof tags,"%s %s %s %s %d",p->name,categories[p->category],instruments[p->kind],p->key,p->bpm);
+		if (!search[0] || strcasestr(tags,search)) matches[total++]=i;
+	}
+	int pages=total?(total+5)/6:1;
+	if (loop_page>=pages) loop_page=pages-1;
+	char text[128];
+	snprintf(text,sizeof text,"%d / %d",loop_page+1,pages);
+	if (button(w-232,y+42,72,"Prev",0,loop_page>0)) { loop_page--; refresh(); }
+	label(w-145,y+43,55,text,14,C_TEXT);
+	if (button(w-99,y+42,75,"Next",0,loop_page+1<pages)) { loop_page++; refresh(); }
+	if (!total) label(24,y+123,w-50,"No loops match. Try another sound, key or category.",16,C_TEXT);
+	for (int j=0;j<6 && loop_page*6+j<total;j++) {
+		int i=matches[loop_page*6+j];
+		const struct phrase *p=library+i;
+		int bx=22+j%3*col,by=y+82+j/3*79;
+		struct vui_rect card=box(bx,by,col-10,73);
+		vk_rrect(ui.cv,card.x,card.y,card.w,card.h,8*s,loop_drag==i?C_HOVER:C_TILE);
+		uint32_t color=VK_RGB(colors[p->kind%TRACKS]);
+		vk_rrect(ui.cv,bx*s,by*s,4*s,73*s,2*s,color);
+		sound_icon(bx+13,by+9,p->kind,19,C_TEXT);
+		label(bx+40,by+1,col-119,p->name,15,C_TEXT);
+		snprintf(text,sizeof text,"%s  ·  %d BPM%s%s",categories[p->category],p->bpm,*p->key?"  ·  ":"",p->key);
+		label(bx+12,by+36,col-24,text,13,C_TEXT);
+		if (vui_button(&ui,box(bx+col-85,by+6,68,28),"Listen",0,1)) {
+			struct sequence q;
+			seed_loop(&q,i);
+			audition_at(&q,0,DOC.tracks?DOC.bpm:p->bpm);
+		}
+		if (ui.click && ui.click_x>=card.x && ui.click_x<card.x+card.w && ui.click_y>=card.y && ui.click_y<card.y+card.h && vui_over(&ui,card) && !vui_over(&ui,box(bx+col-85,by+6,68,28))) {
+			place_loop(i,DOC.a); return;
+		}
+		if (ui.press && ui.down && vui_over(&ui,card) && !vui_over(&ui,box(bx+col-85,by+6,68,28))) {
+			loop_drag=i; loop_x=ui.mx; loop_y=ui.my; loop_at=-1; loop_moved=0;
+			refresh();
+		}
+	}
+	if (loop_drag>=0 && loop_moved && loop_at>=0 && DOC.tracks) {
+		int line=TRACK_X*s+pixel(loop_at,(w-TRACK_X-TRACK_END)*s);
+		vk_rrect(ui.cv,line,RULER*s,3*s,(y-RULER)*s,0,C_LIGHT);
+	}
+	if (DOC.tracks) snprintf(text,sizeof text,"Drag a card to a bar or click to add a track. All loops follow your tempo of %d BPM.",DOC.bpm);
+	else strcpy(text,"Click a loop to start at its suggested tempo.");
+	label(26,y+244,w-52,text,14,C_TEXT);
+}
+
+static void sounds(int w,int h)
+{
+	int y=h-290,s=ui.s,col=(w-44)/4;
+	struct sequence *q=&DOC.sequence[selected];
+	int drums=q->instrument==BEAT_TRACK;
+	vk_rrect(ui.cv,12*s,y*s,(w-24)*s,282*s,9*s,C_PANEL);
+	label(27,y+9,w-172,drums?"Choose drum kit":"Choose instrument sound",18,C_TEXT);
+	if (button(w-114,y+8,85,"Close",0,1)) { page=MAIN; stop_preview(); refresh(); }
+	for (int i=0;i<(drums?3:8);i++) {
+		int bx=24+i%4*col,by=y+54+i/4*108;
+		int kind=drums?BEAT_TRACK:PIANO_TRACK+i;
+		int on=drums?q->kit==i:q->instrument==kind;
+		vk_rrect(ui.cv,bx*s,by*s,(col-9)*s,98*s,8*s,on?C_HOVER:C_TILE);
+		if (on) vk_rrect(ui.cv,bx*s,by*s,(col-9)*s,3*s,s,C_LIGHT);
+		sound_icon(bx+11,by+11,kind,26,C_TEXT);
+		label(bx+49,by+9,col-60,drums?kits[i]:instruments[kind],16,C_TEXT);
+		if (vui_row(&ui,box(bx,by,col-9,49),0,6*s)) {
+			stop_preview(); checkpoint();
+			if (drums) DOC.sequence[selected].kit=i;
+			else DOC.sequence[selected].instrument=kind;
+			page=MAIN; refresh(); return;
+		}
+		if (button(bx+10,by+52,col-29,"Listen",0,1)) {
+			struct sequence a;
+			seed_loop(&a,drums?0:kind==BASS_TRACK?3:2);
+			a.instrument=kind; a.kit=drums?i:0; a.brightness=q->brightness;
+			audition_note(&a,0);
+		}
+	}
+}
+
 static void popover(int w,int h)
 {
 	int s=ui.s, idle=job==IDLE;
+	if (page==OPTIONS) { roll_options(w,h); return; }
+	if (page==LIBRARY) { loop_library(w,h); return; }
+	if (page==SOUNDS) { sounds(w,h); return; }
 	if (page==SNAP_MENU) {
 		if (ui.press && !vui_over(&ui,box(598,94,130,158))) { page=MAIN; refresh(); return; }
 		vk_rrect_border(ui.cv,598*s,94*s,130*s,158*s,9*s,s,C_PANEL,C_BORDER);
@@ -1940,8 +2275,8 @@ static void popover(int w,int h)
 	int x=DOC.tracks?12:(w-658)/2,y=DOC.tracks?139:(h-352)/2;
 	if (page==EDIT_MENU) x=160;
 	if (page==SETTINGS) x=w-674;
-	int height=page==EDIT_MENU?200:page==SETTINGS?240:page==PAD_EDIT?210:284;
-	if (page==ADD || page==LIBRARY) {
+	int height=page==EDIT_MENU?200:page==SETTINGS?240:284;
+	if (page==ADD) {
 		y=DOC.tracks?h-291:(h-height)/2;
 		idle|=job==PLAY;
 	}
@@ -1949,29 +2284,11 @@ static void popover(int w,int h)
 		stop_preview(); page=MAIN; refresh(); return;
 	}
 	vk_rrect_border(ui.cv,x*s,y*s,658*s,height*s,15*s,s,C_PANEL,C_BORDER);
-	const char *title=page==PAD_EDIT?"Drum sound":page==ADD?"Add a track":page==LIBRARY?"Loop library":page==EDIT_MENU?"Edit regions":"Session settings";
+	const char *title=page==ADD?"Add a track":page==EDIT_MENU?"Edit regions":"Session settings";
 	label(x+20,y+12,300,title,18,C_TEXT);
 	if (vui_row(&ui,box(x+606,y+9,36,34),0,8*s)) { stop_preview(); page=MAIN; refresh(); }
 	icon(x+614,y+16,VK_ICON_CLOSE,20,C_TEXT);
-	if (page==PAD_EDIT) {
-		struct sequence *q=&DOC.sequence[selected];
-		int pad=drum_pad, sound=q->pad_sound[pad]?q->pad_sound[pad]-1:pad;
-		if (button(x+20,y+62,145,sound<PADS?pads[sound]:track_name(sound-PADS),0,idle || job==PLAY)) {
-			do sound=(sound+1)%(PADS+DOC.tracks);
-			while (sound>=PADS && DOC.sequence[sound-PADS].instrument);
-			if (sound>=PADS && !cache_hit(&session,sound-PADS)) {
-				strcpy(message,"Could not read the drum sample."); refresh(); return;
-			}
-			checkpoint(); DOC.sequence[selected].pad_sound[pad]=sound+1;
-			audition_note(&DOC.sequence[selected],1ULL<<pad); refresh();
-		}
-		if (button(x+173,y+62,90,"Listen",0,1)) audition_note(q,1ULL<<pad);
-		slider(80,x+281,y+54,162,"Volume",&q->pad_gain[pad],-60,12);
-		slider(81,x+460,y+54,166,"Pitch",&q->pad_pitch[pad],-12,12);
-		label(x+22,y+132,610,"Cycle through drum sounds and imported audio tracks. Pitch is in semitones.",14,C_TEXT2);
-		label(x+22,y+164,610,"Mute the source track to hear it only on this pad.",14,C_TEXT2);
-		if (!ui.down) knob=-1;
-	} else if (page==SETTINGS) {
+	if (page==SETTINGS) {
 		if (button(x+16,y+59,190,typing?"Typing keys on":"Typing keys off",typing,idle)) { typing^=1; refresh(); }
 		if (button(x+220,y+59,190,midi_fd<0?"Enable MIDI input":"Disable MIDI input",midi_fd>=0,idle)) toggle_midi();
 		if (button(x+424,y+59,210,autosave?"Turn off autosave":"Turn on autosave",autosave,idle)) autosave_toggle();
@@ -1994,15 +2311,14 @@ static void popover(int w,int h)
 		}
 		label(x+20,y+147,615,"Select a region or drag a range. Copy a region before pasting.",14,C_TEXT2);
 	} else {
-		int library=page==LIBRARY;
 		if (!DOC.tracks && toggle(x+282,y+9,110,"Count-in",count_in,1)) { count_in^=1; refresh(); }
-		if (button(x+402,y+9,184,library?"Add instruments":"Browse loops",0,idle)) {
-			page=library?ADD:LIBRARY; refresh();
+		if (button(x+402,y+9,184,"Browse loops",0,idle)) {
+			page=LIBRARY; refresh();
 		}
-		int count=library?6:10;
+		int count=10;
 		for (int i=0;i<count;i++) {
-			int kind=library?loop_sounds[i]:i;
-			int col=library?3:5, width=620/col;
+			int kind=i;
+			int col=5, width=620/col;
 			int bx=x+20+(i%col)*width,by=y+51+95*(i/col);
 			int preview=kind>0 && kind<9;
 			if (vui_tile(&ui,box(bx,by,width-7,preview?60:88),8*s) && idle) {
@@ -2010,23 +2326,21 @@ static void popover(int w,int h)
 				if (job==PLAY && !preview) { after_play=kind==0?1:2; cancel=1; page=MAIN; refresh(); }
 				else if (kind==0) picker();
 				else if (kind==9) record();
-				else add_instrument(kind,library?i:-1);
+				else add_instrument(kind,-1);
 			}
-			sound_icon(bx+width/2-18,by+(preview?3:11),kind,28,vk_blend(C_TEXT,VK_RGB(colors[i%TRACKS]),145));
-			const char *name=library?loops[i]:i==0?"Import file":i==1?"Drums":i==9?"Microphone":instruments[i];
+			sound_icon(bx+width/2-18,by+(preview?3:11),kind==9?10:kind,28,vk_blend(C_TEXT,VK_RGB(colors[i%TRACKS]),145));
+			const char *name=i==0?"Import file":i==1?"Drums":i==9?"Microphone":instruments[i];
 			vui_text(&ui,(bx+9)*s,(by+(preview?31:41))*s,26*s,name,14*s,C_TEXT,VK_SEMIBOLD,(width-18)*s);
 			if (!preview) label(bx+10,by+58,width-18,kind?"Start take":"Browse",12,C_TEXT2);
 			if (preview) triangle(bx+width/2-38,by+69,10,0,C_LIGHT);
 			if (preview) label(bx+width/2-21,by+58,68,"Listen",13,C_TEXT2);
 			if (preview && vui_row(&ui,box(bx,by+61,width-7,27),0,5*s) && idle) {
 				struct sequence q={.instrument=kind,.octave=1};
-				if (library) seed_loop(&q,i);
 				uint64_t mask=kind==BEAT_TRACK?5:1ULL<<(kind==BASS_TRACK?15:39);
-				audition_note(&q,library?0:mask);
+				audition_note(&q,mask);
 			}
 		}
-		label(x+20,y+241,620,library?
-		      "Choose a loop to add one editable bar at the playhead.":"Import WAV, MP3, FLAC, Opus or MIDI. Microphone starts a take.",14,C_TEXT2);
+		label(x+20,y+241,620,"Import WAV, MP3, FLAC, Opus or MIDI. Microphone starts a take.",14,C_TEXT2);
 	}
 }
 
@@ -2078,13 +2392,13 @@ static void transport(int w)
 		} else icon(pos+18,62,VK_ICON_BACK,20,enabled?C_TEXT:C_OFF);
 		if (vui_over(&ui,box(pos,55,60,34))) hint=i?"Redo   ·   Ctrl Y":"Undo   ·   Ctrl Z";
 	}
-	if (tab_button(141,55,61,"Edit",page==EDIT_MENU) && idle) { page=EDIT_MENU; refresh(); }
+	if (button(137,55,64,"Edit",page==EDIT_MENU,idle)) { page=EDIT_MENU; refresh(); }
 	if (vui_row(&ui,box(207,55,84,34),0,5*s) && idle) action(KEY_C);
 	icon(211,62,VK_ICON_CUT,19,cut_tool?C_LIGHT:C_TEXT);
 	label(236,56,52,"Split",14,cut_tool?C_LIGHT:C_TEXT);
 	if (cut_tool) vk_rrect(ui.cv,211*s,86*s,75*s,2*s,s,C_LIGHT);
-	if (toggle(301,55,67,"Loop",loop,1)) { loop=!loop; refresh(); }
-	if (toggle(374,55,114,"Metronome",metronome,live_edit)) { metronome^=1; refresh(); }
+	if (toggle(296,55,71,"Loop",loop,1)) { loop=!loop; refresh(); }
+	if (toggle(370,55,121,"Metronome",metronome,live_edit)) { metronome^=1; refresh(); }
 	if (toggle(494,55,98,"Count-in",count_in,live_edit)) { count_in^=1; refresh(); }
 	snprintf(t,sizeof t,"Snap  %s",snap_names[snap]);
 	if (button(598,55,116,t,0,live_edit)) { page=SNAP_MENU; refresh(); }
@@ -2100,13 +2414,15 @@ static void transport(int w)
 		if (vui_over(&ui,box(832,55,56,34))) hint="Drag a range on the ruler, then zoom";
 	}
 	if (w>1130) {
-		label(169,8,x-180,job==AUTO?"Saving recovery…":autosave?dirty?"Autosave pending":"Autosaved":saved==index_now?"Saved":"Unsaved",13,C_TEXT2);
+		label(169,8,w<1230?130:x-180,job==AUTO?"Saving recovery…":autosave?dirty?"Autosave pending":"Autosaved":saved==index_now?"Saved":"Unsaved",13,C_TEXT2);
+	}
+	if (w<1230 && (job==PLAY || job==RECORD)) {
+		int mx=w>1130?303:171;
+		level_meter(mx,19,x-mx-7,10,master_level);
 	}
 	if (w>=1230) {
-		int peak=meter;
 		label(w-325,55,70,"Master",14,C_TEXT);
-		vk_rrect(ui.cv,(w-255)*s,68*s,90*s,8*s,3*s,C_PANEL);
-		if (job==PLAY || job==RECORD) vk_rrect(ui.cv,(w-255)*s,68*s,90*s*peak/100,8*s,3*s,peak>=100?C_DANGER:VK_RGB(0x63d2a6));
+		level_meter(w-255,66,90,12,master_level);
 	}
 }
 
@@ -2114,7 +2430,7 @@ static void studio(int w,int h)
 {
 	transport(w);
 	waveform(w,h);
-	if (page==ADD || page==LIBRARY) return;
+	if (page==ADD || page==LIBRARY || page==SOUNDS) return;
 	if (!collapsed) {
 		if (panel==SIMPLE) simple_controls(w,h-188);
 		else if (panel==EFFECTS) controls(w,h-194);
@@ -2153,15 +2469,15 @@ static void studio(int w,int h)
 	const char *status=kind?"Drag a region to move it. Drag its right edge to loop or shorten it.":"Click to place the playhead. Drag a range to edit.";
 	if (typing) status="Play A W S E D F T G Y H U J K to enter notes. Space starts playback.";
 	if (panel==MIXER) status="Volume in dB   ·   Pan left or right   ·   Delay and room sends in percent   ·   M mute   ·   S solo";
-	if (panel==BEATS && kind) status="Click a drum name to change its sound, volume or pitch. Drag the region edge to repeat.";
-	if (panel==ROLL && !typing) status="Click notes to edit. Scroll to change octave. Click the velocity bars to set dynamics.";
+	if (panel==BEATS && kind) status=pad_open?"Listen to a sound, then select its name to assign it. Pitch is in semitones.":"Click a drum name to change its sound, volume or pitch.";
+	if (panel==ROLL && !typing) status="Drag the right edge of a note to hold it. Lock highlights the scale and snaps new notes.";
 	if (cut_tool) status="Split   ·   Click the dashed guide to divide a region. Esc exits.";
 	if (job==AUTO) status="Saving recovery project…";
 	if (job==RECORD) status="Recording microphone   ·   Stop or Space finishes the take";
 	if (hint) status=hint;
 	if (message[0]) status=message;
 	if (saving) status="Saving the project in Downloads…";
-	label(18,h-77,w-192,status,14,C_TEXT);
+	label(18,h-77,w-156,status,15,C_TEXT);
 	char text[64];
 	timecode(text,sizeof text,output_length());
 	label(w-130,h-77,114,text,14,C_TEXT2);
@@ -2269,7 +2585,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 			start(AUTO,0,DOC.length);
 		}
 	}
-	if ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=PAD_EDIT && page!=SNAP_MENU) || !DOC.tracks)
+	if ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=SOUNDS && page!=OPTIONS && page!=SNAP_MENU) || !DOC.tracks)
 		label(20,H-38,W-40,job==WRITE?"Saving…":job==IMPORT?"Decoding audio…":message,13,C_TEXT2);
 	vui_end(&ui);
 }

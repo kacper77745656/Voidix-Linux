@@ -108,7 +108,7 @@ static int parse_midi(unsigned char *buf,size_t len,struct sequence *seq,int *bp
 		p+=8;
 		if (ntohl(size)>limit-p) return 0;
 		const unsigned char *end=p+ntohl(size);
-		int status=0;
+		int status=0, held[16][128]={0};
 		int64_t tick=0;
 		while (p<end) {
 			int delta=varint(&p,end);
@@ -134,9 +134,22 @@ static int parse_midi(unsigned char *buf,size_t len,struct sequence *seq,int *bp
 			if (end-p<bytes || p[0]>=128 || (bytes==2 && p[1]>=128)) return 0;
 			int key=p[0],velocity=bytes==2?p[1]:0;
 			p+=bytes;
-			if ((status&240)!=144 || !velocity) continue;
 			int64_t step=(tick*4+division/2)/division;
-			int count=*beats*4;
+			int count=*beats*4, channel=status&15;
+			if ((status&240)==128 || ((status&240)==144 && !velocity)) {
+				int k=held[channel][key]-1;
+				held[channel][key]=0;
+				if (k<0) continue;
+				int bar=k/PATTERN_STEPS;
+				uint64_t bit=1ULL<<(key-24+DRUMS);
+				for (int i=k+1;i<bar*PATTERN_STEPS+count && bar*count+i%PATTERN_STEPS<step;i++) {
+					if (seq->steps[i]&bit) break;
+					seq->steps[i]|=bit;
+					seq->ties[i]|=bit;
+				}
+				continue;
+			}
+			if ((status&240)!=144) continue;
 			if (step>=PATTERNS*count) continue;
 			int drum=(status&15)==9;
 			int bit=key-24+DRUMS;
@@ -147,6 +160,8 @@ static int parse_midi(unsigned char *buf,size_t len,struct sequence *seq,int *bp
 			if (!kind) kind=drum?BEAT_TRACK:PIANO_TRACK;
 			if (drum!=(kind==BEAT_TRACK)) continue;
 			int bar=step/count, k=bar*PATTERN_STEPS+step%count;
+			if (!drum) held[channel][key]=k+1;
+			seq->ties[k]&=~(1ULL<<bit);
 			seq->steps[k]|=1ULL<<bit;
 			seq->velocity[k]=velocity;
 			if (bar>=bars) bars=bar+1;
@@ -181,6 +196,19 @@ static void put_delta(FILE *f,unsigned ticks)
 	while (n) fputc(bytes[--n],f);
 }
 
+static void release_notes(FILE *f,int channel,unsigned *last,unsigned *off,unsigned until)
+{
+	for (;;) {
+		int key=-1;
+		for (int i=0;i<128;i++)
+			if (off[i] && off[i]<=until && (key<0 || off[i]<off[key])) key=i;
+		if (key<0) return;
+		put_delta(f,off[key]-*last);
+		*last=off[key]; off[key]=0;
+		fputc(128+channel,f); fputc(key,f); fputc(0,f);
+	}
+}
+
 static int midi_track(FILE *f,const struct song *s,int rate,int id)
 {
 	const struct sequence *seq=&s->sequence[id];
@@ -190,10 +218,11 @@ static int midi_track(FILE *f,const struct song *s,int rate,int id)
 	int tempo=60000000/s->bpm;
 	unsigned char meta[]={0,255,81,3,tempo>>16,tempo>>8,tempo,0,255,88,4,bar_beats(s),2,24,8};
 	fwrite(meta,1,sizeof meta,f);
-	unsigned last=0;
+	unsigned last=0,off[128]={0};
 	for (int j=0;j<s->n;j++) {
 		const struct clip *c=&s->clips[j];
 		if (c->track!=id) continue;
+		Frame limit=((c->at+c->len)*s->bpm*8+rate/2)/rate;
 		Frame unit=(Frame)rate*15;
 		Frame first=c->start*s->bpm/unit;
 		if (beat_frame(rate,s->bpm,first)<c->start) first++;
@@ -205,27 +234,30 @@ static int midi_track(FILE *f,const struct song *s,int rate,int id)
 			int pattern=c->pattern?c->pattern-1:(int)seq->bars[step/count%BARS];
 			int k=pattern*PATTERN_STEPS+step%pattern_steps(s,seq,pattern);
 			uint64_t mask=seq->steps[k];
+			if (step!=first) mask&=~seq->ties[k];
 			if (!mask) continue;
 			Frame tick=(at*s->bpm*8+rate/2)/rate;
 			if (step%2) tick+=seq->swing*120/100;
+			if (tick>=limit) break;
 			if (tick>0x0fffffff || tick<last) return 0;
 			int velocity=seq->velocity[k]?seq->velocity[k]:100;
-			for (int pass=0;pass<2;pass++) {
-				unsigned when=tick+(pass?42:0);
-				for (uint64_t bits=mask;bits;bits&=bits-1) {
-					int bit=__builtin_ctzll(bits);
-					if (channel==9 && bit>=PADS) return 0;
-					int key=channel==9?drums[seq->pad_sound[bit] && seq->pad_sound[bit]<=PADS?seq->pad_sound[bit]-1:bit]:12*(seq->octave+1)+bit-DRUMS;
-					if (key>127) continue;
-					put_delta(f,when-last);
-					last=when;
-					fputc((pass?128:144)+channel,f);
-					fputc(key,f);
-					fputc(pass?0:velocity,f);
-				}
+			release_notes(f,channel,&last,off,tick);
+			for (uint64_t bits=mask;bits;bits&=bits-1) {
+				int bit=__builtin_ctzll(bits);
+				if (channel==9 && bit>=PADS) return 0;
+				int key=channel==9?drums[seq->pad_sound[bit] && seq->pad_sound[bit]<=PADS?seq->pad_sound[bit]-1:bit]:12*(seq->octave+1)+bit-DRUMS;
+				if (key>127 || off[key]) continue;
+				int end=pattern*PATTERN_STEPS+pattern_steps(s,seq,pattern),n=1;
+				while (k+n<end && (seq->ties[k+n]&(1ULL<<bit))) n++;
+				put_delta(f,tick-last);
+				last=tick;
+				fputc(144+channel,f); fputc(key,f); fputc(velocity,f);
+				Frame stop=tick+(channel==9?42:n*120-1);
+				off[key]=stop<limit?stop:limit>tick?limit:tick+1;
 			}
 		}
 	}
+	release_notes(f,channel,&last,off,UINT32_MAX);
 	fwrite("\0\xff\x2f\0",1,4,f);
 	long end=ftell(f);
 	if (end<0 || end-header>INT32_MAX || fseek(f,header+4,SEEK_SET)) return 0;

@@ -242,6 +242,60 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 	return x*fmin(1,t*1000)*fmin(1,remaining*500);
 }
 
+/* Allow a frame of rounding at tempos whose cycle duration is fractional. */
+static int cycle_boundary(Frame frames,Frame period,int bpm)
+{
+	Frame ticks=llabs(frames*bpm), error=ticks%period;
+	return (ticks==0 || ticks>bpm) && (error<=bpm || period-error<=bpm);
+}
+
+/* Keep partial splits, offsets, fades and different gains independent. */
+void merge_repeats(struct song *s,int track,int rate)
+{
+	for (int i=0;i<s->n;i++) {
+		struct clip *l=&s->clips[i];
+		if (l->track!=track || !l->pattern || l->fadeout) continue;
+		int count=pattern_steps(s,&s->sequence[track],l->pattern-1);
+		Frame period=(Frame)rate*15*count;
+		for (int j=0;j<s->n;j++) {
+			struct clip r=s->clips[j];
+			if (r.track!=track || r.pattern!=l->pattern || l->at+l->len!=r.at ||
+			    l->gain!=r.gain || r.fadein || r.fadeout || l->start>MAX_FRAMES-l->len-r.len) continue;
+			if (!cycle_boundary(l->start+l->len-r.start,period,s->bpm) ||
+			    !cycle_boundary(l->len,period,s->bpm) || !cycle_boundary(r.len,period,s->bpm)) continue;
+			l->len+=r.len;
+			memmove(s->clips+j,s->clips+j+1,(--s->n-j)*sizeof r);
+			if (j<i) i--;
+			l=&s->clips[i];
+			j=-1;
+		}
+	}
+}
+
+/* Step masks include held pitches. Each pitch keeps its attack velocity and
+   oscillator phase across ties, even when playback begins inside a note. */
+double step_sound(const struct session *d,const struct sequence *q,int k,int length,double phase,int bpm,Frame frame)
+{
+	uint64_t notes=q->steps[k];
+	if (!notes) return 0;
+	double unit=15./bpm;
+	int end=k-k%PATTERN_STEPS+length;
+	if (!q->ties[k] && (k+1>=end || !q->ties[k+1])) {
+		double gain=q->velocity[k]?q->velocity[k]/100.:1;
+		return gain*voice(d,notes,phase*unit,(1-phase)*unit,frame,q);
+	}
+	double sum=0;
+	for (;notes;notes&=notes-1) {
+		uint64_t bit=notes&-notes;
+		int first=k,last=k;
+		while (first%PATTERN_STEPS && (q->ties[first]&bit)) first--;
+		while (last+1<end && (q->ties[last+1]&bit)) last++;
+		double gain=q->velocity[first]?q->velocity[first]/100.:1;
+		sum+=gain*voice(d,bit,(k-first+phase)*unit,(last-k+1-phase)*unit,frame,q);
+	}
+	return sum;
+}
+
 int arrange_stream(void *ctx,wave_sink sink,void *out)
 {
 	struct arrangement *a=ctx;
@@ -297,15 +351,14 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 				if (generated) {
 					Frame frame=c.start+rel;
 					double f;
-					uint64_t mask;
+					uint64_t mask=0;
 					if (seq) {
 						Frame ticks=frame*s->bpm, unit=(Frame)rate*15, step=ticks/unit;
 						f=(double)(ticks%unit)/unit;
 						mask=s->steps[step%STEPS+STEPS*s->bars[step/STEPS%BARS]];
 					} else {
 						int k=sequence_step(s,&c,frame,rate,&f);
-						mask=sequence->steps[k];
-						if (sequence->velocity[k]) level*=sequence->velocity[k]/100.;
+						note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame);
 					}
 					if (mask) note=voice(a->session,mask,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence);
 				}

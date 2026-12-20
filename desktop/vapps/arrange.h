@@ -15,6 +15,7 @@ struct sequence {
 	int pad_gain[PADS], pad_pitch[PADS], pad_sound[PADS];
 	int length[PATTERNS];
 	uint64_t steps[PATTERNS*PATTERN_STEPS];
+	uint64_t ties[PATTERNS*PATTERN_STEPS]; /* pitches sustaining from the preceding column */
 	unsigned bars[BARS];
 	unsigned char velocity[PATTERNS*PATTERN_STEPS];
 };
@@ -53,6 +54,8 @@ Frame beat_frame(int rate,int bpm,Frame step);
 int sequence_step(const struct song *,const struct clip *,Frame local,int rate,double *phase);
 int cache_hit(struct session *,int track);
 double voice(const struct session *,uint64_t mask,double t,double remaining,Frame frame,const struct sequence *seq);
+double step_sound(const struct session *,const struct sequence *,int k,int length,double phase,int bpm,Frame frame);
+void merge_repeats(struct song *,int track,int rate);
 double click_sample(Frame frame,int rate,int bpm,int beats);
 int retime(struct song *,int bpm,int beats);
 enum operation { TRIM, REMOVE, SPLIT, DUPLICATE, CROSSFADE, MOVE };

@@ -1,4 +1,4 @@
-/* VMP1–4: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–5: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
@@ -124,6 +124,13 @@ static int metadata(struct io io,struct song *s,int version)
 			FIELD(q->swing,0,60);
 			FIELD(q->brightness,0,100);
 			if (!q->instrument) continue;
+			if (version>=5 && q->instrument!=BEAT_TRACK) {
+				for (int k=0;k<PATTERNS*PATTERN_STEPS;k++) {
+					FIELD(q->ties[k],0,INT64_MAX);
+					uint64_t common=k%PATTERN_STEPS?q->steps[k-1]&q->steps[k]:0;
+					if (q->ties[k]&~common) return 0;
+				}
+			}
 			if (!data(io,q->velocity,sizeof q->velocity)) return 0;
 			for (int k=0;k<PATTERNS*PATTERN_STEPS;k++) if (q->velocity[k]>127) return 0;
 		}
@@ -165,6 +172,8 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	for (int i=ADVANCED;i<PARAMS;i++) if (s.fx.v[i]) version=2;
 	for (int i=0;i<s.tracks;i++) if (s.sequence[i].instrument || s.title[i][0] || s.color[i] || s.mixer[i].room) version=4;
 	if (s.master || s.beats) version=4;
+	for (int i=0;i<s.tracks;i++) for (int k=0;k<PATTERNS*PATTERN_STEPS;k++)
+		if (s.sequence[i].ties[k]) version=5;
 	char magic[]="VMP1";
 	magic[3]='0'+version;
 	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
@@ -201,7 +210,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='4' && metadata(io,&s,magic[3]-'0');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='5' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }

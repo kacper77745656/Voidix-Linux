@@ -86,7 +86,7 @@ sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```
 
-For m80, check the studio formats and live controls as well. The live test passes
+For m80 and m81, check the studio formats and live controls as well. The live test passes
 a read-only pipe over a private socket to simulate a keyboard. It uses a null
 audio output and a temporary Downloads directory.
 
@@ -98,4 +98,6 @@ cc -Idesktop/vapps -Icore tests/studio_io.c desktop/vapps/arrange.c \
 "$T/studio"
 sh tests/vcomp-headless/vmedia-live.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-live.sh
+sh tests/vcomp-headless/vmedia-editor.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-editor.sh
 ```

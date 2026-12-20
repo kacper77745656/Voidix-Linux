@@ -1,5 +1,6 @@
 /* Isolated tempo, pattern, portable sample, MIDI and codec checks. */
 #include "studio_io.h"
+#include "studio_loops.h"
 #include "music_audio.h"
 #include <assert.h>
 #include <fcntl.h>
@@ -65,6 +66,47 @@ int main(void)
 	assert(d.hits[2] && drums->pad_gain[0]==-5 && drums->pad_pitch[0]==3 && drums->length[7]==32);
 	assert(voice(&d,1,.003,.1,0,drums)!=0);
 	release_sources(&d,0,3);
-	assert(!unlink("song.vmedia") && !chdir("/") && !rmdir(dir));
-	puts("Tempo, swing, MIDI, FLAC resampling, sample swap and VMP4 passed");
+	assert(!unlink("song.vmedia"));
+	for (int i=0;i<LOOP_COUNT;i++) {
+		struct sequence seq;
+		seed_loop(&seq,i);
+		uint64_t attacks=0;
+		for (int k=0;k<STEPS;k++) {
+			assert(!(seq.ties[k]&~seq.steps[k]));
+			assert(!seq.ties[k] || (k && !(seq.ties[k]&~seq.steps[k-1])));
+			attacks|=seq.steps[k]&~seq.ties[k];
+		}
+		assert(attacks);
+	}
+	struct song notes={.bpm=113,.fx=DEFAULT_FX};
+	struct session synth={.names={"Piano"}};
+	synth.sources[0]=fmt;
+	Frame bar=beat_frame(44100,113,16);
+	assert(add_track(&notes,bar,0));
+	seed_loop(notes.sequence,2);
+	notes.clips[0].pattern=1;
+	notes.b=bar;
+	assert(arrange(&notes,0,DUPLICATE,0) && notes.n==2);
+	notes.clips[1].gain=-2;
+	merge_repeats(&notes,0,44100);
+	assert(notes.n==2);
+	notes.clips[1].gain=0;
+	merge_repeats(&notes,0,44100);
+	assert(notes.n==1 && notes.clips[0].len==2*bar);
+	assert(split_clip(&notes,0,bar/2));
+	merge_repeats(&notes,0,44100);
+	assert(notes.n==2);
+	assert(project_save("held.vmedia",&synth,&notes)==1);
+	struct song again;
+	assert(project_load("held.vmedia",&d,&again));
+	assert(again.sequence[0].ties[1]==(1ULL<<39));
+	release_sources(&d,0,1);
+	assert(!unlink("held.vmedia"));
+	assert(write_midi("held.mid",&notes,44100)==1);
+	readback=(struct sequence){0};
+	assert(read_midi("held.mid",&readback,&bpm,&beats)==2);
+	assert(readback.ties[1]==(1ULL<<39));
+	assert(!unlink("held.mid"));
+	assert(!chdir("/") && !rmdir(dir));
+	puts("Tempo, MIDI, FLAC, samples, VMP4/5, loop library, region merging and held notes passed");
 }

@@ -39,8 +39,8 @@ cat > "$T/script" <<END
 2550 click 596 241
 2750 key 57
 2980 click 426 287
-3210 click 620 566
-3410 click 613 505
+3210 click 810 541
+3410 click 613 563
 3650 click 862 195
 3800 key 10
 3900 key 11

@@ -27,7 +27,7 @@ cat >"$T/script" <<END
 400 click 795 482
 680 click 590 366
 920 click 562 703
-1160 click 495 446
+1160 click 495 495
 1460 click 320 289
 1700 click 590 518
 2140 click 560 701

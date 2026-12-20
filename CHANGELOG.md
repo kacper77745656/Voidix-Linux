@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m81 (2026-12-20, local preview for m78–m80)
+- V-Media shows multiple compact tracks above the editor, with segmented meters and hover handles. Matching repetitions join into regions. Drum controls dock beside the steps.
+- Preview instruments and kits before choosing. Search 30 built-in loops by category, key or tempo and drag a phrase to a bar.
+- The piano roll adds adjustable note lengths, 32-step patterns, piano keys, visible scale lock and named quantize choices. Held notes are stored in VMP5. Older projects remain readable [voidix-desktop].
+
 ## m80 (2026-12-20, local preview for m78 or m79)
 - V-Media adds musical time, grid snap, metronome, count-in, draggable pattern regions with repeat handles, Split, clipboard editing and a loop browser. Sound opens first. Advanced gives the editor priority in small windows.
 - Eight instrument presets, three drum kits, six adjustable drum lanes, velocity, scale lock, chords and side-by-side mixer channels. Add and preview loops, change tempo and save while playing.

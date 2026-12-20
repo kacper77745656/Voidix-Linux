@@ -59,8 +59,11 @@ It saves automatically, leaving embedded tags untouched.
 ## V-Media
 
 **+ Add** opens an instrument and recording chooser below the arrangement. Choose
-**Listen** to hear a sound, then click its tile to add a track. **Loops** previews six
-editable starter patterns at project tempo. Larger windows show these in **Sound** too.
+**Listen** to hear a sound, then click its tile to add a track. **Loops** offers 30 editable phrases
+across Drums, Bass, Keys, Melody and Pads. Search by name, instrument, key or suggested
+tempo. Click a card to add at the cursor or drag it onto a bar to create a new track.
+The first loop sets the initial tempo. Subsequent previews and additions follow the
+project tempo. Larger windows also show six shortcuts in **Sound**.
 **Open file** (Ctrl+O) browses Downloads and its subfolders. You can also drop a recording
 or MIDI file from Files. Open a .vmedia project in an empty window.
 
@@ -74,14 +77,16 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   imports are converted to the project rate. Stereo recordings mix down in a mono project.
   A song starting with an instrument uses stereo 48 kHz, 24-bit PCM.
 - Scroll over the arrangement to reach hidden tracks. Click a name to select a track or
-  its pencil to rename and recolour it. Each header has mute, solo, volume and a peak meter.
-  Click the active panel tab to collapse it. The editor reserves space for its rows even
-  when only one track fits above it.
+  its pencil to rename and recolour it. Compact headers keep names and segmented
+  peak meters visible while editing. Use Mixer for volume, mute and solo. Collapse the
+  active panel to make room for full headers.
 - Click the ruler to place the playhead or drag a range. **Edit** includes Zoom selection.
   F fits the arrangement. Left and Right move one frame. Shift+Left and Shift+Right
   adjust the selection end. Esc clears the range.
-- Drag a region header to move it. Drag the right handle of an instrument region to
-  shorten or repeat it. Dashed dividers mark repeats. Drag the end dots of recorded
+- Drag a region header to move it. Hover for the edge handles. Drag the right handle of
+  an instrument region to shorten or repeat it. Thin seams show loop boundaries.
+  Adjacent full repetitions with matching pattern, phase and gain can join into a
+  single region after a move, paste or duplication. Drag the end dots of recorded
   audio inwards to fade it. **Split** (C) shows a guide under the pointer. Click to
   divide the region. Esc exits the tool. Ctrl+B splits at the playhead.
 - Ctrl+C copies a region. Ctrl+X removes it after copying if another region remains.
@@ -102,7 +107,8 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
 
 ### Sound and Advanced
 
-Tracks start in **Sound**. Choose a kit or instrument, adjust swing or brightness and
+Tracks start in **Sound**. Open **Choose sound** or **Choose kit** and use **Listen**
+to compare presets. Select a name to apply it. Adjust swing or brightness and
 set Space for the room effect. **Advanced** opens the selected track's editor and
 additional tabs. **Mixer** shows named channels side by side with peak meters, volume,
 stereo pan, mute, solo, a 250 ms delay send and a short room send. Master volume has
@@ -110,18 +116,23 @@ its own strip. **Automation** interpolates between 16 repeating volume points.
 
 Select an instrument region and choose a pattern A–H. Regions with the same letter
 on one track share edits. The first four letters appear together, with a button to
-switch groups. Existing VMP3 arrangements open as individual bars where clip capacity
-and fades allow. Older shared patterns remain accessible through an audio track.
+switch groups. VMP3 arrangements open as editable runs of each pattern where
+clip capacity and fades allow. Older shared patterns remain accessible through an audio track.
 
-- **Beats** has six lanes and three kits. Click the step count for a 1–32 step cycle.
-  Switch pages to edit steps beyond 16 and extend the region to hear longer patterns.
-  Click a drum name to change volume, pitch or sound. Cycle past the built-in sounds
-  to use the beginning of an imported recording as a sample. Mute that source track
-  if you only want to hear the pad. Hits end at the step boundary.
-- Scroll in **Piano roll** to reach five octaves. Choose chromatic, C major or C minor.
-  Scale lock highlights allowed notes and moves out-of-scale clicks down. Add single
-  notes or triads. Quantize moves offbeat sixteenths to the preceding eighth.
-  In either grid, click a velocity bar to set the strength of the whole column.
+- Both editors have a 1–32 step count. Click the step count to change it. Switch
+  pages to reach steps 17–32. A longer pattern extends the selected region when
+  there is room. Click a velocity bar to adjust the whole column.
+- **Beats** has six lanes and three kits. Select a drum name to open its panel beside
+  the steps. Use the arrows to browse built-in sounds and imported recordings. Each
+  has a **Listen** button. Select a name to assign the sound to the pad. Adjust volume
+  and pitch independently. A sample starts at the beginning of its source and stops
+  at the step boundary. Mute the source track to hear it only on the pad.
+- Scroll in **Piano roll** to reach five octaves. **Key size** adjusts the visible
+  range. **Scale lock** highlights C major or C minor and moves out-of-scale clicks
+  down. **Chord** offers single notes and triads. Choose an option in the row below
+  the grid. Drag the light right edge of a note to change its length in sixteenths.
+  **Quantize** moves pattern note starts to the preceding eighth or beat. **Snap**
+  controls timeline positioning separately.
 - Enable **Typing keys** to play A W S E D F T G Y H U J K. **Setup** can enable
   read-only MIDI input from the first available keyboard via vaudio. This remains
   off until requested and closes on disable or exit. Notes advance step by step
@@ -129,8 +140,8 @@ and fades allow. Older shared patterns remain accessible through an audio track.
 - Standard MIDI files (format 0 or 1, up to 4 MiB) import the first eight bars
   of note attacks on the sixteenth grid. The first supported family determines
   whether pitched parts are merged or channel 10 drums are used. Import reads
-  initial tempo and supported meter in an empty song. Sustains and controllers
-  are omitted.
+  initial tempo and supported meter in an empty song. Held notes are limited to
+  a bar on import. Controllers are omitted.
 
 ### Master effects
 
@@ -155,15 +166,15 @@ master effects in preview and export. **Reset** restores master defaults.
 
 **Save** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. VMP4 stores the new regions and sound controls. VMP1–3 files still open.
+patterns and automation. Held notes use VMP5. VMP1–4 files still open.
 **Setup** can enable autosave. It writes a separate Recovery project in Downloads
 after edits when idle. It includes full source recordings. The status shows when
 recovery is pending, saving or complete.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
-**Export** (Ctrl+S) offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports instrument
-and drum attacks with short, fixed note lengths. Overlapping events on one track
+**Export** (Ctrl+S) offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports pitched
+note lengths and short drum hits. Overlapping events on one track
 can prevent MIDI export. WAV and FLAC render the whole mix. The lower time display
 shows processed duration. With reverb or echo active, **Tail**
 can extend the render by two seconds. Unprocessed cuts preserve PCM samples. The app supports
