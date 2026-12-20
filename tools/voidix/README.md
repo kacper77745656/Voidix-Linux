@@ -173,3 +173,18 @@ Use `APP=$stage/usr/bin/vmedia SYSTEM_BANK=$stage/usr/share/vmedia-sounds`
 for vmedia-bank.sh to check automatic discovery. Run vmedia-print.sh and
 vmedia-export.sh against that executable. Include the verified private .vx
 in the same approved install transaction as the kit packages.
+
+### Mustang Micro monitoring
+
+Use the packaged mixer, plug-in, ALSA config and editor from the same m84
+stage. The test below uses private sockets and synthetic audio. Run again
+with HH_SCALE=2. The [hardware checks](../../docs/vmedia-checks.md#live-guitar-in-m84)
+need the actual amp.
+
+```sh
+cc -O2 -Idesktop/vapps tests/guitar.c -lm -o "$T/guitar"
+"$T/guitar"
+APP=$stage/usr/bin/vmedia VA=$stage/usr/bin/vaudio \
+VA_PLUGIN=$stage/usr/lib/alsa-lib/libasound_module_pcm_voidix.so \
+VA_CONFIG=$stage/usr/etc/asound.conf GUITAR=1 sh tests/vcomp-headless/vmedia-record.sh
+```

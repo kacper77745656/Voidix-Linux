@@ -81,7 +81,7 @@ struct client {
 	struct va_ring *ring;            /* NULL until hello */
 	size_t maplen;
 	uint32_t frames;
-	int capture;                     /* 1 = this one records (VA_HELLO_CAPTURE) */
+	int capture;                     /* 1 = mic, 2 = Mustang USB */
 	int monitor;                     /* listens to the mix */
 	int wide;                        /* 32-bit playback or monitor ring */
 	uid_t uid;                       /* the user that connected (from the kernel) */
@@ -127,6 +127,7 @@ static int csrc_fd = -1;
 static long long csrc_next_ns;
 static uint64_t csrc_off;
 static unsigned cap_period = PERIOD;
+static int capture_kind;
 static long long mic_checked_ms;
 static int mic_cached;
 
@@ -321,7 +322,7 @@ static int hw_open_name(const char *name)
 	const snd_pcm_format_t formats[] = { SND_PCM_FORMAT_S32_LE, SND_PCM_FORMAT_S24_LE,
 	                                     SND_PCM_FORMAT_S24_3LE, SND_PCM_FORMAT_S16_LE };
 	for (unsigned i = 0; i < sizeof formats / sizeof formats[0]; i++) {
-		ps = PERIOD; bs = HW_BUFFER;
+		ps = capture_kind==2 ? 240 : PERIOD; bs = ps*4;
 		if ((e = snd_pcm_hw_params_any(p, hw)) < 0 ||
 		    (e = snd_pcm_hw_params_set_access(p, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0 ||
 		    (e = snd_pcm_hw_params_set_format(p, hw, formats[i])) < 0 ||
@@ -354,8 +355,8 @@ static int be_open(void)
 	if (sink_path) {
 		sink_fd = open(sink_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
 		if (sink_fd < 0) return -errno;
-		hw_period = PERIOD;
-		sink_next_ns = now_ns() - 2LL * PERIOD * 1000000000LL / VA_RATE;     /* the first three periods go out at once, like a buffer fill */
+		hw_period = capture_kind==2 ? 240 : PERIOD;
+		sink_next_ns = now_ns() - 2LL * hw_period * 1000000000LL / VA_RATE;     /* the first three periods go out at once, like a buffer fill */
 		return 0;
 	}
 	return hw_open();
@@ -565,6 +566,9 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 		return;
 	}
 	if (capture) {
+		if (capture==2 && (c->who!=WHO_APP || strcmp(c->app,"vmedia"))) {
+			send_msg(c->fd, VA_ERR, EACCES, 0, -1); return;
+		}
 		if (!may_record(c) && !(c->who == WHO_APP && !strcmp(c->app, "vmedia"))) {
 			if (c->who == WHO_OTHER) say("vaudio: a program of user %u asked to record: refused (not an app, not the system)\n", (unsigned)c->uid);
 			else say("vaudio: %s asked to record: refused (not a trusted app)\n", c->app);
@@ -575,6 +579,14 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 			say("vaudio: %s asked to record: refused (the microphone is off)\n", c->app[0] ? c->app : "-");
 			send_msg(c->fd, VA_ERR, ENODEV, 0, -1);
 			return;
+		}
+	}
+	/* Only one capture source may feed the shared engine at a time. */
+	if (capture) for (int i=0;i<MAX_CLIENTS;i++) {
+		struct client *other=&cl[i];
+		if (other->fd>=0 && other->ring && other->capture && other->capture!=capture &&
+		    !atomic_load(&other->ring->gone)) {
+			send_msg(c->fd,VA_ERR,EBUSY,0,-1); return;
 		}
 	}
 	uint32_t frames = m->b < VA_RING_MIN ? VA_RING_MIN : m->b > VA_RING_MAX ? VA_RING_MAX : m->b;
@@ -653,6 +665,9 @@ static void client_messages(struct client *c)
 			break;
 		case VA_HELLO:
 			if (!c->ring) hello(c, &m, 0, 0, 0);
+			break;
+		case VA_HELLO_GUITAR:
+			if (!c->ring) hello(c, &m, 2, 0, 0);
 			break;
 		case VA_HELLO_CAPTURE:
 			if (!c->ring) hello(c, &m, 1, 0, 0);
@@ -886,16 +901,53 @@ static int cap_find_device(char *out, size_t n)
 	return 0;
 }
 
+/* Only accept a USB capture PCM on a matching card. Neither an arbitrary
+   client-supplied path nor the normal microphone is a fallback. */
+static int mustang_card(int card)
+{
+	if (!usb_card(card)) return 0;
+	const char *paths[]={"/proc/asound/card%d/stream0","/sys/class/sound/card%d/device/../product"};
+	for (unsigned i=0;i<sizeof paths/sizeof *paths;i++) {
+		char path[128],line[512];
+		snprintf(path,sizeof path,paths[i],card);
+		FILE *f=fopen(path,"re");
+		if (!f) continue;
+		int ok=fgets(line,sizeof line,f) && strcasestr(line,"micro") && strcasestr(line,"mustang");
+		fclose(f);
+		if (ok) return 1;
+	}
+	return 0;
+}
+
+static int find_guitar(char *out,size_t n)
+{
+	DIR *dir=opendir("/dev/snd");
+	if (!dir) return -ENODEV;
+	int card=-1,device=-1;
+	struct dirent *e;
+	while ((e=readdir(dir))) {
+		int c,d;
+		char direction,trailing;
+		if (sscanf(e->d_name,"pcmC%dD%d%c%c",&c,&d,&direction,&trailing)!=3 ||
+		    direction!='c' || !mustang_card(c)) continue;
+		if (card<0 || c<card || (c==card && d<device)) { card=c; device=d; }
+	}
+	closedir(dir);
+	if (card<0) return -ENODEV;
+	snprintf(out,n,"plughw:%d,%d",card,device);
+	return 0;
+}
+
 static int cap_hw_open(void)
 {
 	char name[96];
-	int e = cap_find_device(name, sizeof name);
+	int e = capture_kind==2 ? find_guitar(name,sizeof name) : cap_find_device(name, sizeof name);
 	if (e < 0) return e;
 	snd_pcm_t *p;
 	if ((e = snd_pcm_open(&p, name, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK)) < 0) return e;
 	snd_pcm_hw_params_t *hw;
 	snd_pcm_hw_params_alloca(&hw);
-	snd_pcm_uframes_t ps = PERIOD, bs = HW_BUFFER;
+	snd_pcm_uframes_t ps = capture_kind==2 ? 240 : PERIOD, bs = ps*4;
 	if ((e = snd_pcm_hw_params_any(p, hw)) < 0 ||
 	    (e = snd_pcm_hw_params_set_access(p, hw, SND_PCM_ACCESS_RW_INTERLEAVED)) < 0 ||
 	    (e = snd_pcm_hw_params_set_format(p, hw, SND_PCM_FORMAT_S16_LE)) < 0 ||
@@ -923,9 +975,9 @@ static int cap_open(void)
 	if (cap_source_path) {
 		csrc_fd = open(cap_source_path, O_RDONLY | O_CLOEXEC);
 		if (csrc_fd < 0) return -errno;
-		cap_period = PERIOD;
+		cap_period = capture_kind==2 ? 240 : PERIOD;
 		csrc_off = 0;
-		csrc_next_ns = now_ns() + (long long)PERIOD * 1000000000LL / VA_RATE;
+		csrc_next_ns = now_ns() + (long long)cap_period * 1000000000LL / VA_RATE;
 		say("vaudio: microphone opened (test source %s)\n", cap_source_path);
 		return 0;
 	}
@@ -1066,20 +1118,21 @@ static void cap_end_all(const char *why, int only_running)
 
 static void cap_cycle(long long now)
 {
-	int have = 0, running = 0;
+	int have = 0, running = 0, kind = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++) {
 		struct client *c = &cl[i];
 		if (c->fd < 0 || !c->ring || !c->capture || atomic_load(&c->ring->gone)) continue;
 		have++;
-		if (atomic_load(&c->ring->run)) running++;
+		if (atomic_load(&c->ring->run)) { running++; kind=c->capture; }
 	}
 	if (have && now - mic_checked_ms >= 100) { mic_checked_ms = now; mic_cached = mic_is_on(); }
 	if (have && !mic_cached) {                              /* switched off: every recording ends, the microphone is let go */
 		cap_end_all("the microphone was switched off", 0);
-		cap_close();
+		cap_close(); capture_kind=0;
 		return;
 	}
-	if (!running) { cap_close(); return; }                  /* nobody records: the microphone is let go at once */
+	if (!running) { cap_close(); capture_kind=0; return; }                  /* nobody records: the microphone is let go at once */
+	if (kind!=capture_kind) { cap_close(); capture_kind=kind; }
 	if (!cap_is_open()) {
 		int e = cap_open();
 		if (e < 0) {

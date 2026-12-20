@@ -104,6 +104,34 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   finishes the take. Switching the mic off also ends capture. Keep the project open
   until saved. V-Media has no system mix capture access.
 
+### Live guitar
+
+In m84 choose **+ Add → Guitar / USB amp** with playback stopped.
+Connect a powered Mustang Micro Plus using a USB data cable. Choose a clean
+preset with little or no reverb on the amp. Enable the Voidix microphone
+switch, close other microphone recordings and use wired headphones.
+Start with a low headphone level.
+
+**Monitor** opens the Mustang input and sends processed stereo audio to the
+system output. Try Clean, Nylon and Steel while strumming the same chord.
+Nylon softens the pick attack and Steel emphasizes it. Both shape the
+electric guitar signal. Lo-fi Tape adds saturation and pitch variation,
+Dusty reduces sample resolution and Drift mixes a detuned copy with the
+original. Adjust Effect mix and Output while playing. Keep the meter out of
+the red. If you hear the amp directly as well, use headphones on the
+computer to isolate V-Media's output.
+
+**Record take** starts a new audio clip at the cursor, with existing tracks
+playing as backing. Recording includes the tone, mix and output changes
+made during the take. **Finish take** or Space ends capture. Press Space
+again to hear the result. Stopping a monitor-only session creates no clip.
+The guitar panel uses USB audio. It creates no MIDI events.
+
+If the input fails, check USB data support, amp power, the system mic
+switch and other active recordings. V-Media requires a USB capture device
+whose product or stream name contains Mustang and Micro. It never falls
+back to a built-in microphone for this panel.
+
 ### Local sounds and loops
 
 With the vmedia-local package or [local library](../tools/voidix/README.md#local-v-media-library),

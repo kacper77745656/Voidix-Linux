@@ -88,7 +88,7 @@ static int index_now, last, saved;
 static Frame left, right, anchor;
 static int dragging;
 static char message[512], folder[4096], output[4608], filename[240];
-static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, PATCHES, SOUNDS, OPTIONS, CONTEXT, SNAP_MENU } page;
+static enum { MAIN, ADD, PICK, SAVE, DISCARD, NUMBER, RENAME, LIBRARY, SETTINGS, EDIT_MENU, PATCHES, SOUNDS, OPTIONS, CONTEXT, SNAP_MENU, GUITAR } page;
 static struct dirent **files;
 static int count, scroll_y;
 
@@ -338,6 +338,8 @@ static void *backing(void *unused)
 	}
 	return NULL;
 }
+
+#include "guitar_live.h"
 
 static int capture(void)
 {
@@ -640,7 +642,7 @@ static void *run(void *unused)
 #endif
 		else result=save_mix(&audio,output);
 	}
-	else if (job==RECORD) result=capture();
+	else if (job==RECORD) result=guitar_active?guitar_stream():capture();
 	else if (job==SCAN) {
 		result=1;
 		for (scanning=0;scanning<frozen.tracks;scanning++) {
@@ -755,7 +757,15 @@ static void finished(struct vwin *w, int fd, void *ud)
 			strcpy(message,"Bounce failed. Check the source and free space.");
 		}
 	} else if (job==RECORD) {
-		if (result) {
+		if (guitar_active) {
+			guitar_active=0;
+			if (result) insert(take,"Guitar",from,AUDIO_TRACK);
+			if (guitar_error) {
+				const char *why=guitar_error==1?"Check Mustang USB, mic switch and other recordings.":
+				                guitar_error==2?"Check audio output.":"Check free space.";
+				snprintf(message,sizeof message,"%s%s",result?"Take kept. ":"",why);
+			}
+		} else if (result) {
 			insert(take,"Voice recording",from,AUDIO_TRACK);
 			if (!cancel) strcpy(message,"Input ended. Captured audio kept.");
 		} else strcpy(message,"No audio. Check the system microphone switch and input device.");
@@ -1220,6 +1230,11 @@ static void action(unsigned key)
 {
 	adjusting=-1;
 	if (saving) return;
+	if (page==GUITAR) {
+		if (job==RECORD && (key==KEY_SPACE || key==KEY_ESC)) cancel=1;
+		else if (job==IDLE && key==KEY_ESC) { page=MAIN; message[0]=0; refresh(); }
+		return;
+	}
 	if ((job==PLAY || job==RECORD) && (key==KEY_SPACE || (key==KEY_ESC && page==MAIN))) { cancel=1; return; }
 	if (key==KEY_ESC || key==KEY_SPACE) stop_preview();
 	if (key==KEY_ESC && !collapsed && pad_open && panel==BEATS && page==MAIN) { pad_open=0; refresh(); return; }
@@ -3066,6 +3081,8 @@ static void edit_track(int duplicate)
 	fit(); open_sound(selected);
 }
 
+#include "guitar_panel.h"
+
 static void popover(int w,int h)
 {
 	int s=ui.s, idle=job==IDLE;
@@ -3257,14 +3274,16 @@ static void popover(int w,int h)
 				audition_note(&q,mask);
 			}
 		}
+		if (button(x+20,y+240,214,"Guitar   /   USB amp",1,job==IDLE)) {
+			stop_preview(); page=GUITAR; message[0]=0; refresh();
+		}
 		if (!DOC.tracks) {
-			label(x+20,y+241,240,"New instrument project",14,C_TEXT);
 			int rates[]={44100,48000,96000};
 			for (int i=0;i<3;i++) {
 				char rate[32]; snprintf(rate,sizeof rate,"%d Hz",rates[i]);
 				if (button(x+262+125*i,y+240,120,rate,rates[i]==new_rate,1)) { new_rate=rates[i]; refresh(); }
 			}
-		} else label(x+20,y+241,620,"Import WAV, MP3, FLAC, Opus or MIDI. Microphone starts a take.",14,C_TEXT2);
+		} else label(x+252,y+241,390,"Monitor live or record a processed take.",14,C_TEXT2);
 	}
 }
 
@@ -3444,7 +3463,8 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	vk_fill(cv,C_BG);
 	vui_top_row(&ui,box(0,0,W,LOOK_TOP));
 	if (W>=1230 || !DOC.tracks || page==PICK || page==SAVE || page==RENAME || page==NUMBER || page==DISCARD) label(LOOK_DOTS_W+6,8,W-400,saved==index_now?"V-Media":"V-Media  •",16,C_TEXT);
-	if (job==RECORD && !DOC.tracks) {
+	if (page==GUITAR) guitar_panel(W,H);
+	else if (job==RECORD && !DOC.tracks) {
 		label(28,100,W-56,"Recording microphone",20,C_TEXT);
 		snprintf(line,sizeof line,"%.2f seconds",(double)(position-from)/(DOC.tracks?src.rate:48000));
 		label(28,150,W-56,line,18,C_LIGHT);
@@ -3544,7 +3564,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		due=vwin_now_ms()+60000;
 		vwin_wake_sooner(w,due);
 	}
-	if ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=PATCHES && page!=SOUNDS && page!=OPTIONS && page!=CONTEXT && page!=SNAP_MENU) || !DOC.tracks)
+	if (page!=GUITAR && ((page!=MAIN && page!=ADD && page!=LIBRARY && page!=SETTINGS && page!=EDIT_MENU && page!=PATCHES && page!=SOUNDS && page!=OPTIONS && page!=CONTEXT && page!=SNAP_MENU) || !DOC.tracks))
 		label(20,H-38,W-40,job==WRITE?"Saving…":job==IMPORT?"Decoding audio…":message,13,C_TEXT2);
 	vui_end(&ui);
 }

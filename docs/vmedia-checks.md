@@ -1,6 +1,6 @@
 # V-Media listening and visual checks
 
-On m83 with vmedia-local installed, launch V-Media from the desktop.
+On m83 or later with vmedia-local installed, launch V-Media from the desktop.
 For a plain build, run `~/vwork/plain/desktop/vapps/vmedia`.
 Use a disposable song, stereo headphones at low volume and the
 [optional library and helpers](../tools/voidix/README.md#local-v-media-library).
@@ -70,3 +70,13 @@ Stems and MIDI with playback stopped. Reopen each in an empty window.
 Compare the stereo mix across audio formats, check individual numbered WAVs
 in the .stems directory and compare MIDI note timing. MIDI carries no recorded
 audio or effect chain. MP3 can include encoder padding.
+
+## Live guitar in m84
+
+From [Live guitar](apps.md#live-guitar), start Monitor. The meter should
+follow each pick. With the amp on a clean preset, play the same chord through
+Nylon, Steel and the three lo-fi tones. At zero Effect mix, the change between
+tones should disappear. Check for gaps, doubled monitoring and lag.
+Record four bars, switch tone halfway and finish the take. Look for one
+waveform. Replay and check that the tone changes at the same point.
+With the mic switch off, Monitor must fail without creating a clip.

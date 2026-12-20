@@ -1,7 +1,7 @@
 #!/bin/sh
 # Private mixer, synthetic microphone and isolated desktop. No hardware input.
 set -eu
-export HH_SCALE=1
+export HH_SCALE=${HH_SCALE:-1}
 B=${B:-$HOME/vwork/plain}
 APP=${APP:-$B/desktop/vapps/vmedia}
 T=$(mktemp -d /tmp/vmedia-record.XXXXXX)
@@ -10,9 +10,13 @@ if [ -z "${VA:-}" ]; then
  VA=$T/vaudio
  cc -O2 -o "$VA" core/vaudio/vaudio.c -lasound
 fi
-cc -O2 -fPIC -DPIC -shared -o "$T/mod.so" core/vaudio/pcm_voidix.c -lasound
+if [ -n "${VA_PLUGIN:-}" ]; then
+ cp "$VA_PLUGIN" "$T/mod.so"
+else
+ cc -O2 -fPIC -DPIC -shared -o "$T/mod.so" core/vaudio/pcm_voidix.c -lasound
+fi
 printf 'pcm_type.voidix { lib "%s/mod.so" }\n' "$T" > "$T/alsa"
-cat core/vaudio/asound.conf >>"$T/alsa"
+cat "${VA_CONFIG:-core/vaudio/asound.conf}" >>"$T/alsa"
 python3 - "$T" <<'PY'
 import sys,struct,wave
 with wave.open(sys.argv[1]+'/backing.wav','wb') as w:
@@ -27,7 +31,7 @@ trap 'kill "$sp" 2>/dev/null || true; wait "$sp" || true; rm -rf "$T"' EXIT
 sleep .15
 python3 - "$T" <<'PY'
 import sys,socket,struct,errno
-for req,code in [(8,errno.ENODEV),(9,errno.EACCES),(11,errno.EACCES)]:
+for req,code in [(13,errno.ENODEV),(8,errno.ENODEV),(9,errno.EACCES),(11,errno.EACCES)]:
  with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as s:
   s.settimeout(2)
   s.connect(sys.argv[1]+'/va')
@@ -35,7 +39,16 @@ for req,code in [(8,errno.ENODEV),(9,errno.EACCES),(11,errno.EACCES)]:
   assert struct.unpack('III',s.recv(12))[:2]==(3,code)
 PY
 echo 1 >"$T/mic"
-if [ "${OVERDUB:-0}" = 1 ]; then
+if [ "${GUITAR:-0}" = 1 ]; then
+ set --
+ start="450 click 795 482
+650 click 496 563
+790 click 460 560
+1000 click 780 365
+1140 click 690 560
+1360 click 525 365"
+ stop="1650 click 690 560"
+elif [ "${OVERDUB:-0}" = 1 ]; then
  set -- "$T/backing.wav"
  start="500 click 685 194"
  stop="1450 info"
@@ -54,12 +67,23 @@ $stop
 2800 info
 3050 quit
 END
-HH_LOOK="$T" "$B/hh" "$T/sock" /usr/share/fonts/inter "$T/script" 1440 900 >"$T/hh.log" 2>&1 &
+HH_LOOK="$T" "$B/hh" "$T/sock" /usr/share/fonts/inter "$T/script" "$((1440*HH_SCALE))" "$((900*HH_SCALE))" >"$T/hh.log" 2>&1 &
 hp=$!
 sleep .15
 VAUDIO_SOCKET="$T/va" HOME="$T" XDG_RUNTIME_DIR="$T/sock" WAYLAND_DISPLAY=wayland-0 VWIN_LOOK_DIR="$T" ALSA_CONFIG_PATH="$T/alsa" timeout 5 "$APP" "$@" &
 ap=$!
-if [ "${OVERDUB:-0}" = 1 ]; then
+if [ "${GUITAR:-0}" = 1 ]; then
+ sleep .94
+ # A second, normal capture client must never receive the guitar stream.
+ python3 - "$T/va" <<'PYTHON'
+import socket,sys,struct,errno
+with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as s:
+    s.settimeout(2)
+    s.connect(sys.argv[1])
+    s.send(struct.pack('III',8,1,8192))
+    assert struct.unpack('III',s.recv(12))[:2]==(3,errno.EBUSY)
+PYTHON
+elif [ "${OVERDUB:-0}" = 1 ]; then
  sleep .95
  echo 0 >"$T/mic"
 fi
@@ -70,6 +94,15 @@ python3 - "$T" <<'PY'
 import sys,struct
 import os
 data=open(sys.argv[1]+'/Downloads/Song.vmedia','rb').read()
+if os.getenv('GUITAR')=='1':
+    assert data.startswith(b'VMP1') and struct.unpack_from('<q',data,4)==(1,)
+    out=open(sys.argv[1]+'/out','rb').read()
+    # The sink also records silence after stop. Count actual monitor audio.
+    assert sum(bool(a or b) for a,b in struct.iter_unpack('<ii',out))>48000*.65
+    assert struct.pack('<hh',2048,-2048)*100 not in data
+    assert 48000*4*.25<len(data)<48000*4*.85
+    print('USB guitar monitor, tone switch and processed take passed')
+    sys.exit()
 if os.getenv('OVERDUB')=='1':
     assert struct.unpack_from('<q',data,4)==(2,)
     assert struct.pack('<ii',1000<<16,-1000<<16)*1000 in open(sys.argv[1]+'/out','rb').read()

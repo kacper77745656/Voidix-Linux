@@ -303,7 +303,7 @@ static int connect_server(struct vp *vp, int capture)
 	if (s < 0) return -errno;
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-	struct va_msg m = { capture ? VA_HELLO_CAPTURE : VA_HELLO_PLAYBACK32, VA_VERSION, VA_RING_FRAMES };
+	struct va_msg m = { capture==2 ? VA_HELLO_GUITAR : capture ? VA_HELLO_CAPTURE : VA_HELLO_PLAYBACK32, VA_VERSION, VA_RING_FRAMES };
 	if (connect(s, (struct sockaddr *)&a, sizeof a) || send(s, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) {
 		int e = errno;
 		close(s);
@@ -343,22 +343,25 @@ SND_PCM_PLUGIN_DEFINE_FUNC(voidix)
 {
 	(void)root;
 	(void)mode;
+	long guitar=0;
 	snd_config_iterator_t i, next;
 	snd_config_for_each(i, next, conf) {
 		snd_config_t *n = snd_config_iterator_entry(i);
 		const char *id;
 		if (snd_config_get_id(n, &id) < 0) continue;
 		if (!strcmp(id, "comment") || !strcmp(id, "type") || !strcmp(id, "hint")) continue;
+		if (!strcmp(id,"guitar") && !snd_config_get_integer(n,&guitar) && guitar==1) continue;
 		SNDERR("Unknown field %s", id);
 		return -EINVAL;
 	}
 	int capture = stream == SND_PCM_STREAM_CAPTURE;
+	if (guitar && !capture) return -EINVAL;
 	struct vp *vp = calloc(1, sizeof *vp);
 	if (!vp) return -ENOMEM;
 	vp->capture = capture;
 	vp->sock = -1;
 	vp->ev = capture ? -1 : eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK);  /* playing: starts readable (not running) */
-	int err = !capture && vp->ev < 0 ? -errno : connect_server(vp, capture);
+	int err = !capture && vp->ev < 0 ? -errno : connect_server(vp, guitar ? 2 : capture);
 	if (err < 0) {
 		if (vp->ev >= 0) close(vp->ev);
 		free(vp);
