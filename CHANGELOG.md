@@ -2,7 +2,7 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Unreleased
+## m82 (2026-12-20, V-Media studio preview for m81)
 - V-Media adds VMP9 sound controls, four inserts per track, drawable and recordable automation, freeze and thaw, saved audio loops, WAV stems, a playback CPU meter and buffer settings. Optional local builds support LAME MP3 export and offline CHOW Tape and Airwindows processing.
 - V-Media adds an optional locally rendered sound library, strum, saved musical loops, a project key, 64-step patterns and per-lane drum sounds and swing. VMP7/8 projects with library sounds require the matching bank.
 - V-Media adds a resizable editor dock, on-demand loops, clip and track menus, VMP6 clip names and colours, peak metering and private crash recovery. Ctrl+S now saves a project. Use Export to render audio.
