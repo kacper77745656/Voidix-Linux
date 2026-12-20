@@ -1,10 +1,10 @@
 name        = voidix-core
-version     = 0.48
+version     = 0.49
 release     = 1
 description = System startup, storage, networking, power, audio and application isolation
 license     = TBD (Voidix); Spleen font BSD-2-Clause; Argon2 CC0-1.0 OR Apache-2.0; Mbed TLS Apache-2.0
-source      = voidix-core-0.48.tar.gz
-sha256      = 39c5cac8ccd41ff5936ef19982709997e305efd6e62f64167eb0067bf772871a
+source      = voidix-core-0.49.tar.gz
+sha256      = 55b0f06a3235a87bb5ab6b125cbaa218d3f64f0e6afb62fd25deecf7e0d926d2
 needs       = alsa-lib passt
 build-needs = argon2 mbedtls alsa-lib
 # vunlock links Argon2 and Mbed TLS statically (it runs from the boot file);

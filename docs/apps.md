@@ -58,58 +58,79 @@ It saves automatically, leaving embedded tags untouched.
 
 ## V-Media
 
-**Open file** (Ctrl+O) lists PCM WAVs and .vmedia projects in Downloads. Files also opens
-recordings from Gallery and copies them into Downloads for the sandbox. **Add** starts a
-song with an audio file, microphone recording, beat creator or software instrument.
+**+ Add** opens an instrument and recording chooser below the arrangement. Choose
+**Listen** to hear a sound, then click its tile to add a track. **Loops** previews six
+editable starter patterns at project tempo. Larger windows show these in **Sound** too.
+**Open file** (Ctrl+O) browses Downloads and its subfolders. You can also drop a recording
+or MIDI file from Files. Open a .vmedia project in an empty window.
 
 ### Arrangement and recording
 
-- Use **+ Add**, Ctrl+O or a WAV drop to add audio at the cursor. The first file sets the
-  project rate, channel count and export depth. Add up to eight tracks at that rate. A mono
-  project mixes stereo inputs down to mono. A song starting with an instrument uses stereo
-  48 kHz, 24-bit PCM. The arrangement fits up to eight rows.
-  Scroll over the timeline or use **More** to reach hidden tracks. Click a track name to
-  select it. Each header has mute (M), solo (S) and a level slider. Collapse the active
-  bottom panel to see more rows. The Add menu is also available in a spare row.
-- A single waveform shows the peak range of both channels. Click to place the cursor, drag
-  to select and use **Zoom** to enlarge a selection. F fits the arrangement. Left and Right
-  move one frame. Shift+Left and Shift+Right adjust the selection end. Esc clears the range.
-- Select **Cut** (C), hover over a region to preview the split and click to cut it. Esc
-  exits the tool. Ctrl+B splits at the playhead. Drag a clip header to move it, or drag an end dot
-  inwards to fade that edge. **Duplicate** (Ctrl+D) inserts a copy after the range. **Crossfade**
-  overlaps the nearest adjacent pair by up to 20 ms. **Trim** (Ctrl+T) keeps the selection.
-  Delete closes the gap on the selected track. Edits leave the original recordings untouched.
-  Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. The limits are 128 clips and 128 undo steps.
-- Space starts or stops preview. **Loop** repeats the selection or the range from the cursor
-  to the end. Each pass starts with fresh effect buffers. The playhead follows submitted
-  audio and can run ahead of the speakers. Click the current lower tab to collapse or expand.
-- Enable the system mic switch before choosing **Voice recording** in Add or pressing
-  the transport's red record button. Recording adds a stereo
-  16-bit take at the cursor. Existing tracks play at source speed without master effects.
-  Headphones help keep the backing out of the mic. Press Stop or Space to finish. The system
-  mic switch ends capture too. V-Media stays sandboxed and has no system mix capture access.
-  Keep the project open until the take is saved. Hardware timing and latency need verification.
+- The ruler counts bars and beats. The position display counts bars, beats and sixteenths.
+  Choose 40–240 BPM and 2/4, 3/4 or 4/4. Instrument regions follow tempo and meter.
+  Recordings stay in real time. Snap starts at 1/16. Choose a beat, a bar or Free in
+  **Snap**. Hold Alt for fine positioning. The Split guide uses the exact pointer position.
+- Import WAV, MP3, FLAC or Opus. The first track sets the rate and mix format. Later
+  imports are converted to the project rate. Stereo recordings mix down in a mono project.
+  A song starting with an instrument uses stereo 48 kHz, 24-bit PCM.
+- Scroll over the arrangement to reach hidden tracks. Click a name to select a track or
+  its pencil to rename and recolour it. Each header has mute, solo, volume and a peak meter.
+  Click the active panel tab to collapse it. The editor reserves space for its rows even
+  when only one track fits above it.
+- Click the ruler to place the playhead or drag a range. **Edit** includes Zoom selection.
+  F fits the arrangement. Left and Right move one frame. Shift+Left and Shift+Right
+  adjust the selection end. Esc clears the range.
+- Drag a region header to move it. Drag the right handle of an instrument region to
+  shorten or repeat it. Dashed dividers mark repeats. Drag the end dots of recorded
+  audio inwards to fade it. **Split** (C) shows a guide under the pointer. Click to
+  divide the region. Esc exits the tool. Ctrl+B splits at the playhead.
+- Ctrl+C copies a region. Ctrl+X removes it after copying if another region remains.
+  Ctrl+V pastes on the original track at the playhead. Ctrl+D duplicates. **Crossfade**
+  overlaps the nearest adjacent pair by up to 20 ms. Ctrl+T trims to the selection.
+  Delete closes the gap. Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes. The limits
+  are eight tracks, 128 clips and 128 undo steps.
+- Space starts or stops playback. **Loop** repeats the selection or the range from the
+  cursor to the end. The metronome plays during preview and overdubs. Loop previews,
+  instrument additions, tempo changes and project saving are available during playback.
+  Tempo changes restart playback at the corresponding position. Importing or starting
+  a microphone take stops preview. Each pass begins with fresh effects buffers.
+- Enable the system mic switch before choosing **Microphone** or the red transport button.
+  **Count-in** plays one bar before capture. Recording adds a stereo 16-bit take at the
+  cursor. Existing tracks play at source speed without master effects. Stop or Space
+  finishes the take. Switching the mic off also ends capture. Keep the project open
+  until saved. V-Media has no system mix capture access.
 
-### Mixer and patterns
+### Sound and Advanced
 
-The **Mixer** controls the selected track or the legacy shared pattern. Set level, pan,
-mute, solo and a shared 250 ms delay send. Clip gain applies to the clip at the cursor.
-Keep headroom on each strip. The mix is limited to the project PCM range before master effects.
-During playback the output meter turns red near full scale.
+Tracks start in **Sound**. Choose a kit or instrument, adjust swing or brightness and
+set Space for the room effect. **Advanced** opens the selected track's editor and
+additional tabs. **Mixer** shows named channels side by side with peak meters, volume,
+stereo pan, mute, solo, a 250 ms delay send and a short room send. Master volume has
+its own strip. **Automation** interpolates between 16 repeating volume points.
 
-Choose **Beat creator** in Add for an independent kick, snare and hat track. Choose Piano,
-Bass, Organ or Synth for an independent melodic track. Select its name to open the matching
-editor below the arrangement. The piano roll shows one octave at a time and the octave
-control transposes the track. Select the instrument name to cycle through the four sounds.
-Click a cell to toggle a sixteenth note. Notes in the same column play together. Choose
-pattern A–D to edit, then click a numbered bar to assign it. Bars sharing a letter play the
-same pattern. The eight bars repeat within the track's regions. A new instrument region
-extends to the current song end, or eight bars when starting at the end or in an empty song.
-The tempo ranges from 40 to 240 BPM. Tempo changes grid timing and synthesized notes while
-WAV clips keep their position in seconds. Existing projects retain their shared pattern,
-accessible through the Beats or Piano roll tabs on an audio track.
-**Automation** sets 16 repeating volume points for the selected track or pattern. Levels
-interpolate between points. Patterns, mixer levels and automation can change during playback.
+Select an instrument region and choose a pattern A–H. Regions with the same letter
+on one track share edits. The first four letters appear together, with a button to
+switch groups. Existing VMP3 arrangements open as individual bars where clip capacity
+and fades allow. Older shared patterns remain accessible through an audio track.
+
+- **Beats** has six lanes and three kits. Click the step count for a 1–32 step cycle.
+  Switch pages to edit steps beyond 16 and extend the region to hear longer patterns.
+  Click a drum name to change volume, pitch or sound. Cycle past the built-in sounds
+  to use the beginning of an imported recording as a sample. Mute that source track
+  if you only want to hear the pad. Hits end at the step boundary.
+- Scroll in **Piano roll** to reach five octaves. Choose chromatic, C major or C minor.
+  Scale lock highlights allowed notes and moves out-of-scale clicks down. Add single
+  notes or triads. Quantize moves offbeat sixteenths to the preceding eighth.
+  In either grid, click a velocity bar to set the strength of the whole column.
+- Enable **Typing keys** to play A W S E D F T G Y H U J K. **Setup** can enable
+  read-only MIDI input from the first available keyboard via vaudio. This remains
+  off until requested and closes on disable or exit. Notes advance step by step
+  while stopped or enter at the playing step within an instrument region.
+- Standard MIDI files (format 0 or 1, up to 4 MiB) import the first eight bars
+  of note attacks on the sixteenth grid. The first supported family determines
+  whether pitched parts are merged or channel 10 drums are used. Import reads
+  initial tempo and supported meter in an empty song. Sustains and controllers
+  are omitted.
 
 ### Master effects
 
@@ -132,15 +153,19 @@ master effects in preview and export. **Reset** restores master defaults.
 
 ### Saving
 
-**Save song** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
+**Save** (Ctrl+Shift+S) writes a self-contained .vmedia file to Downloads. It includes
 the **complete recordings, including muted and trimmed material**, current clips, effects,
-patterns and automation. Independent instrument tracks use VMP3 and store their notes
-and sounds without a recording payload. VMP1 and VMP2 projects remain compatible.
+patterns and automation. VMP4 stores the new regions and sound controls. VMP1–3 files still open.
+**Setup** can enable autosave. It writes a separate Recovery project in Downloads
+after edits when idle. It includes full source recordings. The status shows when
+recovery is pending, saving or complete.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 
-**Export WAV** (Ctrl+S) renders the whole arrangement for listening or sharing. The timeline
-uses source time and Length shows processed duration. With reverb or echo active, **Tail**
+**Export** (Ctrl+S) offers WAV, stereo 16-bit FLAC or MIDI. MIDI exports instrument
+and drum attacks with short, fixed note lengths. Overlapping events on one track
+can prevent MIDI export. WAV and FLAC render the whole mix. The lower time display
+shows processed duration. With reverb or echo active, **Tail**
 can extend the render by two seconds. Unprocessed cuts preserve PCM samples. The app supports
 16-, 24- and 32-bit integer PCM, RIFF and RF64. Export rebuilds the WAV header without metadata.
 A WAV export does not save editable project state.

@@ -603,6 +603,38 @@ static void hello(struct client *c, const struct va_msg *m, int capture, int mon
 	close(mfd);
 }
 
+/* The client never supplies a path. Only the first available raw MIDI input
+   is opened, on an explicit request from the V-Media application UID. */
+static void midi_input(struct client *c,const struct va_msg *m)
+{
+	if (m->a!=VA_VERSION || c->who!=WHO_APP || strcmp(c->app,"vmedia")) {
+		send_msg(c->fd,VA_ERR,EACCES,0,-1);
+		return;
+	}
+	DIR *dir=opendir("/dev/snd");
+	int input=-1;
+	if (dir) {
+		struct dirent *entry;
+		while ((entry=readdir(dir))) {
+			unsigned card,device;
+			char extra;
+			if (sscanf(entry->d_name,"midiC%uD%u%c",&card,&device,&extra)!=2) continue;
+			input=openat(dirfd(dir),entry->d_name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+			if (input<0) continue;
+			struct stat st;
+			if (!fstat(input,&st) && S_ISCHR(st.st_mode)) break;
+			close(input);
+			input=-1;
+		}
+		closedir(dir);
+	}
+	if (input<0) send_msg(c->fd,VA_ERR,ENODEV,0,-1);
+	else {
+		send_msg(c->fd,VA_OK,0,0,input);
+		close(input);
+	}
+}
+
 /* Read what a client sent. Returns 0, or -1 if it has gone (the client is dropped). */
 static void client_messages(struct client *c)
 {
@@ -616,6 +648,9 @@ static void client_messages(struct client *c)
 		}
 		if (r != sizeof m) continue;
 		switch (m.type) {
+		case VA_MIDI_INPUT:
+			midi_input(c,&m);
+			break;
 		case VA_HELLO:
 			if (!c->ring) hello(c, &m, 0, 0, 0);
 			break;

@@ -20,7 +20,9 @@ with wave.open(sys.argv[1]+'/Downloads/Test.wav','wb') as f:
 PY
 cat > "$T/script" <<END
 400 chord 29 24
-650 click 520 290
+550 click 520 290
+680 click 438 700
+780 click 540 700
 $(if [ "${FX:-0}" = eq ]; then
 cat <<'EQ'
 850 click 472 560
@@ -39,8 +41,8 @@ cat <<'FXSCRIPT'
 FXSCRIPT
 else
 cat <<'EDITS'
-950 down 510 410
-1050 move 930 410
+950 down 510 367
+1050 move 930 367
 1150 up
 1300 key 57
 1550 key 111
@@ -82,7 +84,7 @@ if os.getenv('FX') in ('1','eq'):
     assert (root/'preview').read_bytes()==b''.join(b'\0'+rendered[i:i+3] for i in range(0,len(rendered),3))
     print('V-Media',os.getenv('FX'),'preview matches export')
     sys.exit()
-a,b=[6*round((x-427)*96000/730) for x in (510,930)]
+a,b=[6*6000*round((x-479)*16/678) for x in (510,930)]
 assert pcm('Edited.wav')==src[:a]+src[b:]
 assert (root/'preview').read_bytes()==b''.join(b'\0'+src[i:i+3] for i in range(a,b,3))
 print('V-Media preview and export passed')

@@ -1,0 +1,70 @@
+/* Isolated tempo, pattern, portable sample, MIDI and codec checks. */
+#include "studio_io.h"
+#include "music_audio.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void)
+{
+	char dir[]="/tmp/studio.XXXXXX";
+	assert(mkdtemp(dir) && !chdir(dir));
+	struct song song={.bpm=120,.fx=DEFAULT_FX};
+	struct session d={.names={"Keys","Drums","Sample"}};
+	struct source fmt={.rate=44100,.channels=2,.bits=16,.stride=4,.frames=88200,.fd=-1};
+	for (int i=0;i<2;i++) {
+		d.sources[i]=fmt;
+		assert(add_track(&song,fmt.frames,0));
+		song.clips[i].pattern=1;
+	}
+	struct sequence *keys=song.sequence,*drums=keys+1;
+	*keys=(struct sequence){.instrument=PIANO_TRACK,.octave=1,.steps={1ULL<<62},.velocity={93}};
+	*drums=(struct sequence){.instrument=BEAT_TRACK,.octave=1,.steps={9},.swing=40,.kit=1};
+	assert(sequence_step(&song,song.clips+1,5513,fmt.rate,NULL)==0);
+	assert(sequence_step(&song,song.clips+1,8000,fmt.rate,NULL)==1);
+	assert(retime(&song,90,3) && song.length==88200);
+	assert(retime(&song,120,3) && song.length==66150);
+	assert(!retime(&song,0,4));
+	assert(beat_frame(44100,120,12)==66150);
+	assert(click_sample(10,44100,120,3)!=0);
+	assert(write_midi("notes.mid",&song,fmt.rate)==1 && write_midi("notes.mid",&song,fmt.rate)==-1);
+	struct sequence readback={0};
+	int bpm=100,beats=4;
+	assert(read_midi("notes.mid",&readback,&bpm,&beats)==1);
+	assert(readback.steps[0]==keys->steps[0] && readback.velocity[0]==93 && bpm==120 && beats==3);
+	assert(!truncate("notes.mid",18) && !read_midi("notes.mid",&readback,&bpm,&beats));
+	assert(!unlink("notes.mid"));
+	struct arrangement a={&d,&song,0,song.length,-1,NULL};
+	struct cut cut={.length=song.length};
+	struct render render={&fmt,&cut,0,song.length,DEFAULT_FX,NULL,arrange_stream,&a};
+	assert(write_flac("mix.flac",&render)==1 && write_flac("mix.flac",&render)==-1);
+	struct playback p={.decoding=1,.output_rate=48000,.path="mix.flac"};
+	p.output_fd=open("mix.pcm",O_CREAT|O_EXCL|O_RDWR,0600);
+	assert(p.output_fd>=0);
+	music_play(&p);
+	assert(!p.error && p.channels==2 && p.frames==72000);
+	assert(lseek(p.output_fd,0,SEEK_END)==72000*8);
+	close(p.output_fd);
+	assert(!unlink("mix.flac") && !unlink("mix.pcm"));
+	assert(save_mix(&render,"mix.wav")==1);
+	assert(wav_read(d.sources+2,"mix.wav") && add_track(&song,song.length,0));
+	assert(cache_hit(&d,2) && d.hit_len[2]==44100);
+	song.clips[1].pattern=8;
+	drums->pad_sound[0]=PADS+3;
+	drums->pad_gain[0]=-5;
+	drums->pad_pitch[0]=3;
+	drums->length[7]=32;
+	drums->steps[7*PATTERN_STEPS+31]=32;
+	song.mixer[1].room=43;
+	assert(project_save("song.vmedia",&d,&song)==1);
+	release_sources(&d,0,3);
+	assert(!unlink("mix.wav") && project_load("song.vmedia",&d,&song));
+	assert(song.mixer[1].room==43 && song.clips[1].pattern==8 && drums->steps[255]==32);
+	assert(d.hits[2] && drums->pad_gain[0]==-5 && drums->pad_pitch[0]==3 && drums->length[7]==32);
+	assert(voice(&d,1,.003,.1,0,drums)!=0);
+	release_sources(&d,0,3);
+	assert(!unlink("song.vmedia") && !chdir("/") && !rmdir(dir));
+	puts("Tempo, swing, MIDI, FLAC resampling, sample swap and VMP4 passed");
+}

@@ -27,6 +27,7 @@ static int64_t seek_bytes(void *ctx, int64_t offset, int whence)
 
 static void signal_ui(struct playback *p, char event)
 {
+	if (p->decoding) return;
 	while (write(p->notify,&event,1)<0 && errno==EINTR) {}
 }
 
@@ -60,6 +61,15 @@ static int play_frame(struct output *o, AVFrame *f)
 		int n=f->nb_samples-i;
 		if (n>1024) n=1024;
 		uint8_t *buf=(uint8_t *)o->samples;
+		if (p->decoding) {
+			int limit=1024LL*o->rate/p->output_rate;
+			if (n>limit) n=limit?limit:1;
+			int got=swr_convert(o->converter,&buf,1024,in,n);
+			if (got<0 || write(p->output_fd,buf,got*4*o->channels)!=got*4*o->channels) return 0;
+			o->sent+=got;
+			i+=n;
+			continue;
+		}
 		if (swr_convert(o->converter,&buf,n,in,n)!=n) return 0;
 		for (int k=0;k<n && !p->stop;) {
 			snd_pcm_sframes_t sent=snd_pcm_writei(o->pcm,o->samples+k*o->channels,n-k);
@@ -129,7 +139,9 @@ void *music_play(void *data)
 		p->error="Choose a mono or stereo recording.";
 		goto done;
 	}
-	if (swr_alloc_set_opts2(&o.converter,&dec->ch_layout,AV_SAMPLE_FMT_S32,o.rate,
+	if (!p->output_rate || !p->decoding) p->output_rate=o.rate;
+	p->channels=o.channels;
+	if (swr_alloc_set_opts2(&o.converter,&dec->ch_layout,AV_SAMPLE_FMT_S32,p->output_rate,
 	                        &dec->ch_layout,o.format,o.rate,0,NULL)<0 || swr_init(o.converter)<0) goto done;
 	p->duration=demux->duration>0 ? demux->duration : 0;
 	if (p->probe) { p->error=NULL; goto done; }
@@ -144,9 +156,9 @@ void *music_play(void *data)
 		avcodec_flush_buffers(dec);
 	}
 	if (p->stop) goto done;
-	if (snd_pcm_open(&o.pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
+	if (!p->decoding && (snd_pcm_open(&o.pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
 	    snd_pcm_set_params(o.pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,
-	                       o.channels,o.rate,1,200000)<0) {
+	                       o.channels,o.rate,1,200000)<0)) {
 		p->error="Cannot start audio. Check the output device.";
 		goto done;
 	}
@@ -167,7 +179,16 @@ void *music_play(void *data)
 		}
 		if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF) goto done;
 		if (eof) {
-			if (o.sent && !p->stop && snd_pcm_drain(o.pcm)>=0) p->error=NULL;
+			if (p->decoding) {
+				uint8_t *out=(uint8_t *)o.samples;
+				while (!p->stop) {
+					int got=swr_convert(o.converter,&out,1024,NULL,0);
+					if (got<0 || write(p->output_fd,out,got*4*o.channels)!=got*4*o.channels) goto done;
+					if (!got) break;
+					o.sent+=got;
+				}
+				if (o.sent && !p->stop) { p->frames=o.sent; p->error=NULL; }
+			} else if (o.sent && !p->stop && snd_pcm_drain(o.pcm)>=0) p->error=NULL;
 			break;
 		}
 	}

@@ -2,21 +2,27 @@
 #define ARRANGE_H
 #include "mediafx.h"
 
-enum { TRACKS=8, CLIPS=128, STEPS=16, BANKS=4, BARS=8, NOTES=13, DRUMS=3 };
+enum { TRACKS=8, CLIPS=128, STEPS=16, BANKS=4, BARS=8, NOTES=13, DRUMS=3, PITCHES=60, PADS=6, PATTERNS=8, PATTERN_STEPS=32 };
 #define MAX_FRAMES ((Frame)1<<45)
 struct clip {
 	Frame at, start, len, fadein, fadeout;
-	int track, gain;
+	int track, gain, pattern; /* 0 follows the original sequence, 1–8 loop one bank. */
 };
-struct strip { int gain, pan, mute, solo, send, automation[STEPS]; };
-enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK };
+struct strip { int gain, pan, mute, solo, send, room, automation[STEPS]; };
+enum instrument { AUDIO_TRACK, BEAT_TRACK, PIANO_TRACK, BASS_TRACK, ORGAN_TRACK, SYNTH_TRACK, BELL_TRACK, PLUCK_TRACK, PAD_TRACK, REED_TRACK };
 struct sequence {
-	int instrument, octave;
-	unsigned steps[BANKS*STEPS], bars[BARS];
+	int instrument, octave, kit, swing, brightness;
+	int pad_gain[PADS], pad_pitch[PADS], pad_sound[PADS];
+	int length[PATTERNS];
+	uint64_t steps[PATTERNS*PATTERN_STEPS];
+	unsigned bars[BARS];
+	unsigned char velocity[PATTERNS*PATTERN_STEPS];
 };
 struct song {
 	Frame length, a,b;
-	int tracks,n,bpm;
+	int tracks,n,bpm, beats, master;
+	int color[TRACKS];
+	char title[TRACKS][48];
 	struct clip clips[CLIPS];
 	struct strip mixer[TRACKS+1];
 	unsigned steps[BANKS*STEPS], bars[BARS];
@@ -26,6 +32,8 @@ struct song {
 struct session {
 	struct source sources[TRACKS];
 	char names[TRACKS][256];
+	float *hits[TRACKS];
+	int hit_len[TRACKS];
 };
 struct arrangement {
 	const struct session *session;
@@ -33,7 +41,20 @@ struct arrangement {
 	Frame a,b;
 	int lane; /* -1 renders the master. Other lanes feed the waveform scanner. */
 	void (*update)(struct song *);
+	void (*level)(int track,int peak);
+	int click;
 };
+static inline int bar_beats(const struct song *s) { return s->beats?s->beats:4; }
+static inline int pattern_steps(const struct song *s,const struct sequence *q,int bank)
+{
+	return q->length[bank]?q->length[bank]:bar_beats(s)*4;
+}
+Frame beat_frame(int rate,int bpm,Frame step);
+int sequence_step(const struct song *,const struct clip *,Frame local,int rate,double *phase);
+int cache_hit(struct session *,int track);
+double voice(const struct session *,uint64_t mask,double t,double remaining,Frame frame,const struct sequence *seq);
+double click_sample(Frame frame,int rate,int bpm,int beats);
+int retime(struct song *,int bpm,int beats);
 enum operation { TRIM, REMOVE, SPLIT, DUPLICATE, CROSSFADE, MOVE };
 int arrange(struct song *,int track,int op,Frame amount);
 int split_clip(struct song *,int clip,Frame at);

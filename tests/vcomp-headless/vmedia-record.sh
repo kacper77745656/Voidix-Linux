@@ -37,12 +37,12 @@ PY
 echo 1 >"$T/mic"
 if [ "${OVERDUB:-0}" = 1 ]; then
  set -- "$T/backing.wav"
- start="500 click 910 246"
+ start="500 click 685 194"
  stop="1450 info"
 else
  set --
- start="450 click 720 526
-650 click 920 297"
+ start="450 click 795 482
+650 click 972 474"
  stop="1450 key 57"
 fi
 cat >"$T/script" <<END

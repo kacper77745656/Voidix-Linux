@@ -26,18 +26,20 @@ desktop() {
  grep -q '^hh: 0 windows' "$T/hh.log"
 }
 cat >"$T/script" <<END
-480 click 318 287
-730 click 510 290
-950 click 510 290
-1300 click 790 410
-1470 chord 29 48
-1670 click 804 248
-1900 click 549 706
-2100 click 445 520
-2300 click 665 701
-2500 click 535 631
-2700 click 786 702
-2850 click 585 613
+400 click 317 289
+590 click 355 525
+820 click 510 290
+1100 click 790 420
+1270 chord 29 48
+1450 click 445 241
+1610 click 820 430
+1800 click 436 706
+1980 click 770 700
+2170 click 492 480
+2350 click 870 701
+2500 click 573 600
+2680 click 990 702
+2850 click 585 589
 3050 chord 29 42 31
 3290 key 28
 3650 chord 29 31

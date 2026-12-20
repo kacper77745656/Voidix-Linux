@@ -7,6 +7,8 @@ T=$(mktemp -d /tmp/vmedia-tracks.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/Downloads" "$T/look"
 printf 'palette 4\nanim off\n' > "$T/look/look"
+echo 'pcm.!default { type null }' > "$T/alsa"
+export ALSA_CONFIG_PATH="$T/alsa"
 s=${HH_SCALE:-1}
 desktop() {
     run="$T/$1"
@@ -22,15 +24,18 @@ desktop() {
     grep -q '^hh: 0 windows' "$T/hh.log"
 }
 cat >"$T/script" <<END
-400 click 720 526
-800 click 480 382
-1200 click 455 520
-1450 click 320 290
-1850 click 800 416
-2380 click 455 625
-2600 click 610 246
-2800 move 800 337
-3100 click 800 337
+400 click 795 482
+680 click 590 366
+920 click 562 703
+1160 click 495 446
+1460 click 320 289
+1700 click 590 518
+2140 click 560 701
+2380 click 498 608
+2490 click 318 701
+2650 click 518 240
+2800 move 570 337
+3100 click 570 337
 3400 chord 29 42 31
 3600 key 28
 4000 chord 29 31
@@ -45,24 +50,24 @@ python3 - "$T" <<'PY'
 import pathlib, struct, sys, wave
 root=pathlib.Path(sys.argv[1])
 data=(root/'Downloads/Song.vmedia').read_bytes()
-assert data[:4]==b'VMP3'
+assert data[:4]==b'VMP4'
 def fields(offset, n):
     return struct.unpack_from('<'+'q'*n, data, 4+offset*8)
 assert fields(0, 3)==(2, 3, 120)
 # Track count, clip count, tempo, effects, and the legacy pattern precede track sequences.
 offset=3+2+4+20+9+64+8
-assert fields(offset, 3)==(1, 4, 1)
-assert fields(offset+74, 3)==(2, 4, 8)
-# Each sequence has type, octave, 64 steps and eight bar assignments.
+assert fields(offset, 3)==(1, 1, 1)
+assert fields(offset+266, 3)==(2, 1, 1<<39)
+# Each sequence has type, octave, 256 steps and eight bar assignments.
 # The mixer metadata follows the two sequences and precedes the clip records.
-offset+=2*74+9*(5+16)
+offset+=2*266+9*(5+16)
 clips=[fields(offset+i*7, 7) for i in range(3)]
 assert clips[0][0]==clips[1][0]==0 and clips[2][0]==1
 assert clips[0][1]==0 and clips[0][3]==clips[1][1]==clips[1][2]
-assert clips[0][3]==round((800-427)*768000/730)
-assert clips[0][3]+clips[1][3]==768000
+assert clips[0][3]==round((570-479)*384000/678)
+assert clips[0][3]+clips[1][3]==96000
 with wave.open(str(root/'before.wav'),'rb') as w:
-    assert w.getparams()[:4]==(2,3,48000,768000)
+    assert w.getparams()[:4]==(2,3,48000,96000)
     assert any(w.readframes(6000))
 PY
 cat >"$T/script" <<END
@@ -74,4 +79,4 @@ cat >"$T/script" <<END
 END
 desktop after "$T/Downloads/Song.vmedia"
 cmp "$T/before.wav" "$T/Downloads/Edited.wav"
-echo 'V-Media Add, beat and piano tracks, pointer cut and portable project round trip passed'
+echo 'V-Media Add, beat and piano tracks, pointer split and portable project round trip passed'

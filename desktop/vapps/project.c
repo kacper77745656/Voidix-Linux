@@ -1,8 +1,9 @@
-/* VMP1–3: little-endian 64-bit fields, then length-delimited names and inline PCM.
+/* VMP1–4: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
    No project-supplied path is opened. Validate all counts before using them. */
 #include "arrange.h"
 #include <errno.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
@@ -12,7 +13,33 @@ void release_sources(struct session *d,int first,int end)
 	for (int i=first;i<end;i++) {
 		if (d->sources[i].fd>=0) close(d->sources[i].fd);
 		d->sources[i].fd=-1;
+		free(d->hits[i]);
+		d->hits[i]=NULL;
+		d->hit_len[i]=0;
 	}
+}
+
+/* Cache the first second of an imported drum sample outside the render loop. */
+int cache_hit(struct session *d,int id)
+{
+	if (id<0 || id>=TRACKS || d->sources[id].fd<0) return 0;
+	if (d->hits[id]) return 1;
+	struct source *src=&d->sources[id];
+	int n=src->frames<src->rate?src->frames:src->rate;
+	float *v=calloc(n+1,sizeof *v);
+	if (!v) return 0;
+	unsigned char buf[8192];
+	for (int i=0;i<n;) {
+		int count=n-i<1024?n-i:1024;
+		int bytes=count*src->stride;
+		if (pread(src->fd,buf,bytes,src->offset+i*src->stride)!=bytes) { free(v); return 0; }
+		for (int j=0;j<count;j++,i++)
+			for (int c=0;c<src->channels;c++)
+				v[i]+=sample32(buf+j*src->stride+c*src->bits/8,src->bits)/(2147483648.*src->channels);
+	}
+	d->hit_len[id]=n;
+	d->hits[id]=v;
+	return 1;
 }
 
 struct io { int fd,writing; };
@@ -47,12 +74,15 @@ static int metadata(struct io io,struct song *s,int version)
 	for (int i=0;i<BARS;i++) FIELD(s->bars[i],0,BANKS-1);
 	if (version>=3) for (int i=0;i<s->tracks;i++) {
 		struct sequence *seq=&s->sequence[i];
-		FIELD(seq->instrument,AUDIO_TRACK,SYNTH_TRACK);
+		FIELD(seq->instrument,AUDIO_TRACK,(version>=4?REED_TRACK:SYNTH_TRACK));
 		if (!seq->instrument) continue;
-		FIELD(seq->octave,2,6);
-		for (int k=0;k<BANKS*STEPS;k++) {
-			if (seq->instrument==BEAT_TRACK) FIELD(seq->steps[k],0,7);
-			else { FIELD(seq->steps[k],0,65528); if (seq->steps[k]&7) return 0; }
+		FIELD(seq->octave,(version>=4?1:2),6);
+		int patterns=version>=4?PATTERNS:BANKS;
+		int stride=version>=4?PATTERN_STEPS:STEPS;
+		for (int j=0;j<patterns*stride;j++) {
+			int k=j/stride*PATTERN_STEPS+j%stride;
+			if (seq->instrument==BEAT_TRACK) FIELD(seq->steps[k],0,(version>=4?63:7));
+			else { FIELD(seq->steps[k],0,(version>=4?INT64_MAX:65528)); if (seq->steps[k]&7) return 0; }
 		}
 		for (int k=0;k<BARS;k++) FIELD(seq->bars[k],0,BANKS-1);
 	}
@@ -74,6 +104,35 @@ static int metadata(struct io io,struct song *s,int version)
 		FIELD(c->fadein,0,c->len);
 		FIELD(c->fadeout,0,c->len);
 		FIELD(c->gain,-36,12);
+	}
+	if (version>=4) {
+		FIELD(s->beats,0,4);
+		if (s->beats==1) return 0;
+		FIELD(s->master,-60,12);
+		for (int i=0;i<s->tracks;i++) {
+			struct sequence *q=&s->sequence[i];
+			FIELD(s->color[i],0,TRACKS);
+			if (!data(io,s->title[i],sizeof s->title[i]) || s->title[i][47]) return 0;
+			FIELD(s->mixer[i].room,0,100);
+			FIELD(q->kit,0,2);
+			for (int d=0;d<PADS;d++) {
+				FIELD(q->pad_gain[d],-60,12);
+				FIELD(q->pad_pitch[d],-12,12);
+				FIELD(q->pad_sound[d],0,PADS+s->tracks);
+			}
+			for (int b=0;b<PATTERNS;b++) FIELD(q->length[b],0,PATTERN_STEPS);
+			FIELD(q->swing,0,60);
+			FIELD(q->brightness,0,100);
+			if (!q->instrument) continue;
+			if (!data(io,q->velocity,sizeof q->velocity)) return 0;
+			for (int k=0;k<PATTERNS*PATTERN_STEPS;k++) if (q->velocity[k]>127) return 0;
+		}
+		for (int i=0;i<s->n;i++) {
+			struct clip *c=&s->clips[i];
+			FIELD(c->pattern,0,PATTERNS);
+			if (c->pattern && !s->sequence[c->track].instrument) return 0;
+			if (c->start>MAX_FRAMES-c->len) return 0;
+		}
 	}
 	extent(s);
 	FIELD(s->a,0,s->length);
@@ -104,7 +163,8 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	if (io.fd<0) return errno==EEXIST?-1:0;
 	int version=1;
 	for (int i=ADVANCED;i<PARAMS;i++) if (s.fx.v[i]) version=2;
-	for (int i=0;i<s.tracks;i++) if (s.sequence[i].instrument) version=3;
+	for (int i=0;i<s.tracks;i++) if (s.sequence[i].instrument || s.title[i][0] || s.color[i] || s.mixer[i].room) version=4;
+	if (s.master || s.beats) version=4;
 	char magic[]="VMP1";
 	magic[3]='0'+version;
 	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
@@ -141,7 +201,7 @@ int project_load(const char *path,struct session *d,struct song *song)
 	struct session loaded={0};
 	int opened=0;
 	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='3' && metadata(io,&s,magic[3]-'0');
+	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='4' && metadata(io,&s,magic[3]-'0');
 	for (int i=0;ok && i<s.tracks;i++) {
 		struct source *src=loaded.sources+i;
 		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }
@@ -159,7 +219,11 @@ int project_load(const char *path,struct session *d,struct song *song)
 	}
 	for (int i=0;ok && i<s.n;i++) {
 		struct clip c=s.clips[i];
-		ok=c.start+c.len<=loaded.sources[c.track].frames;
+		ok=s.sequence[c.track].instrument || c.start+c.len<=loaded.sources[c.track].frames;
+	}
+	for (int i=0;ok && i<s.tracks;i++) for (int pad=0;ok && pad<PADS;pad++) {
+		int id=s.sequence[i].pad_sound[pad]-PADS-1;
+		if (id>=0) ok=cache_hit(&loaded,id);
 	}
 	ok=ok && lseek(io.fd,0,SEEK_CUR)==st.st_size;
 	close(io.fd);

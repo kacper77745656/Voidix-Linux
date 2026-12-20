@@ -2,6 +2,12 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m80 (2026-12-20, local preview for m78 or m79)
+- V-Media adds musical time, grid snap, metronome, count-in, draggable pattern regions with repeat handles, Split, clipboard editing and a loop browser. Sound opens first. Advanced gives the editor priority in small windows.
+- Eight instrument presets, three drum kits, six adjustable drum lanes, velocity, scale lock, chords and side-by-side mixer channels. Add and preview loops, change tempo and save while playing.
+- Import MP3, FLAC, Opus and MIDI. Export WAV, FLAC or MIDI. Optional recovery projects include full recordings. VMP1–3 files still open [voidix-desktop].
+- V-Media can opt into read-only hardware MIDI input through vaudio. The sandbox keeps device paths hidden [voidix-core].
+
 ## m79 (2026-12-20, local preview for m78)
 - V-Media's Add menu creates audio, voice recording, drum or piano roll tracks. The arrangement stays visible above the beat and note editors. Piano, bass, organ and synth voices have their own patterns, octave, mixer and regions.
 - The Cut tool previews the split position under the pointer and splits the clicked region. The new instrument tracks can be moved, cut, mixed, saved and exported along with audio tracks. Existing VMP1 and VMP2 projects still open [voidix-desktop].

@@ -72,6 +72,7 @@ enum {
 	VA_HELLO_MONITOR = 9,  /* app -> vaudio: like VA_HELLO_CAPTURE, to listen to the mix (what the speakers get). VA_ERR with EACCES
 	                          if the app may not. */
 	VA_HELLO_PLAYBACK32 = 10, /* 32-bit playback; VA_OK has the same fields */
+	VA_MIDI_INPUT = 12, /* V-Media only. VA_OK carries a read-only raw MIDI descriptor. */
 	VA_HELLO_MONITOR32 = 11,  /* 32-bit mix before device volume; same trust checks */
 };
 

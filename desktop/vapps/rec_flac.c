@@ -184,7 +184,7 @@ size_t flac_frame(struct flac *f, const int16_t *pcm, uint32_t n, uint8_t *out)
 	bw_put(&w, 1, 0);                                          /* fixed block size */
 	int small = n != FLAC_BLOCK;
 	bw_put(&w, 4, small ? 7 : 12);                             /* 4096 frames, or the count in 16 bits after the number */
-	bw_put(&w, 4, 10);                                         /* 48000 Hz */
+	bw_put(&w, 4, f->rate ? 0 : 10); /* STREAMINFO or 48000 Hz */
 	bw_put(&w, 4, (uint32_t)assign[a]);
 	bw_put(&w, 3, 4);                                          /* 16 bits a sample */
 	bw_put(&w, 1, 0);
@@ -212,7 +212,7 @@ void flac_streaminfo(const struct flac *f, uint8_t out[34])
 	bw_put(&w, 16, FLAC_BLOCK);
 	bw_put(&w, 24, f->min_size);
 	bw_put(&w, 24, f->max_size);
-	bw_put(&w, 20, FLAC_RATE);
+	bw_put(&w, 20, f->rate ? f->rate : FLAC_RATE);
 	bw_put(&w, 3, 1);                                          /* 2 channels */
 	bw_put(&w, 5, 15);                                         /* 16 bits */
 	bw_put(&w, 4, (uint32_t)(f->samples >> 32));

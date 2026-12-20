@@ -13,6 +13,7 @@
 #define FLAC_MAX_FRAME (FLAC_BLOCK * 2 * 3 + 64)   /* more than a frame can take (verbatim 17-bit side channel) */
 
 struct flac {
+	uint32_t rate; /* zero selects the recorder default */
 	uint64_t frame_no;                 /* FLAC frames written */
 	uint64_t samples;                  /* sound frames (left + right) coded */
 	uint32_t min_size, max_size;       /* of the FLAC frames (bytes) */

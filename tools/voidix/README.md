@@ -85,3 +85,17 @@ HH_SCALE=2 sh tests/vcomp-headless/vmedia-tracks.sh
 sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```
+
+For m80, check the studio formats and live controls as well. The live test passes
+a read-only pipe over a private socket to simulate a keyboard. It uses a null
+audio output and a temporary Downloads directory.
+
+```sh
+cc -Idesktop/vapps -Icore tests/studio_io.c desktop/vapps/arrange.c \
+  desktop/vapps/project.c desktop/vapps/editwav.c desktop/vapps/mediafx.c \
+  desktop/vapps/studio_io.c desktop/vapps/rec_flac.c desktop/vapps/music_audio.c \
+  $EXTRA_LDFLAGS -lm -lavfilter -lavformat -lavcodec -lswresample -lavutil -lasound -o "$T/studio"
+"$T/studio"
+sh tests/vcomp-headless/vmedia-live.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-live.sh
+```
