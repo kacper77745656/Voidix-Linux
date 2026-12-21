@@ -367,10 +367,13 @@ static Audio spectral(const Audio &x, int channels, int rate, double scale, int 
 	return out;
 }
 
+struct Refinement { double magnitude, bass, treble; };
+
 // One stereo-linked magnitude projection. The original spectrum is sampled
 // on the same time map as synthesis, but at an independent resolution.
 static void refine(Audio &out, const Audio &in, int channels, double scale, int size,
-                   int phaseHop, const vector<double> &stabilityByHop)
+                   int phaseHop, const vector<double> &stabilityByHop,
+                   int rate, Refinement strength)
 {
 	int bins=size/2, hop=size/4, length=out.size()/channels;
 	signalsmith::linear::RealFFT<double> fft(size);
@@ -378,6 +381,16 @@ static void refine(Audio &out, const Audio &in, int channels, double scale, int 
 	vector<double> power(bins), target(bins);
 	vector<Complex> spectrum(bins*channels), source(bins*channels);
 	for (int j=0;j<size;j++) window[j]=.5-.5*cos(tau*j/size);
+	// Use the same crossover in Hz as the two analysis windows. A
+	// stronger early projection helps separate overlapping fundamentals.
+	vector<double> direction;
+	if (channels==2 && (strength.bass || strength.treble)) {
+		direction.resize(bins);
+		for (int k=1;k<bins;k++) {
+			double bass=std::clamp((850.-double(k)*rate/size)/180.,0.,1.);
+			direction[k]=strength.treble+bass*(strength.bass-strength.treble);
+		}
+	}
 	for (int y=0;y<length+bins;y+=hop) {
 		analyse(in,channels,lround(y/scale),window,fft,block,source,target);
 		analyse(out,channels,y,window,fft,block,spectrum,power);
@@ -386,15 +399,15 @@ static void refine(Audio &out, const Audio &in, int channels, double scale, int 
 		double steady=stabilityByHop[y/phaseHop];
 		for (int k=0;k<bins;k++) {
 			double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.6,1.5);
-			gain+=steady*(1-gain);
+			gain=1+strength.magnitude*(1-steady)*(gain-1);
 			for (int c=0;c<channels;c++) spectrum[c*bins+k]*=gain;
 			// Nudge the stereo vector toward its projection on the input
 			// direction. The orthogonal component shrinks by (1-adjust),
 			// so compensate its lost power without changing the joint gain.
 			// Bin zero packs two unrelated real frequencies.
-			if (k && channels==2 && power[k]>1e-12 && target[k]>1e-12) {
+			if (k && !direction.empty() && power[k]>1e-12 && target[k]>1e-12) {
 				Complex dot=spectrum[k]*std::conj(source[k])+spectrum[k+bins]*std::conj(source[k+bins]);
-				double adjust=.15*(1-steady);
+				double adjust=direction[k]*(1-steady);
 				double similarity=std::clamp(std::norm(dot)/(target[k]*power[k]*gain*gain),0.,1.);
 				double compensation=1/sqrt(1-adjust*(2-adjust)*(1-similarity));
 				for (int c=0;c<2;c++) {
@@ -467,20 +480,28 @@ Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double
 		int size=windowSize(rate,.08), hop=int(size/32*std::min(1.,scale));
 		vector<double> stability;
 		middle=spectral(bed,channels,rate,scale,length,size,hop,stability);
-		// Extrapolate the change from the last pair of projections.
-		// Limit each gain more tightly as the correction is repeated.
+		// Start with shorter windows to follow moving harmonics. Then
+		// resolve nearby partials while retaining the short texture pass.
 		Audio previous=middle;
-		for (int pass=0;pass<4;pass++) {
+		for (int pass=0;pass<6;pass++) {
 			if (pass) {
 				for (size_t i=0;i<middle.size();i++) {
 					double v=middle[i];
-					middle[i]+=.65*(v-previous[i]);
+					middle[i]+=.75*(v-previous[i]);
 					previous[i]=v;
 				}
 			}
-			refine(middle,bed,channels,scale,size,hop,stability);
-			refine(middle,bed,channels,scale,size/4,hop,stability);
+			// Relax the bass constraint as the voices separate. Keep
+			// upper partials anchored throughout to limit pre-echo.
+			Refinement strength{1.,.32*(1-.1*pass),.16};
+			refine(middle,bed,channels,scale,pass<2?size/2:size,hop,stability,rate,strength);
+			refine(middle,bed,channels,scale,size/4,hop,stability,rate,strength);
 		}
+		// The source is a closer long-window target near unity stretch.
+		// Taper to half a step by three semitones of stretch, where a
+		// full correction increased short-window error. Leave pan alone.
+		double amount=std::max(.5,1-2*std::abs(std::log2(scale)));
+		refine(middle,bed,channels,scale,size,hop,stability,rate,{amount,0,0});
 		if (keepFormants && pitch!=1)
 			preserveFormants(middle,bed,channels,rate,pitch,scale,size/2,previous);
 		for (size_t i=0;i<middle.size();i++) middle[i]+=hits[i];

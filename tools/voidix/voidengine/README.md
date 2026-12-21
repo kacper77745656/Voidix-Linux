@@ -29,14 +29,16 @@ python3 "$lab/listen.py" "$out/sets"
 
 The build runs the DSP checks, including `quality` for vibrato, six chord
 fundamentals, 12 stereo crossings, rapid clicks and noise bursts. It also
-runs six vowel cases and checks for spillover, bypass and stereo routing. For a
-blind comparison with the previous adaptive version, build it separately
-and substitute its `compare` for the waveform control. Use `f02ccb5`
-instead of `f0f2132` for the original spectral implementation.
+runs six vowel cases and checks for spillover, bypass and stereo routing.
+Run `"$out/quality" --full` for 36 additional crossings with different
+relative phases, pan positions and glide speeds. For a blind comparison
+with the previous refinement, build it separately and substitute its
+`compare` for the waveform control. Use `f02ccb5` instead of `2adbc95`
+for the original spectral implementation.
 
 ```sh
 mkdir "$out/original"
-git archive f0f2132 "$lab" desktop/vapps | tar -x -C "$out/original"
+git archive 2adbc95 "$lab" desktop/vapps | tar -x -C "$out/original"
 sh "$out/original/$lab/build.sh" "$out/control"
 python3 "$lab/listen.py" "$out/blind" --build "$out/compare" \
     --control "$out/control/compare" --shifts -1 1 -3 3 --sources voice.raw mix.raw
@@ -83,17 +85,25 @@ enables m88 formant compensation. The meter accepts 48 kHz stereo only.
 ## Keep formants
 
 Append `--keep-formants` to `phase` or `phase-raw` for independent pitch
-changes. The default is off. Use the last build before this option as the
-control. From the same shell as the build above, run
+changes. The default is off. For a current comparison, run
 
 ```sh
 "$out/vowels" --full
+python3 "$lab/listen.py" "$out/formants" --build "$out/compare" --formants --sources voice.raw mix.raw
+python3 "$lab/listen.py" "$out/formants"
+```
+
+The historical off-path comparison requires the same underlying pitch
+algorithm on both sides. To reproduce the detector-only change, run
+
+```sh
+mkdir "$out/detector"
+git archive 2adbc95 "$lab" desktop/vapps | tar -x -C "$out/detector"
+sh "$out/detector/$lab/build.sh" "$out/detector-bin"
 mkdir "$out/before"
 git archive 6e2a64c "$lab" desktop/vapps | tar -x -C "$out/before"
 sh "$out/before/$lab/build.sh" "$out/baseline"
-sh "$lab/check-formants.sh" "$out" "$out/baseline" voice.raw mix.raw
-python3 "$lab/listen.py" "$out/formants" --build "$out/compare" --formants --sources voice.raw mix.raw
-python3 "$lab/listen.py" "$out/formants"
+sh "$lab/check-formants.sh" "$out/detector-bin" "$out/baseline" voice.raw mix.raw
 ```
 
 The full synthetic run covers 54 vowels. Both runs check spillover on

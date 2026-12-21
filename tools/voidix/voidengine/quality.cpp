@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <string>
 #include <signalsmith-linear/fft.h>
 
 using ve::Audio;
@@ -166,15 +167,16 @@ static void bursts(const Audio &voice, double pitch)
 
 // Two panned voices with opposite glides cross at one second. Invert their
 // known pan matrix before measuring each trajectory, including the unison.
-static void crossing(int semitones, double hz, double slope, double pan)
+static void crossing(int semitones, double hz, double slope, double pan,
+                     double offset=1.1, int frames=2*rate)
 {
 	double pitch=exp2(semitones/12.);
 	auto phase=[=](int i,int side) {
-		double t=double(i)/rate-1;
-		return tau*(hz*t+(side?1:-1)*slope*t*t)+side*1.1;
+		double t=double(i)/rate-double(frames)/(2*rate);
+		return tau*(hz*t+(side?1:-1)*slope*t*t)+side*offset;
 	};
-	Audio x(rate*4);
-	for (int i=0;i<2*rate;i++) for (int c=0;c<2;c++) {
+	Audio x(frames*2);
+	for (int i=0;i<frames;i++) for (int c=0;c<2;c++) {
 		double v=0;
 		for (int k=1;k<=8;k++) v+=.18/k*sin(k*phase(i,c));
 		x[2*i+c]+=v;
@@ -183,7 +185,7 @@ static void crossing(int semitones, double hz, double slope, double pan)
 	auto y=ve::render(x,2,rate,pitch,1,Method::spectral);
 	double worst=0, error=0;
 	int count=0;
-	for (int c=0;c<2;c++) for (int center=4800;center<=2*rate-4800;center+=480) {
+	for (int c=0;c<2;c++) for (int center=4800;center<=frames-4800;center+=480) {
 		std::complex<double> sum=0;
 		for (int j=-1200;j<1200;j++) {
 			int i=center+j;
@@ -199,16 +201,26 @@ static void crossing(int semitones, double hz, double slope, double pan)
 		count++;
 	}
 	double rms=sqrt(error/count);
-	printf("Crossing %.0f Hz %+d, RMS %.3f dB, worst %.3f dB\n",hz,semitones,rms,worst);
-	assert(rms<.45 && worst<4.5);
+	printf("Crossing %.0f Hz %+d, RMS %.3f dB, worst %.3f dB, offset %.2f rad\n",
+	       hz,semitones,rms,worst,offset);
+	assert(rms<(frames==rate?.8:.45) && worst<(frames==rate?2.5:2.));
 }
 
-int main()
+int main(int argc, char **argv)
 {
+	bool full=argc==2 && std::string(argv[1])=="--full";
+	if (argc!=1 && !full) return 1;
 	for (int st:{-3,-1,1,3}) {
 		crossing(st,240,60,.25);
 		crossing(st,185,35,.1);
 		crossing(st,330,90,.35);
+		// Change the relative phase at unison as well as the pan and
+		// glide speed. Shorter excerpts give the crossing more weight.
+		if (full) for (double offset:{-.3,1.75,2.8}) {
+			crossing(st,215,45,.18,offset,rate);
+			crossing(st,290,80,.3,offset,rate);
+			crossing(st,380,105,.45,offset,rate);
+		}
 	}
 	for (bool chord:{false,true}) {
 		auto parts=notes(chord);

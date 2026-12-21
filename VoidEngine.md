@@ -4,7 +4,8 @@
 
 Continue with the **adaptive spectral VoidEngine** candidate. Keep
 **Normal** as the only other player choice. The offline lab now supports
-[optional vocal formant preservation](#vocal-formant-preservation).
+[optional vocal formant preservation](#vocal-formant-preservation) and
+[multi-resolution refinement](#multi-resolution-refinement).
 The long-window tails and high sample rate costs remain open.
 V-Music source still uses the m88 timing paths.
 
@@ -12,7 +13,7 @@ V-Music source still uses the m88 timing paths.
 | --- | --- |
 | Develop the spectral path | The adaptive candidate improved mean chord and vibrato accuracy and tracked attacks more closely than the original spectral control. |
 | Retain waveform as a research comparison | It beat the original spectral control on the held chord. The adaptive candidate now has lower chord and vibrato error. |
-| Keep m88 High Quality as a baseline | It still has lower mean short-window error than the adaptive candidate at ±1 on vocals and mixes. |
+| Keep m88 High Quality as a baseline | Results depend on the excerpt. Compare both time scales and run blind listening checks. |
 | Keep the player unchanged during research | Raw peaks still need protection. Listening did not establish a consistent winner. The prototype holds a whole excerpt in memory. |
 
 [Resume work](#resume-work) · [Build](#build-and-listen) ·
@@ -28,7 +29,7 @@ Use the following prompt to resume in a fresh session.
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
 > tests, then improve the spectral prototype in isolation. Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
-> ±1 texture, the remaining 330 Hz crossing dip and the 192 kHz cost.
+> ±1 texture, the 185 Hz crossing at −1 and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
 > baseline, report failures and make the engineering decision using measurements
 > and blind checks. Keep the player choices Normal and VoidEngine. Use only
@@ -56,6 +57,10 @@ choosing the algorithm.
 - **Privacy** — use synthetic signals and designated test recordings only.
   Keep music, stems, renders, private paths and raw logs out of Git.
   No microphone or USB capture. No background service or new timer.
+- **Local test music** — on the Voidix development machine, the FLACs in
+  Gallery’s `Temperary Music Files` folder are approved for VoidEngine tests.
+  Read them in place. Decode short excerpts to a private temporary directory
+  and use anonymous numbers for comparisons. Keep titles and tags private.
 
 ## Build and listen
 
@@ -199,6 +204,72 @@ before it aliases. Avoid inventing treble after downward shifts.
   formant control, automatic peak protection or bounded streaming interface.
   The 15-second cap belongs to this experiment. Removing the cap without
   redesigning memory use would load whole songs.
+
+## Multi-resolution refinement
+
+The control for this pass is `2adbc95`. Use the [lab instructions](tools/voidix/voidengine/README.md)
+to build both versions. At 48 kHz, start with two pairs of 2,048 and
+1,024 sample projections for moving harmonics. Follow with four pairs
+of 4,096 and 1,024 for sustained notes and short detail. Extrapolate
+75% of the last change between pairs. The stereo projection below
+670 Hz starts at 32% and falls to 16%. Blend to a fixed 16% by 850 Hz.
+Reducing the upper-band correction too far spread the noise bursts.
+
+Finish with one long magnitude correction, leaving stereo direction
+alone. Use the full correction near unity stretch and taper linearly in
+log stretch to half by ±3 semitones. A full step at ±3 increased
+short-window error. A fixed half step at ±1 raised the mean long-window
+mix error on test 44–49 from 0.584 to 0.599. The taper brought it to
+0.573. These sets informed the choice. Reserve new excerpts for listening.
+
+### Stereo and pitch checks
+
+Across the original 12 crossings the worst absolute level error fell
+from 4.238 to 1.449 dB. The 330 Hz +1 case fell to 1.165 dB. The
+185 Hz −1 case rose from 0.280 to 1.449 dB. The extended suite adds
+one-second crossings at 215, 290 and 380 Hz with three relative phases.
+Across those 36 cases the worst fell from 2.245 to 2.097 dB. Mean
+vibrato stray energy fell from 0.1764% to 0.1697%, with small increases
+at ±1. Chord stray energy stayed near 0.879%. Clicks landed within one
+frame. Early burst energy at +3 rose from 0.863% to 1.050%.
+All 54 synthetic vowel shifts improved with Keep formants enabled.
+The weak effect on test 36 and spillover on 25 and 40 remain.
+
+### Song checks
+
+Mean [local spectral distance ×100](#stereo-song-comparison) for raw
+renders with Keep formants off at 1×. Each row combines both signs.
+The private set uses 326,566 stereo frames from 60 seconds into each
+of eight designated FLACs decoded at 48 kHz. Lower is closer to the
+linked reference at that window length.
+
+| Source | Shift | 1,024 frames | 4,096 frames |
+| --- | --- | --- | --- |
+| Test 44–49 mixes | ±1 | 0.906 → 0.794 | 0.584 → 0.573 |
+| Test 44–49 vocals | ±1 | 0.466 → 0.416 | 0.417 → 0.366 |
+| Test 44–49 mixes | ±3 | 1.342 → 1.298 | 1.478 → 1.454 |
+| Test 44–49 vocals | ±3 | 0.643 → 0.616 | 0.872 → 0.824 |
+| Private mixes | ±1 | 1.037 → 0.885 | 0.631 → 0.635 |
+| Private mixes | ±3 | 1.365 → 1.307 | 1.328 → 1.346 |
+
+On the private mixes, 29 of 32 shifts improved in the short window
+and 14 improved in the long window. The worst long-window mean rose
+from 1.988 to 2.032. On test 16 vocals at −3 the long-window 95th
+percentile rose from 5.221 to 5.388. Inspect sustained notes in those
+excerpts. A smaller spectral distance does not establish transparency.
+
+The 32 private shifts and 64 test shifts (16, 20 and 44–49, mix and
+vocals at ±1 and ±3) all measured at most −1.05 dBTP after protection.
+Raw private peaks reached +4.631 dBTP. Keep the guard. Eight blind
+rounds from two local mixes passed level and peak checks. Named and
+blind controls passed on an isolated sink. Listening remains open.
+
+Median wall time for three one-second +3 stereo renders using the test
+11 mix prefix at each nominal rate, including process startup, I/O and
+protection, rose from 0.162 to 0.174 seconds at 44.1 kHz, 0.181 to
+0.191 at 48 kHz, 0.338 to 0.401 at 96 kHz and 0.743 to 0.898 at
+192 kHz on this build host. Measure streaming latency and throughput
+on target hardware separately.
 
 ## Vocal formant preservation
 
@@ -716,9 +787,9 @@ research runs. The fast lab test covers the synthetic regression subset.
 ## Next experiments
 
 Keep the frozen and adaptive controls for comparison. Check long-window
-tails on index 16 at −3, the remaining 330 Hz crossing dip, ±1 texture
+tails on index 16 at −3, the 185 Hz crossing at −1, ±1 texture
 and stacked voices alongside selective formant control. Use fresh
-validation tracks beyond test index 43. Profile the repeated transforms
+excerpts outside the measured intervals. Profile the repeated transforms
 and the 192 kHz cost. The first passes on items 1–3 and offline fixed
 attenuation in item 5 are complete. The remaining experiments follow.
 
