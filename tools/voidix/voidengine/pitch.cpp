@@ -1,4 +1,5 @@
 #include "pitch.h"
+#include "meter.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -45,7 +46,7 @@ static Audio resample(const Audio &x, int channels, double pitch, int frames)
 
 // Locate sharp attacks with a short high-frequency energy detector. Keep the
 // original samples around an attack together, including the quieter channel.
-static vector<int> attacks(const Audio &x, int channels, int rate)
+static vector<int> attacks(const Audio &x, int channels, int rate, bool rapid=false)
 {
 	vector<int> marks;
 	int block=rate/500, n=x.size()/channels;
@@ -63,7 +64,7 @@ static vector<int> attacks(const Audio &x, int channels, int rate)
 			if (power>peak) { peak=power; at=j; }
 			energy+=power;
 		}
-		if (energy>12*mean+block*1e-6 && (marks.empty() || at-marks.back()>rate/30))
+		if (energy>(rapid?8:12)*mean+block*1e-6 && (marks.empty() || at-marks.back()>rate/(rapid?90:30)))
 			marks.push_back(at);
 		mean+=.25*(energy-mean);
 	}
@@ -130,20 +131,109 @@ static Audio waveform(const Audio &x, int channels, int rate, double scale, int 
 }
 
 using Complex=std::complex<double>;
-static Audio spectral(const Audio &x, int channels, int rate, double scale, int length)
+
+static int windowSize(int rate, double seconds)
+{
+	int size=1;
+	while (size<rate*seconds) size*=2;
+	return size;
+}
+
+static void analyse(const Audio &x, int channels, int center, const vector<double> &window,
+                    signalsmith::linear::RealFFT<double> &fft, vector<double> &block,
+                    vector<Complex> &spectrum, vector<double> &power)
+{
+	int size=window.size(), bins=size/2, n=x.size()/channels;
+	std::fill(power.begin(),power.end(),0.);
+	for (int c=0;c<channels;c++) {
+		for (int j=0;j<size;j++) {
+			int t=center+j-bins;
+			block[j]=t>=0 && t<n?window[j]*x[t*channels+c]:0;
+		}
+		auto s=&spectrum[c*bins];
+		fft.fft(block.data(),s);
+		for (int k=0;k<bins;k++) power[k]+=std::norm(s[k]);
+	}
+}
+
+// Use short windows to isolate new energy at an onset. Subtract exactly
+// the component we move so a second copy cannot survive in the sustain.
+static Audio splitAttacks(Audio &bed, int channels, int rate, double scale, int length)
+{
+	Audio hits(length*channels);
+	int n=bed.size()/channels, size=windowSize(rate,.008);
+	int bins=size/2, hop=size/8;
+	signalsmith::linear::RealFFT<double> fft(size);
+	vector<double> w(size), block(size), power(bins), background(bins);
+	vector<Complex> spectrum(channels*bins);
+	for (int j=0;j<size;j++) w[j]=.5-.5*cos(tau*j/size);
+	auto marks=attacks(bed,channels,rate,true);
+	if (marks.empty()) return hits;
+	Audio original=bed;
+	for (size_t i=0;i<marks.size();i++) {
+		int mark=marks[i], target=lround(mark*scale);
+		std::fill(background.begin(),background.end(),0.);
+		for (int j=0;j<4;j++) {
+			analyse(original,channels,mark-bins-j*hop,w,fft,block,spectrum,power);
+			for (int k=0;k<bins;k++) background[k]+=.25*power[k];
+		}
+		for (int offset=-bins+hop;offset<2*size;offset+=hop) {
+			analyse(original,channels,mark+offset,w,fft,block,spectrum,power);
+			double fade=offset<=bins?1:.5+.5*cos(tau*(offset-bins)/(3*size));
+			for (int k=0;k<bins;k++) {
+				double mask=fade*std::max(0.,1-1.5*background[k]/(power[k]+1e-20));
+				for (int c=0;c<channels;c++) spectrum[c*bins+k]*=mask;
+			}
+			for (int c=0;c<channels;c++) {
+				fft.ifft(&spectrum[c*bins],block.data());
+				for (int j=0;j<size;j++) {
+					int dt=offset+j-bins, t=mark+dt, dest=target+dt;
+					if (t<0 || t>=n) continue;
+					// Crossfade adjacent extractions on the source clock.
+					// Eight overlapping Hann pairs sum to three.
+					double share=1;
+					if (i && dt<0) share=std::clamp((2*t-marks[i-1]-mark)/double(bins)+.5,0.,1.);
+					if (i+1<marks.size() && dt>0) share=std::clamp((mark+marks[i+1]-2*t)/double(bins)+.5,0.,1.);
+					double v=share*block[j]*w[j]/(3*size);
+					bed[t*channels+c]-=v;
+					if (dest>=0 && dest<length) hits[dest*channels+c]+=v;
+				}
+			}
+		}
+	}
+	return hits;
+}
+
+static Audio spectral(const Audio &x, int channels, int rate, double scale, int length, int size, int hop,
+                      vector<double> &stabilityByHop)
 {
 	// Identity phase locking. Advance one rotation per spectral peak and
 	// apply it to its whole neighbourhood on both channels.
-	int size=1;
-	while (size<rate*.04) size*=2;
-	int bins=size/2, hop=int(bins/4*std::min(1.,scale)), n=x.size()/channels;
+	int bins=size/2, n=x.size()/channels;
 	signalsmith::linear::RealFFT<double> fft(size);
 	vector<double> window(size), block(size), energy(bins), weight(length);
 	vector<Complex> current(channels*bins), previous(channels*bins), shifted(bins);
 	vector<Complex> rotation(bins,1.), next(bins);
 	vector<int> peaks;
 	vector<double> sum(length*channels);
-	for (int j=0;j<size;j++) window[j]=.5-.5*cos(tau*j/size);
+	for (int j=0;j<size;j++) {
+		double f=(j-bins)/(size*.46);
+		if (std::abs(f)<.5) window[j]=.5+.5*cos(tau*f);
+	}
+	// Both centred windows share the FFT grid and phase history.
+	// Match their overlap with the short synthesis window at unity.
+	vector<double> longer(size);
+	vector<Complex> bass(bins*channels);
+	int low=std::min(bins,int(850.*size/rate));
+	vector<double> past(low);
+	double stability=0;
+	double norm=0, overlap=0;
+	for (int j=0;j<size;j++) {
+		longer[j]=.5-.5*cos(tau*j/size);
+		norm+=window[j]*window[j];
+		overlap+=window[j]*longer[j];
+	}
+	for (double &v:longer) v*=norm/overlap;
 	auto marks=attacks(x,channels,rate);
 	int last=0;
 	for (int y=0;y<length+bins;y+=hop) {
@@ -152,10 +242,40 @@ static Audio spectral(const Audio &x, int channels, int rate, double scale, int 
 		for (int c=0;c<channels;c++) {
 			for (int j=0;j<size;j++) {
 				int t=center+j-bins;
+				double x0=t>=0 && t<n?x[t*channels+c]:0;
+				block[j]=longer[j]*x0;
+			}
+			fft.fft(block.data(),&bass[c*bins]);
+		}
+		// Compare low-band magnitudes to a 40 ms moving average. Smooth
+		// the blend over 20 ms so changing notes regain time resolution.
+		double diff=0, level=0;
+		for (int k=1;k<low;k++) {
+			double p=0;
+			for (int c=0;c<channels;c++) p+=std::norm(bass[c*bins+k]);
+			double amp=sqrt(p);
+			diff+=(amp-past[k])*(amp-past[k]);
+			level+=p;
+			past[k]+=std::min(1.,delta/(rate*.04))*(amp-past[k]);
+		}
+		double stable=std::clamp((.18-sqrt(diff/(level+1e-20)))/.12,0.,1.);
+		stability+=std::min(1.,delta/(rate*.02))*(stable-stability);
+		stabilityByHop.push_back(stability);
+		for (int c=0;c<channels;c++) {
+			for (int j=0;j<size;j++) {
+				int t=center+j-bins;
 				block[j]=(t>=0 && t<n)?window[j]*x[t*channels+c]:0;
 			}
 			auto spectrum=&current[c*bins];
 			fft.fft(block.data(),spectrum);
+			// The imaginary half of bin zero is Nyquist, outside the bass band.
+			spectrum[0].real(spectrum[0].real()+stability*(bass[c*bins].real()-spectrum[0].real()));
+			for (int k=1;k<bins;k++) {
+				double hz=double(k)*rate/size;
+				double w=std::clamp((850.-hz)/180.,0.,1.);
+				if (!w) break;
+				spectrum[k]+=stability*w*(bass[c*bins+k]-spectrum[k]);
+			}
 			for (int k=1;k<bins;k++) energy[k]+=std::norm(spectrum[k]);
 		}
 		peaks.clear();
@@ -230,7 +350,42 @@ static Audio spectral(const Audio &x, int channels, int rate, double scale, int 
 	return out;
 }
 
-Audio render(const Audio &input, int channels, int rate, double pitch, double speed, Method method)
+// One stereo-linked magnitude projection. The original spectrum is sampled
+// on the same time map as synthesis, but at an independent resolution.
+static void refine(Audio &out, const Audio &in, int channels, double scale, int size,
+                   int phaseHop, const vector<double> &stabilityByHop)
+{
+	int bins=size/2, hop=size/4, length=out.size()/channels;
+	signalsmith::linear::RealFFT<double> fft(size);
+	vector<double> window(size), block(size), weight(length), sum(out.size());
+	vector<double> power(bins), target(bins);
+	vector<Complex> spectrum(bins*channels);
+	for (int j=0;j<size;j++) window[j]=.5-.5*cos(tau*j/size);
+	for (int y=0;y<length+bins;y+=hop) {
+		analyse(in,channels,lround(y/scale),window,fft,block,spectrum,target);
+		analyse(out,channels,y,window,fft,block,spectrum,power);
+		// Do not force the original interference pattern onto transposed
+		// stationary partials. Their relative phase must be free to drift.
+		double steady=stabilityByHop[y/phaseHop];
+		for (int k=0;k<bins;k++) {
+			double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.5,2.);
+			gain+=steady*(1-gain);
+			for (int c=0;c<channels;c++) spectrum[c*bins+k]*=gain;
+		}
+		for (int c=0;c<channels;c++) {
+			fft.ifft(&spectrum[c*bins],block.data());
+			for (int j=std::max(0,bins-y);j<std::min(size,length+bins-y);j++) {
+				int t=y+j-bins;
+				sum[t*channels+c]+=block[j]*window[j]/size;
+				if (!c) weight[t]+=window[j]*window[j];
+			}
+		}
+	}
+	for (int i=0;i<length;i++) for (int c=0;c<channels;c++)
+		out[i*channels+c]=sum[i*channels+c]/weight[i];
+}
+
+Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double speed, Method method)
 {
 	if (channels<1 || channels>2 || rate<8000 || rate>192000 || input.size()%channels ||
 	    input.size()>size_t(15*rate*channels) || !(pitch>=.5 && pitch<=2 && speed>=.5 && speed<=2))
@@ -240,9 +395,40 @@ Audio render(const Audio &input, int channels, int rate, double pitch, double sp
 	if (pitch==speed) return resample(input,channels,pitch,frames);
 	double scale=pitch/speed;
 	int length=std::max(1L,lround(n*scale));
-	auto stretch=method==Method::waveform?waveform:spectral;
-	Audio middle=stretch(input,channels,rate,scale,length);
+	Audio middle;
+	if (method==Method::waveform) middle=waveform(input,channels,rate,scale,length);
+	else {
+		Audio bed=input;
+		auto hits=splitAttacks(bed,channels,rate,scale,length);
+		int size=windowSize(rate,.08), hop=int(size/32*std::min(1.,scale));
+		vector<double> stability;
+		middle=spectral(bed,channels,rate,scale,length,size,hop,stability);
+		for (int pass=0;pass<2;pass++) {
+			refine(middle,bed,channels,scale,size,hop,stability);
+			refine(middle,bed,channels,scale,size/4,hop,stability);
+		}
+		for (size_t i=0;i<middle.size();i++) middle[i]+=hits[i];
+	}
 	if (pitch==1) return middle;
 	return resample(middle,channels,pitch,frames);
+}
+
+// The whole excerpt is available offline. Use a single linked gain and
+// leave 0.05 dB beyond the target for rounding on the measured output.
+double protect(Audio &x, int channels)
+{
+	double attenuation=std::max(0.,peak4(x,channels)+1.05);
+	if (attenuation>0) {
+		double gain=pow(10.,-attenuation/20);
+		for (float &v:x) v*=gain;
+	}
+	return attenuation;
+}
+
+Audio render(const Audio &input, int channels, int rate, double pitch, double speed, Method method)
+{
+	auto out=renderRaw(input,channels,rate,pitch,speed,method);
+	if (method==Method::spectral && (pitch!=1 || speed!=1)) protect(out,channels);
+	return out;
 }
 }

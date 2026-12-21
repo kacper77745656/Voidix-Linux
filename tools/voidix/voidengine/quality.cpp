@@ -1,0 +1,199 @@
+// Synthetic fixtures from VoidEngine.md. Run separately from the fast checks.
+#include "pitch.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <signalsmith-linear/fft.h>
+
+using ve::Audio;
+using ve::Method;
+using std::vector;
+constexpr int rate=48000, sizeFFT=65536;
+constexpr double tau=6.283185307179586;
+
+static double moving(double t)
+{
+	return .0009*sin(tau*5*t)+.004*sin(tau*1.78*t);
+}
+
+struct Partial { double frequency, amplitude, phase; };
+
+static vector<Partial> notes(bool chord)
+{
+	vector<Partial> parts;
+	if (chord) {
+		int j=0;
+		for (double hz:{110.,164.81,220.,261.63,329.63,493.88}) {
+			for (int k=1;k<=7;k++) parts.push_back({hz*k,.12/k,.1*k*j});
+			j++;
+		}
+	} else {
+		for (int k=1;k<=26;k++) {
+			double hz=188.*k;
+			parts.push_back({hz,.46/k+.18*exp(-.5*pow((hz-800)/180,2))
+			                       +.11*exp(-.5*pow((hz-2100)/250,2)),0});
+		}
+	}
+	return parts;
+}
+
+static Audio synth(const vector<Partial> &parts, bool vibrato)
+{
+	Audio x(3*rate);
+	for (int i=0;i<3*rate;i++) {
+		double t=double(i)/rate, u=t+(vibrato?moving(t):0), sum=0;
+		for (auto p:parts) sum+=p.amplitude*sin(tau*p.frequency*u+p.phase);
+		x[i]=.5*sum;
+	}
+	return x;
+}
+
+// Cache the inverse vibrato map. Only a single global lag is fitted.
+static double stray(const Audio &x, const vector<Partial> &parts, double pitch, bool vibrato)
+{
+	signalsmith::linear::RealFFT<double> fft(sizeFFT);
+	vector<double> block(sizeFFT), position(sizeFFT), window(sizeFFT);
+	vector<std::complex<double>> spectrum(sizeFFT/2);
+	vector<bool> expected(sizeFFT/2);
+	for (int k=1;k<sizeFFT/2;k++)
+		for (auto p:parts) if (std::abs(double(k)*rate/sizeFFT-p.frequency*pitch)<=4)
+			expected[k]=true;
+	for (int i=0;i<sizeFFT;i++) {
+		double t=1.5+double(i-sizeFFT/2)/rate, u=t;
+		if (vibrato) for (int j=0;j<15;j++) u=t-moving(u);
+		position[i]=rate*u;
+		window[i]=.5-.5*cos(tau*i/sizeFFT);
+	}
+	double best=1;
+	int span=vibrato?24:0;
+	for (int lag=-span;lag<=span;lag++) {
+		for (int i=0;i<sizeFFT;i++) {
+			int j=int(position[i])+lag*48;
+			double f=position[i]-int(position[i]);
+			double a=x[j-1],b=x[j],c=x[j+1],d=x[j+2];
+			block[i]=window[i]*(b+.5*f*(c-a+f*(2*a-5*b+4*c-d+f*(3*(b-c)+d-a))));
+		}
+		fft.fft(block.data(),spectrum.data());
+		double total=0, outside=0;
+		for (int k=1;k<sizeFFT/2;k++) {
+			double power=std::norm(spectrum[k]);
+			total+=power;
+			if (!expected[k]) outside+=power;
+		}
+		assert(total>0 && std::isfinite(total));
+		best=std::min(best,outside/total);
+	}
+	return best*100;
+}
+
+// Sustained chord in the mid channel, rapid hits in the side channel.
+// Measure the processed hits directly without subtracting two renders.
+static void hits(const Audio &chord, double pitch)
+{
+	Audio x(2*rate);
+	for (int i=0;i<rate;i++) x[2*i]=x[2*i+1]=chord[i];
+	vector<int> marks;
+	for (int i=5000;i<43000;i+=7433) for (int offset:{0,811,1937}) {
+		int j=i+offset;
+		marks.push_back(j);
+		x[2*j]+=.35;
+		x[2*j+1]-=.35;
+	}
+	auto y=ve::render(x,2,rate,pitch,1,Method::spectral);
+	double total=0, near=0, weakest=1;
+	int worst=0;
+	for (int i=0;i<rate;i++) {
+		double v=(y[2*i]-y[2*i+1])*.5;
+		total+=v*v;
+	}
+	for (int j:marks) {
+		double peak=0;
+		int at=0;
+		for (int i=j-350;i<=j+350;i++) {
+			double v=(y[2*i]-y[2*i+1])*.5;
+			if (std::abs(v)>peak) { peak=std::abs(v); at=i; }
+			if (std::abs(i-j)<=144) near+=v*v;
+		}
+		weakest=std::min(weakest,peak);
+		worst=std::max(worst,std::abs(at-j));
+	}
+	assert(near>total*.93 && weakest>.12 && worst<=1);
+	printf("Hits %.4f%% inside 3 ms, worst %d frames, weakest peak %.4f\n",100*near/total,worst,weakest);
+}
+
+// Repeated high-frequency noise bursts over a moving voice. A 1 ms energy
+// peak is more meaningful here than the tallest individual sample.
+static void bursts(const Audio &voice, double pitch)
+{
+	Audio x(2*rate);
+	for (int i=0;i<rate;i++) x[2*i]=x[2*i+1]=voice[i];
+	vector<int> marks;
+	unsigned seed=123;
+	for (int j=3600;j<44000;j+=1297) {
+		marks.push_back(j);
+		double last=0;
+		for (int i=0;i<480;i++) {
+			seed=1664525u*seed+1013904223u;
+			double value=double(seed>>16)/32768-1;
+			double v=.25*(value-last)*exp(-i/72.);
+			x[2*(j+i)]+=v;
+			x[2*(j+i)+1]-=v;
+			last=value;
+		}
+	}
+	auto y=ve::render(x,2,rate,pitch,1,Method::spectral);
+	vector<double> energy(rate+1);
+	for (int i=0;i<rate;i++) {
+		double v=.5*(y[2*i]-y[2*i+1]);
+		energy[i+1]=energy[i]+v*v;
+	}
+	int worst=0;
+	double near=0, early=0;
+	for (int j:marks) {
+		int at=j;
+		for (int t=j-480;t<=j+480;t++)
+			if (energy[t+48]-energy[t]>energy[at+48]-energy[at]) at=t;
+		worst=std::max(worst,std::abs(at-j));
+		near+=energy[j+288]-energy[j-48];
+		early+=energy[j-48]-energy[j-480];
+	}
+	assert(near>.98*energy.back() && early<.015*energy.back() && worst<=24);
+	printf("Bursts %.3f%% near, %.3f%% early, worst %d frames\n",
+	       100*near/energy.back(),100*early/energy.back(),worst);
+}
+
+int main()
+{
+	for (bool chord:{false,true}) {
+		auto parts=notes(chord);
+		auto x=synth(parts,!chord);
+		double total=0;
+		printf("%s",chord?"Chord":"Vibrato");
+		for (int st:{-7,-3,-1,1,3,7}) {
+			double p=exp2(st/12.);
+			auto y=ve::render(x,1,rate,p,1,Method::spectral);
+			// A low error alone could reward dropping a chord tone.
+			// Check the six fundamentals against the input amplitude.
+			if (chord) for (size_t j=0;j<parts.size();j+=7) {
+				std::complex<double> amplitude=0;
+				for (int i=rate;i<2*rate;i++) {
+					double w=1-cos(tau*i/rate);
+					amplitude+=w*y[i]*std::polar(1.,tau*i*parts[j].frequency*p/rate);
+				}
+				assert(2*std::abs(amplitude)/rate>.025);
+			}
+			double error=stray(y,parts,p,!chord);
+			printf(" %+d %.4f",st,error);
+			if (std::abs(st)==3) assert(error<(chord?2.:.115));
+			total+=error;
+		}
+		assert(total/6<(chord?1.2:.20));
+		printf(" mean %.4f%%\n",total/6);
+		for (int st:{-3,3}) {
+			if (chord) hits(x,exp2(st/12.));
+			else bursts(x,exp2(st/12.));
+		}
+	}
+}

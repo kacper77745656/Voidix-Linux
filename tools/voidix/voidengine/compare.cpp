@@ -90,7 +90,12 @@ int main(int argc, char **argv) try {
 		return 0;
 	}
 	Audio y;
-	if (method=="wave" || method=="phase")
+	if (method=="protect") {
+		double reduction=ve::protect(x,ch);
+		fprintf(stderr,"Attenuation %.5f dB\n",reduction);
+		y=std::move(x);
+	} else if (method=="phase-raw") y=ve::renderRaw(x,ch,rate,pitch,speed,ve::Method::spectral);
+	else if (method=="wave" || method=="phase")
 		y=ve::render(x,ch,rate,pitch,speed,method=="wave"?ve::Method::waveform:ve::Method::spectral);
 	else if (method!="normal" && method!="hq" && method!="formants")
 		throw std::invalid_argument("Unknown method");

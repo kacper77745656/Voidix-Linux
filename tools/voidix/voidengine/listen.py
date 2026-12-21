@@ -11,7 +11,7 @@ import termios
 import tty
 
 METHODS = {"normal": "Normal", "hq": "m88 High Quality",
-           "wave": "VoidEngine waveform", "phase": "VoidEngine spectral"}
+           "wave": "Waveform control", "phase": "VoidEngine spectral"}
 RATE = 48000
 FADE = 480  # 5 ms of interleaved samples
 
@@ -42,13 +42,16 @@ def align(reference, x):
     return 96*max(range(-40, 41), key=score)
 
 
-def prepare(program, dest, source, pitch):
+def prepare(program, dest, source, pitch, control=None):
     with source.open("rb") as stream:
         x = array("f", stream.read(15*RATE*8+1))
     if len(x) < 2*RATE or len(x)%2:
         raise ValueError("Expected 1–15 seconds of stereo float PCM at 48 kHz")
-    takes = {m: array("f", compare(program, m, pitch, x)) for m in METHODS}
-    offsets = {m: 0 for m in METHODS}
+    takes = {m: array("f", compare(program, m, pitch, x)) for m in METHODS
+             if m != "wave" or control is None}
+    if control:
+        takes["control"] = array("f", compare(control, "phase", pitch, x))
+    offsets = {m: 0 for m in takes}
     offsets["normal"] = align(envelope(x), takes["normal"])
     start = 9600
     end = min(len(takes[m])-offsets[m] for m in takes)-9600
@@ -81,7 +84,11 @@ def prepare(program, dest, source, pitch):
 
 
 def play(folder):
-    order = list(METHODS)
+    methods = METHODS.copy()
+    if (folder / "control").is_file():
+        del methods["wave"]
+        methods["control"] = "Frozen spectral control"
+    order = list(methods)
     order.append(random.choice(order))
     random.shuffle(order)
     audio = [(folder / m).read_bytes() for m in order]
@@ -113,7 +120,7 @@ def play(folder):
                     print("Paused" if paused else "Playing", flush=True)
                 elif key == b"R" and not revealed:
                     for i, m in enumerate(order):
-                        print(chr(i+65), METHODS[m], flush=True)
+                        print(chr(i+65), methods[m], flush=True)
                     revealed = True
             if ready and not paused:
                 end = min(cursor+4096, len(audio[chosen]))
@@ -135,6 +142,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", type=Path, help="path to the compare executable")
+    parser.add_argument("--control", type=Path, help="frozen compare executable in place of waveform")
     parser.add_argument("--sources", nargs="+", type=Path)
     options = parser.parse_args()
     if options.build:
@@ -143,7 +151,7 @@ def main():
         options.folder.mkdir(mode=0o700)
         for source in options.sources:
             for pitch in (3, -3):
-                prepare(options.build.resolve(), options.folder, source, pitch)
+                prepare(options.build.resolve(), options.folder, source, pitch, options.control)
         return
     if not os.isatty(0):
         parser.error("Run the listening test in a terminal")

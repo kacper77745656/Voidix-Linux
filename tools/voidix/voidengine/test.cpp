@@ -82,7 +82,7 @@ static void vowel(Method m)
 		}
 		x[i]=2.43*v;
 	}
-	auto y=ve::render(x,1,48000,exp2(3./12),1,m);
+	auto y=ve::renderRaw(x,1,48000,exp2(3./12),1,m);
 	int over=0, count=0;
 	double sum=0,squares=0;
 	for (int i=12000;i<132000;i++) over+=std::abs(y[i])>1;
@@ -98,10 +98,46 @@ static void vowel(Method m)
 	printf("Vowel +3 before headroom: %d over full scale, %.4f dB level variation\n",over,sd);
 	assert(sd<.01);
 	if (m==Method::waveform) assert(!over);
+	else {
+		double reduction=ve::protect(y,1);
+		assert(reduction<3 && ve::peak4(y,1)<=-1);
+		assert(y==ve::render(x,1,48000,exp2(3./12),1,m));
+		printf("Vowel attenuation %.3f dB, protected peak %.3f dBTP\n",reduction,ve::peak4(y,1));
+	}
+}
+
+static void headroom()
+{
+	// A peak between samples on one side must turn down both sides.
+	Audio x(48000*2);
+	for (int i=0;i<48000;i++) {
+		x[2*i]=.1*cos(tau*i/40);
+		x[2*i+1]=1.1*sin(tau*(i+.5)/4);
+	}
+	for (float v:x) assert(std::abs(v)<.8);
+	assert(ve::peak4(x)>0);
+	assert(ve::render(x,2,48000,1,1,Method::spectral)==x);
+	auto original=x;
+	double reduction=ve::protect(x,2);
+	assert(reduction>1 && ve::peak4(x)<=-1);
+	for (size_t i=0;i<x.size();i++)
+		assert(std::abs(x[i]-original[i]*pow(10.,-reduction/20))<1e-7);
+
+	// Simulate boost and overlap after timing. No blockwise gain changes.
+	for (size_t i=0;i<x.size();i++) x[i]=4*x[i]+original[i];
+	assert(ve::protect(x,2)>10 && ve::peak4(x)<=-1);
+	for (float &v:x) v*=.5;
+	auto quiet=x;
+	assert(ve::protect(x,2)==0 && quiet==x);
+	Audio silent(7);
+	assert(ve::protect(silent,1)==0);
+	auto linked=ve::render(original,2,48000,.5,.5,Method::spectral);
+	assert(ve::peak4(linked)<=-1);
 }
 
 int main()
 {
+	headroom();
 	for (auto m:{Method::waveform,Method::spectral}) {
 		double maxError=0;
 		for (int st:{-7,-3,3,7}) {

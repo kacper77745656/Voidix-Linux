@@ -1,4 +1,4 @@
-// Offline comparisons, stereo 48 kHz. K-weighting and gated loudness
+// Offline comparisons. Loudness requires stereo 48 kHz. K-weighting and gated loudness
 // follow ITU-R BS.1770. The 4x peak estimate uses a windowed sinc.
 #pragma once
 #include "pitch.h"
@@ -42,13 +42,18 @@ inline double loudness(const Audio &x)
 	return -.691+10*log10(gated(std::max(floor,gated(floor)*.1)));
 }
 
-inline double peak4(const Audio &x)
+inline double peak4(const Audio &x, int channels=2)
 {
+	if ((channels!=1 && channels!=2) || x.size()%channels)
+		throw std::invalid_argument("Expected mono or stereo frames");
 	constexpr int radius=32;
 	constexpr double pi=3.141592653589793;
 	double peak=0;
-	for (float v:x) peak=std::max(peak,std::abs(double(v)));
-	int n=x.size()/2;
+	for (float v:x) {
+		if (!std::isfinite(v)) throw std::invalid_argument("Non-finite input");
+		peak=std::max(peak,std::abs(double(v)));
+	}
+	int n=x.size()/channels;
 	for (int p=1;p<=3;p++) {
 		double h[2*radius], sum=0;
 		for (int k=0;k<2*radius;k++) {
@@ -59,8 +64,8 @@ inline double peak4(const Audio &x)
 			int first=i-radius+1;
 			double l=0,r=0;
 			for (int k=std::max(0,-first);k<std::min(2*radius,n-first);k++) {
-				l+=h[k]*x[2*(first+k)];
-				r+=h[k]*x[2*(first+k)+1];
+				l+=h[k]*x[channels*(first+k)];
+				if (channels==2) r+=h[k]*x[2*(first+k)+1];
 			}
 			peak=std::max({peak,std::abs(l/sum),std::abs(r/sum)});
 		}

@@ -1,9 +1,12 @@
 # VoidEngine listening tests
 
-Two offline [pitch experiments](../../../VoidEngine.md) for V-Music.
+Offline [pitch research](../../../VoidEngine.md) for V-Music. The only
+planned player choices are Normal and VoidEngine. All other labels here
+identify comparison tools or historical controls.
 The waveform path searches for similar stereo overlaps and anchors attacks
 to the output clock. The spectral path advances phase at peaks, locks
-neighbouring bins together and moves coherent attacks by their group delay.
+neighbouring bins together and separates attacks from sustained notes.
+It adapts the bass window to the stability of the low frequencies.
 Both use one fractional sinc resampler. They use memory proportional to the
 length of the excerpt and accept at most 15 seconds.
 
@@ -23,7 +26,21 @@ python3 "$lab/listen.py" "$out/sets" --build "$out/compare" --sources voice.raw 
 python3 "$lab/listen.py" "$out/sets"
 ```
 
-The build runs the DSP checks. Each comparison uses the same excerpt in
+The build runs the DSP checks, including `quality` for vibrato, six chord
+fundamentals, rapid clicks and noise bursts. For a blind comparison with
+the frozen spectral implementation, build the original lab in a separate
+directory and substitute its `compare` for the waveform control.
+
+```sh
+mkdir "$out/original"
+git archive f02ccb5 "$lab" desktop/vapps | tar -x -C "$out/original"
+sh "$out/original/$lab/build.sh" "$out/control"
+python3 "$lab/listen.py" "$out/blind" --build "$out/compare" \
+    --control "$out/control/compare" --sources voice.raw mix.raw
+python3 "$lab/listen.py" "$out/blind"
+```
+
+By default each comparison uses the same excerpt in
 Normal, m88 High Quality with formants off and both prototypes at +3 or −3
 semitones. Each round includes one hidden repeat. The samples are shuffled
 again on launch. Start with quiet playback. Use A through E to switch
@@ -42,16 +59,43 @@ player uses aplay and blocks on keyboard input and audio pipe capacity.
 
 For an individual render, the command takes a method, channel count, sample
 rate, semitone change and speed. It accepts mono or stereo float32 PCM.
-Output is floating point **before gain adjustment** and can exceed full
-scale. Measure the result before auditioning it.
+For processed spectral audio `phase` measures 4× intersample peaks after
+resampling and applies one stereo-linked attenuation to the entire render
+if needed. Neutral playback bypasses the guard. Use `phase-raw` to measure
+unprotected output. The raw tap and control outputs can exceed full scale.
 
 ```sh
-"$out/compare" wave 2 48000 3 1 < voice.raw > "$out/up.raw"
+"$out/compare" phase 2 48000 3 1 < voice.raw > "$out/up.raw"
 "$out/compare" meter 2 48000 0 1 < "$out/up.raw"
 ```
 
-The other methods are `phase`, `normal`, `hq` and `formants`. The last one
+Use `protect` with neutral ratios to apply the same gain after additional
+offline effects. It reports attenuation in dB on stderr. Keep the entire
+excerpt together. Applying independent gains to blocks will introduce jumps.
+
+The historical controls are `wave`, `normal`, `hq` and `formants`. The last one
 enables m88 formant compensation. The meter accepts 48 kHz stereo only.
+
+## Song measurements
+
+Use the stereo 48 kHz fixtures and archive order in the
+[protocol](../../../VoidEngine.md#stereo-song-comparison). For each signed
+pitch render a linked reference and a 1× candidate from the same input.
+The full precision ratio skips stretching in the linked reference.
+
+```sh
+st=3
+ratio=$(python3 -c 'import math,sys; print(math.exp2(float(sys.argv[1])/12))' "$st")
+"$out/compare" phase-raw 2 48000 "$st" "$ratio" < mix.raw > "$out/ref.raw"
+"$out/compare" phase 2 48000 "$st" 1 < mix.raw > "$out/candidate.raw"
+"$out/score" "$out/candidate.raw" "$out/ref.raw" "$st"
+```
+
+The seven columns give the global lag in milliseconds, mean and 95th
+percentile distance ×100 for 1,024 then 4,096 samples, the count of samples
+above full scale and estimated dBTP. Repeat with `phase-raw` for overshoots
+and the frozen executable's `phase` for the control. Scores describe local
+spectra. Listen separately for timing, tone and stereo image.
 
 The first private comparison used isolated vocals and mixes from the
 [MUSDB18 sample set](https://sigsep.github.io/datasets/musdb.html).
