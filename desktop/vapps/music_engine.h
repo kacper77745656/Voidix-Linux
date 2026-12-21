@@ -1,4 +1,5 @@
 #include <alsa/asoundlib.h>
+#include "stretch.h"
 #include "music_timing.h"
 
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
@@ -98,7 +99,7 @@ static struct engine {
 	double *tail,*incoming;
 	int stored,read,overlap;
 	int64_t sent,last;
-	int fade,follow,hq,voice;
+	int fade,follow,voidengine,voice;
 	struct stretch *stretch;
 	double gain,tempo,ratio;
 	struct controls applied;
@@ -176,9 +177,9 @@ static void close_output(int drain)
 	e->stored=e->read=e->cursor=0;
 }
 
-static int write_audio(double *data,int n)
+static int write_pcm(void *ctx,const double *data,int n)
 {
-	struct engine *e=&engine;
+	struct engine *e=ctx;
 	while (n>0 && !audio.stop) {
 		int32_t pcm[2048];
 		int frames=n>1024?1024:n;
@@ -190,6 +191,13 @@ static int write_audio(double *data,int n)
 		n-=sent;
 	}
 	return 1;
+}
+
+static int write_audio(const double *data,int n)
+{
+	if (!n) return 1;
+	if (engine.stretch) return stretch_output(engine.stretch,data,n,write_pcm,&engine);
+	return write_pcm(&engine,data,n);
 }
 
 static int output_block(double *samples,int n)
@@ -235,6 +243,7 @@ static int output_block(double *samples,int n)
 	e->sent+=n;
 	snd_pcm_sframes_t delay=0;
 	if (snd_pcm_delay(e->pcm,&delay)<0 || delay<0 || delay>e->sent) delay=0;
+	delay+=stretch_pending(e->stretch);
 	int64_t pos=audio.start+(e->sent-delay)*1e6*e->tempo/e->rate;
 	audio.position=pos;
 	if (pos-e->last>=80000) {
@@ -274,8 +283,8 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 	float block[2048];
 	if (e->tempo==1 && e->ratio==1) return !n || output_block(samples,n);
 	for (int i=0;i<n*channels;i++) block[i]=samples[i];
-	if (e->hq) {
-		if (!e->stretch) e->stretch=stretch_player(channels,rate,e->tempo,e->ratio,e->voice);
+	if (e->voidengine) {
+		if (!e->stretch) e->stretch=stretch_open(channels,rate,e->tempo,e->ratio,e->voice);
 		return e->stretch && (n?stretch_play(e->stretch,block,n,rendered,e):stretch_finish(e->stretch,rendered,e));
 	}
 	if (!e->graph && (e->tempo!=1 || e->ratio!=1) &&
@@ -302,7 +311,9 @@ static void *run_player(void *data)
 {
 	struct engine *e=&engine;
 	music_play(data);
-	if (!audio.stop && !audio.error && !audio_output(e,NULL,0,e->rate,e->channels))
+	if (!audio.stop && !audio.error &&
+	    (!audio_output(e,NULL,0,e->rate,e->channels) ||
+	     (e->stretch && !stretch_output(e->stretch,NULL,0,write_pcm,e))))
 		audio.error="Cannot finish audio processing.";
 	rendering=0;
 	stretch_close(e->stretch); e->stretch=NULL;

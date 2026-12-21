@@ -149,11 +149,11 @@ static void launch(void)
 		engine.sent=engine.initialized=0;
 		engine.last=position;
 		engine.gain=lib.songs[current].gain;
-		engine.hq=quality && !tape;
+		engine.voidengine=quality && !tape;
 		engine.voice=formants;
 		engine.tempo=speed*.01;
 		engine.ratio=tape?engine.tempo:exp2(pitch/12.);
-		rendering=engine.hq && (engine.tempo!=1 || engine.ratio!=1);
+		rendering=engine.voidengine && (engine.tempo!=1 || engine.ratio!=1);
 		engine.fade=loop_b>loop_a?0:crossfade;
 		audio.end=loop_b;
 		audio.context=&engine;

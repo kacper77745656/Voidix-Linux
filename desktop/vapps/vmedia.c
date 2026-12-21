@@ -831,7 +831,7 @@ static void start(int task, Frame a, Frame b)
 	audio=(struct render){&src,&snapshot,a,b,effective(),
 	                       task==PLAY && !bypass?update_fx:NULL,arrange_double,&arrangement};
 	audio.floating=1;
-	audio.quality=quality && !(task==PLAY && timing_preview); audio.formants=formants; audio.cancelled=cancelled;
+	audio.quality=quality; audio.formants=formants; audio.cancelled=cancelled;
 	from=a; to=b;
 	position=notified=a;
 	cancel=0;
@@ -2241,7 +2241,7 @@ static void controls(int w,int y)
 		if (id==TAPE) {
 			if (vui_button(&ui,box(x+4,y+45,col-12,28),FX.v[id]?"Tape linked":"Independent",FX.v[id],editable))
 				change_fx(id,!FX.v[id]);
-			if (vui_button(&ui,box(x+4,y+78,col/2-7,28),"HQ",quality,editable && !FX.v[id])) {
+			if (vui_button(&ui,box(x+4,y+78,col/2-7,28),"VoidEngine",quality,editable && !FX.v[id])) {
 				quality^=1; refresh();
 			}
 			if (vui_button(&ui,box(x+col/2,y+78,col/2-8,28),"Formants",formants,editable && quality && !FX.v[id])) {
@@ -2267,7 +2267,8 @@ static void controls(int w,int y)
 		if (vui_slider(&ui,box(x,y+(advanced?86:76),col-10,28),&value,control->max-control->min) && editable) {
 			change_fx(id,value+control->min);
 			if (!tab && job==PLAY) {
-				timing_preview=1; resume_at=position; resuming=cancel=1;
+				if (quality) timing_preview=1;
+				else { resume_at=position; resuming=cancel=1; }
 			}
 		}
 	}

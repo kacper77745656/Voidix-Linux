@@ -1,5 +1,6 @@
 /* Stream interleaved PCM through timing filters, then the track controls. */
 #include "mediafx.h"
+#include "stretch.h"
 #include "music_timing.h"
 #include <math.h>
 #include <stdlib.h>
@@ -69,6 +70,29 @@ static double uniform(struct chain *c)
 	return c->noise/4294967296.;
 }
 
+static int encode(void *ctx,const double *samples,int count)
+{
+	struct chain *c=ctx;
+	const struct source *s=c->r.s;
+	int channels=s->channels;
+	unsigned char buf[8192];
+	for (int i=0;i<count;i++) {
+		for (int ch=0;ch<channels;ch++) {
+			int shift=32-s->bits;
+			double value=ldexp(samples[i*channels+ch],s->bits-1);
+			if (shift && !c->r.tempo_ratio && value!=trunc(value)) {
+				double a=uniform(c);
+				value+=a-uniform(c);
+			}
+			double limit=ldexp(1,s->bits-1);
+			uint32_t pcm=(uint32_t)(int32_t)llround(fmin(limit-1,fmax(-limit,value)))<<shift;
+			for (int k=0;k<s->bits/8;k++)
+				buf[i*s->stride+ch*s->bits/8+k]=pcm>>(32-s->bits+8*k);
+		}
+	}
+	return c->sink(c->out,buf,count);
+}
+
 static int mix(struct chain *c,const double *samples,int count)
 {
 	const struct source *s=c->r.s;
@@ -84,7 +108,7 @@ static int mix(struct chain *c,const double *samples,int count)
 	double wet=v[WET]*0.01, echo=v[ECHO]*0.01;
 	int delay=rate*v[DELAY]/1000;
 	Frame in=(Frame)rate*v[FADE_IN]/1000, out=(Frame)rate*v[FADE_OUT]/1000;
-	unsigned char buf[8192];
+	double processed[2048];
 	if (count>c->total-c->written) count=c->total-c->written;
 	for (int i=0;i<count;i++) {
 		Frame t=c->offset+c->written+i;
@@ -130,27 +154,19 @@ static int mix(struct chain *c,const double *samples,int count)
 				}
 			}
 		}
-		for (int ch=0;ch<channels;ch++) {
-			int shift=32-s->bits;
-			double value=ldexp(x[ch],s->bits-1);
-			if (shift && !c->r.tempo_ratio && value!=trunc(value)) {
-				double a=uniform(c);
-				value+=a-uniform(c);
-			}
-			double limit=ldexp(1,s->bits-1);
-			uint32_t pcm=(uint32_t)(int32_t)llround(fmin(limit-1,fmax(-limit,value)))<<shift;
-			for (int k=0;k<s->bits/8;k++)
-				buf[i*s->stride+ch*s->bits/8+k]=pcm>>(32-s->bits+8*k);
-		}
+		for (int ch=0;ch<channels;ch++) processed[i*channels+ch]=x[ch];
 		c->head=(c->head+1)%c->size;
 	}
 	c->written+=count;
-	return !count || c->sink(c->out,buf,count);
+	if (!count) return 1;
+	if (c->stretch) return stretch_output(c->stretch,processed,count,encode,c);
+	return encode(c,processed,count);
 }
 
 static int rendered(void *context,float *samples,int count)
 {
 	struct chain *c=context;
+	if (c->r.cancelled && c->r.cancelled()) return 0;
 	double values[2048];
 	for (int i=0;i<count*c->r.s->channels;i++) values[i]=samples[i];
 	return mix(c,values,count);
@@ -180,7 +196,7 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 	else for (int i=0;i<n*s->channels;i++) raw[i]=buf?sample32(buf+i*(s->bits/8),s->bits)/2147483648.:0;
 	if (!c->graph && !c->stretch) return mix(c,raw,n);
 	for (int i=0;i<n*s->channels;i++) block[i]=raw[i];
-	if (!c->graph) return stretch_feed(c->stretch,block,n);
+	if (!c->graph) return stretch_play(c->stretch,block,n,rendered,c);
 	AVFrame *f=c->frame;
 	if (n) {
 		f->format=AV_SAMPLE_FMT_FLT;
@@ -198,7 +214,7 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 			int len=f->nb_samples-i;
 			float *samples=(float *)f->data[0]+i*s->channels;
 			if (len>1024) len=1024;
-			int ok=c->stretch?stretch_feed(c->stretch,samples,len):rendered(c,samples,len);
+			int ok=c->stretch?stretch_play(c->stretch,samples,len,rendered,c):rendered(c,samples,len);
 			if (!ok) return 0;
 		}
 		av_frame_unref(f);
@@ -249,6 +265,7 @@ int process_audio(void *ctx,wave_sink sink,void *out)
 		c.total+=2*r->s->rate;
 		while (ok && c.written<c.total) ok=mix(&c,NULL,1024);
 	}
+	if (ok && c.stretch) ok=stretch_output(c.stretch,NULL,0,encode,&c);
 	stretch_close(c.stretch);
 	free(c.ring);
 	av_frame_free(&c.frame);

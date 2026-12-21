@@ -236,7 +236,7 @@ static void speed_page(int x,int changed)
 		changed|=slider(x,224,346,buf,&pitch,-12,12,0,1);
 		ticks(x,253,1);
 	} else text(x,226,346,32,"Vinyl links pitch to speed.",13,C_TEXT2,0);
-	if (switch_control(x,278,"High quality",&quality,!tape) && (pitch || speed!=100)) changed=1;
+	if (switch_control(x,278,"VoidEngine",&quality,!tape) && (pitch || speed!=100)) changed=1;
 	changed|=switch_control(x+182,278,"Keep formants",&formants,quality && !tape && pitch!=0);
 	text(x,316,346,26,"Reverb",15,C_LIGHT,0);
 	snprintf(buf,sizeof buf,"Mix   %d%%",knobs.wet);

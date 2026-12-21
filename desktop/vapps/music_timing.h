@@ -1,5 +1,4 @@
 /* Shared V-Media and V-Music streaming tempo and pitch chain. */
-#include "stretch.h"
 #include <libavfilter/buffersrc.h>
 #include <libavfilter/buffersink.h>
 

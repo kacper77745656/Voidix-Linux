@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m89 (2026-12-21, local audio update for m84 and later)
+- V-Music and V-Media replace High Quality with VoidEngine for independent pitch and speed. Existing V-Music presets retain their selection. Turn VoidEngine off for Normal.
+- VoidEngine separates attacks from sustained notes, corrects the combined mix and supports optional vocal formant preservation. Both apps stream through the same engine and protect peaks after effects.
+- V-Media applies VoidEngine slider changes on release. High sample rates can cause playback gaps, especially at 192 kHz.
+
 ## m88 (2026-12-21, local audio update for m84 and later)
 - V-Music adds Simple EQ with Bass, Mid, Treble and Preamp, each adjustable by ±12 dB. Graphic and Parametric share the same signal path. Save mine stores all three views together.
 - High Quality streams during playback and uses shorter pitch-analysis windows for vocals. Keep formants is available when changing pitch in Independent mode.

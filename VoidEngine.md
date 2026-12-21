@@ -1,21 +1,70 @@
 # VoidEngine
 
-**V-Music pitch and tempo blueprint · 2026-12-21 · offline prototypes**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-21 · local m89**
 
-Continue with the **adaptive spectral VoidEngine** candidate. Keep
-**Normal** as the only other player choice. The offline lab now supports
-[optional vocal formant preservation](#vocal-formant-preservation) and
-[multi-resolution refinement](#multi-resolution-refinement) with a
+Both apps offer **Normal** and **VoidEngine** for independent timing.
+V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
+select VoidEngine. Vinyl and Tape retain their linked timing paths.
+The m88 algorithm remains available as an offline listening control.
+
+## Streaming in m89
+
+The shared engine carries forward the spectral algorithm from `aeb006c`,
+including [formant preservation](#vocal-formant-preservation),
+[multi-resolution refinement](#multi-resolution-refinement) and the
 [final correction on the combined mix](#recombining-attacks-and-sustained-notes).
-The long-window tails and high sample rate costs remain open.
-V-Music source still uses the m88 timing paths.
+The existing playback or render worker owns the analysis windows, phase
+history, thirteen overlapping correction stages and sinc resampler.
+Circular buffers retain the necessary history across decoder calls.
+The absolute frame clock determines duration. A drain completes the last
+windows once. The 15-second limit applies only to lab excerpts.
+
+V-Music protects the processed signal after EQ, gain and overlap. V-Media
+protects it after effects and before quantization. A 4× peak estimate uses
+64-tap interpolation across block boundaries. The stereo-linked gain ramps
+over 256 frames toward a ceiling of 0.86 with a 150 ms release. Up to 544
+frames are pending in this stage. The offline lab still uses one fixed
+gain for the entire excerpt. Normal and unchanged timing bypass the guard.
+
+### Checks and limits
+
+- Compared raw streaming output with `aeb006c` on generated tones and
+  hits at five rates from 8 to 192 kHz, including ±3, slow tempo and the
+  combined octave and speed extremes. 23 of 25 renders matched exactly.
+  At +12 and half speed the largest sample difference was 8.95 × 10⁻⁸
+  or less. The [stream test](tests/voidengine-stream.cpp) checks changing
+  block sizes, duration beyond 15 seconds, cancellation, bypass, polarity,
+  final draining and loud peaks at block boundaries.
+- Packaged V-Music at 75% speed and −3 produced 192,000 frames from
+  144,000 and shifted 440 Hz to within 3 Hz of 370. Two local FLAC spot
+  checks played at ±3 with formants. V-Media's pitched 24-bit preview
+  matched its WAV export byte for byte. Both UI tests passed at 1× and 2×.
+- In one blind comparison the tentative least favourite was the frozen
+  control. The differences were hard to hear. Treat this as inconclusive.
+
+Three seconds of synthetic stereo with formants and the output guard at
+the desktop build settings gave the following single-run results. The
+first output includes initialization. These CPU times exclude decoding,
+audio hardware, scheduling delays and app effects.
+
+| Rate | Shift | Source read to first output | CPU to first output | CPU seconds per second |
+| --- | --- | --- | --- | --- |
+| 44.1 kHz | +3 / −3 | 697 / 929 ms | 184 / 209 ms | 0.414 / 0.326 |
+| 48 kHz | +3 / −3 | 640 / 853 ms | 178 / 194 ms | 0.440 / 0.347 |
+| 96 kHz | +3 / −3 | 640 / 853 ms | 348 / 388 ms | 0.910 / 0.724 |
+| 192 kHz | +3 / −3 | 619 / 827 ms | 746 / 868 ms | 2.047 / 1.598 |
+
+The source look-ahead exceeds the original 250 ms goal. At 192 kHz
+neither shift sustained real time here. Check seeks, A–B loops, gain
+pumping, high-rate playback and latency on hardware. Seek priming from
+preceding samples remains open. Use Normal if playback cannot keep up.
 
 | Decision | Reason |
 | --- | --- |
 | Develop the spectral path | The adaptive candidate improved mean chord and vibrato accuracy and tracked attacks more closely than the original spectral control. |
 | Retain waveform as a research comparison | It beat the original spectral control on the held chord. The adaptive candidate now has lower chord and vibrato error. |
 | Keep m88 High Quality as a baseline | Results depend on the excerpt. Compare both time scales and run blind listening checks. |
-| Keep the player unchanged during research | Raw peaks still need protection. Listening did not establish a consistent winner. The prototype holds a whole excerpt in memory. |
+| Keep Normal available | Listening did not establish a consistent winner and high sample rates can exceed the playback budget. |
 
 [Resume work](#resume-work) · [Build](#build-and-listen) ·
 [Code map](#code-map) · [Measurements](#measurements) ·
@@ -28,7 +77,7 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then improve the spectral prototype in isolation. Check formant
+> tests, then compare any changes against the m89 stream. Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
 > ±1 texture, the 185 Hz crossing at −1 and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
@@ -47,14 +96,11 @@ choosing the algorithm.
   records the plan and clipping tests, `f02ccb5` adds the offline lab,
   and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
   to inspect the exact control. Keep a separate build of it before tuning.
-- **Delivery** — m88 was built and staged. This research changed no installed
-  generation, boot files or player settings. Check the actual system before
-  making release assumptions. This work grants no installation or publication
-  approval for another kit.
-- **Scope** — preserve the saved quality flag and defaults. Eventually map
-  0 to Normal and 1 to VoidEngine. Vinyl still links pitch and speed.
-  Keep formants remains a preference for independent pitch. No third
-  quality tier. Do not rename the current m88 algorithm to VoidEngine.
+- **Delivery** — m89 was installed locally for the next start. See the
+  [OS blueprint](BLUEPRINT.md) for generation status. Further research
+  carries no approval to install another kit, publish or reboot.
+- **Scope** — preserve the saved quality flag and defaults. Keep formants
+  remains a preference for independent pitch.
 - **Privacy** — use synthetic signals and designated test recordings only.
   Keep music, stems, renders, private paths and raw logs out of Git.
   No microphone or USB capture. No background service or new timer.
@@ -153,16 +199,17 @@ checked through isolated ALSA sinks. Hardware listening remains open.
 
 | Location | Responsibility |
 | --- | --- |
-| [pitch.h](tools/voidix/voidengine/pitch.h) and [pitch.cpp](tools/voidix/voidengine/pitch.cpp) | Offline `ve::render`, `waveform`, `spectral`, `attacks` and `resample`. Start here. |
-| [formants.h](tools/voidix/voidengine/formants.h) and [score.cpp](tools/voidix/voidengine/score.cpp) | Voicing confidence and envelope gain for the spectral renderer, plus a separate measurement of broad spectral shape. |
-| [compare.cpp](tools/voidix/voidengine/compare.cpp) | Calls the lab renderers and m88 timing paths. Provides a raw tap and offline peak protection. |
+| [voidengine.h](desktop/vapps/voidengine.h) | Shared spectral stream, attack separation, phase propagation, refinement, envelope correction and resampling. |
+| [pitch.h](tools/voidix/voidengine/pitch.h) and [pitch.cpp](tools/voidix/voidengine/pitch.cpp) | Offline collection, waveform control and fixed attenuation. |
+| [void_formants.h](desktop/vapps/void_formants.h) and [score.cpp](tools/voidix/voidengine/score.cpp) | Voicing confidence and envelope gain for the spectral renderer, plus a separate measurement of broad spectral shape. |
+| [compare.cpp](tools/voidix/voidengine/compare.cpp) | Calls the lab renderers and [m88 control](tools/voidix/voidengine/m88.cpp). Provides a raw tap and offline peak protection. |
 | [meter.h](tools/voidix/voidengine/meter.h) and [listen.py](tools/voidix/voidengine/listen.py) | Gated K-weighted loudness, estimated peaks, level matching and randomized playback. |
 | [music.c](desktop/vapps/music.c) and [music_tools.h](desktop/vapps/music_tools.h) | `launch` translates UI values into worker settings. `speed_page` and `own_settings` control UI and saved `.speed` data. |
 | [music_audio.c](desktop/vapps/music_audio.c) | Private local decode, seek, sample conversion and calls to the output callback. |
-| [music_engine.h](desktop/vapps/music_engine.h) | `audio_output` routes blocks. `rendered` and `output_block` feed gain, EQ, effects and overlap. `write_audio` converts to signed 32-bit PCM. `run_player` drains and closes. |
+| [music_engine.h](desktop/vapps/music_engine.h) | `audio_output` routes blocks. `rendered` and `output_block` feed gain, EQ, effects and overlap. `write_pcm` converts to signed 32-bit PCM. `run_player` drains and closes. |
 | [music_timing.h](desktop/vapps/music_timing.h) | Normal uses `asetrate`, 128-tap Kaiser `aresample` and staged `atempo` to restore timing. Shared with V-Media. |
-| [stretch.cpp](desktop/vapps/stretch.cpp) and [stretch.h](desktop/vapps/stretch.h) | Current Signalsmith C bridge. V-Music streams through `stretch_player` and `stretch_play`. [V-Media](desktop/vapps/mediafx.c) uses the offline `stretch_open` and `stretch_feed` path. Preserve it. |
-| [desktop/Makefile](desktop/Makefile) | Future C++ object, header dependencies and V-Music linkage. The present lab is separate. |
+| [stretch.cpp](desktop/vapps/stretch.cpp) and [stretch.h](desktop/vapps/stretch.h) | Shared C bridge for V-Music and [V-Media](desktop/vapps/mediafx.c). Open, play, finish, protect output and close. |
+| [desktop/Makefile](desktop/Makefile) | Both apps link the same C++ object. The lab builds separately. |
 
 ### How the original prototypes work
 
@@ -249,7 +296,7 @@ from 6.244 to 5.666 dB and helped all 12 cases.
 Raw peaks rose from +5.37 to +6.38 dBTP. All 128 protected outputs
 measured at most −1.05 dBTP. Investigate the gain needed on loud mixes
 and listen for early percussion, stereo changes and vocal roughness
-before considering streaming. Keep new listening material separate
+in both apps. Keep new listening material separate
 from both measured intervals. Eight blind rounds passed level and peak
 checks. Blind and named controls passed with an isolated audio sink.
 Hardware listening remains open.
@@ -416,8 +463,7 @@ All 40 vocal shifts beat off and 35 beat the first detector. The five
 regressions were tests 27 and 43 in both directions and 31 at −3.
 The largest was 0.046 dB on test 43 at −3. The accompaniment on test
 40 at +3 changed by 7.57%, up from 6.04%. Drum changes stayed below
-0.10%. Keep the revised detector in the lab and listen to those cases
-before player integration.
+0.10%. Listen to those cases with the revised detector in both apps.
 
 All 54 synthetic vowel cases beat off. The 160 corrected renders across
 four streams measured at most −1.05 dBTP after protection. Raw and
@@ -429,7 +475,7 @@ checks. Stereo listening remains open.
 
 The control for this pass is the adaptive version at `f0f2132`. Rebuild it
 alongside the current lab with the [comparison instructions](tools/voidix/voidengine/README.md).
-Normal and VoidEngine remain the only planned player choices.
+Normal and VoidEngine remain the only independent timing choices.
 
 ### Changes
 
@@ -520,8 +566,8 @@ PCM prefix interpreted at each rate. This does not measure streaming latency.
 | 96 kHz | 0.599 | 0.782 |
 | 192 kHz | 1.352 | 1.776 |
 
-Keep this candidate offline. It remains slower than real time at 192 kHz
-and stores an additional full stretched buffer for extrapolation. Listen
+This earlier offline candidate ran slower than real time at 192 kHz
+and stored an additional full stretched buffer for extrapolation. Listen
 on stereo hardware before deciding whether the improvement is audible.
 
 ## Adaptive spectral experiment
@@ -530,7 +576,7 @@ The original spectral control is reproducible at `f02ccb5`. The first
 adaptive version at `f0f2132` keeps its stereo peak rotations, group-delay correction and sinc
 resampler. The [lab instructions](tools/voidix/voidengine/README.md)
 cover building both versions together, scoring and blind comparison.
-These changes are confined to the offline lab.
+The initial experiment ran in the offline lab.
 
 - **Attacks.** Compare first differences in 2 ms blocks with eight times
   the moving mean and keep markers at least about 11 ms apart. Use a
@@ -557,8 +603,8 @@ These changes are confined to the offline lab.
   keeps the estimated 4× peak at or below −1.05 dBTP, with no gain
   modulation. The raw diagnostic tap still exposes overshoots. The
   neutral path remains bit-exact. The standalone guard can also measure
-  a completed offline mix. Streaming and the player's post-effects
-  output still need separate protection.
+  a completed offline mix. The m89 streaming output uses the separate
+  guard described above.
 
 ### Results against the frozen control
 
@@ -625,8 +671,7 @@ One process per one-second stereo buffer at +3 took 0.303, 0.324,
 startup, I/O and protection. The frozen executable took 0.088, 0.091,
 0.178 and 0.335 seconds. These single wall-time samples used the same
 PCM prefix interpreted at each rate for workload testing. The 192 kHz
-run fell behind real time. Measure block deadlines and latency separately
-before integration.
+run fell behind real time. See the separate m89 streaming measurements above.
 
 ## Measurements
 
@@ -870,19 +915,12 @@ attenuation in item 5 are complete. The remaining experiments follow.
    fixed attenuation and a stereo-linked look-ahead safety stage. A global
    change in `write_audio` could alter Normal and unity playback. Preserve
    both. Require clean transitions and inspect gain reduction for pumping.
-6. **Stream only after offline improvements.** Add a V-Music-specific
-   interface with open, feed, finish and close operations. Keep analysis,
-   overlap and sinc history across decoder blocks. Preallocate bounded
-   buffers, reuse coefficients and submit at most 1,024 frames per sink
-   call. Preserve cancellation, pause, drain and error handling on the
-   existing worker. Avoid per-block rounding drift and whole-song buffers.
-   Keep the shared V-Media interface and project formats intact.
-7. **Integrate and verify.** Update the mode selector, saved settings,
-   tooltips and worker routing together. Use [native V-Music checks](tools/voidix/README.md#v-music)
-   including both UI scales, the mock mixer, transitions, range repeats,
-   vinyl and lyrics. Retest V-Media timing if shared code changes. Confirm
-   real device latency, CPU and audio before any release. Use normal Voidix
-   kit checks for recipe changes. No kit is part of this blueprint.
+6. **Reduce latency.** Profile the repeated FFT work and the final drain
+   with long inputs. Preserve decoder block independence and stereo phase.
+   Check simultaneous pitch and tempo changes in Power Saver.
+7. **Verify both apps.** Use the [native checks](tools/voidix/README.md#v-music)
+   at both scales. Listen during seeks, range repeats and transitions.
+   Check lyrics, vinyl position and V-Media timing during slider changes.
 
 ## Playback requirements
 
@@ -904,7 +942,7 @@ attenuation in item 5 are complete. The remaining experiments follow.
 
 ## How to decide
 
-| Check | Evidence needed before replacing High Quality |
+| Check | Evidence for future changes |
 | --- | --- |
 | Integrity | Bit-exact neutral bypass with flat controls, exact processed frame counts, finite samples, no hard clipping, no clicks at seek, switch or end |
 | Pitch and bandwidth | Steady tones within one cent in the passband, vibrato and glides compared with synthesized references, sweeps for aliasing and spurious tones |
@@ -918,9 +956,7 @@ cymbals, piano chords, guitar strums, sustained bass and wide reverb. Repeat
 at ±1, ±7 and ±12, then test simultaneous tempo changes including the two
 extreme duration ratios of 0.25 and 4. Score grain, harsh consonants, pitch
 wobble, attack clarity, stereo stability and overall preference before
-revealing names. Compare Keep formants on and off separately. Keep the
-prototype out of the player if preference over Normal is inconsistent on
-vocals or there is a repeatable regression on full mixes.
+revealing names. Compare Keep formants on and off separately. Record ties and investigate repeatable regressions on full mixes.
 
 ## Research sources
 

@@ -26,8 +26,8 @@ The legacy `install/ssd-install.sh` requires `DISK`, `LUKS_UUID`, `ESP_ID` (eigh
 
 ## V-Music
 
-For m88, build Signalsmith Linear, Signalsmith Stretch and TagLib before
-the desktop. For a plain build with those dependencies staged under a
+For m89, build FFmpeg, LAME, Signalsmith Linear and TagLib before the
+desktop. The offline m88 control also needs Signalsmith Stretch. For a plain build with those dependencies staged under a
 temporary prefix, export AUDIO_DEPS pointing to its usr directory and
 include its lib directory in LD_LIBRARY_PATH. The V-Media tests below
 link the shared C++ stretch object from the plain build.
@@ -48,6 +48,8 @@ The mixer check builds an isolated vaudio and ALSA plugin and writes to a tempor
 
 ```sh
 export B=$HOME/vwork/plain
+c++ -std=c++17 -O2 -Idesktop/vapps tests/voidengine-stream.cpp "$B/desktop/vapps/stretch.o" -o "$B/voidengine-stream"
+"$B/voidengine-stream"
 python3 tests/vcomp-headless/vmusic.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
 sh tests/vcomp-headless/vmusic-mixer.sh
@@ -77,6 +79,7 @@ for scale in 1 2; do
   HH_SCALE=$scale sh tests/vcomp-headless/vmedia.sh
   HH_SCALE=$scale FX=1 sh tests/vcomp-headless/vmedia.sh
   HH_SCALE=$scale FX=eq sh tests/vcomp-headless/vmedia.sh
+  HH_SCALE=$scale FX=voidengine sh tests/vcomp-headless/vmedia.sh
 done
 ```
 

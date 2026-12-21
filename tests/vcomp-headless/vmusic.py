@@ -155,16 +155,16 @@ with tempfile.TemporaryDirectory() as temp:
 1680 click 1150 184
 1830 key 1
 2000 key 57
-3100 chord 29 17
-3300 quit
+6200 chord 29 17
+6400 quit
 """)
     settings = Path(str(library)+".speed")
     assert settings.read_text().split() == "75 -3 0 0 45 0 100 0 1 0".split(), settings.read_text()
     samples = [pair[0] for pair in struct.iter_unpack("<ii", (root/"pcm").read_bytes())]
-    assert len(samples) == 192000
+    assert len(samples) == 192000, len(samples)
     hz = sum(a < 0 <= b for a,b in zip(samples[4800:-4800], samples[4801:-4800]))*48000/182400
     assert abs(hz-370) < 3, hz
-    print("Speed, pitch, HQ, save, reset, load and Escape passed")
+    print("Speed, pitch, VoidEngine, save, reset, load and Escape passed")
     run(root, """400 click 1155 725
 550 down 1190 311
 650 up

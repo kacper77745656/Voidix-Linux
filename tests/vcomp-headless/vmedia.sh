@@ -32,6 +32,14 @@ cat <<'EQ'
 1280 up
 1370 key 57
 EQ
+elif [ "${FX:-0}" = voidengine ]; then
+cat <<'PITCH'
+890 click 976 633
+950 down 632 626
+1070 move 641 626
+1160 up
+1300 key 57
+PITCH
 elif [ "${FX:-0}" = 1 ]; then
 cat <<'FXSCRIPT'
 950 down 482 626
@@ -70,11 +78,16 @@ fi)
 2950 info
 3150 quit
 END
+# Allow two seconds each for the independent pitch preview and export.
+if [ "${FX:-0}" = voidengine ]; then
+    awk '$1>=2750 {$1+=2000} $1>=2150 {$1+=2000} {print}' "$T/script" > "$T/extended"
+    mv "$T/extended" "$T/script"
+fi
 s=${HH_SCALE:-1}
 HH_LOOK="$T/look" "$B/hh" "$T/sock" /usr/share/fonts/inter "$T/script" "$((1440*s))" "$((900*s))" >"$T/hh.log" 2>&1 &
 hp=$!
 sleep .15
-HOME="$T" XDG_RUNTIME_DIR="$T/sock" WAYLAND_DISPLAY=wayland-0 VWIN_LOOK_DIR="$T/look" ALSA_CONFIG_PATH="$T/audio.conf" timeout 5 "$APP" &
+HOME="$T" XDG_RUNTIME_DIR="$T/sock" WAYLAND_DISPLAY=wayland-0 VWIN_LOOK_DIR="$T/look" ALSA_CONFIG_PATH="$T/audio.conf" timeout 9 "$APP" &
 ap=$!
 wait "$hp"
 wait "$ap"
@@ -88,9 +101,13 @@ def pcm(name):
         assert f.getparams()[:3]==(2,3,48000)
         return f.readframes(f.getnframes())
 src=pcm('Test.wav')
-if os.getenv('FX') in ('1','eq'):
+if os.getenv('FX') in ('1','eq','voidengine'):
     rendered=pcm('Edited.wav')
-    if os.getenv('FX')=='eq':
+    if os.getenv('FX')=='voidengine':
+        assert len(rendered)==len(src) and rendered!=src
+        peak=max(abs(int.from_bytes(rendered[i:i+3],'little',signed=True)) for i in range(0,len(rendered),3))
+        assert .5 < peak/2**23 < .89, peak/2**23
+    elif os.getenv('FX')=='eq':
         assert len(rendered)==len(src) and rendered!=src
     else:
         assert len(rendered)==len(src)//2

@@ -17,6 +17,6 @@ compile_voidengine quality.cpp "$out/pitch.o" -o "$out/quality"
 "$out/quality"
 compile_voidengine vowels.cpp "$out/pitch.o" -o "$out/vowels"
 "$out/vowels"
-compile_voidengine compare.cpp "$out/pitch.o" "$apps/stretch.cpp" \
+compile_voidengine compare.cpp "$out/pitch.o" m88.cpp \
     -L"$deps/lib" -Wl,-rpath-link,"$deps/lib" -lavfilter -lavutil -o "$out/compare"
 compile_voidengine score.cpp -o "$out/score"

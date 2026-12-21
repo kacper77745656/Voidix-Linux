@@ -1,106 +1,117 @@
-// V-Music streams to the playback worker. Offline edits can collect blocks
-// until their renderer is ready to consume them.
+// Shared VoidEngine bridge. Each playback or render worker owns its stream.
 #include "stretch.h"
-#include <signalsmith-stretch.h>
-#include <deque>
-#include <cmath>
+#include "voidengine.h"
+#include <cstring>
 
-struct stretch {
-	signalsmith::stretch::SignalsmithStretch<float> engine{42};
-	int channels;
-	double speed;
-	long long input=0, output=0, skip=0, delivered=0;
-	std::deque<std::vector<float>> blocks;
-	std::vector<float> in[2],out[2],scratch;
+namespace {
+// Keep one block ahead to ramp down before a peak. Measure across block
+// boundaries, including the FIR history, and release slowly on both channels.
+struct Guard {
+	static constexpr int block=256, radius=32, capacity=2*block+radius;
+	double samples[(capacity+radius)*2]={}, taps[3][2*radius];
+	double gain=1,limit=1,release;
+	int channels,pending=0;
+	bool primed=false,done=false;
 
-	void process(const float *samples,int n) {
-		for (int c=0;c<channels;c++) {
-			in[c].resize(n);
-			for (int i=0;i<n;i++) in[c][i]=samples?samples[i*channels+c]:0;
+	Guard(int ch,int rate) : release(1-std::exp(-block/(rate*.15))),channels(ch) {
+		for (int p=0;p<3;p++) {
+			double sum=0;
+			for (int k=0;k<2*radius;k++) {
+				double t=(k-radius+1-(p+1)*.25)*ve::tau/2,a=t/radius;
+				sum+=taps[p][k]=sin(t)/t*(.42+.5*cos(a)+.08*cos(2*a));
+			}
+			for (double &w:taps[p]) w/=sum;
 		}
-		input+=n;
-		int count=int(std::llround(input/speed)-output);
-		output+=count;
-		for (int c=0;c<channels;c++) out[c].resize(count);
-		engine.process(in,n,out,count);
-		int start=int(std::min<long long>(count,skip));
-		skip-=start;
-		if (start==count) return;
-		if ((output-delivered)*channels>128LL*1024*1024) throw std::bad_alloc();
-		auto &block=blocks.emplace_back();
-		block.swap(scratch);
-		block.resize((count-start)*channels);
-		for (int i=start;i<count;i++) for (int c=0;c<channels;c++)
-			block[(i-start)*channels+c]=out[c][i];
+	}
+
+	double ceiling(int start) const {
+		double peak=0;
+		for (int i=start;i<start+block;i++) {
+			const double *x=samples+i*channels;
+			for (int c=0;c<channels;c++) peak=std::max(peak,std::abs(x[radius*channels+c]));
+			for (auto &filter:taps) {
+				double l=0,r=0;
+				for (int j=0;j<2*radius;j++) {
+					l+=filter[j]*x[(j+1)*channels];
+					if (channels==2) r+=filter[j]*x[(j+1)*channels+1];
+				}
+				peak=std::max({peak,std::abs(l),std::abs(r)});
+			}
+		}
+		// Reserve a little extra margin for the varying gain and rounding.
+		return peak>.86?.86/peak:1.;
+	}
+
+	int push(const double *in,int count,protected_sink sink,void *ctx) {
+		if (done || !sink || count<0 || (!in && count)) return 0;
+		done=!in;
+		while (count || (done && pending)) {
+			int take=std::min(count,capacity-pending);
+			double *next=samples+(radius+pending)*channels;
+			if (done) std::fill_n(next,(capacity-pending)*channels,0.);
+			else {
+				for (int j=0;j<take*channels;j++) {
+					if (!std::isfinite(in[j])) return 0;
+					next[j]=in[j];
+				}
+				pending+=take;
+				count-=take;
+				in+=take*channels;
+				if (pending<capacity) break;
+			}
+			if (!primed) { limit=gain=ceiling(0); primed=true; }
+			double ahead=ceiling(block);
+			double target=std::min({limit,ahead,gain+(1-gain)*release});
+			double pcm[2*block];
+			int n=std::min(pending,block);
+			for (int j=0;j<n;j++) {
+				double g=gain+(target-gain)*(j+1)/block;
+				for (int c=0;c<channels;c++) pcm[j*channels+c]=samples[(radius+j)*channels+c]*g;
+			}
+			if (!sink(ctx,pcm,n)) return 0;
+			limit=ahead;
+			gain=target;
+			pending-=n;
+			std::memmove(samples,samples+n*channels,(radius+pending)*channels*sizeof(double));
+		}
+		return 1;
 	}
 };
-
-static stretch *open_engine(int channels,int rate,double speed,double pitch,int formants,bool music)
-{
-	if (channels<1 || channels>2 || rate<8000 || rate>192000 || !(speed>=0.1 && speed<=10)) return nullptr;
-	stretch *s=nullptr;
-	try {
-		s=new stretch;
-		s->channels=channels;
-		s->speed=speed;
-		if (music && pitch!=1) {
-			// Follow moving harmonics more closely than the 120/30 ms preset.
-			int window=formants?90:80;
-			int hop=formants?20:16;
-			s->engine.configure(channels,rate*window/1000,rate*hop/1000);
-		} else s->engine.presetDefault(channels,rate);
-		s->engine.setTransposeFactor(pitch);
-		s->engine.setFormantFactor(1,formants);
-		s->skip=std::llround(s->engine.inputLatency()/speed)+s->engine.outputLatency();
-		return s;
-	} catch (...) { delete s; return nullptr; }
 }
 
-stretch *stretch_open(int channels,int rate,double speed,double pitch,int formants)
+struct stretch {
+	ve::Stream engine;
+	Guard guard;
+	stretch(int ch,int rate,double speed,double pitch,bool voice)
+	    : engine(ch,rate,speed,pitch,voice),guard(ch,rate) {}
+};
+
+stretch *stretch_open(int ch,int rate,double speed,double pitch,int formants)
 {
-	return open_engine(channels,rate,speed,pitch,formants,false);
+	// Fine tuning extends V-Media beyond an octave. Project tempo matching
+	// spans the ratio between the slowest and fastest project BPM.
+	if (ch<1 || ch>2 || rate<8000 || rate>192000 ||
+	    !(speed>=.1 && speed<=10 && pitch>=.46 && pitch<=2.13)) return nullptr;
+	try { return new stretch(ch,rate,speed,pitch,formants); }
+	catch (...) { return nullptr; }
 }
 
-stretch *stretch_player(int channels,int rate,double speed,double pitch,int formants)
+int stretch_play(stretch *s,const float *data,int count,stretch_sink sink,void *ctx)
 {
-	return open_engine(channels,rate,speed,pitch,formants,true);
-}
-
-static int deliver(stretch *s,long long limit,int (*sink)(void *,float *,int),void *context)
-{
-	while (!s->blocks.empty() && s->delivered<limit) {
-		auto &block=s->blocks.front();
-		int count=int(std::min<long long>(limit-s->delivered,block.size()/s->channels));
-		for (int i=0;i<count;i+=1024)
-			if (!sink(context,block.data()+i*s->channels,std::min(count-i,1024))) return 0;
-		s->delivered+=count;
-		s->scratch.swap(block);
-		s->blocks.pop_front();
-	}
-	return 1;
-}
-
-int stretch_play(stretch *s,const float *samples,int frames,int (*sink)(void *,float *,int),void *context)
-{
-	return stretch_feed(s,samples,frames) && deliver(s,s->output,sink,context);
-}
-
-int stretch_feed(stretch *s,const float *samples,int n)
-{
-	try { s->process(samples,n); return 1; }
+	try { return s && s->engine.feed(data,count,sink,ctx); }
 	catch (...) { return 0; }
 }
 
-int stretch_finish(stretch *s,int (*sink)(void *,float *,int),void *context)
+int stretch_finish(stretch *s,stretch_sink sink,void *ctx)
 {
-	const long long expected=s->output;
-	int pad=s->engine.inputLatency()+int(std::ceil(s->engine.outputLatency()*s->speed))+4;
-	while (pad>0) {
-		int n=std::min(pad,1024);
-		if (!stretch_feed(s,nullptr,n)) return 0;
-		pad-=n;
-	}
-	return deliver(s,expected,sink,context) && s->delivered==expected;
+	try { return s && s->engine.finish(sink,ctx); }
+	catch (...) { return 0; }
 }
 
+int stretch_output(stretch *s,const double *data,int count,protected_sink sink,void *ctx)
+{
+	return s && s->guard.push(data,count,sink,ctx);
+}
+
+int stretch_pending(const stretch *s) { return s?s->guard.pending:0; }
 void stretch_close(stretch *s) { delete s; }

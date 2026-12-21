@@ -399,7 +399,7 @@ static void player(int w,int h,int mini)
 		knobs.bypass?" bypassed":"",knobs.preamp,bands);
 	snprintf(shift,sizeof shift,"%+d st",pitch);
 	if (fx) snprintf(effects,sizeof effects,"%.2fx, %s%s%s%s%s%s%s",speed*.01,tape?"Vinyl":shift,
-		quality && !tape?", HQ":"",quality && formants && pitch && !tape?", formants":"",
+		quality && !tape?", VoidEngine":!tape?", Normal":"",quality && formants && pitch && !tape?", formants":"",
 		knobs.wet?", reverb":"",knobs.bass?", bass":"",knobs.width!=100?", width":"",knobs.mono?", mono":"");
 	if (tool_icon(w-183,y+30,QUEUE,drawer==QUEUE,queued,"Queue")) open_drawer(QUEUE);
 	if (tool_icon(w-113,y+30,EQUALIZER,drawer==EQUALIZER,eq,response)) open_drawer(EQUALIZER);

@@ -88,7 +88,8 @@ Use Bypass EQ to compare, Save mine to store the settings and Load mine to
 restore them.
 
 Under **Speed & pitch**, select Independent. Try 0.75× speed on a sustained
-note. Return to 1×, change Pitch to +3 semitones and toggle High quality.
+note. Return to 1×, change Pitch to +3 semitones and toggle **VoidEngine**.
+Off selects Normal. A saved High Quality preset now selects VoidEngine.
 Compare a vocal phrase with Keep formants on and off. Vinyl links speed and
 pitch. Scroll for reverb, bass, stereo width and mono.
 Set A during playback, wait a few seconds, set B and listen for repetition.
@@ -289,8 +290,11 @@ The arrows move a group in the signal chain. Timing always comes first. **Bypass
 master effects in preview and export. **Reset** restores master defaults.
 
 - **Timing** changes speed from 50% to 200%, pitch by ±12 semitones and fine tuning by ±99
-  cents. Click **Independent** to link speed and pitch like tape. Stop playback before
-  changing timing. Processing supports input rates from 8 to 192 kHz.
+  cents. In Independent mode, toggle **VoidEngine** for preview and export. Leave it
+  off for Normal. Try **Formants** on vocals. During playback, VoidEngine applies a
+  timing change when you release the slider. Stop playback before changing modes.
+  Click **Independent** to link speed and pitch like tape. Input rates range from
+  8 to 192 kHz. If high-rate playback stutters, try Normal for preview.
 - **Comp** adjusts linked compression threshold, ratio, attack and release.
 - **EQ** has two modes. **Regular** adjusts bass, mid and treble. Centre moves both
   crossover frequencies together. **Advanced** offers ±12 dB at 63, 125, 250, 500,

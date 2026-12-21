@@ -1,15 +1,17 @@
 # VoidEngine listening tests
 
-Offline [pitch research](../../../VoidEngine.md) for V-Music. The only
-planned player choices are Normal and VoidEngine. All other labels here
+Offline [pitch research](../../../VoidEngine.md) for V-Music and V-Media. The two
+independent timing choices are Normal and VoidEngine. All other labels here
 identify comparison tools or historical controls.
 The waveform path searches for similar stereo overlaps and anchors attacks
 to the output clock. The spectral path advances phase at peaks, locks
 neighbouring bins together and separates attacks from sustained notes.
 It adapts the bass window to the stability of the low frequencies. Stereo
 direction helps separate voices when they briefly share a spectral peak.
-Both use one fractional sinc resampler. They use memory proportional to the
-length of the excerpt and accept at most 15 seconds.
+Both use one fractional sinc resampler. The offline tools collect up to 15
+seconds for measurement and fixed gain. The apps use the same spectral
+engine with bounded history and linked peak protection after effects.
+The m88 comparator in m88.cpp keeps the previous Signalsmith timing path.
 
 ## Build and run
 

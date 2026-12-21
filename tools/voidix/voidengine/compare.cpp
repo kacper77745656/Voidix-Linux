@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 extern "C" {
+#include "m88.h"
 #include "music_timing.h"
 }
 using ve::Audio;
