@@ -1,6 +1,6 @@
 # VoidEngine listening tests
 
-Two offline [pitch experiments](../../../docs/voidengine.md) for V-Music.
+Two offline [pitch experiments](../../../VoidEngine.md) for V-Music.
 The waveform path searches for similar stereo overlaps and anchors attacks
 to the output clock. The spectral path advances phase at peaks, locks
 neighbouring bins together and moves coherent attacks by their group delay.

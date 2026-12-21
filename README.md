@@ -15,7 +15,7 @@ Voidix is a Linux distribution built around a small, event-driven desktop. The p
 
 [Build the desktop on Voidix](tools/voidix/README.md) and run [headless integration tests](tests/vcomp-headless/) without installing a system update. A full distribution build also needs external sources and a prepared toolchain. Historical binary kits have been withdrawn.
 
-See the [project notes and roadmap](BLUEPRINT.md), [release history](CHANGELOG.md), [desktop conventions](docs/interaction-guidelines.md) and [third-party components](NOT-OURS.md).
+See the [project notes and roadmap](BLUEPRINT.md), [VoidEngine pitch research](VoidEngine.md), [release history](CHANGELOG.md), [desktop conventions](docs/interaction-guidelines.md) and [third-party components](NOT-OURS.md).
 
 ## Licensing
 

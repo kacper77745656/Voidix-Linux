@@ -1,0 +1,500 @@
+# VoidEngine
+
+**V-Music pitch and tempo blueprint · 2026-12-21 · offline prototypes**
+
+Continue with **spectral VoidEngine** for moving vocals and sustained notes.
+Keep **Normal** as the other player choice. The next experiment is attack
+preservation on dense mixes at ±3 semitones. Preserve the current spectral
+implementation as the control. No VoidEngine code is running in V-Music yet.
+
+| Decision | Reason |
+| --- | --- |
+| Develop the spectral path | It had the least stray energy on the vibrato test at all six shifts. It also tracked sustained content best in 24 of 28 full mixes at ±3. |
+| Retain waveform as a research comparison | It handled a held six-note chord better and kept the loud synthetic vowel below full scale. Its vibrato results were weaker. |
+| Keep m88 High Quality as a baseline | It won 20 of 28 short-window comparisons on vocals and 20 of 28 on mixes at ±3. This is the main weakness to address. |
+| Keep the player unchanged during research | Four spectral mix renders exceeded full scale. Listening did not establish a consistent winner. The prototype holds a whole excerpt in memory. |
+
+[Resume work](#resume-work) · [Build](#build-and-listen) ·
+[Code map](#code-map) · [Measurements](#measurements) ·
+[Next experiments](#next-experiments) · [Sources](#research-sources)
+
+## Resume work
+
+Read [AGENTS.md](AGENTS.md) and follow its startup steps. The [OS blueprint](BLUEPRINT.md)
+tracks releases. This file carries the pitch research. Work from `main`.
+Use the following prompt to resume in a fresh session.
+
+> Read VoidEngine.md and the repository instructions. Reproduce the existing
+> tests, then improve the spectral prototype in isolation. Start with attacks
+> on mixed audio and the held-chord regression. Compare with the frozen
+> baseline, report failures and make the engineering decision using measurements
+> and blind checks. Keep the player choices Normal and VoidEngine. Use only
+> test recordings. Keep V-Media compatible. Do not install a kit or reboot.
+
+The listening goal is natural vocals when transposing a finished stereo song,
+especially ±1 to ±4 semitones at 1×. The complaint was grain and harshness
+on pitched vocals in High Quality. Listen for continuous slides, clear consonants,
+a stable stereo image, and one attack per hit. A listener may hear a tie.
+Keep the comparison blind and do not make that listener responsible for
+choosing the algorithm.
+
+- **History** — `40fc8fe` is the local m88 player baseline, `d5f50b3`
+  records the plan and clipping tests, `f02ccb5` adds the offline lab,
+  and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
+  to inspect the exact control. Keep a separate build of it before tuning.
+- **Delivery** — m88 was built and staged. This research changed no installed
+  generation, boot files or player settings. Check the actual system before
+  making release assumptions. This work grants no installation or publication
+  approval for another kit.
+- **Scope** — preserve the saved quality flag and defaults. Eventually map
+  0 to Normal and 1 to VoidEngine. Vinyl still links pitch and speed.
+  Keep formants remains a preference for independent pitch. No third
+  quality tier. Do not rename the current m88 algorithm to VoidEngine.
+- **Privacy** — use synthetic signals and designated test recordings only.
+  Keep music, stems, renders, private paths and raw logs out of Git.
+  No microphone or USB capture. No background service or new timer.
+
+## Build and listen
+
+Run from the repository root on a native Voidix development machine with
+C++17, Python 3, FFmpeg development headers and libraries including
+`libavfilter` and `libavutil`. Use the m88 [FFmpeg recipe](recipes/ffmpeg/info)
+for the closest match. The offline lab needs Signalsmith Linear and Stretch.
+The desktop also uses TagLib. If the two header packages are installed,
+the short path is
+
+```sh
+lab=tools/voidix/voidengine
+work=$(mktemp -d)
+sh "$lab/build.sh" "$work/bin"
+```
+
+If the headers are missing, the following alternative stages exactly the
+pinned headers in a fresh temporary directory and runs the same tests.
+It leaves system packages alone. With staged FFmpeg libraries, see the
+[native environment instructions](tools/voidix/README.md#v-music).
+
+```sh
+set -eu
+lab=tools/voidix/voidengine
+work=$(mktemp -d)
+export AUDIO_DEPS="$work/deps/usr"
+for name in signalsmith-linear signalsmith-stretch; do
+    recipe="$PWD/recipes/$name"
+    archive="$work/$name.tar.gz"
+    curl -fsSL "$(awk '$1=="source" {print $3}' "$recipe/info")" -o "$archive"
+    printf '%s  %s\n' "$(awk '$1=="sha256" {print $3}' "$recipe/info")" "$archive" | sha256sum -c -
+    mkdir "$work/$name"
+    tar -xzf "$archive" -C "$work/$name" --strip-components=1
+    (cd "$work/$name" && DEST="$work/deps" sh "$recipe/build")
+done
+sh "$lab/build.sh" "$work/bin"
+```
+
+The build runs [test.cpp](tools/voidix/voidengine/test.cpp) and creates
+`$work/bin/test` and `$work/bin/compare`. The original steady-tone maximum
+errors were 0.8536 cents for waveform and 0.0013 for spectral. The tests also
+cover exact neutral output, frame counts, finite values, equal, inverted and
+one-sided stereo, short silence, isolated attacks, rejection of a 15 kHz
+tone in a linked octave-up shift and meter sanity. Tested rates include
+8, 44.1, 48, 96 and 192 kHz. Passing these tests alone does not establish
+real-time safety or perceptual superiority.
+
+For the command-line comparator, `wave` and `phase` mean the prototypes.
+`normal`, `hq` and `formants` mean the existing FFmpeg path and m88 High
+Quality with compensation off and on respectively. `meter` returns integrated
+loudness in LUFS and estimated peak in dBTP for stereo 48 kHz. Inputs are
+headerless interleaved native float32 PCM, up to 15 seconds. On Voidix use
+little-endian. Keep floating-point renders away from direct playback until
+gain is checked. For example, with suitable local test files, run
+
+```sh
+"$work/bin/compare" phase 2 48000 3 1 < voice.raw > "$work/up.raw"
+"$work/bin/compare" meter 2 48000 0 1 < "$work/up.raw"
+python3 "$lab/listen.py" "$work/sets" --build "$work/bin/compare" --sources voice.raw mix.raw
+python3 "$lab/listen.py" "$work/sets"
+```
+
+The listening tool accepts 1–15 seconds of stereo 48 kHz per source.
+It corrects one overall offset for Normal, trims and fades the common
+interval, attenuates to at most −18 LUFS, then checks the actual 32-bit
+outputs for ≤0.2 LU spread and ≤−1 dBTP using a 4× peak estimate.
+Each round shuffles four methods and one hidden duplicate. Use A–E to
+switch at the same playback position, Space to pause, 0 to restart, R to
+reveal, N for the next round and Q to quit. Playback uses `aplay`.
+
+On the original machine, `~/vwork/voidengine-preview` starts eight private
+6.60-second rounds at ±3. The clips were made from the MUSDB18 sample
+archive's training split, in archive order with zero-based indices. They
+use voice and mix from 9, mix from 5 and voice from 4. The launcher plays
+already rendered files. Rebuild a **new** set after any DSP change.
+The launcher, the private `~/vwork/voidengine-lab` folder and staged libraries
+do not travel with Git. The [lab instructions](tools/voidix/voidengine/README.md)
+cover recreating the test. Keyboard controls and 4,096 stereo frames were
+checked through isolated ALSA sinks. Hardware listening remains open.
+
+## Code map
+
+| Location | Responsibility |
+| --- | --- |
+| [pitch.h](tools/voidix/voidengine/pitch.h) and [pitch.cpp](tools/voidix/voidengine/pitch.cpp) | Offline `ve::render`, `waveform`, `spectral`, `attacks` and `resample`. Start here. |
+| [compare.cpp](tools/voidix/voidengine/compare.cpp) | Calls both candidates and the actual m88 timing paths. Outputs floating point before player effects or clipping. |
+| [meter.h](tools/voidix/voidengine/meter.h) and [listen.py](tools/voidix/voidengine/listen.py) | Gated K-weighted loudness, estimated peaks, level matching and randomized playback. |
+| [music.c](desktop/vapps/music.c) and [music_tools.h](desktop/vapps/music_tools.h) | `launch` translates UI values into worker settings. `speed_page` and `own_settings` control UI and saved `.speed` data. |
+| [music_audio.c](desktop/vapps/music_audio.c) | Private local decode, seek, sample conversion and calls to the output callback. |
+| [music_engine.h](desktop/vapps/music_engine.h) | `audio_output` routes blocks. `rendered` and `output_block` feed gain, EQ, effects and overlap. `write_audio` converts to signed 32-bit PCM. `run_player` drains and closes. |
+| [music_timing.h](desktop/vapps/music_timing.h) | Normal uses `asetrate`, 128-tap Kaiser `aresample` and staged `atempo` to restore timing. Shared with V-Media. |
+| [stretch.cpp](desktop/vapps/stretch.cpp) and [stretch.h](desktop/vapps/stretch.h) | Current Signalsmith C bridge. V-Music streams through `stretch_player` and `stretch_play`. [V-Media](desktop/vapps/mediafx.c) uses the offline `stretch_open` and `stretch_feed` path. Preserve it. |
+| [desktop/Makefile](desktop/Makefile) | Future C++ object, header dependencies and V-Music linkage. The present lab is separate. |
+
+### How the prototypes work
+
+Let `p = 2^(semitones/12)` and `s = speed percent / 100`. The player range
+is ±12 semitones and 0.5–2× speed. Stretch the input duration by `p/s`,
+then read at `p` times the original rate. The final length is
+`round(input frames / s)`. At +3 and 1×, 10 seconds becomes 11.892 seconds
+internally and returns to 10 seconds. At `p = s` skip stretching, at `p = 1`
+skip pitch resampling, and at unity bypass both. Arbitrary independent
+pitch change cannot be lossless. Remove energy above output bandwidth
+before it aliases. Avoid inventing treble after downward shifts.
+
+- **Common resampling.** A Blackman–Harris windowed sinc uses 1,024
+  fractional phases plus an endpoint and linear interpolation between
+  adjacent phases. Radius is `ceil(96 × max(1,p))` and cutoff is
+  `0.96 / max(1,p)` relative to Nyquist. Both channels use the same
+  fractional position. Timing and sums use double precision.
+- **Attacks.** Measure first-difference energy across channels in 2 ms
+  blocks. Compare against a running mean with a floor. Keep the location
+  of the largest change in a qualifying block and separate markers by
+  about 33 ms. Very rapid repeats and attacks over sustained instruments
+  deserve special attention.
+- **Waveform.** Stereo waveform-similarity overlap-add uses a 12.5 ms
+  hop and a ±10 ms search near each absolute time target. A coarse search
+  and sample refinement maximize joint normalized correlation with a
+  distance penalty. A raised cosine blends overlaps. Place a shared attack
+  once and constrain neighbouring grains during expansion.
+- **Spectral.** Choose the next power of two at least 40 ms long, 2,048
+  samples at 48 kHz. The synthesis hop is `floor(N/8 × min(1,p/s))`.
+  Analyse a Hann window around the mapped centre. Find peaks using both
+  channels' energy. Estimate instantaneous frequency from the inter-frame
+  complex phase change after removing expected bin rotation. Advance a
+  common phase correction for all bins around a peak on both channels.
+  Detected attacks receive a phase slope for the desired displacement
+  where neighbouring bins share the attack's group delay. Suppress
+  coherent hits outside the synthesis window to avoid circular wrap.
+  Inverse transform and normalize overlap by the sum of squared windows.
+- **Current limits.** The spectral method uses one window size per rate.
+  It has no persistent partial assignment across crossing peaks, adaptive
+  formant control, automatic peak protection or bounded streaming interface.
+  The 15-second cap belongs to this experiment. Removing the cap without
+  redesigning memory use would load whole songs.
+
+## Measurements
+
+### Why High Quality can sound worse
+
+The m88 window sweep used a synthetic vowel with varying pitch. It tested
+64, 80, 90, 100 and 120 ms windows and 8, 12, 16 and 20 ms hops.
+Projecting 50 ms sections onto the expected harmonic trajectories across
+±3 and ±7 gave the best aggregate scores at 80/16 ms without formant
+compensation (0.9808) and 90/20 ms with it (0.9647). The experiment
+motivated the shorter m88 windows. It could not detect every artifact.
+
+| Original harmonic projection score | −7 | −3 | +3 | +7 |
+| --- | ---: | ---: | ---: | ---: |
+| Normal | 0.9777 | 0.9810 | 0.9422 | 0.7298 |
+| m88 High Quality | 0.9833 | 0.9920 | 0.9864 | 0.9615 |
+| m88 with Keep formants | 0.9413 | 0.9830 | 0.9835 | 0.9691 |
+
+Higher was better in this specific projection. It did not measure clipping
+or preference. At neutral speed and pitch the tested baseline outputs were
+identical. With a three-second, 48 kHz mono file at 0.75×, m88 High Quality
+delivered the expected 192,000 frames and Normal delivered 191,345.
+Keep duration and perceived roughness as separate tests.
+
+In m88, `music_timing.h` resamples then adjusts tempo for Normal.
+`stretch.cpp` maps spectral peaks with Signalsmith Stretch in High Quality.
+The latter uses 80 ms windows and a 16 ms hop for pitch changes, or 90 and
+20 ms with formant compensation. Both paths feed the same gain, EQ, room,
+stereo and output code. `music_engine.h` clamps to signed 32-bit PCM in
+`write_audio`. A lower average level can still hide new peaks above full scale.
+
+Local m88 baseline through `audio_output` and an ALSA file sink, at unity
+speed and volume, flat EQ, ReplayGain and effects off. Counts below are
+samples at either PCM limit in the middle 2.5 seconds of a loud synthetic
+vowel. The unshifted peak was 0.888 of full scale.
+
+| Pitch in semitones | Normal | High Quality | High Quality with Keep formants |
+| ---: | ---: | ---: | ---: |
+| −7 | 0 | 0 | 222 |
+| −3 | 0 | 169 | 2 |
+| +3 | 0 | 402 | 0 |
+| +7 | 0 | 68 | 0 |
+
+At −6 dB preamp all twelve runs had zero samples at either limit. At +3,
+the standard deviation of short-term levels was still 0.010 dB in Normal,
+0.065 dB in High Quality and 0.145 dB with Keep formants. These differences
+are measurable. Their audibility and the cause of grain on songs remain open.
+The formant option changes both the window and the compensation in m88.
+Vary those independently in the comparison.
+
+To reproduce, send three seconds of 48 kHz mono in 480-frame blocks, then
+flush. At sample i, set t = i / 48000 and advance phase from zero before
+synthesis. Use double precision and radians.
+
+```
+f = 180 + 6 sin(2π 5t) + 25 sin(2π 0.8t)
+phase += 2π f / 48000
+a(k) = 0.1/k + 0.05 exp(−0.5 ((180k−800)/180)²)
+             + 0.035 exp(−0.5 ((180k−2100)/250)²)
+x = 2.43 sum over k = 1…26 of a(k) sin(k phase)
+```
+
+Count samples over [12000, 132000). For level variation, take periodic
+Hann-weighted mean square in 1,920-sample windows starting at 12000 in
+240-sample steps, ending strictly before 132000. Convert to dB before
+computing population standard deviation. For a pitch reference, multiply
+phase by the desired pitch ratio during synthesis. This reference preserves
+harmonic amplitudes and does not model a singer changing vowels.
+
+The two prototypes were measured **before** output gain. On the same hot
++3 vowel the waveform path had zero over-range samples and 0.0033 dB of
+level variation. Spectral had 284 over-range samples and 0.0046 dB of
+variation. These are floating-point overshoots. The m88 table counts
+samples after integer clipping. A fixed −6 dB was useful for diagnosis.
+It does not guarantee protection on arbitrary music or boosted EQ.
+
+### Attacks and pitch
+
+The initial spectral version moved isolated clicks by as much as 407 frames
+(8.48 ms at 48 kHz). Correcting phase slope at detected attacks brought
+both prototypes within one sample at ±3 and ±7. Large expansions also
+exposed repeated waveform hits and circular spectral wrap. The fixes
+constrain adjacent grains and exclude hits outside a synthesis window.
+Test single clicks at frames 7000, 17121, 28513 and 37079 in a 48,000-frame
+mono signal. Check the peak against `round(mark / speed)` and require over
+99% of total energy inside the combined ±144-frame regions. Repeat with
+pitch ratios and speeds 0.5, 1 and 2. The steady tones were 90, 220, 443
+and 1,800 Hz. Isolated clicks passing does not settle the mixed attack test.
+
+### Harmonics, chords and vibrato
+
+This second experiment uses a different vowel from the 180 Hz overload
+fixture. At 48 kHz generate three seconds of mono at the original pitch,
+then render at 1×. Start with `t = sample / 48000`. For each partial,
+sum `0.5 × amplitude × sin(2π × frequency × u + phase)`.
+
+- **Held vowel** uses `u = t`, zero phase and `frequency = 188k` for
+  `k = 1…26`. Amplitude is `0.46/k + 0.18 exp(−0.5 ((188k−800)/180)²) + 0.11 exp(−0.5 ((188k−2100)/250)²)`.
+- **Moving vowel** uses the same partials with
+  `u = t + 0.0009 sin(2π 5t) + 0.004 sin(2π 1.78t)`.
+- **Chord** uses `u = t`. Starting at index `j = 0`, use fundamentals
+  110, 164.81, 220, 261.63, 329.63 and 493.88 Hz. For harmonics `k = 1…7`
+  use amplitude `0.12/k` and phase `0.1kj` radians.
+
+Centre a 65,536-sample periodic Hann window at frame 72,000. Undo the known
+vibrato time map with 15 fixed-point iterations and cubic interpolation,
+taking the best single lag in 1 ms steps from −24 to +24 ms for the moving
+vowel. Sum positive-frequency FFT energy outside ±4 Hz of every intended
+shifted partial, excluding DC and Nyquist. Divide by total analysed energy.
+This measures energy away from expected lines. It cannot penalize a missing
+partial if the remaining energy is still on expected lines. It is distinct
+from the earlier projection score.
+
+| Energy outside target bands, % | −7 | −3 | −1 | +1 | +3 | +7 | Mean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vibrato · Normal | 0.771 | 0.728 | 0.760 | 1.630 | 2.697 | 4.637 | 1.87 |
+| Vibrato · m88 HQ | 1.809 | 0.721 | 0.893 | 1.019 | 1.731 | 4.019 | 1.70 |
+| Vibrato · waveform | 3.137 | 2.737 | 2.374 | 2.673 | 5.743 | 6.019 | 3.78 |
+| Vibrato · spectral | 0.533 | 0.119 | 0.019 | 0.016 | 0.129 | 0.624 | **0.24** |
+| Chord · Normal | 30.978 | 17.576 | 4.884 | 10.623 | 8.469 | 10.844 | 13.90 |
+| Chord · m88 HQ | 10.773 | 23.443 | 10.893 | 23.093 | 26.968 | 6.721 | 16.98 |
+| Chord · waveform | 7.263 | 3.328 | 1.031 | 1.240 | 4.021 | 12.234 | **4.85** |
+| Chord · spectral | 7.090 | 11.775 | 0.335 | 1.151 | 14.557 | 14.697 | 8.27 |
+
+The held vowel produced mean stray energy below 0.001% for both spectral
+and m88 HQ, 0.017% for Normal and 0.110% for waveform. The moving voice
+and the chord were much more informative. Spectral won every vibrato shift.
+Its +3 and +7 chord failures warrant separate tests for close bass partials.
+
+### Stereo song comparison
+
+Use the [MUSDB18 seven-second archive](https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip)
+from the [dataset project](https://sigsep.github.io/datasets/musdb.html).
+Archive SHA-256 was `365f66acffc57282e474a4c24b32afec3678258c50b8d45646ac849b0a287df3`.
+Take the **first 14** `test/` MP4 files in archive order. Use stream
+index 0 for the mix and 4 for vocals. The original test used the native
+FFmpeg decoder with V-Music resampling to 48 kHz stereo, converting signed
+32-bit output to float by dividing by 2³¹. Each input had 326,566 frames.
+The installed FFmpeg libraries work without a command-line `ffmpeg` program.
+When preparing data elsewhere, check stream selection, leading padding,
+amplitude and length before comparing results.
+
+1. Use each mix and voice for six shifts (±1, ±3, ±7) at 1×, Keep formants
+   off. Four methods give **672** renders. Keep unclamped float outputs.
+2. Make a speed-linked sinc reference per input and pitch through
+   `compare phase 2 48000 SEMITONES SPEED` with `SPEED = 2^(SEMITONES/12)`
+   at full precision. Equal pitch and speed must skip stretching. This
+   reference has a different duration. It approximates the desired local
+   spectrum and cannot serve as ground truth for timing or naturalness.
+3. Allow a single delay per render in ±35 ms. Maximize normalized correlation
+   of 1 ms stereo energy envelopes (square root of summed squares) from
+   130 to 6,599 ms. Match candidate time `t + delay` to reference time
+   `t/p`. Preserve all local timing errors.
+4. Use periodic Hann windows of 1,024 and 4,096 frames, centred from
+   frame 6000 to below 320000 in 480-frame steps. Reference centre is
+   `round(t/p)` in frames. Use per-bin magnitude `sqrt(|L|² + |R|²)`
+   above DC and below 19 kHz. Ignore frames where reference band power
+   falls below 0.001 of its mean. Average `1 − dot(a,b)/(|a| |b|)` over
+   valid frames. Lower cosine distance means closer local spectral shape.
+   Also inspect the 95th percentile and the worst track.
+5. Count the lowest mean distance across methods for each source and
+   signed pitch. The short window is 21.3 ms, the long one 85.3 ms.
+   Each row below contains 28 comparisons (14 songs in two directions).
+   These are metric wins. The same song contributes multiple observations.
+
+| Excerpt | Shift | Frames | Normal | m88 HQ | Waveform | Spectral |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Voice | ±1 | 1024 | 0 | 28 | 0 | 0 |
+| Voice | ±1 | 4096 | 0 | 15 | 0 | 13 |
+| Voice | ±3 | 1024 | 0 | 20 | 0 | 8 |
+| Voice | ±3 | 4096 | 0 | 7 | 0 | 21 |
+| Voice | ±7 | 1024 | 1 | 11 | 0 | 16 |
+| Voice | ±7 | 4096 | 3 | 13 | 0 | 12 |
+| Mix | ±1 | 1024 | 0 | 28 | 0 | 0 |
+| Mix | ±1 | 4096 | 2 | 8 | 0 | 18 |
+| Mix | ±3 | 1024 | 0 | 20 | 0 | 8 |
+| Mix | ±3 | 4096 | 3 | 0 | 1 | 24 |
+| Mix | ±7 | 1024 | 0 | 8 | 0 | 20 |
+| Mix | ±7 | 4096 | 8 | 6 | 0 | 14 |
+
+At ±3 on full mixes, the mean short-window distance times 100 was 2.175
+for spectral and 1.798 for HQ. The long-window results were 1.813 and
+2.626 respectively. Repeating with a cubic reference below 8 kHz changed
+the spectral long-window mix count from 24 to 23. The other three winning
+counts at ±3 were unchanged. Inspect both windows. A method can lead on
+average and still fail on rapid changes.
+
+| Unattenuated mix result | Renders above full scale out of 84 | Samples above full scale | Highest estimated dBTP |
+| --- | ---: | ---: | ---: |
+| Normal | 0 | 0 | −0.421 |
+| m88 HQ | 2 | 2 | +0.058 |
+| Waveform | 0 | 0 | −0.418 |
+| Spectral | 4 | 15 | +0.655 |
+
+No isolated vocal render exceeded full scale. The four spectral failures
+were test indices 3 at +7, 8 at −3 and +7, and 10 at +1. Use these as
+peak regression fixtures. For texture, revisit index 11 mixes at ±3 and
+−7, and index 5 vocals at −3 and −7. Use different tracks for final validation.
+
+**Listening evidence.** Eight stereo preview rounds used training material.
+Additional blind spot checks used short, loudness-matched excerpts downmixed
+to mono. There was no consistent audible winner. Mono checks cannot establish
+stereo image or device quality. The selection guides development. Transparency
+remains unproven. The larger comparisons above were separate
+research runs. The fast lab test covers the synthetic regression subset.
+
+## Next experiments
+
+1. **Freeze the control.** Save baseline renders and timing from the same
+   build and input. Use short percussive material over a continuous sung
+   note or chord. Compare unattenuated peaks and matched listening files.
+   Record the worst excerpt alongside the mean. A simple click alone already
+   passes. Keep the existing fast tests green at each change.
+2. **Improve attacks first.** Inspect the marker spacing, the choice of
+   attack when two share an analysis window and the hard group-delay
+   threshold in `spectral`. Try a short-window onset detector and smooth
+   per-bin confidence. Compare with a short percussive branch using soft,
+   complementary weights. Keep one absolute clock and stereo decisions
+   shared. Align latency before summing, check for comb filtering, and
+   avoid moving the entire sustain with each drum hit. Test breaths,
+   cymbals, repeated hi-hats and room tails.
+3. **Resolve dense chords.** Compare a longer bass window and explicit
+   peak matching across frames against the current single-resolution
+   implementation. Keep the moving-vowel result as a countercheck. Test
+   crossing notes and stacked voices. Avoid switching entire algorithms
+   abruptly. The first target is a lower +3 chord error without losing the
+   ±3 sustained vocal advantage or causing new short-window regressions.
+4. **Protect vowel tone selectively.** With Keep formants enabled, estimate
+   the broad spectral envelope in stable voiced regions. Compare original
+   and shifted envelopes in log magnitude, smooth over time and frequency,
+   cap corrections and fade them out when confidence drops. Keep phase
+   and window settings fixed in an on/off test. Include sibilants, backing
+   vocals and guitars. Do not assume the centre channel is a solo singer.
+5. **Control peaks.** Save pre-EQ floating point and pre-PCM output, then
+   check the final signal after EQ, gain, effects and overlaps. Compare
+   fixed attenuation and a stereo-linked look-ahead safety stage. A global
+   change in `write_audio` could alter Normal and unity playback. Preserve
+   both. Require clean transitions and inspect gain reduction for pumping.
+6. **Stream only after offline improvements.** Add a V-Music-specific
+   interface with open, feed, finish and close operations. Keep analysis,
+   overlap and sinc history across decoder blocks. Preallocate bounded
+   buffers, reuse coefficients and submit at most 1,024 frames per sink
+   call. Preserve cancellation, pause, drain and error handling on the
+   existing worker. Avoid per-block rounding drift and whole-song buffers.
+   Keep the shared V-Media interface and project formats intact.
+7. **Integrate and verify.** Update the mode selector, saved settings,
+   tooltips and worker routing together. Use [native V-Music checks](tools/voidix/README.md#v-music)
+   including both UI scales, the mock mixer, transitions, range repeats,
+   vinyl and lyrics. Retest V-Media timing if shared code changes. Confirm
+   real device latency, CPU and audio before any release. Use normal Voidix
+   kit checks for recipe changes. No kit is part of this blueprint.
+
+## Playback requirements
+
+- For processed VoidEngine audio, reserve headroom and measure true peak
+  after EQ, stereo processing and crossfade. Prefer fixed attenuation for
+  known peaks. For streaming, compare conservative headroom with a linked
+  look-ahead safety stage acting only on excess peaks. Target ≤ −1 dBTP
+  on processed tests. Log gain reduction in tests and reject pumping.
+  Keep Normal unchanged for comparison.
+- Match round(input frames / s) after draining. Use the same absolute
+  sample clock across arbitrary decoder block sizes. Prime after seeks from
+  preceding audio and discard the lead-in. Account for look-ahead in the
+  audible position, lyrics, vinyl arm and A–B loop. Flush the final tail once.
+- Measure time to first sample, seek time, peak memory and worst processing
+  time per block at 44.1, 48, 96 and 192 kHz. Initially budget up to 250 ms
+  of source look-ahead and aim for twice real-time throughput at 48 kHz
+  stereo on the target machine. Check underruns in Power Saver and at 2×.
+  Report inability to sustain playback. Never silently change the engine.
+
+## How to decide
+
+| Check | Evidence needed before replacing High Quality |
+| --- | --- |
+| Integrity | Bit-exact neutral bypass with flat controls, exact processed frame counts, finite samples, no hard clipping, no clicks at seek, switch or end |
+| Pitch and bandwidth | Steady tones within one cent in the passband, vibrato and glides compared with synthesized references, sweeps for aliasing and spurious tones |
+| Texture | Track level variation, extra sidebands, transient spread, onset offsets and duplicated attacks. Inspect each alongside listening results |
+| Stereo | Identical channels stay identical, opposite channels survive, panned sources stay put, mono fold-down reveals no new hollow tone |
+| Listening | Compare Normal, m88 High Quality and candidates on the same randomized, time-aligned 8–15 second loops, matched within 0.2 LU. Include hidden repeats and allow ties |
+
+Use test recordings only. Reserve different songs for tuning and final
+judgment. Start at ±3 with dry and layered singing, a bright chorus with
+cymbals, piano chords, guitar strums, sustained bass and wide reverb. Repeat
+at ±1, ±7 and ±12, then test simultaneous tempo changes including the two
+extreme duration ratios of 0.25 and 4. Score grain, harsh consonants, pitch
+wobble, attack clarity, stereo stability and overall preference before
+revealing names. Compare Keep formants on and off separately. Keep the
+prototype out of the player if preference over Normal is inconsistent on
+vocals or there is a repeatable regression on full mixes.
+
+## Research sources
+
+The comparison of waveform matching, phase locking and harmonic/percussive
+processing draws on [Driedger and Müller’s review](https://www.mdpi.com/2076-3417/6/2/57).
+Use [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770) for loudness and
+true-peak measurement. [Roberts and Paliwal’s listening study](https://arxiv.org/abs/2006.00848)
+motivates testing varied material alongside numerical measures.
+
+For transient handling, see [Röbel’s phase vocoder paper](https://dafx.de/paper-archive/2003/pdfs/dafx32.pdf).
+For envelope preservation, see [the DAFx source–filter discussion](https://www.dafx.de/paper-archive/2004/P_296.PDF).
+[ITU-R BS.1770-5, Annex 2](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I%21%21PDF-E.pdf)
+describes oversampled peak estimation. The lab uses a windowed-sinc
+estimate and a gated loudness meter. Neither is a certified conformance test.
+
+Dependency pins and licences are in [NOT-OURS.md](NOT-OURS.md),
+[Signalsmith Linear 7bb1c8f3](recipes/signalsmith-linear/info) and
+[Signalsmith Stretch 88061fd4](recipes/signalsmith-stretch/info).
+The spectral implementation uses the Linear FFT. Stretch supplies the
+m88 comparator. Rubber Band was discussed as an optional comparison.
+It has no measured result here and is not required to resume.
