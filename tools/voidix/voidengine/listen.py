@@ -12,8 +12,8 @@ import tty
 
 METHODS = {"normal": "Normal", "hq": "m88 High Quality",
            "wave": "Waveform control", "phase": "VoidEngine spectral"}
-FORMANTS = {"hq": "m88 High Quality off", "formants": "m88 High Quality on",
-            "phase": "VoidEngine off", "keep": "VoidEngine on"}
+FORMANTS = {"phase": "VoidEngine off", "keep": "VoidEngine on",
+            "hq": "m88 High Quality off", "formants": "m88 High Quality on"}
 RATE = 48000
 FADE = 480  # 5 ms of interleaved samples
 
@@ -89,7 +89,7 @@ def prepare(program, dest, source, pitch, control=None, formants=False):
     print(f"{folder.name}   {len(data)/(2*RATE):.2f} s   {spread:.3f} LU spread", flush=True)
 
 
-def play(folder):
+def play(folder, named=False):
     methods = METHODS.copy()
     if (folder / "keep").is_file():
         methods = FORMANTS
@@ -97,15 +97,23 @@ def play(folder):
         del methods["wave"]
         methods["control"] = "Frozen spectral control"
     order = list(methods)
-    order.append(random.choice(order))
-    random.shuffle(order)
+    if not named:
+        order.append(random.choice(order))
+        random.shuffle(order)
     audio = [(folder / m).read_bytes() for m in order]
     if len(set(map(len, audio))) != 1 or len(audio[0]) < 4096 or len(audio[0])%8:
         raise ValueError("Incomplete listening set")
     current = chosen = cursor = 0
-    paused = revealed = False
-    print(f"\n{folder.name} semitones   ·   One sample is repeated")
-    print("A–E switch   Space pause   0 restart   N next   R reveal   Q quit")
+    paused = False
+    revealed = named
+    print(f"\n{folder.name} semitones")
+    if named:
+        for i, m in enumerate(order):
+            print(chr(i+65), methods[m])
+        print("A–D switch   Space pause   0 restart   N next   Q quit")
+    else:
+        print("One sample is repeated")
+        print("A–E switch   Space pause   0 restart   N next   R reveal   Q quit")
     print("Playing A", flush=True)
     with subprocess.Popen(["aplay", "-q", "-t", "raw", "-f", "S32_LE", "-r", "48000",
                            "-c", "2", "--buffer-time=80000"], stdin=subprocess.PIPE,
@@ -118,7 +126,7 @@ def play(folder):
                 key = os.read(0, 1).upper()
                 if not key or key in (b"Q", b"N"):
                     return key == b"N"
-                if key in b"ABCDE":
+                if 65 <= key[0] < 65+len(order):
                     chosen = key[0]-65
                     print("Selected", key.decode(), flush=True)
                 elif key == b"0":
@@ -150,6 +158,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", type=Path, help="path to the compare executable")
+    parser.add_argument("--named", action="store_true", help="play labelled samples in a fixed order")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--formants", action="store_true", help="compare Keep formants off and on")
     group.add_argument("--control", type=Path, help="frozen compare executable in place of waveform")
@@ -158,6 +167,8 @@ def main():
                         help="signed semitones to compare, default 3 -3")
     options = parser.parse_args()
     if options.build:
+        if options.named:
+            parser.error("--named is a playback option")
         if not options.sources:
             parser.error("Provide --sources with stereo float32 clips")
         if len(set(options.shifts)) != len(options.shifts) or any(
@@ -175,7 +186,7 @@ def main():
     try:
         tty.setcbreak(0)
         for folder in sorted(options.folder.iterdir()):
-            if folder.is_dir() and not play(folder):
+            if folder.is_dir() and not play(folder, options.named):
                 break
     finally:
         termios.tcsetattr(0, termios.TCSADRAIN, saved)

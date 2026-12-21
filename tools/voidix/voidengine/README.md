@@ -107,6 +107,10 @@ raw renders. The first two are RMS envelope errors in dB against the
 original source. The last is RMS(on − off) / RMS(off), useful for spotting
 changes on non-vocal stems. See the [measurement notes](../../../VoidEngine.md#vocal-formant-preservation).
 The blind set compares m88 High Quality and VoidEngine with each setting.
+For a labelled comparison, run `python3 "$lab/listen.py" "$out/formants" --named`.
+In a formant set, A and B play VoidEngine with Keep formants off and on.
+C and D do the same for m88 High Quality. Named playback keeps the order
+fixed and omits the hidden repeat. The default stays blind.
 
 To compare detector revisions, repeat the song check with `39c3c6c`
 as the current build and the same `6e2a64c` control. Compare the second

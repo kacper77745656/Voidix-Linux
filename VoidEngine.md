@@ -129,6 +129,9 @@ outputs for ≤0.2 LU spread and ≤−1 dBTP using a 4× peak estimate.
 Each round shuffles four methods and one hidden duplicate. Use A–E to
 switch at the same playback position, Space to pause, 0 to restart, R to
 reveal, N for the next round and Q to quit. Playback uses `aplay`.
+For a direct comparison, add `--named` at playback. This labels the four
+methods and fixes their order. With a `--formants` set, A/B compares
+VoidEngine off/on and C/D compares m88 High Quality off/on.
 
 On the original machine, `~/vwork/voidengine-preview` starts eight private
 6.60-second rounds at ±3. The clips were made from the MUSDB18 sample

@@ -95,6 +95,8 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-21 · Added labelled playback to the offline VoidEngine listening tool. Level and peak checks passed. Named and blind switching, pause, restart, next and quit passed with an isolated ALSA sink. No player change or new kit.
+
 - 2026-12-21 · Refined offline VoidEngine voicing detection. Test 38 accompaniment change at +3 fell from 14.12% to 2.53% relative RMS. Native DSP tests passed. All 40 vocal shifts beat off and 35 beat the previous detector. Fresh off renders matched `6e2a64c`. No player change or new kit.
 
 - 2026-12-21 · Offline VoidEngine Keep formants reduced envelope error in all 54 synthetic cases and 32 vocal shifts across 16 songs. Native DSP tests passed. With the option off, raw and protected output matched `6e2a64c` byte for byte in 64 song cases. No player change or new kit.
