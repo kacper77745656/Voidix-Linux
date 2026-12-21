@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m90 (2026-12-21, local audio update for m84 and later)
+- VoidEngine keeps the treble clearer when notes run into each other or glide, and no longer widens the stereo image. Low voices with vibrato can still sound soft at the very top.
+- Loud songs lose less volume with VoidEngine on. They can still play slightly quieter than Normal.
+
 ## m89 (2026-12-21, local audio update for m84 and later)
 - V-Music and V-Media replace High Quality with VoidEngine for independent pitch and speed. Existing V-Music presets retain their selection. Turn VoidEngine off for Normal.
 - VoidEngine separates attacks from sustained notes, corrects the combined mix and supports optional vocal formant preservation. Both apps stream through the same engine and protect peaks after effects.

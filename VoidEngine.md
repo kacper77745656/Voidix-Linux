@@ -1,13 +1,13 @@
 # VoidEngine
 
-**V-Music and V-Media pitch and tempo blueprint · 2026-12-21 · local m89, engine changes on `main` after it**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-21 · local m90**
 
 Both apps offer **Normal** and **VoidEngine** for independent timing.
 V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
 select VoidEngine. Vinyl and Tape retain their linked timing paths.
 The m88 algorithm remains available as an offline listening control.
 
-## Streaming in m89
+## Streaming engine
 
 The shared engine carries forward the spectral algorithm from `aeb006c`,
 including [formant preservation](#vocal-formant-preservation),
@@ -22,7 +22,8 @@ windows once. The 15-second limit applies only to lab excerpts.
 V-Music protects the processed signal after EQ, gain and overlap. V-Media
 protects it after effects and before quantization. A 4× peak estimate uses
 64-tap interpolation across block boundaries. The stereo-linked gain ramps
-over 256 frames toward a ceiling of 0.86 with a 150 ms release. Up to 544
+over 256 frames toward a ceiling of 0.88 with an 80 ms release (0.86 and
+150 ms in m89). Up to 544
 frames are pending in this stage. The offline lab still uses one fixed
 gain for the entire excerpt. Normal and unchanged timing bypass the guard.
 
@@ -61,7 +62,7 @@ preceding samples remains open. Use Normal if playback cannot keep up.
 
 ## Connected notes and stereo width
 
-These changes follow m89 and are not in a kit yet. The reported fault was an
+Local m90 includes these changes. The reported fault was an
 artificial, airy sound beside Normal when pitching down. The reference is a
 plain resample, which keeps every waveform intact.
 
@@ -115,8 +116,25 @@ Open points:
 - At +3 the bass is still 0.6 dB too wide. A final nudge of .64 halves that but
   lowers hit timing from 95.0% to 94.0%, against a gate of 93%.
 - Peaks are still about 2.8 dB above Normal, so the guard leaves loud songs
-  1–2.3 LU quieter. Match levels before comparing by ear.
+  quieter. See [output guard](#output-guard). Match levels before comparing by
+  ear.
 - No listening test has been done.
+
+### Output guard
+
+m90 raises the ceiling from 0.86 to 0.88 and shortens the release from 150 to
+80 ms. Normal still has no guard. Eight test songs at −3, 12 seconds each,
+through the shared bridge:
+
+| Measure | m89 setting | m90 setting |
+| --- | --- | --- |
+| Mean level change | −1.17 dB | −0.90 dB |
+| Largest level change | −2.06 dB | −1.54 dB |
+| Highest protected peak | −1.31 dBTP | −1.11 dBTP |
+| Harmonics on a steady loud 35 Hz tone | 0.13% | 0.20% |
+
+Steady tones at 50 and 80 Hz showed no measurable harmonics with either setting. The remaining level difference comes from the raised peaks. Reducing
+those would help more than a faster release.
 
 Rejected: shorter windows, phase gradient integration, a more sensitive attack
 detector and pulling every frame toward one delay. Each either failed a gate or
@@ -142,7 +160,7 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then compare any changes against the m89 stream (`e220a87`). Check formant
+> tests, then compare any changes against m90 and the m89 stream (`e220a87`). Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
 > ±1 texture, the 185 Hz crossing at −1 and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
@@ -161,7 +179,7 @@ choosing the algorithm.
   records the plan and clipping tests, `f02ccb5` adds the offline lab,
   and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
   to inspect the exact control. Keep a separate build of it before tuning.
-- **Delivery** — m89 was installed locally for the next start. See the
+- **Delivery** — m90 was installed locally for the next start. See the
   [OS blueprint](BLUEPRINT.md) for generation status. Further research
   carries no approval to install another kit, publish or reboot.
 - **Scope** — preserve the saved quality flag and defaults. Keep formants

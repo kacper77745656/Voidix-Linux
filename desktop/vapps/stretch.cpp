@@ -13,7 +13,7 @@ struct Guard {
 	int channels,pending=0;
 	bool primed=false,done=false;
 
-	Guard(int ch,int rate) : release(1-std::exp(-block/(rate*.15))),channels(ch) {
+	Guard(int ch,int rate) : release(1-std::exp(-block/(rate*.08))),channels(ch) {
 		for (int p=0;p<3;p++) {
 			double sum=0;
 			for (int k=0;k<2*radius;k++) {
@@ -39,7 +39,7 @@ struct Guard {
 			}
 		}
 		// Reserve a little extra margin for the varying gain and rounding.
-		return peak>.86?.86/peak:1.;
+		return peak>.88?.88/peak:1.;
 	}
 
 	int push(const double *in,int count,protected_sink sink,void *ctx) {
