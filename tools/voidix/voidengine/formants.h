@@ -9,7 +9,7 @@ class Formants {
 	struct Peak { double hz, weight; };
 	std::vector<Peak> peaks;
 	std::vector<double> envelope, correction;
-	double step, pitch, previous=0, confidence=0;
+	double step, pitch, previous=0, confidence=0, motion=0;
 	int limit;
 
 	static double unit(double x) { return std::clamp(x,0.,1.); }
@@ -32,7 +32,7 @@ class Formants {
 		}
 		if (peaks.size()<5) return 0;
 		double best=0;
-		for (int hz=85;hz<=450;hz+=2) {
+		auto evaluate=[&](double hz) {
 			double matched=0, odd=0, frequency=0;
 			int count=0, last=0, pairs=0;
 			for (auto p:peaks) {
@@ -53,7 +53,11 @@ class Formants {
 			// Reward consecutive harmonics and penalize missing ones.
 			double quality=matched/total*unit(odd/(.2*total))*unit((count-4)/3.)*unit(pairs/4.);
 			if (quality>score) { best=frequency/matched; score=quality; }
-		}
+		};
+		// Recheck the fitted frequency between grid points. Even a
+		// 1 Hz error can put upper harmonics outside the fit window.
+		for (int hz=85;hz<=450;hz+=2) evaluate(hz);
+		if (best) evaluate(best);
 		return best;
 	}
 
@@ -69,8 +73,12 @@ public:
 		double score=0;
 		double f0=fundamental(power,score);
 		bool stable=f0 && std::abs(f0-previous)<.07*f0;
+		// Track small pitch movements per second of source time.
+		// A jump to another note gives no evidence of vocal motion.
+		double change=stable?unit(std::abs(f0-previous)/(f0*dt*.25)):0;
+		motion+=(change-motion)*(1-exp(-dt/.025));
 		previous=f0;
-		double target=stable?unit((score-.65)/.25):0;
+		double target=stable?unit((score-.67)/.23):0;
 		int count=int(limit*step/std::max(85.,f0));
 		bool voiced=target>0 && count>=5;
 		if (voiced) {
@@ -95,6 +103,20 @@ public:
 					prominence=std::max(prominence,band(h)/(floor+1e-20));
 				}
 			}
+			// Fixed chords can line up with one harmonic grid. A held
+			// vowel should also have energy on neighbouring harmonics.
+			double total=1e-20, high=0, adjacent=0, last=0;
+			for (int h=1;h<=count;h++) {
+				double a=sqrt(envelope[h])*h;
+				adjacent+=a*last;
+				last=a;
+				total+=a*a;
+				high+=a*a*unit((h*f0-700)/600);
+			}
+			double held=unit((score-.93)/.05)*unit((adjacent/total-.50)/.24);
+			target*=std::max(held,unit((motion-.12)/.32));
+			// Bass-heavy material needs a stronger harmonic fit.
+			target*=std::max(unit((score-.84)/.10),unit(2.8*high/total));
 			target*=unit((prominence-1.25)/1.1);
 			voiced=target>0;
 			double peak=std::max(1e-20,*std::max_element(envelope.begin()+1,envelope.begin()+count+1));
@@ -112,9 +134,9 @@ public:
 			int i=std::min(count-1,int(h));
 			return envelope[i]+(h-i)*(envelope[i+1]-envelope[i]);
 		};
-		confidence+=(target-confidence)*(1-exp(-dt/(target>confidence ? .025 : .012)));
+		confidence+=(target-confidence)*(1-exp(-dt/.015));
 		bool active=false;
-		double smooth=1-exp(-dt/(voiced ? .016 : .008));
+		double smooth=1-exp(-dt/.012);
 		for (int k=1;k<=limit;k++) {
 			double gain=0;
 			if (voiced) {

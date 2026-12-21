@@ -27,7 +27,7 @@ Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
 > tests, then improve the spectral prototype in isolation. Check formant
-> spillover on test 38, weak correction on test 36, stacked voices,
+> spillover on tests 25 and 40, weak correction on test 36, stacked voices,
 > ±1 texture, the remaining 330 Hz crossing dip and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
 > baseline, report failures and make the engineering decision using measurements
@@ -212,6 +212,8 @@ tilt. It compares the smoothed log envelope at each harmonic with its
 destination, limits the correction to about ±6 dB and smooths the shared
 stereo gain over time. This can affect instruments that meet both tests.
 
+### Initial detector at `39c3c6c`
+
 All 54 synthetic cases reduced RMS harmonic amplitude error against a
 target with fixed resonances and a shifted fundamental. The sweep used
 three vowels, fundamentals of 124, 188 and 272 Hz and shifts of ±1, ±3
@@ -250,6 +252,55 @@ the PCM directly. Take the left channel for mono. Test mono at 8 and
 48 kHz and stereo at 44.1, 48, 96 and 192 kHz. Compare both taps at
 unity, tempo only (0.75×), linked ±3, −12 at 2×, +12 at 0.5×, ±1 at
 1×, −7 at 1.1× and +7 at 0.9×.
+
+### Distinguishing sustained chords from vowels
+
+On test 38, strong partials near 522, 785 and 1,048 Hz remained almost
+fixed. The detector could fit them to a single voice. It now measures
+small pitch movements over 25 ms of source time. For steady notes it
+requires a close harmonic fit and checks for energy on adjacent harmonics
+after tilt removal. Bass-heavy sounds need stronger harmonic agreement.
+The search rechecks the fitted frequency after the 2 Hz grid sweep so a
+held vowel between grid points retains its upper harmonics. Confidence
+and log gain use 15 and 12 ms smoothing respectively.
+
+The [chord regression](tools/voidix/voidengine/vowels.cpp) combines a
+215 Hz note, its perfect fifth and a note two octaves above the root.
+At −3 and +3 the relative RMS change fell from 15.91% and 21.60% to
+0.025% and 0.015%. A separate sweep varied the root (155, 215, 265 Hz),
+fifth amplitude (0.15, 0.35, 0.55) and upper note amplitude (0.4, 0.8).
+All 36 shift cases changed less. The worst fell from 46.07% to 0.36%.
+With Keep formants on, mean energy outside the expected bands on the
+[moving vowel](#harmonics-chords-and-vibrato) fell from 0.170% to 0.165%.
+
+On test 38 the other accompaniment changed by 1.83% at −3 and 2.53%
+at +3, down from 12.54% and 14.12%. Test 36 vocals had little support
+for a single harmonic series. The error reduction versus off rose from
+0.008 dB to only 0.020 and 0.022 dB. Test 25 at −3 still changed the
+accompaniment by 11.72%.
+
+At ±3, each cell below shows the mean across both pitch directions.
+Vocal and mix columns give envelope error in dB with correction off,
+then on at `39c3c6c`, then on with the revised detector. The last column
+compares the two detectors' relative RMS changes on the other stem.
+
+| Test indices | Vocal error | Mix error | Other accompaniment |
+| --- | ---: | ---: | ---: |
+| 24–39 | 5.892 → 5.209 → 5.111 | 3.422 → 3.355 → 3.336 | 3.55% → 3.14% |
+| 40–43, fresh | 5.596 → 5.004 → 4.908 | 3.452 → 3.411 → 3.395 | 4.75% → 4.07% |
+
+All 40 vocal shifts beat off and 35 beat the first detector. The five
+regressions were tests 27 and 43 in both directions and 31 at −3.
+The largest was 0.046 dB on test 43 at −3. The accompaniment on test
+40 at +3 changed by 7.57%, up from 6.04%. Drum changes stayed below
+0.10%. Keep the revised detector in the lab and listen to those cases
+before player integration.
+
+All 54 synthetic vowel cases beat off. The 160 corrected renders across
+four streams measured at most −1.05 dBTP after protection. Raw and
+protected off outputs on 40–43 and all 120 routing comparisons matched
+`6e2a64c` byte for byte. Eight training rounds passed level and peak
+checks. Stereo listening remains open.
 
 ## Stereo crossings and small pitch shifts
 
@@ -664,7 +715,7 @@ research runs. The fast lab test covers the synthetic regression subset.
 Keep the frozen and adaptive controls for comparison. Check long-window
 tails on index 16 at −3, the remaining 330 Hz crossing dip, ±1 texture
 and stacked voices alongside selective formant control. Use fresh
-validation tracks beyond test index 39. Profile the repeated transforms
+validation tracks beyond test index 43. Profile the repeated transforms
 and the 192 kHz cost. The first passes on items 1–3 and offline fixed
 attenuation in item 5 are complete. The remaining experiments follow.
 

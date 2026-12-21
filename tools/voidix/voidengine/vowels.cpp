@@ -53,12 +53,10 @@ static double error(const Audio &x, double hz, Vowel v)
 	return sqrt(squares/count-pow(sum/count,2));
 }
 
-// Sibilant-like noise, a plucked string with a decaying high end, and
-// three independently panned sustained vowels. Use the raw tap so the
-// final peak guard cannot mask changes to unvoiced material.
+// Use the raw tap so the final peak guard cannot mask spillover.
 static void spill(double pitch)
 {
-	Audio hiss(rate), string(rate), stack(2*rate);
+	Audio hiss(rate), string(rate), chord(rate), stack(2*rate);
 	unsigned random=421;
 	double previous=0;
 	for (int i=0;i<rate;i++) {
@@ -69,6 +67,13 @@ static void spill(double pitch)
 		double t=double(i)/rate;
 		for (int k=1;k<=30;k++)
 			string[i]+=.2/k*sin(k*2.1)*sin(tau*147*k*t)*exp(-t*(2+.21*k));
+		// A perfect fifth and a bright octave stop create an apparent
+		// harmonic series with strong peaks on every fourth partial.
+		for (int k=1;k<=12;k++) {
+			double phase=tau*215*k*t;
+			chord[i]+=.12/k*(sin(phase+.3*k)+.35*sin(1.5*phase+.3*k));
+			if (4*215*k<=9500) chord[i]+=.12*.8/k*sin(4*phase+.3*k);
+		}
 	}
 	double notes[]={147,185,220};
 	for (int j=0;j<3;j++) {
@@ -88,9 +93,9 @@ static void spill(double pitch)
 		}
 		return sqrt(delta/power);
 	};
-	double h=compare(hiss,1), g=compare(string,1), v=compare(stack,2);
-	assert(h<.002 && g<.02 && v<.02);
-	printf("Relative RMS change, hiss %.6f, string %.6f, stack %.6f\n",h,g,v);
+	double h=compare(hiss,1), g=compare(string,1), c=compare(chord,1), v=compare(stack,2);
+	assert(h<.002 && g<.02 && c<.01 && v<.02);
+	printf("Relative RMS change, hiss %.6f, string %.6f, chord %.6f, stack %.6f\n",h,g,c,v);
 }
 
 static void routing()

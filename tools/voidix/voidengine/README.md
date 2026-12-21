@@ -96,7 +96,9 @@ python3 "$lab/listen.py" "$out/formants" --build "$out/compare" --formants --sou
 python3 "$lab/listen.py" "$out/formants"
 ```
 
-The full synthetic run covers 54 vowels. The song check takes audible
+The full synthetic run covers 54 vowels. Both runs check spillover on
+hiss, a plucked string, a stationary chord and three layered vowels.
+The song check takes audible
 stereo 48 kHz sources and compares the raw and protected float PCM byte
 for byte with the control at ±3 semitones and 1×. It checks protected
 peaks with the option both off and on. After the filename and shift,
@@ -105,6 +107,11 @@ raw renders. The first two are RMS envelope errors in dB against the
 original source. The last is RMS(on − off) / RMS(off), useful for spotting
 changes on non-vocal stems. See the [measurement notes](../../../VoidEngine.md#vocal-formant-preservation).
 The blind set compares m88 High Quality and VoidEngine with each setting.
+
+To compare detector revisions, repeat the song check with `39c3c6c`
+as the current build and the same `6e2a64c` control. Compare the second
+error on vocals and the relative RMS change on non-vocal stems. A lower
+envelope error on an instrument can still mean unwanted coloration.
 
 ## Song measurements
 

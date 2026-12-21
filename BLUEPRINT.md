@@ -66,7 +66,7 @@ Continue the [adaptive spectral VoidEngine prototype](VoidEngine.md) for V-Music
 
 ## 5. Verification backlog
 
-- Listen to offline VoidEngine with Keep formants on and off, especially the weak correction on test 36 and accompaniment changes on test 38. Check the remaining 330 Hz crossing dip, stacked voices and stereo hardware. Investigate raw overshoots and the 192 kHz cost. Validate post-effects protection before player integration.
+- Listen to offline VoidEngine with Keep formants on and off, especially the weak correction on test 36, accompaniment on 25 and 40 and vocals on 43. Check the remaining 330 Hz crossing dip, stacked voices and stereo hardware. Investigate raw overshoots and the 192 kHz cost. Validate post-effects protection before player integration.
 
 - Check pitched V-Music audio for overload after EQ and compare vocals at matched loudness with headroom. Test sibilants, sustained notes, attacks and stereo stability on held-out songs.
 
@@ -94,6 +94,8 @@ Continue the [adaptive spectral VoidEngine prototype](VoidEngine.md) for V-Music
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-21 · Refined offline VoidEngine voicing detection. Test 38 accompaniment change at +3 fell from 14.12% to 2.53% relative RMS. Native DSP tests passed. All 40 vocal shifts beat off and 35 beat the previous detector. Fresh off renders matched `6e2a64c`. No player change or new kit.
 
 - 2026-12-21 · Offline VoidEngine Keep formants reduced envelope error in all 54 synthetic cases and 32 vocal shifts across 16 songs. Native DSP tests passed. With the option off, raw and protected output matched `6e2a64c` byte for byte in 64 song cases. No player change or new kit.
 
