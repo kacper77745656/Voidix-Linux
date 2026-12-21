@@ -62,9 +62,11 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 1. Complete the installer. Driver selection and kernel generation work on the reference profile. Remaining work includes live USB creation, hardware scanning, firmware selection, encrypted disk setup and the graphical installer. Validate AMD support and boot on a dedicated test drive.
 2. Reduce idle memory and CPU use. Measure Chromium and graphics allocations separately. Compare idle power at 60 and 120 Hz and measure lid-closed sleep.
 
-Check V-Music pitch quality on full mixes and measure playback latency on hardware. For V-Media, check continuity across chord changes, assess pluck detection on repeated notes and measure live guitar monitoring delay and playback load and input timing on hardware with large arrangements and live edits. Keep personal sample and plug-in packages separate from public release archives. Investigate live engine controls, flexible bus routing and audio device selection through vaudio.
+Compare Normal and the proposed [VoidEngine pitch processor](docs/voidengine.md) on full mixes and measure playback latency on hardware. For V-Media, check continuity across chord changes, assess pluck detection on repeated notes and measure live guitar monitoring delay and playback load and input timing on hardware with large arrangements and live edits. Keep personal sample and plug-in packages separate from public release archives. Investigate live engine controls, flexible bus routing and audio device selection through vaudio.
 
 ## 5. Verification backlog
+
+- Check pitched V-Music audio for overload after EQ and compare vocals at matched loudness with headroom. Test sibilants, sustained notes, attacks and stereo stability on held-out songs.
 
 - Check the Mustang Micro Plus levels, direct monitoring bleed and headphone latency by ear. Compare Live with Picked notes during rapid changes in m86. Check dock resizing, contrast, bounce playback, meters and private recovery in the m86 sandbox. Check that the launcher finds Nylon Guitar and Print FX after restart.
 
@@ -90,6 +92,8 @@ Check V-Music pitch quality on full mixes and measure playback latency on hardwa
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-21 · Planned VoidEngine, no new kit. A loud synthetic vowel clipped in m88 High Quality at +3 semitones. A −6 dB preamp cleared clipping in all tested variants. Listening on full mixes remains open.
 
 - 2026-12-21 · Built local m88 through vx build. Staged verification, checksum, dry run, Escape, 1×/2× V-Music and V-Media checks, mock mixer, transitions, tags, vinyl, arrangement and studio checks passed. Hardware listening remains open.
 
