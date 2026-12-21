@@ -12,6 +12,52 @@ gain adjustment. The maximum steady pitch errors across four tones at
 ±3 and ±7 semitones were 0.854 and 0.002 cents respectively, rounded up.
 These measurements do not establish a listening preference.
 
+## Prototype decision, 2026-12-21
+
+Continue with **spectral VoidEngine** for independent pitch. Prioritize
+steady tone and moving vocals. Keep Normal available. Leave m88 unchanged
+until short attacks, dense chords and peak control improve.
+
+The comparison used the first 14 songs in archive order from the test split
+of the [MUSDB18 sample set](https://github.com/sigsep/sigsep-mus-db/releases/tag/v0.4.0).
+Each song contributed a voice stem and a mix, separate from the preview
+material. Four methods at ±1, ±3 and ±7 semitones produced 672 stereo
+renders at 48 kHz and unchanged speed, with formant compensation off.
+Short blind spot checks used loudness-matched mono excerpts. They did not
+produce a consistent audible winner.
+
+For each pitch, resample the original with speed linked to pitch. Compare
+local magnitude spectra at corresponding positions in the song, compensating
+one overall delay per render. This approximates the desired local tone
+while allowing each engine to reconstruct phase differently. Average the
+cosine distance between stereo magnitude spectra in Hann windows every
+10 ms, excluding near-silence. Lower distance indicates closer spectral
+shape. It cannot establish naturalness or assess playback on hardware.
+
+| Lowest mean distance at ±3 semitones | Voice, 28 renders per method | Mix, 28 renders per method |
+| --- | --- | --- |
+| 1,024 samples, about 21 ms | m88 High Quality, 20 | m88 High Quality, 20 |
+| 4,096 samples, about 85 ms | Spectral, 21 | Spectral, 24 |
+
+Replacing the sinc reference with cubic interpolation and limiting analysis
+to 8 kHz changed the last count to 23 and left the other three unchanged.
+The longer windows resolve closer harmonics. Short windows better localize
+rapid changes. These counts describe measurements, not listening votes.
+
+A synthetic 188 Hz vowel with 26 harmonics, vibrato and a slow pitch glide
+favoured spectral at all six shifts. After undoing the known pitch motion
+and allowing up to 24 ms of constant time alignment, the mean fraction of
+energy more than 4 Hz from the intended harmonics was 0.24% for spectral,
+1.70% for m88 High Quality, 1.87% for Normal and 3.78% for waveform.
+On a steady six-note chord, waveform led with 4.85% versus 8.27% for
+spectral. The chord test alone would have led to a different choice.
+
+Four of the 84 spectral mix renders contained samples above full scale
+before attenuation. Two m88 High Quality mix renders exceeded full scale.
+Normal and waveform had none. Require peak protection and a repeat of the
+short-window comparison before enabling the new path in V-Music. Check
+large shifts separately. The ±3 result does not hold across every interval.
+
 ## What the listener gets
 
 Two choices in Speed & pitch. **Normal** keeps the existing FFmpeg path.
