@@ -326,7 +326,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	if (overlay) ui.click=ui.press=ui.down=ui.rclick=0;
 	vui_top_row(&ui,rect(0,0,width,LOOK_TOP));
 	text(LOOK_DOTS_W+6,0,120,LOOK_TOP,"V-Music",16,C_TEXT,0);
-	if (page!=NOW || mini) spectrum_on=0;
+	if (page!=NOW || mini) { spectrum_on=0; vinyl_clock.ready=0; }
 	if (!mini) {
 		if (page==SONGS) {
 			if (row(188,7,42,34,0)) { collapsed^=1; redraw(); }
@@ -343,7 +343,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 				if (button(195,7,120,"Spectrum",visual)) { visual^=1; redraw(); }
 				spectrum_on=visual;
 				int radius=fmin(width/4-30,(bottom-136)/2);
-				vinyl(width/4,66+radius,radius,position*3.49e-6,duration?(double)position/duration:0);
+				draw_vinyl(width/4,66+radius,radius);
 				queue_panel(width/2,width/2-24,bottom-(visual?60:0));
 				if (visual && playing) {
 					int size=(width/2-26)/24;

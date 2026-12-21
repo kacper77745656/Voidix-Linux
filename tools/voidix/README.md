@@ -45,6 +45,10 @@ export B=$HOME/vwork/plain
 python3 tests/vcomp-headless/vmusic.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
 sh tests/vcomp-headless/vmusic-mixer.sh
+cc -O2 -Idesktop/vapps tests/music-vinyl.c -lm -o /tmp/music-vinyl-check
+/tmp/music-vinyl-check
+python3 tests/vcomp-headless/vmusic-vinyl.py
+HH_SCALE=2 python3 tests/vcomp-headless/vmusic-vinyl.py
 ```
 
 ## V-Media

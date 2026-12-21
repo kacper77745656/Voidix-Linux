@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Unreleased
+- V-Music spins the record at compositor frame cadence and moves the needle from the outer to the inner groove as the track progresses. Pause and seek update the displayed position.
+
 ## m87 (2026-12-20, local music preview)
 - V-Music adds searchable library views, album art, playlists, watched folders, queue editing, play history, timed lyrics and a compact player.
 - Playback adds graphic and parametric EQ, speed and pitch, Vinyl mode, effects, A–B repeat, sleep timer, ReplayGain and matching-format transitions. FFmpeg release 5 adds AAC and M4A reading and ALAC decoding.

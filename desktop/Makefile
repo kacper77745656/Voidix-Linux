@@ -219,7 +219,7 @@ vapps/rec_sound.o: vapps/rec_sound.c vapps/rec_sound.h $(VAUDIODIR)/vaudio/proto
 	$(CC) $(CPPFLAGS) -I$(VAUDIODIR) $(CFLAGS) $(WARN) -c -o $@ $<
 vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(REC_OBJS) $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lva -lva-drm -lm
-vapps/music.o: vapps/music_views.h vapps/music_tags.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
+vapps/music.o: vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
 vapps/mediafx.o: vapps/music_timing.h
 vapps/music_library.o: vapps/music_library.h
 vapps/music.o vapps/music_audio.o: CPPFLAGS += $(MUSIC_CFLAGS)

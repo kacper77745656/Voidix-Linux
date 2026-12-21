@@ -3,6 +3,7 @@
 #include "vui.h"
 #include "music_library.h"
 #include "music_audio.h"
+#include "music_vinyl.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -37,6 +38,7 @@ static int file_count;
 static struct playback audio;
 static int events[2], active, playing, dragging, probe, capture_pause;
 static int64_t position, duration;
+static struct vinyl_clock vinyl_clock;
 static pthread_t thread;
 
 static void redraw(void) { vwin_redraw(ui.win); }
@@ -147,6 +149,7 @@ static void launch(void)
 /* A changed request supersedes any pending seek while the old worker stops. */
 static void transport(int id,int64_t at,int play)
 {
+	vinyl_clock.ready=0;
 	capture_pause=0;
 	if (active) audio.stop=1;
 	probe=id>=0 && !play && (current!=id || !duration);
@@ -228,7 +231,8 @@ static void update(struct vwin *w,int fd,void *ud)
 			duration=audio.duration;
 			if (audio.position>audio.start) note_play();
 			if (!dragging) position=audio.position;
-			redraw();
+			/* An active record already has a compositor frame pending. */
+			if (page!=NOW || !vinyl_clock.ready) redraw();
 		}
 		return;
 	}
@@ -539,43 +543,50 @@ static void panel(int width,int height)
  * marks and tonearm move with the transport. */
 static void vinyl(int x,int y,int radius,double angle,double fraction)
 {
-	static int size;
-	static uint32_t *pixels;
-	int r=SCL(radius),cx=SCL(x),cy=SCL(y);
-	if (r<10 || cx-r<0 || cy-r<0 || cx+r>=ui.cv->w || cy+r>=ui.cv->h) return;
-	if (size!=r) {
+	static int size,scale;
+	static uint32_t *pixels,background,accent,light;
+	int r=SCL(radius),cx=SCL(x),cy=SCL(y),pad=SCL(8),d=2*(r+pad);
+	if (r<10 || cx-r-pad<0 || cy-r-pad<0 || cx+r+pad>ui.cv->w || cy+r+pad>ui.cv->h) return;
+	if (size!=r || scale!=ui.s || background!=C_BG || accent!=C_ACCENT || light!=C_LIGHT) {
 		free(pixels);
-		pixels=calloc((size_t)4*r*r,sizeof *pixels);
+		pixels=malloc((size_t)d*d*sizeof *pixels);
 		if (!pixels) { size=0; return; }
-		size=r;
+		size=r; scale=ui.s; background=C_BG; accent=C_ACCENT; light=C_LIGHT;
+		struct vk_canvas platter={d,d,pixels};
+		int center=r+pad;
+		vk_fill(&platter,C_BG);
+		vk_circle(&platter,center,center+SCL(5),r+SCL(2),VK_RGB(0x101114));
 		for (int j=-r;j<r;j++) for (int i=-r;i<r;i++) {
-			double d=hypot(i,j);
-			if (d>=r || d<.30*r) continue;
-			double shine=(i*.48-j*.877)/d;
+			double dist=hypot(i,j);
+			if (dist>=r || dist<.30*r) continue;
+			double shine=(i*.48-j*.877)/dist;
 			double gloss=pow(fabs(shine),12);
-			double groove=cos(d*2.55/ui.s);
-			int v=18+gloss*39+groove*(4+gloss*6);
-			if (d>.96*r || d<.38*r || fmod(d/r,.145)<.009) v=12+gloss*17;
-			if (d>r-1.5*ui.s) v=52;
-			pixels[(j+r)*2*r+i+r]=VK_RGB((v<<16)|((v+2)<<8)|(v+6));
+			double groove=cos(dist*2.55/ui.s);
+			int value=18+gloss*39+groove*(4+gloss*6);
+			if (dist>.96*r || dist<.38*r || fmod(dist/r,.145)<.009) value=12+gloss*17;
+			if (dist>r-1.5*ui.s) value=52;
+			vk_row(&platter,j+center)[i+center]=VK_RGB((value<<16)|((value+2)<<8)|(value+6));
 		}
+		vk_circle(&platter,center,center,.319*r,C_ACCENT);
+		vk_circle(&platter,center,center,.294*r,C_LIGHT);
+		vk_circle(&platter,center,center,.288*r,C_ACCENT);
 	}
-	vk_circle(ui.cv,cx,cy+SCL(5),r+SCL(2),VK_RGB(0x101114));
-	for (int j=-r;j<r;j++) {
-		uint32_t *line=vk_row(ui.cv,cy+j)+cx-r, *src=pixels+(j+r)*2*r;
-		for (int i=0;i<2*r;i++) if (src[i]) line[i]=src[i];
-	}
-	vk_circle(ui.cv,cx,cy,.319*r,C_ACCENT);
-	vk_circle(ui.cv,cx,cy,.294*r,C_LIGHT);
-	vk_circle(ui.cv,cx,cy,.288*r,C_ACCENT);
+	for (int j=0;j<d;j++)
+		memcpy(vk_row(ui.cv,cy-r-pad+j)+cx-r-pad,pixels+(size_t)j*d,(size_t)d*sizeof *pixels);
 	double c=cos(angle),s=sin(angle);
 	struct vk_image *im=artwork(current);
 	if (im) {
 		int d=r*.28;
 		for (int j=-d;j<=d;j++) for (int i=-d;i<=d;i++) {
 			if (i*i+j*j>=d*d) continue;
-			int u=(c*i+s*j+d)*im->w/(2*d),v=(c*j-s*i+d)*im->h/(2*d);
-			vk_row(ui.cv,cy+j)[cx+i]=im->pix[v*im->w+u];
+			double u=(c*i+s*j+d)*(im->w-1)/(2*d);
+			double v=(c*j-s*i+d)*(im->h-1)/(2*d);
+			int ix=(int)u,iy=(int)v;
+			int nx=ix+1<im->w?ix+1:ix,ny=iy+1<im->h?iy+1:iy;
+			unsigned fx=(u-ix)*255,fy=(v-iy)*255;
+			uint32_t top=vk_blend(im->pix[iy*im->w+ix],im->pix[iy*im->w+nx],fx);
+			uint32_t bottom=vk_blend(im->pix[ny*im->w+ix],im->pix[ny*im->w+nx],fx);
+			vk_row(ui.cv,cy+j)[cx+i]=vk_blend(top,bottom,fy);
 		}
 	} else for (int k=-4;k<=4;k++) {
 		double u=k*r*.031, v=-.16*r,h=(.018+.04*fabs(cos(.8*k)))*r;
@@ -588,14 +599,31 @@ static void vinyl(int x,int y,int radius,double angle,double fraction)
 		double a=angle+k*.048;
 		vk_circle(ui.cv,cx+.939*r*cos(a),cy+.939*r*sin(a),1.25*ui.s,C_LIGHT);
 	}
-	float pivot=cx+.87*r, top=cy-.86*r;
-	double theta=playing?.31+.31*fraction:-.42;
-	float joint=pivot-1.08*r*sin(theta), base=top+1.08*r*cos(theta);
+	float pivot=cx+VINYL_PIVOT_X*r, top=cy+VINYL_PIVOT_Y*r;
+	struct vinyl_arm arm=vinyl_arm_at(fraction);
+	float tip_x=cx+arm.x*r,tip_y=cy+arm.y*r;
+	float dx=tip_x-pivot,dy=tip_y-top;
+	float joint=pivot+.86f*dx+.045f*dy,base=top+.86f*dy-.045f*dx;
+	float head_x=tip_x+.06f*dx,head_y=tip_y+.06f*dy;
 	vk_circle(ui.cv,pivot,top,.115*r,C_BORDER);
 	vk_circle(ui.cv,pivot,top,.081*r,C_BG);
 	vk_line(ui.cv,pivot,top,joint,base,r*.038,VK_RGB(0xa8afb9));
-	vk_line(ui.cv,joint,base,joint-.105*r,base+.094*r,r*.038,VK_RGB(0xa8afb9));
-	vk_line(ui.cv,joint-.09*r,base+.08*r,joint-.18*r,base+.16*r,r*.077,C_LIGHT);
+	vk_line(ui.cv,joint,base,head_x,head_y,r*.048,VK_RGB(0xa8afb9));
+	vk_line(ui.cv,joint+.35f*(head_x-joint),base+.35f*(head_y-base),
+	        head_x,head_y,r*.068,C_LIGHT);
+	vk_circle(ui.cv,tip_x,tip_y,.016*r,VK_RGB(0xd8dce1));
+}
+
+static void draw_vinyl(int x,int y,int radius)
+{
+	int running=playing && active && !audio.stop && !audio.probe && !dragging && audio.position>audio.start;
+	int64_t heard=running?audio.position:position;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC,&ts);
+	double now=ts.tv_sec+ts.tv_nsec*1e-9;
+	double elapsed=vinyl_position(&vinyl_clock,now,heard,duration,speed*.01,running);
+	vinyl(x,y,radius,elapsed*VINYL_RADIANS_PER_US/(speed*.01),duration?elapsed/duration:0);
+	if (running) vwin_next_frame(ui.win);
 }
 
 static void clock_text(int x,int y,int64_t us)
