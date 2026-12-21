@@ -213,13 +213,20 @@ struct Spectral : Synthesis {
 	Detector detector;
 	vector<double> energy,longer,past;
 	vector<Complex> current,previous,shifted,rotation,next,bass;
-	vector<int> peaks;
+	vector<int> peaks,owner,nextOwner;
 	Ring<double> stabilityByHop;
+	// Note changes: fourth roots of the energies, and their 20 ms average.
+	vector<double> level,settled,match;
+	vector<Complex> delays;
+	double change=0,highest=0;
+	Time changed=-1;
+	bool locking=false;
 
 	Spectral(int ch,int r,double ratio,int n,int step,int capacity)
 	    : Synthesis(ch,n,step,capacity),rate(r),low(std::min(bins,int(850.*n/r))),
 	      scale(ratio),energy(bins),longer(n),past(low),current(ch*bins),previous(ch*bins),
-	      shifted(bins),rotation(bins,1.),next(bins),bass(ch*bins),stabilityByHop(capacity/step+2) {
+	      shifted(bins),rotation(bins,1.),next(bins),bass(ch*bins),owner(bins),nextOwner(bins),
+	      stabilityByHop(capacity/step+2),level(bins),settled(bins),match(size),delays(bins) {
 		peaks.reserve(bins);
 		std::fill(window.begin(),window.end(),0.);
 		for (int j=0;j<size;j++) {
@@ -235,6 +242,56 @@ struct Spectral : Synthesis {
 			overlap+=window[j]*longer[j];
 		}
 		for (double &v:longer) v*=norm/overlap;
+	}
+
+	// Harmonics that start over other sound inherit unrelated phases from
+	// the regions where they appear, so the note loses its pulse. While the
+	// spectrum changes, give the changing regions one shared delay. Choose
+	// the delay that best matches the phases already playing. Then a false
+	// alarm on a single voice moves nothing. Steady regions keep their phase.
+	void relock(Time center,int delta) {
+		int bottom=std::max(3,int(300.*size/rate)), top=std::min(bins*7/8,int(10000.*size/rate));
+		double up=0, sum=0;
+		for (int k=1;k<bins;k++) level[k]=sqrt(sqrt(energy[k]));
+		for (int k=bottom;k<top;k++) {
+			// A few bins of tolerance ignore most vibrato.
+			double before=*std::max_element(&settled[k-3],&settled[k+4]);
+			up+=std::max(0.,level[k]-before);
+			sum+=level[k];
+		}
+		up/=sum+1e-9;
+		for (int k=1;k<bins;k++) settled[k]+=std::min(1.,delta/(rate*.02))*(level[k]-settled[k]);
+		double age=changed<0?1:double(center-changed)/rate;
+		if (!locking && up>std::max(.05,1.3*change) && age>.05) {
+			locking=true;
+			changed=center;
+			highest=age=0;
+		}
+		highest=std::max(highest,up);
+		if (locking && (age>.03 || (up<.8*highest && age>.002))) locking=false;
+		change+=std::min(1.,delta/(rate*.3))*(up-change);
+		if (!locking) return;
+
+		std::fill(delays.begin(),delays.end(),Complex(0));
+		for (int k=bottom;k<bins;k++) delays[k]=sqrt(energy[k])*next[k];
+		fft.ifft(delays.data(),match.data());
+		auto at=[&](int d) { return match[(d+size)%size]; };
+		int best=0;
+		for (int d=-rate/100;d<=rate/100;d++) if (at(d)>at(best)) best=d;
+		double left=at(best-1), right=at(best+1), bend=left-2*at(best)+right;
+		double delay=best+(bend<0?std::clamp(.5*(left-right)/bend,-.5,.5):0);
+
+		int first=1;
+		for (size_t i=0;i<peaks.size();i++) {
+			int k=peaks[i], end=i+1<peaks.size()?(k+peaks[i+1])/2+1:bins;
+			bool steady=level[k]<1.1*settled[k] && settled[k]<1.1*level[k];
+			if (k>=bottom && !steady) {
+				double a=log(energy[k-1]+1e-30), b=log(energy[k]+1e-30), c=log(energy[k+1]+1e-30);
+				double offset=std::clamp(.5*(a-c)/(a-2*b+c-1e-9),-.5,.5);
+				std::fill(next.begin()+first,next.begin()+end,std::polar(1.,-tau*(k+offset)*delay/size));
+			}
+			first=end;
+		}
 	}
 
 	void run(const Samples &x,Time length,bool finish) {
@@ -298,18 +355,24 @@ struct Spectral : Synthesis {
 				int k=peaks[i], end=i+1<peaks.size()?(k+peaks[i+1])/2+1:bins;
 				Complex cross=0;
 				double before=0;
+				// Compare a gliding peak with its own previous bin. Reading
+				// both frames at the new bin adds a small error of the same
+				// sign on every hop of a glide. The windows are centred, so
+				// neighbouring bins differ in sign.
+				int from=delta && k>=400.*size/rate && std::abs(owner[k]-k)<=2?owner[k]:k;
 				for (int c=0;c<channels;c++) {
-					int index=c*bins+k;
-					cross+=current[index]*std::conj(previous[index]);
-					before+=std::norm(previous[index]);
+					cross+=current[c*bins+k]*std::conj(previous[c*bins+from]);
+					before+=std::norm(previous[c*bins+from]);
 				}
+				if ((k-from)%2) cross=-cross;
 				Complex shift=1;
-				if (delta && std::norm(rotation[k])>.5 && before>energy[k]*.04 && std::abs(cross)>1e-16) {
-					double omega=tau*k/size;
+				if (delta && std::norm(rotation[from])>.5 && before>energy[k]*.04 && std::abs(cross)>1e-16) {
+					double omega=tau*.5*(k+from)/size;
 					omega+=std::remainder(std::arg(cross)-omega*delta,tau)/delta;
-					shift=rotation[k]*std::polar(1.,omega*(hop-delta));
+					shift=rotation[from]*std::polar(1.,omega*(hop-delta));
 				}
 				std::fill(next.begin()+first,next.begin()+end,shift);
+				std::fill(nextOwner.begin()+first,nextOwner.begin()+end,k);
 				// Two low voices can briefly share a peak at a crossing. The
 				// squared determinant of their normalized L/R vectors vanishes
 				// for a single pan position. Retain some independent phase
@@ -327,6 +390,7 @@ struct Spectral : Synthesis {
 				}
 				first=end;
 			}
+			if (delta) relock(center,delta);
 			// A sharp attack is spread across many bins with a common group
 			// delay. Reposition just those bins together on the output clock.
 			// Leave narrow harmonics on the phase trajectory above.
@@ -365,31 +429,49 @@ struct Spectral : Synthesis {
 			last=center;
 			current.swap(previous);
 			rotation.swap(next);
+			owner.swap(nextOwner);
 		}
 		auto first=std::lower_bound(marks.begin(),marks.end(),last-bins);
 		marks.erase(marks.begin(),first);
 	}
 };
 
-struct Refinement { double magnitude, bass, treble; };
+struct Refinement { double magnitude, bass; };
+
+// Stages with the same window and source read identical reference frames.
+// Compute each once. A frame that has left the ring is computed again.
+struct Reference : Window {
+	struct Frame { Time center=-1; vector<Complex> source; vector<double> target; };
+	vector<Frame> frames;
+
+	Reference(int ch,int n,int count) : Window(ch,n,n/4),frames(count) {}
+
+	const Frame &at(const Samples &in,Time index,Time center) {
+		auto &frame=frames[index%frames.size()];
+		if (frame.center!=center) {
+			frame.source.resize(channels*bins);
+			frame.target.resize(bins);
+			analyse(in,center,frame.source,frame.target);
+			frame.center=center;
+		}
+		return frame;
+	}
+};
 
 // One stereo-linked magnitude projection. The original spectrum is sampled
 // on the same time map as synthesis, but at an independent resolution.
 struct Projection : Synthesis {
 	Refinement strength;
-	vector<double> target,direction;
-	vector<Complex> source;
+	vector<double> low;
+	std::shared_ptr<Reference> reference;
 
-	Projection(int ch,int rate,int n,int capacity,Refinement s)
-	    : Synthesis(ch,n,n/4,capacity),strength(s),target(bins),source(bins*ch) {
+	Projection(int ch,int rate,int n,int capacity,Refinement s,std::shared_ptr<Reference> r)
+	    : Synthesis(ch,n,n/4,capacity),strength(s),reference(r) {
 		// Use the same crossover in Hz as the two analysis windows. A
 		// stronger early projection helps separate overlapping fundamentals.
-		if (channels==2 && (strength.bass || strength.treble)) {
-			direction.resize(bins);
-			for (int k=1;k<bins;k++) {
-				double bass=std::clamp((850.-double(k)*rate/size)/180.,0.,1.);
-				direction[k]=strength.treble+bass*(strength.bass-strength.treble);
-			}
+		if (channels==2) {
+			low.resize(bins);
+			for (int k=1;k<bins;k++) low[k]=std::clamp((850.-double(k)*rate/size)/180.,0.,1.);
 		}
 	}
 
@@ -399,22 +481,40 @@ struct Projection : Synthesis {
 			Time center=llround(y/phase.scale);
 			if (y+bins>signal.end && !(finish && signal.end==length)) break;
 			if (!finish && center+bins>in.end) break;
-			analyse(in,center,source,target);
+			auto &[at,source,target]=reference->at(in,y/hop,center);
 			analyse(signal,y,spectrum,power,mix,other);
 			// Do not force the original interference pattern onto transposed
 			// stationary partials. Their relative phase must be free to drift.
 			double steady=phase.stabilityByHop[y/phase.hop];
 			for (int k=0;k<bins;k++) {
 				double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.6,1.5);
-				gain=1+strength.magnitude*(1-steady)*(gain-1);
+				double amount=strength.magnitude*(1-steady);
+				gain=1+amount*(gain-1);
 				for (int c=0;c<channels;c++) spectrum[c*bins+k]*=gain;
+				// The joint gain leaves mid and side free to drift toward equal
+				// energy, which widens the image. Above the bass, move their
+				// balance back to the input's and keep the joint energy.
+				if (k && channels==2 && low[k]<1) {
+					Complex &l=spectrum[k], &r=spectrum[k+bins];
+					Complex mid=l+r, side=l-r;
+					auto correct=[&](Complex &x,Complex wanted) {
+						double g=std::clamp(sqrt((std::norm(wanted)+1e-16)/(std::norm(x)+1e-16)),.6,1.5);
+						x*=1+amount*(1-low[k])*(g-1);
+					};
+					correct(mid,source[k]+source[k+bins]);
+					correct(side,source[k]-source[k+bins]);
+					double joint=.5*(std::norm(mid)+std::norm(side));
+					double scale=.5*sqrt((power[k]*gain*gain+1e-30)/(joint+1e-30));
+					l=scale*(mid+side);
+					r=scale*(mid-side);
+				}
 				// Nudge the stereo vector toward its projection on the input
 				// direction. The orthogonal component shrinks by (1-adjust),
 				// so compensate its lost power without changing the joint gain.
 				// Bin zero packs two unrelated real frequencies.
-				if (k && !direction.empty() && power[k]>1e-12 && target[k]>1e-12) {
+				if (k && channels==2 && low[k]>0 && power[k]>1e-12 && target[k]>1e-12) {
 					Complex dot=spectrum[k]*std::conj(source[k])+spectrum[k+bins]*std::conj(source[k+bins]);
-					double adjust=direction[k]*(1-steady);
+					double adjust=strength.bass*low[k]*(1-steady);
 					double similarity=std::clamp(std::norm(dot)/(target[k]*power[k]*gain*gain),0.,1.);
 					double compensation=1/sqrt(1-adjust*(2-adjust)*(1-similarity));
 					for (int c=0;c<2;c++) {
@@ -537,14 +637,19 @@ struct Pipeline {
 		// decoder chunk. The longer histories above keep the original
 		// and separated samples available for the final corrections.
 		int capacity=int(size*(4+scale));
+		// The bed serves the first eleven stages, the input the last two.
+		// Later stages lag by several large windows, so keep that many hops.
+		auto shared=[&](int size,int count) { return std::make_shared<Reference>(ch,size,count); };
+		auto large=shared(n,32), half=shared(n/2,16), quarter=shared(n/4,128);
 		for (int pass=0;pass<6;pass++) {
-			Refinement strength{1.,.32*(1-.1*pass),.16};
-			stages.emplace_back(ch,r,pass<2?n/2:n,capacity,strength);
-			stages.emplace_back(ch,r,n/4,capacity,strength);
+			Refinement strength{1.,.32*(1-.1*pass)};
+			stages.emplace_back(ch,r,pass<2?n/2:n,capacity,strength,pass<2?half:large);
+			stages.emplace_back(ch,r,n/4,capacity,strength,pass<5?quarter:shared(n/4,1));
 		}
 		// Taper the last long-window correction to half by three semitones.
+		// Its bass nudge undoes most of the widening of the earlier stages.
 		double amount=std::max(.5,1-2*std::abs(std::log2(scale)));
-		stages.emplace_back(ch,r,n,capacity,Refinement{amount,0,0});
+		stages.emplace_back(ch,r,n,capacity,Refinement{amount,.48},shared(n,1));
 		if (voice && pitch!=1) envelope.reset(new Envelope(ch,r,n/2,pitch));
 	}
 

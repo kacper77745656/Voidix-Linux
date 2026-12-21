@@ -1,6 +1,6 @@
 # VoidEngine
 
-**V-Music and V-Media pitch and tempo blueprint · 2026-12-21 · local m89**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-21 · local m89, engine changes on `main` after it**
 
 Both apps offer **Normal** and **VoidEngine** for independent timing.
 V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
@@ -59,6 +59,70 @@ neither shift sustained real time here. Check seeks, A–B loops, gain
 pumping, high-rate playback and latency on hardware. Seek priming from
 preceding samples remains open. Use Normal if playback cannot keep up.
 
+## Connected notes and stereo width
+
+These changes follow m89 and are not in a kit yet. The reported fault was an
+artificial, airy sound beside Normal when pitching down. The reference is a
+plain resample, which keeps every waveform intact.
+
+- **Glides.** A moving peak is compared with its own previous bin, up to two
+  bins away, from 400 Hz. Before, both frames were read at the new bin.
+- **Connected notes.** Harmonics starting over an earlier note inherited
+  unrelated phases, so the treble lost its pulse. `relock` detects a rise in
+  spectral level from 300 Hz to 10 kHz and gives the changing regions one
+  shared delay for up to 30 ms. It picks the delay within ±10 ms that best fits
+  the phases already playing. Regions within 10% of their recent level keep
+  their phase.
+- **Width.** The thirteen projections correct the joint stereo level, which let
+  mid and side drift toward equal energy. Above 850 Hz each stage now also
+  corrects the mid and side balance. Below it, the last stage gains a
+  directional nudge of .48.
+- **Shared analysis.** Stages with the same window and source reuse one
+  reference frame. The output does not change. The frames take about 6 MB at
+  48 kHz.
+
+Means over eight test songs at −3, 12 seconds each, relative to the resample.
+The second section of each song was not used for tuning.
+
+| Measure | m89 | Now | m89, second section | Now, second section |
+| --- | --- | --- | --- | --- |
+| Pulse at 2–5 kHz | −1.93 dB | −0.76 dB | −1.81 dB | −0.59 dB |
+| Pulse at 5–10 kHz | −1.55 dB | −1.08 dB | −1.81 dB | −1.59 dB |
+| Side to mid, 2–5 kHz | +0.89 dB | +0.06 dB | +0.55 dB | +0.01 dB |
+| Side to mid, 50–150 Hz | +0.75 dB | +0.21 dB | +0.91 dB | +0.34 dB |
+| Short-window distance × 100 | 1.710 | 1.766 | 1.844 | 1.944 |
+| Long-window distance × 100 | 1.103 | 1.146 | 0.972 | 1.033 |
+
+One song supplies most of the pulse gain in the second section. The other seven
+moved from −1.0 to −0.7 dB on average. The spectral distances rose slightly.
+They sum both channels and cannot see width.
+
+[pulse.cpp](tools/voidix/voidengine/pulse.cpp) covers these cases with synthetic
+sound. Connected notes lost 6.3–9.5 dB of pulse in m89 and lose 0.3–0.7 dB now.
+Partly correlated noise was 1.4–2.1 dB too wide and is within 0.3 dB. A 250 Hz
+voice with 60 cents of vibrato improved from 0.69 to 0.18 rad at −3. The other
+lab gates still pass. CPU rose from 0.419 to 0.431 seconds per second at the
+desktop build settings.
+
+Open points:
+
+- Low voices with vibrato still lose their pulse above about 5 kHz (125 Hz
+  with 35 cents, 0.85 rad at 3–8 kHz, as in m89). The high harmonics sweep past
+  their neighbours within one 39 ms window. A 90 Hz voice is affected from
+  300 Hz up.
+- Notes that change together share one delay. The next step would be one delay
+  per fundamental, using the fit in `void_formants.h`.
+- At +3 the bass is still 0.6 dB too wide. A final nudge of .64 halves that but
+  lowers hit timing from 95.0% to 94.0%, against a gate of 93%.
+- Peaks are still about 2.8 dB above Normal, so the guard leaves loud songs
+  1–2.3 LU quieter. Match levels before comparing by ear.
+- No listening test has been done.
+
+Rejected: shorter windows, phase gradient integration, a more sensitive attack
+detector and pulling every frame toward one delay. Each either failed a gate or
+left connected notes smeared. The mid and side correction fails the crossing
+tests if it reaches the bass.
+
 | Decision | Reason |
 | --- | --- |
 | Develop the spectral path | The adaptive candidate improved mean chord and vibrato accuracy and tracked attacks more closely than the original spectral control. |
@@ -66,6 +130,7 @@ preceding samples remains open. Use Normal if playback cannot keep up.
 | Keep m88 High Quality as a baseline | Results depend on the excerpt. Compare both time scales and run blind listening checks. |
 | Keep Normal available | Listening did not establish a consistent winner and high sample rates can exceed the playback budget. |
 
+[Connected notes](#connected-notes-and-stereo-width) ·
 [Resume work](#resume-work) · [Build](#build-and-listen) ·
 [Code map](#code-map) · [Measurements](#measurements) ·
 [Next experiments](#next-experiments) · [Sources](#research-sources)
@@ -77,7 +142,7 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then compare any changes against the m89 stream. Check formant
+> tests, then compare any changes against the m89 stream (`e220a87`). Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
 > ±1 texture, the 185 Hz crossing at −1 and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
@@ -147,7 +212,8 @@ sh "$lab/build.sh" "$work/bin"
 ```
 
 The build runs [test.cpp](tools/voidix/voidengine/test.cpp),
-[quality.cpp](tools/voidix/voidengine/quality.cpp) and a subset of
+[quality.cpp](tools/voidix/voidengine/quality.cpp),
+[pulse.cpp](tools/voidix/voidengine/pulse.cpp) and a subset of
 [vowels.cpp](tools/voidix/voidengine/vowels.cpp). It also creates
 `$work/bin/compare` and `$work/bin/score`. The original steady-tone maximum
 errors were 0.8536 cents for waveform and 0.0013 for spectral. The tests also
@@ -203,6 +269,7 @@ checked through isolated ALSA sinks. Hardware listening remains open.
 | [pitch.h](tools/voidix/voidengine/pitch.h) and [pitch.cpp](tools/voidix/voidengine/pitch.cpp) | Offline collection, waveform control and fixed attenuation. |
 | [void_formants.h](desktop/vapps/void_formants.h) and [score.cpp](tools/voidix/voidengine/score.cpp) | Voicing confidence and envelope gain for the spectral renderer, plus a separate measurement of broad spectral shape. |
 | [compare.cpp](tools/voidix/voidengine/compare.cpp) | Calls the lab renderers and [m88 control](tools/voidix/voidengine/m88.cpp). Provides a raw tap and offline peak protection. |
+| [pulse.cpp](tools/voidix/voidengine/pulse.cpp) | Connected notes, held notes, vibrato and stereo width against a plain resample. |
 | [meter.h](tools/voidix/voidengine/meter.h) and [listen.py](tools/voidix/voidengine/listen.py) | Gated K-weighted loudness, estimated peaks, level matching and randomized playback. |
 | [music.c](desktop/vapps/music.c) and [music_tools.h](desktop/vapps/music_tools.h) | `launch` translates UI values into worker settings. `speed_page` and `own_settings` control UI and saved `.speed` data. |
 | [music_audio.c](desktop/vapps/music_audio.c) | Private local decode, seek, sample conversion and calls to the output callback. |

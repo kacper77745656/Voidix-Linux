@@ -15,6 +15,8 @@ compile_voidengine test.cpp "$out/pitch.o" -o "$out/test"
 "$out/test"
 compile_voidengine quality.cpp "$out/pitch.o" -o "$out/quality"
 "$out/quality"
+compile_voidengine pulse.cpp "$out/pitch.o" -o "$out/pulse"
+"$out/pulse"
 compile_voidengine vowels.cpp "$out/pitch.o" -o "$out/vowels"
 "$out/vowels"
 compile_voidengine compare.cpp "$out/pitch.o" m88.cpp \

@@ -8,6 +8,8 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 Local m89 (desktop 0.113, FFmpeg 8.1.2 release 5) replaces High Quality with VoidEngine in V-Music and V-Media. Generation 119 is installed for the next start, including vmedia-local. Generation 118 (m86) is running and remains the fallback. The public kit is still m84.
 
+VoidEngine on `main` has changed since m89. It keeps harmonics in step through connected notes and glides and restores the stereo width. No kit includes this yet.
+
 Local m88 (desktop 0.112 release 2) adds V-Music EQ and streaming pitch controls, tag editing and V-Media timing changes. The kit passed staged verification.
 
 Local m87 (desktop 0.111, FFmpeg 8.1.2 release 5) adds V-Music library views, watched folders, playback tools and V-Media timeline range deletion. The kit has been staged for testing.
@@ -68,6 +70,8 @@ Reduce [VoidEngine](VoidEngine.md) startup delay and high-rate CPU cost in both 
 
 ## 5. Verification backlog
 
+- Compare VoidEngine on `main` with m89 and Normal at matched loudness, blind, at −1 to −4. Use connected singing, low voices with vibrato and wide mixes.
+
 - Listen to m89 VoidEngine with Keep formants on and off, especially the weak correction on test 36, accompaniment on 25 and 40 and vocals on 43. Check the 185 Hz crossing at −1, early percussion, stacked voices and stereo hardware. Check startup, seeks, gain changes and transitions on hardware. At 192 kHz both tested shifts with formants exceeded real time on the build host.
 
 - Check pitched V-Music audio for overload after EQ and compare vocals at matched loudness with headroom. Test sibilants, sustained notes, attacks and stereo stability on held-out songs.
@@ -97,6 +101,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-21 · VoidEngine sounded airy beside Normal. Connected notes lost their treble pulse and the projections widened the stereo image. Both are corrected in the shared engine, with a new `pulse` lab check that m89 fails. Lab checks including `quality --full`, the stream test, V-Music at both scales, mixer, vinyl, and V-Media preview and export passed on a plain build. No kit and no listening test. Low voices with vibrato and the level difference from Normal remain open.
 - 2026-12-21 · Built and installed local m89 for the next start. Shared streaming VoidEngine replaces High Quality in both apps. Native DSP and stream tests, two local FLAC checks, 1×/2× packaged UI and preview/export checks, mixer, checksum, kit dry run and staged package verification passed. All 368 installed files and links matched staging. Hardware listening remains open.
 
 - 2026-12-21 · Offline VoidEngine now recombines hits before the final two corrections. All 64 local FLAC shifts improved in the long window and 60 improved in the short window. Raw peaks rose from +5.37 to +6.38 dBTP. All 128 protected renders stayed at or below −1.05 dBTP. Native DSP, mixed hits, 48 crossings and 54 vowels passed. No player change or kit.
