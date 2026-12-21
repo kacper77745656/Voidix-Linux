@@ -24,7 +24,8 @@ static struct library lib;
 enum category { ALL, ALBUMS, ARTISTS, GENRES, ADDED, FAVOURITES, RECENT, RATED };
 static const char *categories[]={"Songs","Albums","Artists","Genres","Recently added","Favourites","Recently played","Rated 4+"};
 static int category, group=-1, sort_by, collapsed, side_scroll, repeat, shuffle, volume=100;
-static int play_order[TRACKS],order_count,advancing;
+static int play_order[TRACKS],order_count,cursor=-1,drawer;
+static char origin[300]="Songs";
 static int queue[TRACKS], queued, queue_scroll, queue_drag=-1;
 static char search[192], edit_title[256], edit_artist[192], edit_album[192], edit_cover[PATH_MAX];
 static int popup, menu_x, menu_y;
@@ -34,7 +35,7 @@ static enum page { SONGS, PLAYLISTS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IM
 static char entry[80], notice[256];
 static int writable, dirty, add_after=-1;
 static struct dirent **files;
-static int file_count;
+static int file_count,picking;
 static struct playback audio;
 static int events[2], active, playing, dragging, probe, capture_pause;
 static int64_t position, duration;
@@ -94,6 +95,8 @@ static void collect(void)
 
 static void show(enum page next)
 {
+	if (next!=IMPORT) picking=0;
+	if (next!=SONGS || page!=SONGS) drawer=0;
 	page=next; popup=tools_scroll=0;
 	offset=0;
 	notice[0]=0;
@@ -115,6 +118,24 @@ static void view(int list)
 #include "music_engine.h"
 static void load_lyrics(void);
 
+static void play_list(int id)
+{
+	collect();
+	snprintf(origin,sizeof origin,"%s",group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category]);
+	order_count=nvisible;
+	memcpy(play_order,visible,nvisible*sizeof *visible);
+	cursor=-1;
+	for (int i=0;i<order_count;i++) if (play_order[i]==id) cursor=i;
+	if (shuffle && cursor>=0) {
+		play_order[cursor]=play_order[0]; play_order[0]=id; cursor=0;
+		for (int i=order_count-1;i>1;i--) {
+			int j=1+rand()%i,swap=play_order[i];
+			play_order[i]=play_order[j]; play_order[j]=swap;
+		}
+	}
+	queue_scroll=0;
+}
+
 static void launch(void)
 {
 	if (active || (!playing && !probe) || current<0) return;
@@ -122,19 +143,17 @@ static void launch(void)
 	snprintf(audio.path,sizeof audio.path,"%s",lib.songs[current].path);
 	if (!probe) {
 		change_volume();
-		if (!advancing || !order_count) {
-			collect();
-			order_count=nvisible;
-			memcpy(play_order,visible,nvisible*sizeof *visible);
-		}
-		int follow=queued || repeat || shuffle;
-		for (int i=0;i+1<order_count;i++) if (play_order[i]==current) follow=1;
+		if (!order_count) play_list(current);
+		int follow=queued || repeat || cursor+1<order_count;
 		engine.follow=follow || loop_b>loop_a;
 		engine.sent=engine.initialized=0;
 		engine.last=position;
 		engine.gain=lib.songs[current].gain;
+		engine.hq=quality && !tape;
+		engine.voice=formants;
 		engine.tempo=speed*.01;
 		engine.ratio=tape?engine.tempo:exp2(pitch/12.);
+		rendering=engine.hq && (engine.tempo!=1 || engine.ratio!=1);
 		engine.fade=loop_b>loop_a?0:crossfade;
 		audio.end=loop_b;
 		audio.context=&engine;
@@ -142,6 +161,7 @@ static void launch(void)
 	}
 	if (pthread_create(&thread,NULL,probe?music_play:run_player,&audio)) {
 		playing=0;
+		rendering=0;
 		say("Could not start the audio worker.");
 	} else active=1;
 }
@@ -174,31 +194,19 @@ static void step(int direction,int wrap)
 		transport(id,0,1);
 		return;
 	}
-	if (!order_count || wrap) {
-		collect();
-		memcpy(play_order,visible,nvisible*sizeof *visible);
-		order_count=nvisible;
-	}
+	if (!order_count) play_list(current);
 	if (!order_count) return;
-	int i=0;
-	while (i<order_count && play_order[i]!=current) i++;
-	if (shuffle) {
-		int pick=rand()%order_count;
-		if (pick==i && order_count>1) pick=(pick+1)%order_count;
-		i=pick;
-	} else if (i==order_count) i=direction>0?0:order_count-1;
-	else i+=direction;
+	int i=cursor+direction;
 	if (wrap || repeat==1) i=(i+order_count)%order_count;
 	if (i>=0 && i<order_count) {
-		advancing=1;
+		cursor=i;
 		transport(play_order[i],0,1);
-		advancing=0;
 	}
 }
 
 static void toggle(void)
 {
-	if (current<0 || (!playing && !matches(current))) {
+	if (current<0 || (!playing && !order_count && !matches(current))) {
 		collect();
 		if (nvisible) { transport(visible[0],0,1); return; }
 		say("No songs in this view.");
@@ -281,7 +289,7 @@ static int import_path(const char *path,int play)
 	if (id<0) { say("Cannot add file. Check the format or library size."); return 0; }
 	inspect_song(&lib.songs[id],0);
 	if (playlist>=0) lib.songs[id].lists|=UINT64_C(1)<<playlist;
-	if (play) transport(id,0,1);
+	if (play) { play_list(id); transport(id,0,1); }
 	else if (current<0) transport(id,0,0);
 	return 1;
 }
@@ -300,6 +308,11 @@ static int drop(struct vwin *w,const char *path)
 
 static int supported(const struct dirent *d)
 {
+	if (picking) {
+		const char *ext=strrchr(d->d_name,'.');
+		return d->d_name[0]!='.' && (d->d_type==DT_DIR || (ext &&
+		       (!strcasecmp(ext,".jpg") || !strcasecmp(ext,".jpeg") || !strcasecmp(ext,".png"))));
+	}
 	return d->d_name[0]!='.' && (d->d_type==DT_DIR || music_file(d->d_name));
 }
 
@@ -313,6 +326,9 @@ static void add_files(int which)
 		snprintf(path,sizeof path,"%s/%s",folder,files[i]->d_name);
 		if (files[i]->d_type==DT_DIR) {
 			if (which>=0 && strlen(path)<PATH_MAX) { browse_path(path); return; }
+		} else if (picking) {
+			if (strlen(path)>=sizeof edit_cover) { say("Path too long."); return; }
+			strcpy(edit_cover,path); picking=0; show(INFO); return;
 		} else n+=import_path(path,0);
 	}
 	save();
@@ -342,6 +358,7 @@ static void commit_name(void)
 
 static void cancel_page(void)
 {
+	if (picking) { picking=0; show(INFO); return; }
 	show(page==CREATE && add_after>=0?MEMBERSHIP:SONGS);
 }
 
@@ -353,6 +370,7 @@ static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 	if (k==KEY_NEXTSONG || k==KEY_PREVIOUSSONG) { step(k==KEY_NEXTSONG?1:-1,1); return; }
 	if (k==KEY_ESC) {
 		if (popup) { popup=0; redraw(); }
+		else if (drawer) { drawer=0; redraw(); }
 		else if (ui.focus>=0 && page==SONGS) { vui_focus(&ui,-1); search[0]=0; redraw(); }
 		else cancel_page();
 		return;
@@ -506,11 +524,12 @@ static void panel(int width,int height)
 	text(20,62,width-130,34,importing?folder:member?"Song options":"Playlists",18,C_TEXT,0);
 	int top=161;
 	if (importing) {
-		if (button(20,110,135,"Import folder",1)) { import_folder(0); return; }
-		if (button(165,110,165,"Import and watch",0)) { import_folder(1); return; }
+		if (picking) text(20,110,310,34,"Choose a PNG or JPEG",16,C_TEXT,0);
+		else if (button(20,110,135,"Import folder",1)) { import_folder(0); return; }
+		if (!picking && button(165,110,165,"Import and watch",0)) { import_folder(1); return; }
 		if (strcmp(folder,lib.downloads) && !strncmp(folder,lib.downloads,strlen(lib.downloads)) &&
 		    button(340,110,84,"Up",0)) { show_folder(folder); return; }
-		if (file_count<=0) text(20,120,width-40,44,"No music in this folder.",14,C_TEXT2,0);
+		if (file_count<=0) text(20,120,width-40,44,picking?"No pictures here.":"No music in this folder.",14,C_TEXT2,0);
 	} else {
 		if (member) {
 			text(20,106,width-36,30,lib.songs[selected].title,15,C_TEXT,0);

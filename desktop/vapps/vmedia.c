@@ -97,6 +97,8 @@ static enum { IDLE, PLAY, WRITE, SCAN, RECORD, IMPORT, LOOP_SAVE, LOOP_LOAD, BOU
 static int done[2], result;
 static pthread_t worker;
 static atomic_int cancel;
+static int quality,formants,clip_bpm,timing_preview;
+static int cancelled(void) { return cancel; }
 static struct cut snapshot;
 #define FX DOC.fx
 static struct render audio;
@@ -598,6 +600,7 @@ static int render_phrase(void)
 	struct source input=phrase_data.sources[0];
 	struct cut range={.length=input.frames,.n=1,.parts={{0,input.frames}}};
 	struct render r={&input,&range,0,input.frames,DEFAULT_FX};
+	r.quality=audio.quality; r.formants=audio.formants; r.cancelled=cancelled;
 	r.tempo_ratio=(double)frozen.bpm/phrase_song.bpm;
 	r.destination_rate=frozen.tracks?src.rate:input.rate;
 	int delta=frozen.tonic-phrase_song.tonic;
@@ -627,7 +630,18 @@ static void *run(void *unused)
 		if (take.fd>=0) {
 			unlink(path);
 			take.frames=to-from; take.offset=0;
-			result=arrange_stream(&arrangement,bounce_pcm,&take) && !fstat(take.fd,&take.original);
+			if (clip_bpm) {
+				struct render r=audio;
+				r.fx=DEFAULT_FX;
+				r.fx.v[PITCH]=frozen.fx.v[PITCH];
+				r.fx.v[FINE]=frozen.fx.v[FINE];
+				r.tempo_ratio=(double)frozen.bpm/clip_bpm;
+				r.destination_rate=src.rate;
+				r.quality=1;
+				take.frames=llround((to-from)/r.tempo_ratio);
+				result=take.frames>0 && take.frames<=MAX_FRAMES-from && process_audio(&r,bounce_pcm,&take);
+			} else result=arrange_stream(&arrangement,bounce_pcm,&take);
+			if (result) result=!fstat(take.fd,&take.original);
 #ifdef VMEDIA_PRINT
 			if (result && print_mode) result=print_effect(&take);
 #endif
@@ -741,7 +755,7 @@ static void finished(struct vwin *w, int fd, void *ud)
 	} else if (job==BOUNCE) {
 		if (result) {
 			int original=selected;
-			insert(take,freezing?"Frozen audio":print_names[print_mode],from,AUDIO_TRACK);
+			insert(take,clip_bpm?"BPM match":freezing?"Frozen audio":print_names[print_mode],from,AUDIO_TRACK);
 			if (freezing) {
 				DOC.mixer[selected].frozen_from=original+1;
 				DOC.mixer[selected].solo=DOC.mixer[original].solo;
@@ -757,6 +771,7 @@ static void finished(struct vwin *w, int fd, void *ud)
 			if (take.fd>=0) close(take.fd);
 			strcpy(message,"Bounce failed. Check the source and free space.");
 		}
+		clip_bpm=0;
 	} else if (job==RECORD) {
 		if (guitar_active) {
 			guitar_active=0;
@@ -814,7 +829,9 @@ static void start(int task, Frame a, Frame b)
 	send_mix();
 	publish_fx();
 	audio=(struct render){&src,&snapshot,a,b,effective(),
-	                       task==PLAY && !bypass?update_fx:NULL,arrange_stream,&arrangement};
+	                       task==PLAY && !bypass?update_fx:NULL,arrange_double,&arrangement};
+	audio.floating=1;
+	audio.quality=quality && !(task==PLAY && timing_preview); audio.formants=formants; audio.cancelled=cancelled;
 	from=a; to=b;
 	position=notified=a;
 	cancel=0;
@@ -1205,7 +1222,14 @@ static void number_done(void)
 	}
 	page=MAIN;
 	message[0]=0;
-	if (numeric==PARAMS) tempo(v,bar_beats(&DOC));
+	if (numeric==PARAMS+2) {
+		if (context_clip<0 || context_clip>=DOC.n || job!=IDLE) return;
+		struct clip c=DOC.clips[context_clip];
+		freezing=print_mode=0;
+		clip_bpm=v;
+		start(BOUNCE,c.at,c.at+c.len);
+		if (job!=BOUNCE) clip_bpm=0;
+	} else if (numeric==PARAMS) tempo(v,bar_beats(&DOC));
 	else if (numeric==PARAMS+1) {
 		checkpoint();
 		DOC.sequence[selected].length[bank]=v==bar_beats(&DOC)*4?0:v;
@@ -2193,7 +2217,7 @@ static void controls(int w,int y)
 
 	if (button(w-194,y+10,90,"Bypass",bypass,job==IDLE)) { bypass=!bypass; refresh(); }
 	if (button(w-98,y+10,74,"Reset",0,job==IDLE && !bypass)) change_fx(PARAMS,0);
-	int enabled=active && !bypass && (job==IDLE || (job==PLAY && tab!=0));
+	int enabled=active && !bypass && (job==IDLE || job==PLAY);
 	int start=24, bands=4;
 	if (tab==2) {
 		if (vui_button(&ui,box(22,y+48,108,28),"Regular",!FX.v[ADVANCED],enabled) && FX.v[ADVANCED])
@@ -2207,7 +2231,7 @@ static void controls(int w,int y)
 	for (int i=0;i<bands;i++) {
 		int advanced=tab==2 && FX.v[ADVANCED];
 		int id=advanced?EQ_FIRST+i:tab*4+i, x=start+i*col;
-		int editable=enabled;
+		int editable=enabled && (id!=TAPE || job==IDLE);
 		const struct control *control=&knobs[advanced?LOW:id];
 		char frequency[24];
 		if (advanced) {
@@ -2215,8 +2239,14 @@ static void controls(int w,int y)
 			if (2*eq_hz[i]>=src.rate) editable=0;
 		}
 		if (id==TAPE) {
-			if (button(x+4,y+62,col-12,FX.v[id]?"Tape linked":"Independent",FX.v[id],editable))
+			if (vui_button(&ui,box(x+4,y+45,col-12,28),FX.v[id]?"Tape linked":"Independent",FX.v[id],editable))
 				change_fx(id,!FX.v[id]);
+			if (vui_button(&ui,box(x+4,y+78,col/2-7,28),"HQ",quality,editable && !FX.v[id])) {
+				quality^=1; refresh();
+			}
+			if (vui_button(&ui,box(x+col/2,y+78,col/2-8,28),"Formants",formants,editable && quality && !FX.v[id])) {
+				formants^=1; refresh();
+			}
 			continue;
 		}
 		if ((id==PITCH || id==FINE) && FX.v[TAPE]) editable=0;
@@ -2234,10 +2264,18 @@ static void controls(int w,int y)
 			value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh();
 		}
 		int value=FX.v[id]-control->min;
-		if (vui_slider(&ui,box(x,y+(advanced?86:76),col-10,28),&value,control->max-control->min) && editable)
+		if (vui_slider(&ui,box(x,y+(advanced?86:76),col-10,28),&value,control->max-control->min) && editable) {
 			change_fx(id,value+control->min);
+			if (!tab && job==PLAY) {
+				timing_preview=1; resume_at=position; resuming=cancel=1;
+			}
+		}
 	}
-	if (!ui.down) adjusting=-1;
+	if (!ui.down) {
+		adjusting=-1;
+		if (timing_preview && job==PLAY && quality) { resume_at=position; resuming=cancel=1; }
+		timing_preview=0;
+	}
 }
 
 static int insert_slot, curve_id, writing, painting, previous_point, previous_value;
@@ -3175,6 +3213,12 @@ static void popover(int w,int h)
 			checkpoint();
 			memmove(DOC.clips+j,DOC.clips+j+1,(--DOC.n-j)*sizeof c);
 			extent(&DOC); page=MAIN; fit(); return;
+		}
+		if (!DOC.sequence[selected].instrument &&
+		    button(426,y+88,184,"Match project BPM",0,idle && DOC.tracks<TRACKS && DOC.n<CLIPS)) {
+			minimum=40; maximum=240; numeric=PARAMS+2;
+			snprintf(value_title,sizeof value_title,"Source BPM (40 to 240), transpose %+d st",FX.v[PITCH]);
+			value_text[0]=0; page=NUMBER; vui_focus_next(&ui); refresh(); return;
 		}
 		if (button(426,y+88,156,"Make unique",0,idle && c.pattern)) {
 			struct sequence *q=DOC.sequence+selected;

@@ -12,7 +12,7 @@ struct song {
 	unsigned plays;
 	int edited;
 	double gain;
-	int tagged;
+	int tagged,year,track;
 	uint64_t lists;
 	int rating;
 };

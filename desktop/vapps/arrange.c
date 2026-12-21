@@ -189,7 +189,33 @@ double click_sample(Frame frame,int rate,int bpm,int beats)
 	return 0.24*sin(2*M_PI*hz*t)*exp(-110*t);
 }
 
-static double sample_voice(const struct sequence *seq,const int16_t *samples,int slot,double seconds)
+/* A short windowed sinc for polyphonic instruments. Reuse the phase table
+ * across voices. Narrow the passband when a note traverses >1 sample/frame. */
+static double sampled(const int16_t *bank,const float *hit,int length,double pos,double step)
+{
+	enum { RADIUS=16, PHASES=1024 };
+	static _Thread_local float sinc[RADIUS*PHASES+1],window[RADIUS*PHASES+1];
+	if (!sinc[0]) {
+		sinc[0]=window[0]=1;
+		for (int i=1;i<=RADIUS*PHASES;i++) {
+			double x=M_PI*i/PHASES;
+			sinc[i]=sin(x)/x;
+			window[i]=.42+.5*cos(x/RADIUS)+.08*cos(2*x/RADIUS);
+		}
+	}
+	int centre=pos;
+	double scale=step>1?1/step:1;
+	double value=0,weight=0;
+	for (int k=centre-RADIUS+1;k<=centre+RADIUS;k++) {
+		double offset=fabs(pos-k)*PHASES;
+		double w=window[(int)(offset+.5)]*sinc[(int)(offset*scale+.5)];
+		weight+=w;
+		if (k>=0 && k<length) value+=w*(bank?bank[k]:hit[k]);
+	}
+	return value/weight;
+}
+
+static double sample_voice(const struct sequence *seq,const int16_t *samples,int slot,double seconds,double step)
 {
 	seconds+=seq->offset*.005;
 	if (!samples || seconds<0 || seconds>=4) return 0;
@@ -197,7 +223,7 @@ static double sample_voice(const struct sequence *seq,const int16_t *samples,int
 	int i=pos;
 	if (i>=95999) return 0;
 	const int16_t *v=samples+slot*96000;
-	double value=v[i]+(v[i+1]-v[i])*(pos-i);
+	double value=sampled(v,NULL,96000,pos,step);
 	double high=value-v[i>0?i-1:0];
 	return (value+high*seq->brightness*.01)*fmin(1,(96000-pos)/240.)/32768.;
 }
@@ -214,20 +240,26 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		if (seq->tune) t*=exp2(seq->tune/12.);
 	}
 	if (instrument==BEAT_TRACK && seq->kit) t*=seq->kit==1?0.76:1.28;
+	double rate=d && d->sources[0].rate?d->sources[0].rate:48000;
+	double tuning=instrument==BEAT_TRACK?(seq->kit==1?.76:seq->kit?1.28:1):
+	              seq && seq->tune?exp2(seq->tune/12.):1;
 	double x=0;
 	uint32_t u=(uint32_t)frame*747796405u+2891336453u;
 	u=((u>>((u>>28)+4))^u)*277803737u;
 	double noise=(int32_t)(u^(u>>22))/2147483648.;
 	for (uint64_t bits=mask&(instrument==BEAT_TRACK?63:7);bits;bits&=bits-1) {
 		int pad=__builtin_ctzll(bits), sound=pad;
-		double p=t, gain=1;
+		double p=t, gain=1,step=tuning;
 		if (instrument==BEAT_TRACK) {
-			if (seq->pad_pitch[pad]) p*=exp2(seq->pad_pitch[pad]/12.);
+			if (seq->pad_pitch[pad]) {
+				double factor=exp2(seq->pad_pitch[pad]/12.);
+				p*=factor; step*=factor;
+			}
 			if (seq->pad_gain[pad]) gain=db(seq->pad_gain[pad]);
 			if (seq->pad_sound[pad]) sound=seq->pad_sound[pad]-1;
 		}
 		if (seq && (seq->patch || seq->lane_patch[pad]) && sound<PADS) {
-			x+=gain*sample_voice(seq,seq->lane_patch[pad]?seq->lane_pcm[pad]:seq->samples,sound,p);
+			x+=gain*sample_voice(seq,seq->lane_patch[pad]?seq->lane_pcm[pad]:seq->samples,sound,p,step*24000/rate);
 			continue;
 		}
 		switch (sound) {
@@ -238,7 +270,7 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 			int i=(int)pos;
 			if (i>=d->hit_len[id]) break;
 			const float *v=d->hits[id];
-			x+=gain*(v[i]+(v[i+1]-v[i])*(pos-i));
+			x+=gain*sampled(NULL,v,d->hit_len[id],pos,step*d->sources[id].rate/rate);
 			break;
 		}
 		case 0: x+=gain*0.55*sin(2*M_PI*(54*p+3*(1-exp(-45*p))))*exp(-20*p); break;
@@ -256,7 +288,8 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 			int midi=12*(octave+1)+i,slot=(midi-24+2)/5;
 			if (slot<0) slot=0;
 			if (slot>15) slot=15;
-			x+=sample_voice(seq,seq->samples,slot,t*exp2((midi-24-5*slot)/12.));
+			double ratio=exp2((midi-24-5*slot)/12.);
+			x+=sample_voice(seq,seq->samples,slot,t*ratio,ratio*tuning*24000/rate);
 			continue;
 		}
 		double phase=2*M_PI*261.625565*exp2(i/12.+(octave-4))*t;
@@ -349,7 +382,7 @@ double step_sound(const struct session *d,const struct sequence *q,int k,int len
 	return sum;
 }
 
-int arrange_stream(void *ctx,wave_sink sink,void *out)
+static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 {
 	struct arrangement *a=ctx;
 	const struct song *s=a->song;
@@ -510,15 +543,27 @@ int arrange_stream(void *ctx,wave_sink sink,void *out)
 			}
 			mix[i][ch]*=master;
 			if (a->click) mix[i][ch]+=click_sample(pos+i,rate,s->bpm,bar_beats(s));
+			if (floating) continue;
 			uint32_t x=(int32_t)llround(fmin(2147483647.,fmax(-2147483648.,mix[i][ch]*2147483648.)));
 			for (int k=0;k<bytes;k++) buf[(i*nc+ch)*bytes+k]=x>>(32-8*bytes+k*8);
 		}
 		head=(head+n)%size;
-		if (!sink(out,buf,n)) { free(rings); free(delay); return 0; }
+		if (floating && nc==1) for (int i=1;i<n;i++) mix[i/2][i%2]=mix[i][0];
+		if (!sink(out,floating?(const unsigned char *)mix:buf,n)) { free(rings); free(delay); return 0; }
 		pos+=n;
 	}
 	free(rings); free(delay);
 	for (int i=0;i<s->tracks;i++)
 		if (!s->sequence[i].instrument && !intact(sources+i)) return 0;
 	return 1;
+}
+
+int arrange_stream(void *ctx,wave_sink sink,void *out)
+{
+	return render_arrangement(ctx,sink,out,0);
+}
+
+int arrange_double(void *ctx,wave_sink sink,void *out)
+{
+	return render_arrangement(ctx,sink,out,1);
 }

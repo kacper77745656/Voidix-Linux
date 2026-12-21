@@ -2,7 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Unreleased
+## m88 (2026-12-21, local audio update for m84 and later)
+- V-Music adds Simple EQ with Bass, Mid, Treble and Preamp, each adjustable by ±12 dB. Graphic and Parametric share the same signal path. Save mine stores all three views together.
+- High Quality streams during playback and uses shorter pitch-analysis windows for vocals. Keep formants is available when changing pitch in Independent mode.
+- V-Music adds queue and tools drawers. Save to file writes title, artist, album and optional front cover to the audio file.
+- V-Media adds high-quality timing, floating-point mixing and Match project BPM for audio clips.
 - V-Music spins the record at compositor frame cadence and moves the needle from the outer to the inner groove as the track progresses. Pause and seek update the displayed position.
 
 ## m87 (2026-12-20, local music preview)

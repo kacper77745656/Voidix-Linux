@@ -1,0 +1,8 @@
+name        = signalsmith-stretch
+version     = 0.git88061fd4
+release     = 1
+description = signalsmith-stretch development files for Voidix audio applications
+license     = MIT
+url         = https://github.com/Signalsmith-Audio/signalsmith-stretch
+source      = https://github.com/Signalsmith-Audio/signalsmith-stretch/archive/88061fd4eda56a2353c5d65c74aa3f4ccf76f9da.tar.gz
+sha256      = 4dc468e46f208415ca66567cacfd8fb22b01d321fcdb4c2452278fee2426b09d

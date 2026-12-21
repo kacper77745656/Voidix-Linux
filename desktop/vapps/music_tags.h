@@ -48,14 +48,20 @@ static void inspect_tags(void *data,void *format,int stream)
 	}
 	struct song *s=info->song;
 	AVStream *track=ctx->streams[stream];
-	const char *keys[]={"title","artist","album","genre","replaygain_track_gain"};
+	const char *keys[]={"title","artist","album","genre","replaygain_track_gain","date","track","year"};
 	char *fields[]={s->title,s->artist,s->album,s->genre};
 	size_t sizes[]={sizeof s->title,sizeof s->artist,sizeof s->album,sizeof s->genre};
-	for (int i=s->edited?3:0;i<5;i++) {
+	for (int i=s->edited?3:0;i<8;i++) {
 		const AVDictionaryEntry *tag=av_dict_get(track->metadata,keys[i],NULL,0);
 		if (!tag) tag=av_dict_get(ctx->metadata,keys[i],NULL,0);
 		if (!tag || !*tag->value) continue;
-		if (i==4) {
+		if (i>=5) {
+			long number=strtol(tag->value,NULL,10);
+			if (number>0 && number<100000) {
+				if (i==6) s->track=number;
+				else s->year=number;
+			}
+		} else if (i==4) {
 			double gain=strtod(tag->value,NULL);
 			if (isfinite(gain) && fabs(gain)<=60) s->gain=gain;
 		} else {
@@ -80,7 +86,7 @@ static struct vk_image *inspect_song(struct song *s,int art)
 		int64_t stamp=(int64_t)st.st_mtim.tv_sec*1000000000+st.st_mtim.tv_nsec;
 		if (s->tagged && s->modified==stamp) return NULL;
 		s->modified=stamp;
-		s->gain=0;
+		s->gain=0; s->year=s->track=0;
 		s->genre[0]=0;
 		if (!s->edited) {
 			s->artist[0]=s->album[0]=0;
@@ -96,6 +102,8 @@ static struct vk_image *inspect_song(struct song *s,int art)
 	snprintf(probe.path,sizeof probe.path,"%s",s->path);
 	music_play(&probe);
 	if (!art) { s->duration=probe.duration; s->tagged=!probe.error; }
+	if (!s->artist[0]) strcpy(s->artist,"Unknown artist");
+	if (!s->album[0]) strcpy(s->album,"Unknown album");
 	return info.image;
 }
 
@@ -121,4 +129,49 @@ static struct vk_image *artwork(int id)
 	if (slot->image) vk_image_free(slot->image);
 	slot->key=id+1;
 	return slot->image=inspect_song(&lib.songs[id],1);
+}
+
+int write_tags(int,const char *,const char *,const char *,const char *,const char *,unsigned);
+
+static int save_tags(struct song *s,const char *title,const char *artist,const char *album,const char *cover)
+{
+	char temp[PATH_MAX+32],buffer[65536],*image=NULL;
+	struct stat before,after,tmp;
+	int src=-1,dst=-1,pic=-1,ok=0;
+	unsigned size=0;
+	snprintf(temp,sizeof temp,"%s.XXXXXX",s->path);
+	src=open(s->path,O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+	if (src<0 || fstat(src,&before) || !S_ISREG(before.st_mode) || before.st_nlink!=1 ||
+	    s->modified!=(int64_t)before.st_mtim.tv_sec*1000000000+before.st_mtim.tv_nsec) goto done;
+	if (*cover) {
+		pic=open(cover,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+		if (pic<0 || fstat(pic,&after) || !S_ISREG(after.st_mode) ||
+		    after.st_size<8 || after.st_size>16*1024*1024) goto done;
+		size=after.st_size;
+		image=malloc(size);
+		if (!image || read(pic,image,size)!=size) goto done;
+		struct vk_image *test=decode_cover((uint8_t *)image,size);
+		if (!test) goto done;
+		vk_image_free(test);
+	}
+	dst=mkstemp(temp);
+	if (dst<0) goto done;
+	for (;;) {
+		ssize_t n=read(src,buffer,sizeof buffer);
+		if (!n) break;
+		if (n<0 || write(dst,buffer,n)!=n) goto done;
+	}
+	if (!write_tags(dst,s->path,title,artist,album,image,size) ||
+	    fchmod(dst,before.st_mode&0777) || fsync(dst) || fstat(dst,&tmp) ||
+	    lstat(temp,&after) || tmp.st_dev!=after.st_dev || tmp.st_ino!=after.st_ino ||
+	    lstat(s->path,&after) || before.st_dev!=after.st_dev || before.st_ino!=after.st_ino ||
+	    before.st_ctim.tv_sec!=after.st_ctim.tv_sec || before.st_ctim.tv_nsec!=after.st_ctim.tv_nsec ||
+	    rename(temp,s->path)) goto done;
+	ok=1;
+done:
+	if (src>=0) close(src);
+	if (pic>=0) close(pic);
+	if (dst>=0) { close(dst); if (!ok) unlink(temp); }
+	free(image);
+	return ok;
 }

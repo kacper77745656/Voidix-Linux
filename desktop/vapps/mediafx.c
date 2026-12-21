@@ -51,6 +51,8 @@ struct chain {
 	double low[2], high[2], envelope;
 	float *ring;
 	int size, head;
+	struct stretch *stretch;
+	uint32_t noise;
 };
 
 Frame duration(Frame n,int speed)
@@ -61,7 +63,13 @@ Frame duration(Frame n,int speed)
 
 static double db(int value) { return pow(10,value/20.0); }
 
-static int mix(struct chain *c,const int32_t *samples,int count)
+static double uniform(struct chain *c)
+{
+	c->noise=c->noise*1664525u+1013904223u;
+	return c->noise/4294967296.;
+}
+
+static int mix(struct chain *c,const double *samples,int count)
 {
 	const struct source *s=c->r.s;
 	if (c->r.update) c->r.update(&c->r.fx);
@@ -84,7 +92,7 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 		if (in && t<in) amp*=(double)t/in;
 		if (out && c->length-t<=out) amp*=fmax(0.,(double)(c->length-1-t)/out);
 		double x[2]={0};
-		if (samples) for (int ch=0;ch<channels;ch++) x[ch]=*samples++/2147483648.;
+		if (samples) for (int ch=0;ch<channels;ch++) x[ch]=*samples++;
 		for (int k=0;k<4;k++) {
 			int group=c->r.fx.order[k];
 			if (group==4) {
@@ -123,7 +131,14 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 			}
 		}
 		for (int ch=0;ch<channels;ch++) {
-			uint32_t pcm=(int32_t)llround(fmin(2147483647.,fmax(-2147483648.,x[ch]*2147483648.)));
+			int shift=32-s->bits;
+			double value=ldexp(x[ch],s->bits-1);
+			if (shift && !c->r.tempo_ratio && value!=trunc(value)) {
+				double a=uniform(c);
+				value+=a-uniform(c);
+			}
+			double limit=ldexp(1,s->bits-1);
+			uint32_t pcm=(uint32_t)(int32_t)llround(fmin(limit-1,fmax(-limit,value)))<<shift;
 			for (int k=0;k<s->bits/8;k++)
 				buf[i*s->stride+ch*s->bits/8+k]=pcm>>(32-s->bits+8*k);
 		}
@@ -133,11 +148,24 @@ static int mix(struct chain *c,const int32_t *samples,int count)
 	return !count || c->sink(c->out,buf,count);
 }
 
+static int rendered(void *context,float *samples,int count)
+{
+	struct chain *c=context;
+	double values[2048];
+	for (int i=0;i<count*c->r.s->channels;i++) values[i]=samples[i];
+	return mix(c,values,count);
+}
+
 static int timing(struct chain *c)
 {
 	int *v=c->r.fx.v, rate=c->r.s->rate;
 	double speed=c->r.tempo_ratio?c->r.tempo_ratio:v[SPEED]*0.01, pitch=v[TAPE]?speed:exp2((v[PITCH]+v[FINE]*0.01)/12);
 	int dest=c->r.destination_rate?c->r.destination_rate:rate;
+	if (c->r.quality && !v[TAPE] && (speed!=1 || pitch!=1)) {
+		c->stretch=stretch_open(c->r.s->channels,dest,speed,pitch,c->r.formants);
+		if (!c->stretch) return 0;
+		speed=pitch=1;
+	}
 	return build_timing(&c->graph,&c->input,&c->output,&c->frame,c->r.s->channels,rate,dest,speed,pitch);
 }
 
@@ -145,17 +173,22 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 {
 	struct chain *c=ctx;
 	const struct source *s=c->r.s;
-	int32_t raw[2048];
-	for (int i=0;i<n*s->channels;i++) raw[i]=buf?sample32(buf+i*(s->bits/8),s->bits):0;
-	if (!c->graph) return mix(c,raw,n);
+	if (c->r.cancelled && c->r.cancelled()) return 0;
+	double raw[2048];
+	float block[2048];
+	if (buf && c->r.floating) memcpy(raw,buf,n*s->channels*sizeof(double));
+	else for (int i=0;i<n*s->channels;i++) raw[i]=buf?sample32(buf+i*(s->bits/8),s->bits)/2147483648.:0;
+	if (!c->graph && !c->stretch) return mix(c,raw,n);
+	for (int i=0;i<n*s->channels;i++) block[i]=raw[i];
+	if (!c->graph) return stretch_feed(c->stretch,block,n);
 	AVFrame *f=c->frame;
 	if (n) {
-		f->format=AV_SAMPLE_FMT_S32;
+		f->format=AV_SAMPLE_FMT_FLT;
 		f->sample_rate=s->rate;
 		av_channel_layout_default(&f->ch_layout,s->channels);
 		f->nb_samples=n;
 		if (av_frame_get_buffer(f,0)<0) return 0;
-		memcpy(f->data[0],raw,n*s->channels*sizeof(int32_t));
+		memcpy(f->data[0],block,n*s->channels*sizeof(float));
 	}
 	if (av_buffersrc_add_frame(c->input,n?f:NULL)<0) return 0;
 	for (;;) {
@@ -163,7 +196,10 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 		if (err<0) return err==AVERROR(EAGAIN) || err==AVERROR_EOF;
 		for (int i=0;i<f->nb_samples;i+=1024) {
 			int len=f->nb_samples-i;
-			if (!mix(c,(int32_t *)f->data[0]+i*s->channels,len>1024?1024:len)) return 0;
+			float *samples=(float *)f->data[0]+i*s->channels;
+			if (len>1024) len=1024;
+			int ok=c->stretch?stretch_feed(c->stretch,samples,len):rendered(c,samples,len);
+			if (!ok) return 0;
 		}
 		av_frame_unref(f);
 	}
@@ -189,7 +225,7 @@ static int read_input(struct render *r,wave_sink sink,void *out)
 int process_audio(void *ctx,wave_sink sink,void *out)
 {
 	struct render *r=ctx;
-	if (!r->tempo_ratio && !r->destination_rate && !r->update && dry(&r->fx)) return read_input(r,sink,out);
+	if (!r->floating && !r->tempo_ratio && !r->destination_rate && !r->update && dry(&r->fx)) return read_input(r,sink,out);
 	int speed=r->fx.v[SPEED];
 	struct chain c={.r=*r,.sink=sink,.out=out,.total=duration(r->b-r->a,speed),
 	                .offset=r->a?duration(r->a,speed):0,.length=duration(r->cut->length,speed),
@@ -202,14 +238,18 @@ int process_audio(void *ctx,wave_sink sink,void *out)
 	int ok=c.ring && timing(&c) && read_input(r,feed,&c);
 	/* Give the overlap windows silence beyond the end, then trim to the requested length. */
 	if (ok && c.graph) {
-		for (int i=0;i<r->s->rate/4 && ok && c.written<c.total;i+=1024) ok=feed(&c,NULL,1024);
+		for (int i=0;!c.stretch && i<r->s->rate/4 && ok && c.written<c.total;i+=1024) ok=feed(&c,NULL,1024);
 		if (ok) ok=feed(&c,NULL,0);
+	}
+	if (ok && c.stretch) ok=stretch_finish(c.stretch,rendered,&c);
+	if (c.graph || c.stretch) {
 		while (ok && c.written<c.total) ok=mix(&c,NULL,1024);
 	}
 	if (ok && r->fx.tail && (r->fx.v[WET] || r->fx.v[ECHO])) {
 		c.total+=2*r->s->rate;
 		while (ok && c.written<c.total) ok=mix(&c,NULL,1024);
 	}
+	stretch_close(c.stretch);
 	free(c.ring);
 	av_frame_free(&c.frame);
 	avfilter_graph_free(&c.graph);

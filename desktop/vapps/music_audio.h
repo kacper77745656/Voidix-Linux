@@ -18,7 +18,7 @@ struct playback {
 	const char *error;
 	void (*inspect)(void *context, void *format, int stream);
 	void *context;
-	int (*output)(void *context, int32_t *samples, int frames, int rate, int channels);
+	int (*output)(void *context, double *samples, int frames, int rate, int channels);
 };
 void *music_play(void *data);
 #endif

@@ -1,0 +1,3 @@
+mkdir -p "$DEST/usr/include/signalsmith-linear"
+cp -r *.h platform "$DEST/usr/include/signalsmith-linear/"
+install -Dm644 LICENSE.txt "$DEST/usr/share/licenses/signalsmith-linear/LICENSE"

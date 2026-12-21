@@ -3,6 +3,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswresample/swresample.h>
+#include <libavutil/opt.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -39,6 +40,7 @@ struct output {
 	int rate, channels, format;
 	int64_t target, sent, last;
 	int32_t samples[1024*2];
+	double floating[1024*2];
 };
 
 static int play_frame(struct output *o, AVFrame *f)
@@ -60,7 +62,7 @@ static int play_frame(struct output *o, AVFrame *f)
 			in[c]=f->extended_data[c]+(size_t)i*bytes*(planar?1:o->channels);
 		int n=f->nb_samples-i;
 		if (n>1024) n=1024;
-		uint8_t *buf=(uint8_t *)o->samples;
+		uint8_t *buf=p->output?(uint8_t *)o->floating:(uint8_t *)o->samples;
 		if (p->decoding) {
 			int limit=1024LL*o->rate/p->output_rate;
 			if (n>limit) n=limit?limit:1;
@@ -76,7 +78,7 @@ static int play_frame(struct output *o, AVFrame *f)
 				int64_t left=av_rescale(p->end-p->start,o->rate,AV_TIME_BASE)-o->sent;
 				if (left<=n) { n=left; p->reached_end=1; }
 			}
-			if (n && !p->output(p->context,o->samples,n,o->rate,o->channels)) return 0;
+			if (n && !p->output(p->context,o->floating,n,o->rate,o->channels)) return 0;
 			o->sent+=n;
 			if (p->reached_end) return 1;
 			i+=n;
@@ -153,8 +155,11 @@ void *music_play(void *data)
 	}
 	if (!p->output_rate || !p->decoding) p->output_rate=o.rate;
 	p->channels=o.channels;
-	if (swr_alloc_set_opts2(&o.converter,&dec->ch_layout,AV_SAMPLE_FMT_S32,p->output_rate,
-	                        &dec->ch_layout,o.format,o.rate,0,NULL)<0 || swr_init(o.converter)<0) goto done;
+	if (swr_alloc_set_opts2(&o.converter,&dec->ch_layout,p->output?AV_SAMPLE_FMT_DBL:AV_SAMPLE_FMT_S32,p->output_rate,
+	                        &dec->ch_layout,o.format,o.rate,0,NULL)<0) goto done;
+	if (o.rate!=p->output_rate && (av_opt_set_int(o.converter,"filter_size",128,0)<0 ||
+	    av_opt_set_double(o.converter,"cutoff",.97,0)<0 || av_opt_set_double(o.converter,"kaiser_beta",12,0)<0)) goto done;
+	if (swr_init(o.converter)<0) goto done;
 	p->duration=demux->duration>0 ? demux->duration : 0;
 	if (p->probe) {
 		if (p->inspect) p->inspect(p->context,demux,audio);

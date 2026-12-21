@@ -63,8 +63,8 @@ Try mono or stereo WAV, FLAC, MP3, Ogg Opus, Ogg Vorbis, AAC or M4A with AAC
 or ALAC. For WAV use Open with or drop it from Files. Embedded artwork uses the
 Voidix PNG and JPEG readers. Right-click a song and choose **Edit info**.
 Change a title, artist, album or artwork path, save and reopen. Use a path
-visible inside the sandbox such as `/home/app/Downloads/cover.jpg`. Edits apply
-to the library. **Show in folder** opens the folder in V-Music.
+visible inside the sandbox such as `/home/app/Downloads/cover.jpg`. **Save to file** writes the changes
+to the audio file. Leave the artwork path blank to keep the current image. **Show in folder** opens the folder in V-Music.
 
 Right-click a song and choose **Add to playlist**, then **+ New playlist**.
 Enter a name and press Enter. Use **Add** in the playlist to toggle membership.
@@ -80,15 +80,17 @@ format reopens the device. Track ReplayGain uses embedded track gain when presen
 
 ### 3. Audio tools
 
-Start playback, open **EQ**, compare Flat and Bass boost, then toggle bypass.
-Adjust the preamp and ten bands. Save custom, choose another preset and load
-custom to restore the graphic settings. Parametric adds up to eight extra
-bands. Q × 10 at 14 means Q of 1.4. Check the curve as gain changes.
+Open **EQ → Simple** while playing. Adjust Bass, Mid or Treble by up to
+12 dB in either direction. Lower Preamp if boosts cause distortion. Double-click
+a slider to reset it. Graphic adds ten bands. Parametric adds up to eight
+more bands, with mouse wheel control of Q. The three views work together.
+Use Bypass EQ to compare, Save mine to store the settings and Load mine to
+restore them.
 
-Open **Speed / pitch**. Try 0.75x and 1.25x on a sustained note. In Independent
-mode check the pitch stays steady. Try +12 semitones at 100% speed for an octave
-up. Vinyl links speed and pitch. Compare Nightcore with Slowed + reverb and
-press Reset. Scroll for room size, reverb mix, bass, stereo width and mono.
+Under **Speed & pitch**, select Independent. Try 0.75× speed on a sustained
+note. Return to 1×, change Pitch to +3 semitones and toggle High quality.
+Compare a vocal phrase with Keep formants on and off. Vinyl links speed and
+pitch. Scroll for reverb, bass, stereo width and mono.
 Set A during playback, wait a few seconds, set B and listen for repetition.
 Choose Clear loop. In Settings select 15 min and check playback pauses at the
 deadline. Off cancels the timer.

@@ -1,4 +1,5 @@
 /* Shared V-Media and V-Music streaming tempo and pitch chain. */
+#include "stretch.h"
 #include <libavfilter/buffersrc.h>
 #include <libavfilter/buffersink.h>
 
@@ -7,18 +8,18 @@ static int build_timing(AVFilterGraph **graph, AVFilterContext **input, AVFilter
 {
 	if (speed==1 && pitch==1 && dest==rate) return 1;
 	if (rate<8000 || rate>192000) return 0;
-	char args[256],filters[256];
+	char args[256],filters[384];
 	(*graph)=avfilter_graph_alloc();
 	(*frame)=av_frame_alloc();
 	if (!(*graph) || !(*frame)) return 0;
 	(*graph)->nb_threads=1;
-	snprintf(args,sizeof args,"sample_rate=%d:sample_fmt=s32:time_base=1/%d:channel_layout=%s",
+	snprintf(args,sizeof args,"sample_rate=%d:sample_fmt=flt:time_base=1/%d:channel_layout=%s",
 	         rate,rate,channels==1?"mono":"stereo");
 	if (!avfilter_get_by_name("abuffer") || !avfilter_get_by_name("abuffersink")) return 0;
 	if (avfilter_graph_create_filter(input,avfilter_get_by_name("abuffer"),"in",args,NULL,(*graph))<0 ||
 	    avfilter_graph_create_filter(output,avfilter_get_by_name("abuffersink"),"out",NULL,NULL,(*graph))<0) return 0;
 	int shifted=lround(rate*pitch);
-	snprintf(filters,sizeof filters,"asetrate=%d,aresample=%d",shifted,dest);
+	snprintf(filters,sizeof filters,"asetrate=%d,aresample=%d:filter_size=128:phase_shift=12:cutoff=0.97:filter_type=kaiser:kaiser_beta=12",shifted,dest);
 	/* Split large stretches into stages in the 0.5 to 2 range. */
 	double tempo=speed/pitch;
 	if (fabs(tempo-1)>1e-9) {
@@ -27,7 +28,7 @@ static int build_timing(AVFilterGraph **graph, AVFilterContext **input, AVFilter
 		for (int i=0;i<stages;i++)
 			snprintf(filters+strlen(filters),32,",atempo=%.10f",step);
 	}
-	strcat(filters,",aformat=sample_fmts=s32");
+	strcat(filters,",aformat=sample_fmts=flt");
 	AVFilterInOut *inputs=avfilter_inout_alloc(), *outputs=avfilter_inout_alloc();
 	int ok=0;
 	if (inputs && outputs) {

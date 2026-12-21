@@ -4,15 +4,16 @@
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
 struct peak { int hz,gain,q; };
 struct controls {
-	int gain[10],preamp,bypass,count;
+	int tone[3],gain[10],preamp,bypass,count;
 	struct peak peaks[8];
 	int bass,width,mono,room,wet,volume,normalize;
 };
 static struct controls knobs={.width=100,.volume=100,.room=45},live;
 static pthread_mutex_t control_lock=PTHREAD_MUTEX_INITIALIZER;
+static atomic_int rendering;
 static atomic_int spectrum_on,spectrum[24],sample_rate=48000;
 
-static void analyze(const int32_t *samples,int frames,int channels,int rate)
+static void analyze(const double *samples,int frames,int channels,int rate)
 {
 	if (frames<64) return;
 	for (int i=0;i<24;i++) {
@@ -20,7 +21,7 @@ static void analyze(const int32_t *samples,int frames,int channels,int rate)
 		double coefficient=2*cos(2*M_PI*freq/rate);
 		double a=0,b=0;
 		for (int j=0;j<frames;j++) {
-			double value=samples[j*channels]/2147483648.+coefficient*a-b;
+			double value=samples[j*channels]+coefficient*a-b;
 			b=a; a=value;
 		}
 		double power=(a*a+b*b-coefficient*a*b)/frames/frames;
@@ -28,6 +29,7 @@ static void analyze(const int32_t *samples,int frames,int channels,int rate)
 	}
 }
 
+static int quality,formants;
 static int speed=100,pitch,tape,crossfade;
 static int64_t loop_a=-1,loop_b=-1;
 static long long deadline;
@@ -41,20 +43,44 @@ static void change_volume(void)
 	redraw();
 }
 
-struct biquad { double b0,b1,b2,a2,z1[2],z2[2]; };
+struct biquad { double b0,b1,b2,a1,a2,z1[2],z2[2]; };
 static struct biquad coefficients(int hz,int db,int q,int rate)
 {
 	if (!db || hz*2>=rate) return (struct biquad){.b0=1};
 	double w=2*M_PI*hz/rate,a=pow(10,db/40.),alpha=sin(w)*5/q;
 	double scale=1/(1+alpha/a);
-	return (struct biquad){.b0=(1+alpha*a)*scale,.b1=-2*cos(w)*scale,
+	return (struct biquad){.b0=(1+alpha*a)*scale,.b1=-2*cos(w)*scale,.a1=-2*cos(w)*scale,
 	                        .b2=(1-alpha*a)*scale,.a2=(1-alpha/a)*scale};
 }
+
+/* Butterworth shelves. The low and high bands keep their requested
+   gain all the way to the ends of the spectrum. */
+static struct biquad shelf(int hz,int db,int high,int rate)
+{
+	double w=2*M_PI*fmin(hz,.4*rate)/rate;
+	double a=pow(10,db/40.),c=cos(w),beta=sqrt(2*a)*sin(w);
+	double sign=high?1:-1;
+	double numerator=a+1+sign*(a-1)*c;
+	double denominator=a+1-sign*(a-1)*c;
+	double scale=1/(denominator+beta);
+	return (struct biquad){
+		.b0=a*(numerator+beta)*scale,
+		.b1=-2*a*(sign*(a-1)+(a+1)*c)*scale,
+		.b2=a*(numerator-beta)*scale,
+		.a1=2*(sign*(a-1)-(a+1)*c)*scale,
+		.a2=(denominator-beta)*scale
+	};
+}
+
+enum { MAX_FILTERS=3+10+8+1 };
 
 static int filters(struct biquad *out,const struct controls *c,int rate)
 {
 	int n=0;
 	if (!c->bypass) {
+		if (c->tone[0]) out[n++]=shelf(200,c->tone[0],0,rate);
+		if (c->tone[1]) out[n++]=coefficients(1000,c->tone[1],7,rate);
+		if (c->tone[2]) out[n++]=shelf(5000,c->tone[2],1,rate);
 		for (int i=0;i<10;i++) if (c->gain[i]) out[n++]=coefficients(frequencies[i],c->gain[i],14,rate);
 		for (int i=0;i<c->count;i++) {
 			struct peak p=c->peaks[i];
@@ -69,13 +95,14 @@ static int filters(struct biquad *out,const struct controls *c,int rate)
 static struct engine {
 	snd_pcm_t *pcm;
 	int rate,channels;
-	int32_t *tail,*incoming;
+	double *tail,*incoming;
 	int stored,read,overlap;
 	int64_t sent,last;
-	int fade,follow;
+	int fade,follow,hq,voice;
+	struct stretch *stretch;
 	double gain,tempo,ratio;
 	struct controls applied;
-	struct biquad eq[19];
+	struct biquad eq[MAX_FILTERS];
 	int bands,initialized;
 	double factor;
 	float *room;
@@ -90,7 +117,7 @@ static int32_t clip_sample(double x)
 	return x>=INT32_MAX?INT32_MAX:x<=INT32_MIN?INT32_MIN:(int32_t)lrint(x);
 }
 
-static void process_block(int32_t *samples,int n)
+static void process_block(double *samples,int n)
 {
 	struct engine *e=&engine;
 	pthread_mutex_lock(&control_lock);
@@ -110,7 +137,7 @@ static void process_block(int32_t *samples,int n)
 			for (int k=0;k<e->bands;k++) {
 				struct biquad *b=e->eq+k;
 				double y=b->b0*x+b->z1[ch];
-				b->z1[ch]=b->b1*(x-y)+b->z2[ch];
+				b->z1[ch]=b->b1*x-b->a1*y+b->z2[ch];
 				b->z2[ch]=b->b2*x-b->a2*y;
 				x=y;
 			}
@@ -131,7 +158,7 @@ static void process_block(int32_t *samples,int n)
 			double mid=(v[0]+v[1])*.5,side=c.mono?0:(v[0]-v[1])*c.width*.005;
 			v[0]=mid+side; v[1]=mid-side;
 		}
-		for (int ch=0;ch<e->channels;ch++) samples[i*e->channels+ch]=clip_sample(v[ch]);
+		for (int ch=0;ch<e->channels;ch++) samples[i*e->channels+ch]=v[ch];
 	}
 }
 
@@ -149,11 +176,14 @@ static void close_output(int drain)
 	e->stored=e->read=e->cursor=0;
 }
 
-static int write_audio(int32_t *data,int n)
+static int write_audio(double *data,int n)
 {
 	struct engine *e=&engine;
 	while (n>0 && !audio.stop) {
-		int sent=snd_pcm_writei(e->pcm,data,n);
+		int32_t pcm[2048];
+		int frames=n>1024?1024:n;
+		for (int i=0;i<frames*e->channels;i++) pcm[i]=clip_sample(data[i]*2147483648.);
+		int sent=snd_pcm_writei(e->pcm,pcm,frames);
 		if (sent<0 && !snd_pcm_recover(e->pcm,sent,1)) continue;
 		if (sent<=0) return 0;
 		data+=sent*e->channels;
@@ -162,16 +192,17 @@ static int write_audio(int32_t *data,int n)
 	return 1;
 }
 
-static int output_block(int32_t *data,int n)
+static int output_block(double *samples,int n)
 {
 	struct engine *e=&engine;
 	int channels=e->channels;
-	process_block(data,n);
+	process_block(samples,n);
+	double *data=samples;
 	for (int i=0;i<n && e->read<e->overlap;i++,e->read++) {
 		double mix=(e->read+1.)/e->overlap;
 		for (int ch=0;ch<channels;ch++) {
 			int k=i*channels+ch;
-			data[k]=clip_sample(data[k]*mix+e->incoming[e->read*channels+ch]*(1-mix));
+			data[k]=data[k]*mix+e->incoming[e->read*channels+ch]*(1-mix);
 		}
 	}
 	int direct=n;
@@ -185,11 +216,11 @@ static int output_block(int32_t *data,int n)
 		}
 		if (count && e->sent+n>start && e->sent<total) {
 			direct=e->sent>=start?0:start-e->sent;
-			if (!e->tail) e->tail=malloc((size_t)count*channels*sizeof(int32_t));
+			if (!e->tail) e->tail=malloc((size_t)count*channels*sizeof(double));
 			if (!e->tail) return 0;
 			int save=n-direct;
 			if (save>count-e->stored) save=count-e->stored;
-			memcpy(e->tail+e->stored*channels,data+direct*channels,save*channels*sizeof(int32_t));
+			memcpy(e->tail+e->stored*channels,data+direct*channels,save*channels*sizeof(double));
 			e->stored+=save;
 			if (save<n-direct) {
 				if (direct && !write_audio(data,direct)) return 0;
@@ -218,7 +249,17 @@ static int output_block(int32_t *data,int n)
 	return 1;
 }
 
-static int audio_output(void *ctx,int32_t *samples,int n,int rate,int channels)
+static int rendered(void *ctx,float *input,int n)
+{
+	struct engine *e=ctx;
+	double block[2048];
+	if (audio.stop) return 0;
+	rendering=0;
+	for (int i=0;i<n*e->channels;i++) block[i]=input[i];
+	return output_block(block,n);
+}
+
+static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 {
 	struct engine *e=ctx;
 	if (!e->pcm || e->rate!=rate || e->channels!=channels) {
@@ -230,21 +271,29 @@ static int audio_output(void *ctx,int32_t *samples,int n,int rate,int channels)
 		e->room=calloc(rate*2,sizeof(float));
 		if (!e->room) return 0;
 	}
+	float block[2048];
+	if (e->tempo==1 && e->ratio==1) return !n || output_block(samples,n);
+	for (int i=0;i<n*channels;i++) block[i]=samples[i];
+	if (e->hq) {
+		if (!e->stretch) e->stretch=stretch_player(channels,rate,e->tempo,e->ratio,e->voice);
+		return e->stretch && (n?stretch_play(e->stretch,block,n,rendered,e):stretch_finish(e->stretch,rendered,e));
+	}
 	if (!e->graph && (e->tempo!=1 || e->ratio!=1) &&
 	    !build_timing(&e->graph,&e->input,&e->output,&e->frame,channels,rate,rate,e->tempo,e->ratio)) return 0;
 	if (!e->graph) return !n || output_block(samples,n);
 	AVFrame *f=e->frame;
 	if (n) {
-		f->format=AV_SAMPLE_FMT_S32; f->sample_rate=rate; f->nb_samples=n;
+		f->format=AV_SAMPLE_FMT_FLT; f->sample_rate=rate; f->nb_samples=n;
 		av_channel_layout_default(&f->ch_layout,channels);
 		if (av_frame_get_buffer(f,0)<0) return 0;
-		memcpy(f->data[0],samples,n*channels*sizeof *samples);
+		memcpy(f->data[0],block,n*channels*sizeof *block);
 	}
 	if (av_buffersrc_add_frame(e->input,n?f:NULL)<0) return 0;
 	for (;;) {
 		int result=av_buffersink_get_frame(e->output,f);
 		if (result<0) return result==AVERROR(EAGAIN) || result==AVERROR_EOF;
-		if (!output_block((int32_t *)f->data[0],f->nb_samples)) return 0;
+		for (int i=0;i<f->nb_samples;i+=1024)
+			if (!rendered(e,(float *)f->data[0]+i*channels,fmin(f->nb_samples-i,1024))) return 0;
 		av_frame_unref(f);
 	}
 }
@@ -255,6 +304,8 @@ static void *run_player(void *data)
 	music_play(data);
 	if (!audio.stop && !audio.error && !audio_output(e,NULL,0,e->rate,e->channels))
 		audio.error="Cannot finish audio processing.";
+	rendering=0;
+	stretch_close(e->stretch); e->stretch=NULL;
 	av_frame_free(&e->frame);
 	avfilter_graph_free(&e->graph);
 	if (audio.stop || audio.error || !e->follow) close_output(!audio.stop && !audio.error);

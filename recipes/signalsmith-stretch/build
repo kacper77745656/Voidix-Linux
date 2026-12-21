@@ -1,0 +1,2 @@
+install -Dm644 signalsmith-stretch.h "$DEST/usr/include/signalsmith-stretch.h"
+install -Dm644 LICENSE.txt "$DEST/usr/share/licenses/signalsmith-stretch/LICENSE"

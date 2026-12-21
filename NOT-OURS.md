@@ -152,3 +152,8 @@ individual terms before distributing any library or derivative samples.
 - [CLAP 1.2.6](https://github.com/free-audio/clap) (MIT) supplies the host interface for [Surge XT 1.3.4](https://github.com/surge-synthesizer/releases-xt) (GPL-3.0). Factory patches and wavetables have their own credits and terms.
 - [LAME 3.100](https://lame.sourceforge.io/) (LGPL) provides the MP3 encoder in voidix-desktop from m83. The lame recipe verifies the Debian source tarball and installs the static library, header and COPYING.
 - [CHOW Tape Model 2.11.4](https://github.com/jatinchowdhury18/AnalogTapeModel) and [Airwindows Consolidated 5f121f3](https://github.com/baconpaul/airwin2rack) supply optional CLAP effects for offline rendering. See the upstream distributions for licences and bundled component notices.
+
+## m88 audio tools
+
+- V-Music and V-Media use [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) at 88061fd4 and [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) at 7bb1c8f3 for timing and pitch. Both use the MIT licence.
+- V-Music uses [TagLib 2.1.1](https://taglib.org/) for tags and cover art under MPL 1.1 or LGPL 2.1 or later.

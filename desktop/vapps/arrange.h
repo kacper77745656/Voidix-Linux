@@ -79,6 +79,7 @@ int arrange(struct song *,int track,int op,Frame amount);
 int split_clip(struct song *,int clip,Frame at);
 int add_track(struct song *,Frame frames,Frame at);
 void extent(struct song *);
+int arrange_double(void *,wave_sink,void *);
 int arrange_stream(void *,wave_sink,void *);
 int project_save(const char *,const struct session *,const struct song *);
 int project_load(const char *,struct session *,struct song *);

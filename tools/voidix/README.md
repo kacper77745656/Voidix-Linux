@@ -26,6 +26,12 @@ The legacy `install/ssd-install.sh` requires `DISK`, `LUKS_UUID`, `ESP_ID` (eigh
 
 ## V-Music
 
+For m88, build Signalsmith Linear, Signalsmith Stretch and TagLib before
+the desktop. For a plain build with those dependencies staged under a
+temporary prefix, export AUDIO_DEPS pointing to its usr directory and
+include its lib directory in LD_LIBRARY_PATH. The V-Media tests below
+link the shared C++ stretch object from the plain build.
+
 The desktop needs FFmpeg 8.1.2 release 3 from m75 for local audio. On an older system, build
 the kit's ffmpeg recipe first and stage its package in an isolated directory. For a plain build
 with the staged prefix in `F` (the stage's usr directory), use the following environment.
@@ -62,9 +68,10 @@ After building the desktop and hh, run the following from the repository root.
 
 ```sh
 T=$(mktemp -d)
+export B=${B:-$HOME/vwork/plain}
 cc -Idesktop/vapps tests/vmedia.c desktop/vapps/editwav.c -o "$T/pcm"
 cc -Idesktop/vapps tests/mediafx.c desktop/vapps/mediafx.c desktop/vapps/editwav.c \
-  $EXTRA_LDFLAGS -lavfilter -lavutil -lm -o "$T/fx"
+  "$B/desktop/vapps/stretch.o" $EXTRA_LDFLAGS -lstdc++ -lavfilter -lavutil -lm -o "$T/fx"
 "$T/pcm" && "$T/fx"
 for scale in 1 2; do
   HH_SCALE=$scale sh tests/vcomp-headless/vmedia.sh
@@ -98,7 +105,7 @@ audio output and a temporary Downloads directory.
 cc -Idesktop/vapps -Icore tests/studio_io.c desktop/vapps/arrange.c \
   desktop/vapps/project.c desktop/vapps/editwav.c desktop/vapps/mediafx.c \
   desktop/vapps/studio_io.c desktop/vapps/rec_flac.c desktop/vapps/music_audio.c \
-  $EXTRA_LDFLAGS -lm -lavfilter -lavformat -lavcodec -lswresample -lavutil -lasound -o "$T/studio"
+  "$B/desktop/vapps/stretch.o" $EXTRA_LDFLAGS -lstdc++ -lm -lavfilter -lavformat -lavcodec -lswresample -lavutil -lasound -o "$T/studio"
 "$T/studio"
 sh tests/vcomp-headless/vmedia-live.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-live.sh

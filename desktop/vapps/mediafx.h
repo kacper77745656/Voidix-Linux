@@ -20,6 +20,8 @@ struct render {
 	void *context;
 	double tempo_ratio; /* Optional exact loop conversion, destination BPM / source BPM. */
 	int destination_rate;
+	int quality,formants,floating;
+	int (*cancelled)(void);
 };
 Frame duration(Frame n,int speed);
 int process_audio(void *ctx,wave_sink sink,void *out);

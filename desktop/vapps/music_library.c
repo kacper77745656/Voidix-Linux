@@ -68,7 +68,7 @@ int library_save(const struct library *lib)
 		const struct song *s=&lib->songs[i];
 		fprintf(f,"M\t%d\t%" PRId64 "\t%" PRId64 "\t%u\t%d\t%s\t%s\t%s\t%s\n",
 		        i,s->added,s->played,s->plays,s->edited,s->title,s->artist,s->album,s->cover?s->cover:"");
-		if (s->tagged) fprintf(f,"T\t%d\t%" PRId64 "\t%" PRId64 "\t%.8g\t%s\n",i,s->modified,s->duration,s->gain,s->genre);
+		if (s->tagged) fprintf(f,"T\t%d\t%" PRId64 "\t%" PRId64 "\t%.8g\t%d\t%d\t%s\n",i,s->modified,s->duration,s->gain,s->year,s->track,s->genre);
 	}
 	int ok=!ferror(f) && !fflush(f) && !fsync(fd);
 	if (fclose(f) || !ok || rename(temp,lib->path)) { unlink(temp); return 0; }
@@ -108,7 +108,10 @@ int library_open(struct library *lib,const char *home)
 			    separator!='\t' || duration<0 || !(gain>=-60 && gain<=60)) { ok=0; break; }
 			struct song *song=lib->songs+id;
 			song->modified=stamp; song->duration=duration; song->gain=gain;
-			snprintf(song->genre,sizeof song->genre,"%s",line+pos);
+			int prefix=0;
+			if (sscanf(line+pos,"%d\t%d%c%n",&song->year,&song->track,&separator,&prefix)!=3 ||
+			    separator!='\t') continue; /* Refresh pre-m88 entries. */
+			snprintf(song->genre,sizeof song->genre,"%s",line+pos+prefix);
 			song->tagged=1;
 			continue;
 		}

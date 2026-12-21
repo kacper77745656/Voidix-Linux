@@ -33,10 +33,15 @@ static void check(struct render r,int speed,int pitch,int tape,int expected)
 	assert(mix.frames==9600000/speed && mix.stride==8);
 	assert(pread(mix.fd,pcm,mix.frames*8,mix.offset)==mix.frames*8);
 	int crosses=0;
+	double residual=0,energy=0;
 	for (int i=4800;i<mix.frames-4800;i++) {
 		crosses+=pcm[i-1][0]<0 && pcm[i][0]>=0;
-		if (!r.fx.v[WET]) assert(llabs((long long)pcm[i][0]+pcm[i][1])<256);
+		if (r.quality) {
+			residual+=pow((double)pcm[i][0]+pcm[i][1],2);
+			energy+=pow((double)pcm[i][0],2);
+		} else if (!r.fx.v[WET]) assert(llabs((long long)pcm[i][0]+pcm[i][1])<256);
 	}
+	if (r.quality && !r.fx.v[WET]) assert(residual<energy*1e-6);
 	double hz=48000.*crosses/(mix.frames-9600);
 	fprintf(stderr,"%d%% %+d st tape %d: %g Hz\n",speed,pitch,tape,hz);
 	assert(fabs(hz-expected)<5);
@@ -128,6 +133,14 @@ int main(void)
 	check(r,100,12,0,880);
 	check(r,100,-12,0,220);
 	check(r,200,0,1,880);
+	r.quality=1;
+	check(r,75,-3,0,370);
+	check(r,50,0,0,440);
+	check(r,200,0,0,440);
+	check(r,100,12,0,880);
+	check(r,100,-12,0,220);
+	r.formants=1;
+	check(r,75,-3,0,370);
 	r.fx.v[RATIO]=4; r.fx.v[THRESHOLD]=-30; r.fx.v[GAIN]=-6; r.fx.v[MID]=3; r.fx.v[WET]=25; r.fx.v[ECHO]=10;
 	check(r,100,0,0,440);
 	r.fx=DEFAULT_FX;

@@ -1,0 +1,11 @@
+name        = taglib
+version     = 2.1.1
+release     = 1
+description = taglib development files for Voidix audio applications
+license     = MPL-1.1 OR LGPL-2.1-or-later
+url         = https://taglib.org
+source      = https://taglib.org/releases/taglib-2.1.1.tar.gz
+sha256      = 3716d31f7c83cbf17b67c8cf44dd82b2a2f17e6780472287a16823e70305ddba
+build-needs = zlib bzip2-libs xz-libs
+build-tools = cmake
+needs       = gcc-libs zlib

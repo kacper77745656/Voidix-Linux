@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert lines[1] == "P\tmix", lines[:4]
     assert lines[2].startswith("S\t4\t1\t") and lines[3].startswith("S\t2\t0\t")
     # Filter to rated songs, change B to 5, then seek halfway through A in mix.
-    run(root, """400 click 1150 226
+    run(root, """400 click 1210 226
 600 click 1120 346
 800 click 1234 359
 1050 click 237 538
@@ -129,3 +129,102 @@ with tempfile.TemporaryDirectory() as temp:
     assert library.read_text().splitlines()[4].startswith("S\t0\t1\t")
     assert (root/"pcm").read_bytes() == bytes(1152*8*100)
     print("Playlist membership and automatic advance passed")
+
+# The right panel uses the same geometry at either logical scale.
+with tempfile.TemporaryDirectory() as temp:
+    import math
+    import zlib
+    root = Path(temp)
+    folder = root/"Downloads"
+    folder.mkdir()
+    song = folder/"Two Words.wav"
+    with wave.open(str(song), "wb") as out:
+        out.setparams((2, 2, 48000, 0, "NONE", ""))
+        out.writeframes(b"".join(struct.pack("<hh", int(12000*math.sin(i*math.tau*440/48000)), 0)
+                                 for i in range(144000)))
+    library = root/".vmusic-library-v2"
+    library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
+    run(root, """400 click 1210 725
+600 down 1066 298
+750 up
+900 down 1110 350
+1020 up
+1180 click 1040 401
+1340 click 1040 184
+1500 click 939 184
+1680 click 1150 184
+1830 key 1
+2000 key 57
+3100 chord 29 17
+3300 quit
+""")
+    settings = Path(str(library)+".speed")
+    assert settings.read_text().split() == "75 -3 0 0 45 0 100 0 1 0".split(), settings.read_text()
+    samples = [pair[0] for pair in struct.iter_unpack("<ii", (root/"pcm").read_bytes())]
+    assert len(samples) == 192000
+    hz = sum(a < 0 <= b for a,b in zip(samples[4800:-4800], samples[4801:-4800]))*48000/182400
+    assert abs(hz-370) < 3, hz
+    print("Speed, pitch, HQ, save, reset, load and Escape passed")
+    run(root, """400 click 1155 725
+550 down 1190 311
+650 up
+760 down 1084 356
+870 up
+980 down 1164 401
+1090 up
+1200 click 1040 184
+1320 click 939 184
+1450 click 1150 184
+1580 click 1040 184
+1800 chord 29 17
+2000 quit
+""")
+    levels = list(map(int, Path(str(library)+".eq").read_text().split()))
+    assert levels[-3:]==[6,-6,3], levels
+    print("Simple EQ bass, mid, treble and preset round trip passed")
+    run(root, """400 click 1155 725
+480 click 1070 226
+550 down 979 506
+670 up
+850 click 1190 226
+1050 click 1010 485
+1230 down 1118 363
+1370 move 1090 333
+1500 up
+1650 wheel -1
+1830 click 1040 184
+2050 chord 29 17
+2250 quit
+""")
+    levels = list(map(int, Path(str(library)+".eq").read_text().split()))
+    assert len(levels)==19 and levels[0]==6 and levels[12]==1, levels
+    assert 420<levels[13]<570 and levels[14]==6 and levels[15]!=10, levels
+    print("Graphic EQ, parametric drag and wheel Q passed")
+
+    def chunk(name,data):
+        return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
+    colour = bytes([255,145,16])
+    png = (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",48,48,8,2,0,0,0))+
+           chunk(b"IDAT",zlib.compress((b"\0"+colour*48)*48))+chunk(b"IEND",b""))
+    image = folder/"cover.png"
+    image.write_bytes(png)
+    assert "Unknown artist\tUnknown album" in library.read_text()
+    run(root, """350 rclick 470 307
+490 click 520 441
+620 click 520 220
+700 chord 29 30
+780 key 45
+900 click 360 435
+1060 click 320 290
+1240 click 336 518
+1680 chord 29 17
+1820 quit
+""")
+    assert png in song.read_bytes()
+    image.unlink()
+    library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
+    run(root, f"450 shot {root}/cover.ppm\n600 key 57\n1150 chord 29 17\n1320 quit\n")
+    assert "\tx\tUnknown artist" in library.read_text()
+    assert (root/"cover.ppm").read_bytes().count(colour)>4000
+    assert len((root/"pcm").read_bytes()) == 144000*8
+    print("File tag edit, embedded cover and reimport passed")
