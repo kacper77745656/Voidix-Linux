@@ -1,7 +1,16 @@
 # VoidEngine pitch plan for V-Music
 
-Design proposal, 2026-12-21. The m88 player remains the baseline. The first
-milestone is a listening comparison outside the player.
+The first [offline comparison](../tools/voidix/voidengine/README.md) is
+available as of 2026-12-21. The m88 player remains the baseline. Both
+prototypes render short excerpts in memory. Streaming, adaptive formant
+preservation, final playback peak protection and player integration remain open.
+
+On the synthetic vowel below at +3 semitones, the waveform prototype
+produced zero samples over full scale and 0.0033 dB of short-term level
+variation. The spectral prototype produced 284 over and 0.0046 dB before
+gain adjustment. The maximum steady pitch errors across four tones at
+±3 and ±7 semitones were 0.854 and 0.002 cents respectively, rounded up.
+These measurements do not establish a listening preference.
 
 ## What the listener gets
 
