@@ -37,7 +37,8 @@ static Audio resample(const Audio &x, int channels, double pitch, int frames)
 		double f=phase-int(phase), sum[2]={};
 		for (int k=std::max(0,-first);k<std::min(taps,n-first);k++) {
 			double weight=a[k]+f*(a[k+taps]-a[k]);
-			for (int c=0;c<channels;c++) sum[c]+=weight*x[(first+k)*channels+c];
+			sum[0]+=weight*x[(first+k)*channels];
+			if (channels==2) sum[1]+=weight*x[(first+k)*2+1];
 		}
 		for (int c=0;c<channels;c++) out[i*channels+c]=sum[c];
 	}
@@ -300,6 +301,21 @@ static Audio spectral(const Audio &x, int channels, int rate, double scale, int 
 				shift=rotation[k]*std::polar(1.,omega*(hop-delta));
 			}
 			std::fill(next.begin()+first,next.begin()+end,shift);
+			// Two low voices can briefly share a peak at a crossing. The
+			// squared determinant of their normalized L/R vectors vanishes
+			// for a single pan position. Retain some independent phase
+			// history only where the stereo directions differ.
+			if (channels==2 && delta && std::norm(rotation[k])>.5) {
+				for (int b=first;b<std::min(end,low);b++) {
+					if (b==k) continue;
+					Complex det=current[b]*current[bins+k]-current[k]*current[bins+b];
+					double separation=std::norm(det)/(energy[b]*energy[k]+1e-20);
+					double keep=.75*std::clamp(separation*8.,0.,1.);
+					Complex prior=rotation[b]*std::conj(rotation[k]);
+					Complex blend=keep*prior+(1-keep);
+					if (std::norm(blend)>1e-12) next[b]*=blend/std::abs(blend);
+				}
+			}
 			first=end;
 		}
 		// A sharp attack is spread across many bins with a common group
@@ -359,18 +375,33 @@ static void refine(Audio &out, const Audio &in, int channels, double scale, int 
 	signalsmith::linear::RealFFT<double> fft(size);
 	vector<double> window(size), block(size), weight(length), sum(out.size());
 	vector<double> power(bins), target(bins);
-	vector<Complex> spectrum(bins*channels);
+	vector<Complex> spectrum(bins*channels), source(bins*channels);
 	for (int j=0;j<size;j++) window[j]=.5-.5*cos(tau*j/size);
 	for (int y=0;y<length+bins;y+=hop) {
-		analyse(in,channels,lround(y/scale),window,fft,block,spectrum,target);
+		analyse(in,channels,lround(y/scale),window,fft,block,source,target);
 		analyse(out,channels,y,window,fft,block,spectrum,power);
 		// Do not force the original interference pattern onto transposed
 		// stationary partials. Their relative phase must be free to drift.
 		double steady=stabilityByHop[y/phaseHop];
 		for (int k=0;k<bins;k++) {
-			double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.5,2.);
+			double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.6,1.5);
 			gain+=steady*(1-gain);
 			for (int c=0;c<channels;c++) spectrum[c*bins+k]*=gain;
+			// Nudge the stereo vector toward its projection on the input
+			// direction. The orthogonal component shrinks by (1-adjust),
+			// so compensate its lost power without changing the joint gain.
+			// Bin zero packs two unrelated real frequencies.
+			if (k && channels==2 && power[k]>1e-12 && target[k]>1e-12) {
+				Complex dot=spectrum[k]*std::conj(source[k])+spectrum[k+bins]*std::conj(source[k+bins]);
+				double adjust=.15*(1-steady);
+				double similarity=std::clamp(std::norm(dot)/(target[k]*power[k]*gain*gain),0.,1.);
+				double compensation=1/sqrt(1-adjust*(2-adjust)*(1-similarity));
+				for (int c=0;c<2;c++) {
+					int j=c*bins+k;
+					spectrum[j]+=adjust*(source[j]*dot/target[k]-spectrum[j]);
+					spectrum[j]*=compensation;
+				}
+			}
 		}
 		for (int c=0;c<channels;c++) {
 			fft.ifft(&spectrum[c*bins],block.data());
@@ -403,7 +434,17 @@ Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double
 		int size=windowSize(rate,.08), hop=int(size/32*std::min(1.,scale));
 		vector<double> stability;
 		middle=spectral(bed,channels,rate,scale,length,size,hop,stability);
-		for (int pass=0;pass<2;pass++) {
+		// Extrapolate the change from the last pair of projections.
+		// Limit each gain more tightly as the correction is repeated.
+		Audio previous=middle;
+		for (int pass=0;pass<4;pass++) {
+			if (pass) {
+				for (size_t i=0;i<middle.size();i++) {
+					double v=middle[i];
+					middle[i]+=.65*(v-previous[i]);
+					previous[i]=v;
+				}
+			}
 			refine(middle,bed,channels,scale,size,hop,stability);
 			refine(middle,bed,channels,scale,size/4,hop,stability);
 		}

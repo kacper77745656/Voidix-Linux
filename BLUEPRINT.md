@@ -62,11 +62,11 @@ Both apps let musicians hear a short idea in context and refine it before arrang
 1. Complete the installer. Driver selection and kernel generation work on the reference profile. Remaining work includes live USB creation, hardware scanning, firmware selection, encrypted disk setup and the graphical installer. Validate AMD support and boot on a dedicated test drive.
 2. Reduce idle memory and CPU use. Measure Chromium and graphics allocations separately. Compare idle power at 60 and 120 Hz and measure lid-closed sleep.
 
-Continue the [adaptive spectral VoidEngine prototype](VoidEngine.md) for V-Music. Preserve Normal and VoidEngine as the only planned choices. Check texture at ±1 and sustained notes on held-out songs. The offline lab protects peaks across whole excerpts. Measure latency on hardware before integrating a streaming candidate. For V-Media, check continuity across chord changes, assess pluck detection on repeated notes and measure live guitar monitoring delay and playback load and input timing on hardware with large arrangements and live edits. Keep personal sample and plug-in packages separate from public release archives. Investigate live engine controls, flexible bus routing and audio device selection through vaudio.
+Continue the [adaptive spectral VoidEngine prototype](VoidEngine.md) for V-Music. Preserve Normal and VoidEngine as the only planned choices. Continue testing ±1 texture and sustained notes on fresh songs after the stereo crossing changes. The offline lab protects peaks across whole excerpts. Measure latency on hardware before integrating a streaming candidate. For V-Media, check continuity across chord changes, assess pluck detection on repeated notes and measure live guitar monitoring delay and playback load and input timing on hardware with large arrangements and live edits. Keep personal sample and plug-in packages separate from public release archives. Investigate live engine controls, flexible bus routing and audio device selection through vaudio.
 
 ## 5. Verification backlog
 
-- Check VoidEngine on crossing pitches, stacked voices and stereo hardware. Investigate increased raw peaks and 192 kHz cost. Validate post-effects protection before player integration.
+- Check the remaining VoidEngine 330 Hz crossing dip, stacked voices and stereo hardware. Investigate raw overshoots and the 192 kHz cost. Validate post-effects protection before player integration.
 
 - Check pitched V-Music audio for overload after EQ and compare vocals at matched loudness with headroom. Test sibilants, sustained notes, attacks and stereo stability on held-out songs.
 
@@ -94,6 +94,8 @@ Continue the [adaptive spectral VoidEngine prototype](VoidEngine.md) for V-Music
 Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-source.sh` supplies the archive for `recipes/mistral/`. Keep shared vkit, vwin and vcomp fixes in sync across projects.
 
 ## 8. Maintenance notes
+
+- 2026-12-21 · Offline VoidEngine stereo refinement reduced the worst error across 12 synthetic crossings from 12.35 to 4.24 dB. Native tests and 248 protected song renders passed peak checks. The 192 kHz run was slower than real time. No player change or new kit.
 
 - 2026-12-21 · Improved offline VoidEngine attacks and chord tracking. Native DSP checks passed. All 184 protected song renders measured at most −1.05 dBTP. Some held-out long-window comparisons regressed. No player change or new kit.
 

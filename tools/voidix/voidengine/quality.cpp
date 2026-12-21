@@ -164,8 +164,52 @@ static void bursts(const Audio &voice, double pitch)
 	       100*near/energy.back(),100*early/energy.back(),worst);
 }
 
+// Two panned voices with opposite glides cross at one second. Invert their
+// known pan matrix before measuring each trajectory, including the unison.
+static void crossing(int semitones, double hz, double slope, double pan)
+{
+	double pitch=exp2(semitones/12.);
+	auto phase=[=](int i,int side) {
+		double t=double(i)/rate-1;
+		return tau*(hz*t+(side?1:-1)*slope*t*t)+side*1.1;
+	};
+	Audio x(rate*4);
+	for (int i=0;i<2*rate;i++) for (int c=0;c<2;c++) {
+		double v=0;
+		for (int k=1;k<=8;k++) v+=.18/k*sin(k*phase(i,c));
+		x[2*i+c]+=v;
+		x[2*i+1-c]+=pan*v;
+	}
+	auto y=ve::render(x,2,rate,pitch,1,Method::spectral);
+	double worst=0, error=0;
+	int count=0;
+	for (int c=0;c<2;c++) for (int center=4800;center<=2*rate-4800;center+=480) {
+		std::complex<double> sum=0;
+		for (int j=-1200;j<1200;j++) {
+			int i=center+j;
+			double v=(y[2*i+c]-pan*y[2*i+1-c])/(1-pan*pan);
+			double w=1+cos(tau*j/2400);
+			sum+=v*w*std::polar(1.,pitch*phase(i,c));
+		}
+		double amplitude=std::abs(sum)/1200;
+		assert(amplitude>0 && std::isfinite(amplitude));
+		double db=20*log10(amplitude/.18);
+		error+=db*db;
+		worst=std::max(worst,std::abs(db));
+		count++;
+	}
+	double rms=sqrt(error/count);
+	printf("Crossing %.0f Hz %+d, RMS %.3f dB, worst %.3f dB\n",hz,semitones,rms,worst);
+	assert(rms<.45 && worst<4.5);
+}
+
 int main()
 {
+	for (int st:{-3,-1,1,3}) {
+		crossing(st,240,60,.25);
+		crossing(st,185,35,.1);
+		crossing(st,330,90,.35);
+	}
 	for (bool chord:{false,true}) {
 		auto parts=notes(chord);
 		auto x=synth(parts,!chord);

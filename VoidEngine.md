@@ -3,9 +3,9 @@
 **V-Music pitch and tempo blueprint · 2026-12-21 · offline prototypes**
 
 Continue with the **adaptive spectral VoidEngine** candidate. Keep
-**Normal** as the only other player choice. The first offline pass on
-attacks, chords and clipping is complete. Review the
-[results](#adaptive-spectral-experiment) before tuning further.
+**Normal** as the only other player choice. The latest offline pass improves
+[stereo crossings and small pitch shifts](#stereo-crossings-and-small-pitch-shifts).
+The long-window tails and high sample rate costs remain open.
 V-Music source still uses the m88 timing paths.
 
 | Decision | Reason |
@@ -26,8 +26,9 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then improve the spectral prototype in isolation. Start with the held-out
-> long-window regressions and ±1 texture. Retain the mixed-attack tests. Compare with the frozen
+> tests, then improve the spectral prototype in isolation. Check stacked voices,
+> ±1 texture, the remaining 330 Hz crossing dip and the 192 kHz cost.
+> Retain the mixed-attack and crossing tests. Compare with the frozen
 > baseline, report failures and make the engineering decision using measurements
 > and blind checks. Keep the player choices Normal and VoidEngine. Use only
 > test recordings. Keep V-Media compatible. Do not install a kit or reboot.
@@ -193,10 +194,109 @@ before it aliases. Avoid inventing treble after downward shifts.
   The 15-second cap belongs to this experiment. Removing the cap without
   redesigning memory use would load whole songs.
 
+## Stereo crossings and small pitch shifts
+
+The control for this pass is the adaptive version at `f0f2132`. Rebuild it
+alongside the current lab with the [comparison instructions](tools/voidix/voidengine/README.md).
+Normal and VoidEngine remain the only planned player choices.
+
+### Changes
+
+Two nearby notes can briefly share a peak. In the bass range below 850 Hz,
+compare the complex left/right vector of each bin with that of its peak.
+The squared magnitude of their normalized determinant measures how far the
+directions differ. For matching directions retain full phase locking.
+For differing directions retain up to 75% of the bin's own previous
+rotation relative to that peak. Apply the same rotation to both channels.
+Applying that relaxation across the whole bass band hurt short-window
+accuracy on mixes.
+
+The sustain now receives four pairs of long and short magnitude corrections.
+Each pair after the first starts by extrapolating 65% of the previous
+change. The per-pass gain range narrows to 0.6–1.5. In each stereo bin,
+reduce the component orthogonal to the source direction by up to 15%,
+then restore the joint power. This keeps both channels on the same gain
+while reducing changes in stereo position. The correction fades with
+bass stability. Attack extraction and final peak protection are unchanged.
+
+### Crossings and regressions
+
+The [new test](tools/voidix/voidengine/quality.cpp) mixes two eight-harmonic
+glides with opposite slopes. Their fundamentals meet at 185, 240 or
+330 Hz after one second. Each voice also feeds the opposite channel at
+0.10, 0.25 or 0.35 of its level respectively. Invert the known pan matrix
+on output, project each recovered fundamental onto the shifted trajectory
+in 50 ms Hann windows every 10 ms and compare amplitude with 0.18.
+This tests the individual voices even when their combined level appears
+stable. It does not measure perceived localization.
+
+| Worst absolute level error at ±1 and ±3 | Adaptive | Current |
+| --- | ---: | ---: |
+| 185 Hz crossing | 6.702 dB | 0.659 dB |
+| 240 Hz crossing | 12.348 dB | 2.933 dB |
+| 330 Hz crossing | 6.766 dB | 4.238 dB |
+
+The worst remaining dip is at 330 Hz and +1. Several smaller errors
+increased. Worst repeated-click displacement remained one frame. Mean
+chord stray energy was 0.879% in both versions. Mean vibrato stray energy
+rose from 0.169% to 0.176%. The +3 hot vowel rose from 8 to 12 over-range
+samples before protection and required 1.340 dB attenuation. Native tests
+passed including the 12 crossings, noise bursts, pitch, stereo, duration,
+neutral bypass and intersample peaks.
+
+### Song results
+
+Use the [same scoring protocol](#stereo-song-comparison) with raw
+outputs on both sides. Test 0–13 is the original set. Indices 14–17 were
+revisited during development. Reserve indices 18–23 for validation of
+this pass. Each cell below shows previous → current mean distance ×100.
+Lower is closer to the local reference spectrum.
+
+| Test indices | Shift | Mix 1024 | Mix 4096 | Voice 1024 | Voice 4096 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0–13 | ±1 | 1.266 → 1.039 | 0.641 → 0.609 | 0.769 → 0.597 | 0.412 → 0.361 |
+| 0–13 | ±3 | 1.608 → 1.473 | 1.460 → 1.387 | 0.945 → 0.845 | 0.895 → 0.854 |
+| 0–13 | ±7 | 2.401 → 2.361 | 3.192 → 2.930 | 1.489 → 1.492 | 2.316 → 2.227 |
+| 14–17 | ±1 | 1.055 → 0.899 | 0.876 → 0.812 | 0.925 → 0.889 | 0.710 → 0.661 |
+| 14–17 | ±3 | 1.392 → 1.417 | 1.688 → 1.636 | 1.279 → 1.318 | 1.612 → 1.579 |
+| 18–23 | ±1 | 1.391 → 1.157 | 0.818 → 0.774 | 0.833 → 0.751 | 0.458 → 0.433 |
+| 18–23 | ±3 | 1.639 → 1.567 | 1.587 → 1.535 | 1.001 → 0.998 | 0.974 → 0.963 |
+
+All 12 fresh ±1 mixes improved at 1024 and 11 improved at 4096. m88 HQ
+still led the fresh ±1 short window (0.909 for mixes, 0.680 for voices).
+On 14–17 the mean ±3 long-window 95th percentile changed from 4.381 to
+4.375 on mixes and 4.456 to 4.537 on vocals. Inspect index 16 at −3.
+The worst fresh ±3 mix was index 20 at −3 for the short window (3.155)
+and +3 for the long window (2.829). These are spectral comparisons only.
+Short blind mono checks of a voice and mix at ±1 gave no clear preference.
+Twelve private rounds at ±1 and ±3 passed level and peak checks. Switching,
+reveal and quit passed through an isolated sink.
+
+Across the 248 raw renders per version, eight previous renders had
+29 over-range samples and nine current renders had 26. The maximum
+estimated peak fell from +1.018 to +0.620 dBTP. The linked guard
+attenuated 31 current renders by up to 1.670 dB. All 248 protected
+outputs measured at most −1.05 dBTP.
+
+Median wall time of three one-second stereo +3 renders per rate, including
+process startup, I/O and protection, in seconds. The workload uses the same
+PCM prefix interpreted at each rate. This does not measure streaming latency.
+
+| Rate | Adaptive | Current |
+| --- | ---: | ---: |
+| 44.1 kHz | 0.292 | 0.378 |
+| 48 kHz | 0.314 | 0.398 |
+| 96 kHz | 0.599 | 0.782 |
+| 192 kHz | 1.352 | 1.776 |
+
+Keep this candidate offline. It remains slower than real time at 192 kHz
+and stores an additional full stretched buffer for extrapolation. Listen
+on stereo hardware before deciding whether the improvement is audible.
+
 ## Adaptive spectral experiment
 
-The original spectral control is reproducible at `f02ccb5`. The current
-candidate keeps its stereo peak rotations, group-delay correction and sinc
+The original spectral control is reproducible at `f02ccb5`. The first
+adaptive version at `f0f2132` keeps its stereo peak rotations, group-delay correction and sinc
 resampler. The [lab instructions](tools/voidix/voidengine/README.md)
 cover building both versions together, scoring and blind comparison.
 These changes are confined to the offline lab.
@@ -504,9 +604,10 @@ research runs. The fast lab test covers the synthetic regression subset.
 
 ## Next experiments
 
-Keep the frozen control and the adaptive results above for comparison.
-Prioritize the held-out long-window tails, ±1 texture, crossing notes and
-stacked voices. Use fresh validation tracks. Investigate raw peak growth
+Keep the frozen and adaptive controls for comparison. Check long-window
+tails on index 16 at −3, the remaining 330 Hz crossing dip, ±1 texture
+and stacked voices before testing selective formant control. Use fresh
+validation tracks beyond test index 23. Profile the repeated transforms
 and the 192 kHz cost. The first passes on items 1–3 and offline fixed
 attenuation in item 5 are complete. The remaining experiments follow.
 

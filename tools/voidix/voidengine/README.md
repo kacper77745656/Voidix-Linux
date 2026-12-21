@@ -6,7 +6,8 @@ identify comparison tools or historical controls.
 The waveform path searches for similar stereo overlaps and anchors attacks
 to the output clock. The spectral path advances phase at peaks, locks
 neighbouring bins together and separates attacks from sustained notes.
-It adapts the bass window to the stability of the low frequencies.
+It adapts the bass window to the stability of the low frequencies. Stereo
+direction helps separate voices when they briefly share a spectral peak.
 Both use one fractional sinc resampler. They use memory proportional to the
 length of the excerpt and accept at most 15 seconds.
 
@@ -27,22 +28,24 @@ python3 "$lab/listen.py" "$out/sets"
 ```
 
 The build runs the DSP checks, including `quality` for vibrato, six chord
-fundamentals, rapid clicks and noise bursts. For a blind comparison with
-the frozen spectral implementation, build the original lab in a separate
-directory and substitute its `compare` for the waveform control.
+fundamentals, 12 stereo crossings, rapid clicks and noise bursts. For a
+blind comparison with the previous adaptive version, build it separately
+and substitute its `compare` for the waveform control. Use `f02ccb5`
+instead of `f0f2132` for the original spectral implementation.
 
 ```sh
 mkdir "$out/original"
-git archive f02ccb5 "$lab" desktop/vapps | tar -x -C "$out/original"
+git archive f0f2132 "$lab" desktop/vapps | tar -x -C "$out/original"
 sh "$out/original/$lab/build.sh" "$out/control"
 python3 "$lab/listen.py" "$out/blind" --build "$out/compare" \
-    --control "$out/control/compare" --sources voice.raw mix.raw
+    --control "$out/control/compare" --shifts -1 1 -3 3 --sources voice.raw mix.raw
 python3 "$lab/listen.py" "$out/blind"
 ```
 
 By default each comparison uses the same excerpt in
 Normal, m88 High Quality with formants off and both prototypes at +3 or −3
-semitones. Each round includes one hidden repeat. The samples are shuffled
+semitones. With `--shifts`, give distinct nonzero signed integers from
+−12 to +12. Each round includes one hidden repeat. The samples are shuffled
 again on launch. Start with quiet playback. Use A through E to switch
 during a loop, Space to pause and 0 to restart. Pick a favourite or a tie
 before pressing R to reveal the names. Press N for the next round or Q

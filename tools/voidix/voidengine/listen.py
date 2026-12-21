@@ -144,13 +144,18 @@ def main():
     parser.add_argument("--build", type=Path, help="path to the compare executable")
     parser.add_argument("--control", type=Path, help="frozen compare executable in place of waveform")
     parser.add_argument("--sources", nargs="+", type=Path)
+    parser.add_argument("--shifts", nargs="+", type=int, default=[3, -3],
+                        help="signed semitones to compare, default 3 -3")
     options = parser.parse_args()
     if options.build:
         if not options.sources:
             parser.error("Provide --sources with stereo float32 clips")
+        if len(set(options.shifts)) != len(options.shifts) or any(
+                s == 0 or abs(s) > 12 for s in options.shifts):
+            parser.error("Use distinct nonzero shifts between -12 and 12")
         options.folder.mkdir(mode=0o700)
         for source in options.sources:
-            for pitch in (3, -3):
+            for pitch in options.shifts:
                 prepare(options.build.resolve(), options.folder, source, pitch, options.control)
         return
     if not os.isatty(0):
