@@ -430,10 +430,11 @@ static void refine(Audio &out, const Audio &in, int channels, double scale, int 
 		out[i*channels+c]=sum[i*channels+c]/weight[i];
 }
 
-// Correct the sustain before the separated hits are added back. Apply
-// only the difference so a zero correction is a bit-exact bypass.
-static void preserveFormants(Audio &out, const Audio &bed, int channels, int rate,
-                             double pitch, double scale, int size, Audio &delta)
+// Estimate and apply the envelope on the sustain only. Add just the
+// difference to the refined mix so zero correction is a bit-exact bypass.
+static void preserveFormants(Audio &out, const Audio &bed, const Audio &sustain,
+                             int channels, int rate, double pitch, double scale,
+                             int size, Audio &delta)
 {
 	int bins=size/2, hop=size/8, length=out.size()/channels;
 	Formants voice(rate,size,pitch);
@@ -447,7 +448,7 @@ static void preserveFormants(Audio &out, const Audio &bed, int channels, int rat
 	for (int y=0;y<length+bins;y+=hop) {
 		analyse(bed,channels,lround(y/scale),window,fft,block,spectrum,power);
 		if (!voice.update(power,hop/(scale*rate))) continue;
-		analyse(out,channels,y,window,fft,block,spectrum,power);
+		analyse(sustain,channels,y,window,fft,block,spectrum,power);
 		for (int k=0;k<bins;k++) {
 			double diff=voice.gain(k)-1;
 			for (int c=0;c<channels;c++) spectrum[c*bins+k]*=diff;
@@ -483,7 +484,8 @@ Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double
 		// Start with shorter windows to follow moving harmonics. Then
 		// resolve nearby partials while retaining the short texture pass.
 		Audio previous=middle;
-		for (int pass=0;pass<6;pass++) {
+		constexpr int passes=6;
+		for (int pass=0;pass<passes;pass++) {
 			if (pass) {
 				for (size_t i=0;i<middle.size();i++) {
 					double v=middle[i];
@@ -495,16 +497,23 @@ Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double
 			// upper partials anchored throughout to limit pre-echo.
 			Refinement strength{1.,.32*(1-.1*pass),.16};
 			refine(middle,bed,channels,scale,pass<2?size/2:size,hop,stability,rate,strength);
-			refine(middle,bed,channels,scale,size/4,hop,stability,rate,strength);
+			// At the join, the hit and sustain can reinforce or cancel
+			// each other. Compare their sum with the original input in
+			// the last short and long projections.
+			bool join=pass==passes-1;
+			if (join) for (size_t i=0;i<middle.size();i++) middle[i]+=hits[i];
+			refine(middle,join?input:bed,channels,scale,size/4,hop,stability,rate,strength);
 		}
 		// The source is a closer long-window target near unity stretch.
 		// Taper to half a step by three semitones of stretch, where a
 		// full correction increased short-window error. Leave pan alone.
 		double amount=std::max(.5,1-2*std::abs(std::log2(scale)));
-		refine(middle,bed,channels,scale,size,hop,stability,rate,{amount,0,0});
-		if (keepFormants && pitch!=1)
-			preserveFormants(middle,bed,channels,rate,pitch,scale,size/2,previous);
-		for (size_t i=0;i<middle.size();i++) middle[i]+=hits[i];
+		refine(middle,input,channels,scale,size,hop,stability,rate,{amount,0,0});
+		if (keepFormants && pitch!=1) {
+			// Reuse the hit buffer for the residual after refinement.
+			for (size_t i=0;i<middle.size();i++) hits[i]=middle[i]-hits[i];
+			preserveFormants(middle,bed,hits,channels,rate,pitch,scale,size/2,previous);
+		}
 	}
 	if (pitch==1) return middle;
 	return resample(middle,channels,pitch,frames);

@@ -1,5 +1,6 @@
 // Synthetic fixtures from VoidEngine.md. Run separately from the fast checks.
 #include "pitch.h"
+#include "distance.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -124,6 +125,36 @@ static void hits(const Audio &chord, double pitch)
 	printf("Hits %.4f%% inside 3 ms, worst %d frames, weakest peak %.4f\n",100*near/total,worst,weakest);
 }
 
+// Compare the recombined sound with a linked pitch shift around each
+// onset. A click in the side channel alone misses cancellation in a mix.
+static void mixed(const Audio &chord, int semitones)
+{
+	double pitch=exp2(semitones/12.);
+	Audio x(rate*2);
+	for (int i=0;i<rate;i++) {
+		x[2*i]=.7*chord[i];
+		x[2*i+1]=.5*chord[i];
+	}
+	vector<int> centers;
+	unsigned seed=17;
+	for (int at=4800;at<42000;at+=6101) {
+		for (int dt=-1440;dt<=1440;dt+=480) centers.push_back(at+dt);
+		for (int i=0;i<4800;i++) {
+			seed=1664525u*seed+1013904223u;
+			double tick=(double(seed>>16)/32768-1)*exp(-i/140.);
+			double t=double(i)/rate;
+			double body=sin(tau*(130*t+1.2*(1-exp(-t*140))))*exp(-t*48);
+			x[2*(at+i)]+=.23*tick+.27*body;
+			x[2*(at+i)+1]+=.31*tick+.21*body;
+		}
+	}
+	auto y=ve::renderRaw(x,2,rate,pitch,1,Method::spectral);
+	auto ref=ve::renderRaw(x,2,rate,pitch,pitch,Method::spectral);
+	auto error=ve::spectralDistance(y,ref,pitch,0,4096,centers);
+	printf("Mixed hits %+d, long-window distance x100 %.4f\n",semitones,error.mean);
+	assert(error.mean<5.);
+}
+
 // Repeated high-frequency noise bursts over a moving voice. A 1 ms energy
 // peak is more meaningful here than the tallest individual sample.
 static void bursts(const Audio &voice, double pitch)
@@ -225,6 +256,7 @@ int main(int argc, char **argv)
 	for (bool chord:{false,true}) {
 		auto parts=notes(chord);
 		auto x=synth(parts,!chord);
+		if (chord) for (int st:{-3,-1,1,3}) mixed(x,st);
 		double total=0;
 		printf("%s",chord?"Chord":"Vibrato");
 		for (int st:{-7,-3,-1,1,3,7}) {

@@ -28,17 +28,18 @@ python3 "$lab/listen.py" "$out/sets"
 ```
 
 The build runs the DSP checks, including `quality` for vibrato, six chord
-fundamentals, 12 stereo crossings, rapid clicks and noise bursts. It also
+fundamentals, 12 stereo crossings, rapid clicks, noise bursts and
+percussion over a chord in both channels. It also
 runs six vowel cases and checks for spillover, bypass and stereo routing.
 Run `"$out/quality" --full` for 36 additional crossings with different
 relative phases, pan positions and glide speeds. For a blind comparison
 with the previous refinement, build it separately and substitute its
-`compare` for the waveform control. Use `f02ccb5` instead of `2adbc95`
+`compare` for the waveform control. Use `f02ccb5` instead of `9427bc3`
 for the original spectral implementation.
 
 ```sh
 mkdir "$out/original"
-git archive 2adbc95 "$lab" desktop/vapps | tar -x -C "$out/original"
+git archive 9427bc3 "$lab" desktop/vapps | tar -x -C "$out/original"
 sh "$out/original/$lab/build.sh" "$out/control"
 python3 "$lab/listen.py" "$out/blind" --build "$out/compare" \
     --control "$out/control/compare" --shifts -1 1 -3 3 --sources voice.raw mix.raw

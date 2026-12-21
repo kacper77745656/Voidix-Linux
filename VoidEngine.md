@@ -5,7 +5,8 @@
 Continue with the **adaptive spectral VoidEngine** candidate. Keep
 **Normal** as the only other player choice. The offline lab now supports
 [optional vocal formant preservation](#vocal-formant-preservation) and
-[multi-resolution refinement](#multi-resolution-refinement).
+[multi-resolution refinement](#multi-resolution-refinement) with a
+[final correction on the combined mix](#recombining-attacks-and-sustained-notes).
 The long-window tails and high sample rate costs remain open.
 V-Music source still uses the m88 timing paths.
 
@@ -205,6 +206,54 @@ before it aliases. Avoid inventing treble after downward shifts.
   The 15-second cap belongs to this experiment. Removing the cap without
   redesigning memory use would load whole songs.
 
+## Recombining attacks and sustained notes
+
+Control `9427bc3` refined only the sustain. Adding the hits at the end
+could reinforce or cancel energy in the same frequency band. Now add
+them once before the last short projection. Both that projection and
+the final long projection then compare the sum with the original input.
+This uses the same number of transforms. A trial that weakened the stereo
+correction when directions disagreed failed a crossing check.
+
+The new [mixed-hit check](tools/voidix/voidengine/quality.cpp) places
+seven decaying noise and pitched drum hits over a continuous chord.
+The sounds overlap in both stereo channels. Compare seven 4,096-frame
+windows per hit at 10 ms intervals using the [song metric](#stereo-song-comparison)
+without fitting a delay. Mean distance ×100 at −3, −1, +1 and +3 fell
+from 5.63, 4.72, 5.88 and 5.62 to 4.64, 3.18, 4.14 and 4.66.
+The 48 crossing and 54 vowel cases passed. The earlier click train still
+landed within one frame. Early burst energy at −3 rose from 0.18% to
+0.33% and at +3 from 1.05% to 1.11%.
+
+Use 326,566 frames of each designated stereo FLAC decoded at 48 kHz,
+1×, Keep formants off. The 60-second excerpts were used for development.
+The 24-second excerpts were held out until the algorithm was fixed. Each row combines
+both shift directions across eight recordings. Values are mean spectral
+distance ×100 before and after the change.
+
+| Start | Shift | 1,024 frames | 4,096 frames |
+| --- | --- | --- | --- |
+| 60 s | ±1 | 0.885 → 0.856 | 0.635 → 0.545 |
+| 60 s | ±3 | 1.307 → 1.276 | 1.346 → 1.276 |
+| 24 s | ±1 | 0.988 → 0.957 | 0.791 → 0.649 |
+| 24 s | ±3 | 1.445 → 1.404 | 1.461 → 1.360 |
+
+All 64 long-window comparisons improved. The short window improved
+on 31/32 development shifts and 29/32 fresh shifts. Across those and
+64 MUSDB18 shifts (test 16, 20, 44–49, mixes and vocals), 109/128
+improved in the long window and 96/128 in the short window. On test 16
+vocals at −3 the long-window 95th percentile stayed at 5.388.
+On test 44–49 vocals at ±3 Keep formants reduced mean envelope error
+from 6.244 to 5.666 dB and helped all 12 cases.
+
+Raw peaks rose from +5.37 to +6.38 dBTP. All 128 protected outputs
+measured at most −1.05 dBTP. Investigate the gain needed on loud mixes
+and listen for early percussion, stereo changes and vocal roughness
+before considering streaming. Keep new listening material separate
+from both measured intervals. Eight blind rounds passed level and peak
+checks. Blind and named controls passed with an isolated audio sink.
+Hardware listening remains open.
+
 ## Multi-resolution refinement
 
 The control for this pass is `2adbc95`. Use the [lab instructions](tools/voidix/voidengine/README.md)
@@ -274,9 +323,9 @@ on target hardware separately.
 ## Vocal formant preservation
 
 Keep formants is off by default in the offline lab. With the option on,
-the spectral renderer corrects the sustained sound after refinement and
-before adding attacks back. It skips correction at unity pitch and when
-pitch follows speed. The [lab instructions](tools/voidix/voidengine/README.md#keep-formants)
+the renderer subtracts the separated hits from the refined mix to
+estimate the sustain. It adds only the envelope correction to the mix.
+It skips correction at unity pitch and when pitch follows speed. The [lab instructions](tools/voidix/voidengine/README.md#keep-formants)
 cover the on/off comparison, frozen control and blind listening sets.
 
 The detector looks for a stable harmonic series across both channels.

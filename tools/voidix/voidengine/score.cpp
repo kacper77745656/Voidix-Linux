@@ -1,6 +1,7 @@
 // Recreate the two local spectral distances in VoidEngine.md for the
 // seven-second stereo fixtures. Reference and candidate have different clocks.
 #include "meter.h"
+#include "distance.h"
 #include <complex>
 #include <cstdio>
 #include <fstream>
@@ -52,48 +53,6 @@ static int align(const Audio &x, const Audio &ref, double pitch)
 		if (score>best) { best=score; offset=d; }
 	}
 	return offset*48;
-}
-
-struct Stats { double mean, p95; };
-static Stats distance(const Audio &x, const Audio &ref, double pitch, int offset, int n)
-{
-	signalsmith::linear::RealFFT<double> fft(n);
-	vector<std::complex<double>> spectrum(n/2);
-	vector<double> window(n), block(n), a(n/2), b(n/2), power, errors;
-	int bins=(n*19+47)/48;
-	for (int i=0;i<n;i++) window[i]=.5-.5*cos(6.283185307179586*i/n);
-	auto analyse=[&](const Audio &input,int center,vector<double> &m) {
-		std::fill(m.begin(),m.end(),0.);
-		for (int c=0;c<2;c++) {
-			int start=2*center-n+c;
-			for (int i=0;i<n;i++) block[i]=window[i]*input.at(start+2*i);
-			fft.fft(block.data(),spectrum.data());
-			for (int k=1;k<bins;k++) m[k]+=std::norm(spectrum[k]);
-		}
-	};
-	double total=0;
-	for (int t=6000;t<320000;t+=480) {
-		analyse(x,t+offset,a);
-		analyse(ref,lround(t/pitch),b);
-		double ab=0, aa=0, bb=0;
-		for (int k=1;k<bins;k++) {
-			aa+=a[k];
-			bb+=b[k];
-			ab+=sqrt(a[k]*b[k]);
-		}
-		total+=bb;
-		power.push_back(bb);
-		errors.push_back(100*(1-ab/sqrt(aa*bb+1e-60)));
-	}
-	double sum=0;
-	vector<double> valid;
-	for (size_t j=0;j<power.size();j++) if (power[j]>total*.001/power.size()) {
-		valid.push_back(errors[j]);
-		sum+=errors[j];
-	}
-	if (valid.empty()) throw std::invalid_argument("Silent reference");
-	std::sort(valid.begin(),valid.end());
-	return {sum/valid.size(),valid[valid.size()*95/100]};
 }
 
 // At 1x compare the broad spectral shape with the untransposed recording.
@@ -159,8 +118,10 @@ int main(int argc, char **argv) try {
 	double pitch=std::exp2(std::stod(argv[3])/12);
 	if (!(pitch>=.5 && pitch<=2)) throw std::invalid_argument("Pitch outside player range");
 	int offset=align(x,ref,pitch);
-	auto shortWindow=distance(x,ref,pitch,offset,1024);
-	auto longWindow=distance(x,ref,pitch,offset,4096);
+	vector<int> centers;
+	for (int t=6000;t<320000;t+=480) centers.push_back(t);
+	auto shortWindow=ve::spectralDistance(x,ref,pitch,offset,1024,centers);
+	auto longWindow=ve::spectralDistance(x,ref,pitch,offset,4096,centers);
 	int over=0;
 	for (double v:x) over+=std::abs(v)>1;
 	printf("%d %.6f %.6f %.6f %.6f %d %.5f\n",offset/48,shortWindow.mean,shortWindow.p95,
