@@ -1,5 +1,6 @@
 #include "pitch.h"
 #include "meter.h"
+#include "formants.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -416,7 +417,39 @@ static void refine(Audio &out, const Audio &in, int channels, double scale, int 
 		out[i*channels+c]=sum[i*channels+c]/weight[i];
 }
 
-Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double speed, Method method)
+// Correct the sustain before the separated hits are added back. Apply
+// only the difference so a zero correction is a bit-exact bypass.
+static void preserveFormants(Audio &out, const Audio &bed, int channels, int rate,
+                             double pitch, double scale, int size, Audio &delta)
+{
+	int bins=size/2, hop=size/8, length=out.size()/channels;
+	Formants voice(rate,size,pitch);
+	signalsmith::linear::RealFFT<double> fft(size);
+	vector<double> window(size), block(size), power(bins);
+	vector<Complex> spectrum(bins*channels);
+	// Reuse the last extrapolation buffer. Eight overlapping pairs
+	// of Hann windows sum to three.
+	std::fill(delta.begin(),delta.end(),0.f);
+	for (int i=0;i<size;i++) window[i]=.5-.5*cos(tau*i/size);
+	for (int y=0;y<length+bins;y+=hop) {
+		analyse(bed,channels,lround(y/scale),window,fft,block,spectrum,power);
+		if (!voice.update(power,hop/(scale*rate))) continue;
+		analyse(out,channels,y,window,fft,block,spectrum,power);
+		for (int k=0;k<bins;k++) {
+			double diff=voice.gain(k)-1;
+			for (int c=0;c<channels;c++) spectrum[c*bins+k]*=diff;
+		}
+		for (int c=0;c<channels;c++) {
+			fft.ifft(&spectrum[c*bins],block.data());
+			for (int j=std::max(0,bins-y);j<std::min(size,length+bins-y);j++)
+				delta[(y+j-bins)*channels+c]+=block[j]*window[j]/(3*size);
+		}
+	}
+	for (size_t i=0;i<out.size();i++) out[i]+=delta[i];
+}
+
+Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double speed,
+                Method method, bool keepFormants)
 {
 	if (channels<1 || channels>2 || rate<8000 || rate>192000 || input.size()%channels ||
 	    input.size()>size_t(15*rate*channels) || !(pitch>=.5 && pitch<=2 && speed>=.5 && speed<=2))
@@ -448,6 +481,8 @@ Audio renderRaw(const Audio &input, int channels, int rate, double pitch, double
 			refine(middle,bed,channels,scale,size,hop,stability);
 			refine(middle,bed,channels,scale,size/4,hop,stability);
 		}
+		if (keepFormants && pitch!=1)
+			preserveFormants(middle,bed,channels,rate,pitch,scale,size/2,previous);
 		for (size_t i=0;i<middle.size();i++) middle[i]+=hits[i];
 	}
 	if (pitch==1) return middle;
@@ -466,9 +501,10 @@ double protect(Audio &x, int channels)
 	return attenuation;
 }
 
-Audio render(const Audio &input, int channels, int rate, double pitch, double speed, Method method)
+Audio render(const Audio &input, int channels, int rate, double pitch, double speed,
+                Method method, bool keepFormants)
 {
-	auto out=renderRaw(input,channels,rate,pitch,speed,method);
+	auto out=renderRaw(input,channels,rate,pitch,speed,method,keepFormants);
 	if (method==Method::spectral && (pitch!=1 || speed!=1)) protect(out,channels);
 	return out;
 }

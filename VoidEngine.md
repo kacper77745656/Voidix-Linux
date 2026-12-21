@@ -3,8 +3,8 @@
 **V-Music pitch and tempo blueprint · 2026-12-21 · offline prototypes**
 
 Continue with the **adaptive spectral VoidEngine** candidate. Keep
-**Normal** as the only other player choice. The latest offline pass improves
-[stereo crossings and small pitch shifts](#stereo-crossings-and-small-pitch-shifts).
+**Normal** as the only other player choice. The offline lab now supports
+[optional vocal formant preservation](#vocal-formant-preservation).
 The long-window tails and high sample rate costs remain open.
 V-Music source still uses the m88 timing paths.
 
@@ -26,7 +26,8 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then improve the spectral prototype in isolation. Check stacked voices,
+> tests, then improve the spectral prototype in isolation. Check formant
+> spillover on test 38, weak correction on test 36, stacked voices,
 > ±1 texture, the remaining 330 Hz crossing dip and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
 > baseline, report failures and make the engineering decision using measurements
@@ -93,8 +94,9 @@ done
 sh "$lab/build.sh" "$work/bin"
 ```
 
-The build runs [test.cpp](tools/voidix/voidengine/test.cpp) and
-[quality.cpp](tools/voidix/voidengine/quality.cpp). It also creates
+The build runs [test.cpp](tools/voidix/voidengine/test.cpp),
+[quality.cpp](tools/voidix/voidengine/quality.cpp) and a subset of
+[vowels.cpp](tools/voidix/voidengine/vowels.cpp). It also creates
 `$work/bin/compare` and `$work/bin/score`. The original steady-tone maximum
 errors were 0.8536 cents for waveform and 0.0013 for spectral. The tests also
 cover exact neutral output, frame counts, finite values, equal, inverted and
@@ -143,6 +145,7 @@ checked through isolated ALSA sinks. Hardware listening remains open.
 | Location | Responsibility |
 | --- | --- |
 | [pitch.h](tools/voidix/voidengine/pitch.h) and [pitch.cpp](tools/voidix/voidengine/pitch.cpp) | Offline `ve::render`, `waveform`, `spectral`, `attacks` and `resample`. Start here. |
+| [formants.h](tools/voidix/voidengine/formants.h) and [score.cpp](tools/voidix/voidengine/score.cpp) | Voicing confidence and envelope gain for the spectral renderer, plus a separate measurement of broad spectral shape. |
 | [compare.cpp](tools/voidix/voidengine/compare.cpp) | Calls the lab renderers and m88 timing paths. Provides a raw tap and offline peak protection. |
 | [meter.h](tools/voidix/voidengine/meter.h) and [listen.py](tools/voidix/voidengine/listen.py) | Gated K-weighted loudness, estimated peaks, level matching and randomized playback. |
 | [music.c](desktop/vapps/music.c) and [music_tools.h](desktop/vapps/music_tools.h) | `launch` translates UI values into worker settings. `speed_page` and `own_settings` control UI and saved `.speed` data. |
@@ -193,6 +196,60 @@ before it aliases. Avoid inventing treble after downward shifts.
   formant control, automatic peak protection or bounded streaming interface.
   The 15-second cap belongs to this experiment. Removing the cap without
   redesigning memory use would load whole songs.
+
+## Vocal formant preservation
+
+Keep formants is off by default in the offline lab. With the option on,
+the spectral renderer corrects the sustained sound after refinement and
+before adding attacks back. It skips correction at unity pitch and when
+pitch follows speed. The [lab instructions](tools/voidix/voidengine/README.md#keep-formants)
+cover the on/off comparison, frozen control and blind listening sets.
+
+The detector looks for a stable harmonic series across both channels.
+Periodicity alone also selected a plucked string. The detector now requires
+a broad resonance above both neighbouring bands after removing the 1/f
+tilt. It compares the smoothed log envelope at each harmonic with its
+destination, limits the correction to about ±6 dB and smooths the shared
+stereo gain over time. This can affect instruments that meet both tests.
+
+All 54 synthetic cases reduced RMS harmonic amplitude error against a
+target with fixed resonances and a shifted fundamental. The sweep used
+three vowels, fundamentals of 124, 188 and 272 Hz and shifts of ±1, ±3
+and ±7. At ±3 the relative RMS change on hiss and the decaying plucked
+string rounded to zero at six decimal places. It stayed below 0.04% on
+three panned vowels together. The detector largely leaves that stack alone.
+
+For songs, use the [same archive and decoding](#stereo-song-comparison),
+including drums (stream 1) and other accompaniment (3). Compare raw
+renders at 1× and ±3 against the **unshifted** recording. In 4,096-frame
+Hann windows with half overlap, sum joint stereo power in 35 triangular
+bands centred at 300–3,700 Hz with 300 Hz half-width. Remove the mean
+level in dB per window and weight squared differences by the square root
+of input band power. Lower RMS error means a closer broad envelope.
+
+| Test indices | Vocal error off → on | Vocal shifts improved | Mix error off → on |
+| --- | ---: | ---: | ---: |
+| 24–31 | 6.038 → 5.344 dB | 16/16 | 3.636 → 3.530 dB |
+| 32–35 | 5.811 → 5.057 dB | 8/8 | 3.215 → 3.189 dB |
+| 36–39 | 5.681 → 5.091 dB | 8/8 | 3.203 → 3.173 dB |
+
+Test 36 vocals improved by just 0.008 dB in each direction. On test 38
+at +3 the other accompaniment changed by 14.12% relative RMS, while the
+full mix changed by 0.78%. Listen for unintended changes there. Drum
+changes stayed below 0.06% across all three groups. Eight blind training
+rounds passed level and peak checks. Listening preference remains open.
+
+For indices 32–39, four streams and two shifts gave 64 cases. With Keep
+formants off, both raw and protected float PCM matched `6e2a64c` byte for
+byte. Raw peaks reached +1.447 dBTP on test 35 at +3. All 128 protected
+renders across both settings measured at most −1.05 dBTP.
+
+Another 120 off comparisons matched the control. Use the first 0.2 s
+worth of frames from test 37 vocals at each nominal rate, interpreting
+the PCM directly. Take the left channel for mono. Test mono at 8 and
+48 kHz and stereo at 44.1, 48, 96 and 192 kHz. Compare both taps at
+unity, tempo only (0.75×), linked ±3, −12 at 2×, +12 at 0.5×, ±1 at
+1×, −7 at 1.1× and +7 at 0.9×.
 
 ## Stereo crossings and small pitch shifts
 
@@ -606,8 +663,8 @@ research runs. The fast lab test covers the synthetic regression subset.
 
 Keep the frozen and adaptive controls for comparison. Check long-window
 tails on index 16 at −3, the remaining 330 Hz crossing dip, ±1 texture
-and stacked voices before testing selective formant control. Use fresh
-validation tracks beyond test index 23. Profile the repeated transforms
+and stacked voices alongside selective formant control. Use fresh
+validation tracks beyond test index 39. Profile the repeated transforms
 and the 192 kHz cost. The first passes on items 1–3 and offline fixed
 attenuation in item 5 are complete. The remaining experiments follow.
 
@@ -630,12 +687,10 @@ attenuation in item 5 are complete. The remaining experiments follow.
    crossing notes and stacked voices. Avoid switching entire algorithms
    abruptly. The first target is a lower +3 chord error without losing the
    ±3 sustained vocal advantage or causing new short-window regressions.
-4. **Protect vowel tone selectively.** With Keep formants enabled, estimate
-   the broad spectral envelope in stable voiced regions. Compare original
-   and shifted envelopes in log magnitude, smooth over time and frequency,
-   cap corrections and fade them out when confidence drops. Keep phase
-   and window settings fixed in an on/off test. Include sibilants, backing
-   vocals and guitars. Do not assume the centre channel is a solo singer.
+4. **Check selective formant correction.** Compare the corrected voice,
+   backing instruments and mix at matched levels. Include sibilants,
+   layered singing and guitars. Investigate weak vocal correction and
+   accompaniment spillover together before adjusting detector thresholds.
 5. **Control peaks.** Save pre-EQ floating point and pre-PCM output, then
    check the final signal after EQ, gain, effects and overlaps. Compare
    fixed attenuation and a stereo-linked look-ahead safety stage. A global

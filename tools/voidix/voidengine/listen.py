@@ -12,12 +12,16 @@ import tty
 
 METHODS = {"normal": "Normal", "hq": "m88 High Quality",
            "wave": "Waveform control", "phase": "VoidEngine spectral"}
+FORMANTS = {"hq": "m88 High Quality off", "formants": "m88 High Quality on",
+            "phase": "VoidEngine off", "keep": "VoidEngine on"}
 RATE = 48000
 FADE = 480  # 5 ms of interleaved samples
 
 
 def compare(program, name, pitch, samples):
-    cmd = [program, name, "2", str(RATE), str(pitch), "1"]
+    cmd = [program, "phase" if name == "keep" else name, "2", str(RATE), str(pitch), "1"]
+    if name == "keep":
+        cmd.append("--keep-formants")
     return subprocess.check_output(cmd, input=samples.tobytes())
 
 
@@ -42,17 +46,19 @@ def align(reference, x):
     return 96*max(range(-40, 41), key=score)
 
 
-def prepare(program, dest, source, pitch, control=None):
+def prepare(program, dest, source, pitch, control=None, formants=False):
     with source.open("rb") as stream:
         x = array("f", stream.read(15*RATE*8+1))
     if len(x) < 2*RATE or len(x)%2:
         raise ValueError("Expected 1–15 seconds of stereo float PCM at 48 kHz")
-    takes = {m: array("f", compare(program, m, pitch, x)) for m in METHODS
+    methods = FORMANTS if formants else METHODS
+    takes = {m: array("f", compare(program, m, pitch, x)) for m in methods
              if m != "wave" or control is None}
     if control:
         takes["control"] = array("f", compare(control, "phase", pitch, x))
     offsets = {m: 0 for m in takes}
-    offsets["normal"] = align(envelope(x), takes["normal"])
+    if "normal" in takes:
+        offsets["normal"] = align(envelope(x), takes["normal"])
     start = 9600
     end = min(len(takes[m])-offsets[m] for m in takes)-9600
     for m, y in takes.items():
@@ -85,7 +91,9 @@ def prepare(program, dest, source, pitch, control=None):
 
 def play(folder):
     methods = METHODS.copy()
-    if (folder / "control").is_file():
+    if (folder / "keep").is_file():
+        methods = FORMANTS
+    elif (folder / "control").is_file():
         del methods["wave"]
         methods["control"] = "Frozen spectral control"
     order = list(methods)
@@ -142,7 +150,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", type=Path, help="path to the compare executable")
-    parser.add_argument("--control", type=Path, help="frozen compare executable in place of waveform")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--formants", action="store_true", help="compare Keep formants off and on")
+    group.add_argument("--control", type=Path, help="frozen compare executable in place of waveform")
     parser.add_argument("--sources", nargs="+", type=Path)
     parser.add_argument("--shifts", nargs="+", type=int, default=[3, -3],
                         help="signed semitones to compare, default 3 -3")
@@ -156,7 +166,8 @@ def main():
         options.folder.mkdir(mode=0o700)
         for source in options.sources:
             for pitch in options.shifts:
-                prepare(options.build.resolve(), options.folder, source, pitch, options.control)
+                prepare(options.build.resolve(), options.folder, source, pitch, options.control,
+                        options.formants)
         return
     if not os.isatty(0):
         parser.error("Run the listening test in a terminal")

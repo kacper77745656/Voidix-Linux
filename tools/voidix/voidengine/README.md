@@ -28,7 +28,8 @@ python3 "$lab/listen.py" "$out/sets"
 ```
 
 The build runs the DSP checks, including `quality` for vibrato, six chord
-fundamentals, 12 stereo crossings, rapid clicks and noise bursts. For a
+fundamentals, 12 stereo crossings, rapid clicks and noise bursts. It also
+runs six vowel cases and checks for spillover, bypass and stereo routing. For a
 blind comparison with the previous adaptive version, build it separately
 and substitute its `compare` for the waveform control. Use `f02ccb5`
 instead of `f0f2132` for the original spectral implementation.
@@ -78,6 +79,32 @@ excerpt together. Applying independent gains to blocks will introduce jumps.
 
 The historical controls are `wave`, `normal`, `hq` and `formants`. The last one
 enables m88 formant compensation. The meter accepts 48 kHz stereo only.
+
+## Keep formants
+
+Append `--keep-formants` to `phase` or `phase-raw` for independent pitch
+changes. The default is off. Use the last build before this option as the
+control. From the same shell as the build above, run
+
+```sh
+"$out/vowels" --full
+mkdir "$out/before"
+git archive 6e2a64c "$lab" desktop/vapps | tar -x -C "$out/before"
+sh "$out/before/$lab/build.sh" "$out/baseline"
+sh "$lab/check-formants.sh" "$out" "$out/baseline" voice.raw mix.raw
+python3 "$lab/listen.py" "$out/formants" --build "$out/compare" --formants --sources voice.raw mix.raw
+python3 "$lab/listen.py" "$out/formants"
+```
+
+The full synthetic run covers 54 vowels. The song check takes audible
+stereo 48 kHz sources and compares the raw and protected float PCM byte
+for byte with the control at ±3 semitones and 1×. It checks protected
+peaks with the option both off and on. After the filename and shift,
+each row gives the three outputs of `score --envelope INPUT OFF ON` on
+raw renders. The first two are RMS envelope errors in dB against the
+original source. The last is RMS(on − off) / RMS(off), useful for spotting
+changes on non-vocal stems. See the [measurement notes](../../../VoidEngine.md#vocal-formant-preservation).
+The blind set compares m88 High Quality and VoidEngine with each setting.
 
 ## Song measurements
 

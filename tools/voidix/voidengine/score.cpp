@@ -96,8 +96,65 @@ static Stats distance(const Audio &x, const Audio &ref, double pitch, int offset
 	return {sum/valid.size(),valid[valid.size()*95/100]};
 }
 
+// At 1x compare the broad spectral shape with the untransposed recording.
+// This deliberately discards fine harmonic detail and overall level.
+static void envelopeError(const Audio &input, const Audio &off, const Audio &on)
+{
+	if (input.size()!=off.size() || input.size()!=on.size())
+		throw std::invalid_argument("Envelope comparison requires equal durations");
+	constexpr int n=4096, bands=35;
+	signalsmith::linear::RealFFT<double> fft(n);
+	vector<std::complex<double>> spectrum(n/2);
+	vector<double> window(n), block(n), power(n/2), a(bands), b(bands), c(bands);
+	for (int j=0;j<n;j++) window[j]=.5-.5*cos(6.283185307179586*j/n);
+	auto analyse=[&](const Audio &x,int start,vector<double> &shape) {
+		std::fill(power.begin(),power.end(),0.);
+		for (int ch=0;ch<2;ch++) {
+			for (int j=0;j<n;j++) block[j]=window[j]*x[2*(start+j)+ch];
+			fft.fft(block.data(),spectrum.data());
+			for (int k=1;k<n/2;k++) power[k]+=std::norm(spectrum[k]);
+		}
+		double total=0;
+		for (int i=0;i<bands;i++) {
+			int center=300+100*i;
+			double sum=0;
+			for (int k=(center-300)*n/48000+1;k*48000<(center+300)*n;k++)
+				sum+=power[k]*(1-std::abs(48000.*k/n-center)/300.);
+			total+=shape[i]=sum;
+		}
+		double average=0;
+		for (double &v:shape) {
+			v=10*log10(v+total*1e-5+1e-20);
+			average+=v;
+		}
+		for (double &v:shape) v-=average/bands;
+		return total;
+	};
+	double before=0, after=0, weight=0, powerOff=0, change=0;
+	for (int start=0;start+n<=int(input.size()/2);start+=n/2) {
+		double w=sqrt(analyse(input,start,a));
+		analyse(off,start,b);
+		analyse(on,start,c);
+		for (int i=0;i<bands;i++) {
+			before+=w*pow(a[i]-b[i],2);
+			after+=w*pow(a[i]-c[i],2);
+			weight+=w;
+		}
+	}
+	for (size_t i=0;i<on.size();i++) {
+		powerOff+=off[i]*off[i];
+		change+=pow(double(on[i])-off[i],2);
+	}
+	if (!(weight>0 && powerOff>0)) throw std::invalid_argument("Silent comparison");
+	printf("%.5f %.5f %.6f\n",sqrt(before/weight),sqrt(after/weight),sqrt(change/powerOff));
+}
+
 int main(int argc, char **argv) try {
-	if (argc!=4) throw std::invalid_argument("Usage: score CANDIDATE LINKED_REFERENCE SEMITONES");
+	if (argc==5 && std::string(argv[1])=="--envelope") {
+		envelopeError(readClip(argv[2]),readClip(argv[3]),readClip(argv[4]));
+		return 0;
+	}
+	if (argc!=4) throw std::invalid_argument("Usage: score CANDIDATE LINKED_REFERENCE SEMITONES or score --envelope INPUT OFF ON");
 	auto x=readClip(argv[1]), ref=readClip(argv[2]);
 	double pitch=std::exp2(std::stod(argv[3])/12);
 	if (!(pitch>=.5 && pitch<=2)) throw std::invalid_argument("Pitch outside player range");
@@ -109,6 +166,6 @@ int main(int argc, char **argv) try {
 	printf("%d %.6f %.6f %.6f %.6f %d %.5f\n",offset/48,shortWindow.mean,shortWindow.p95,
 	       longWindow.mean,longWindow.p95,over,ve::peak4(x));
 } catch (const std::exception &e) {
-	fprintf(stderr,"Scoring failed for seven-second stereo fixtures (%s)\n",e.what());
+	fprintf(stderr,"Scoring failed (%s)\n",e.what());
 	return 1;
 }

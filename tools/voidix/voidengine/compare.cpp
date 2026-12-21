@@ -72,8 +72,12 @@ static Audio high(const Audio &x, int ch, int rate, double pitch, double speed, 
 }
 
 int main(int argc, char **argv) try {
-	if (argc!=6) throw std::invalid_argument("Usage: compare METHOD CHANNELS RATE SEMITONES SPEED");
+	bool keep=argc==7 && std::string(argv[6])=="--keep-formants";
+	if (argc!=6 && !keep)
+		throw std::invalid_argument("Usage: compare METHOD CHANNELS RATE SEMITONES SPEED [--keep-formants]");
 	std::string method=argv[1];
+	if (keep && method!="phase" && method!="phase-raw")
+		throw std::invalid_argument("--keep-formants requires phase or phase-raw");
 	int ch=std::stoi(argv[2]), rate=std::stoi(argv[3]);
 	double pitch=std::exp2(std::stod(argv[4])/12), speed=std::stod(argv[5]);
 	if (ch<1 || ch>2 || rate<8000 || rate>192000 || !(pitch>=.5 && pitch<=2 && speed>=.5 && speed<=2))
@@ -94,9 +98,9 @@ int main(int argc, char **argv) try {
 		double reduction=ve::protect(x,ch);
 		fprintf(stderr,"Attenuation %.5f dB\n",reduction);
 		y=std::move(x);
-	} else if (method=="phase-raw") y=ve::renderRaw(x,ch,rate,pitch,speed,ve::Method::spectral);
+	} else if (method=="phase-raw") y=ve::renderRaw(x,ch,rate,pitch,speed,ve::Method::spectral,keep);
 	else if (method=="wave" || method=="phase")
-		y=ve::render(x,ch,rate,pitch,speed,method=="wave"?ve::Method::waveform:ve::Method::spectral);
+		y=ve::render(x,ch,rate,pitch,speed,method=="wave"?ve::Method::waveform:ve::Method::spectral,keep);
 	else if (method!="normal" && method!="hq" && method!="formants")
 		throw std::invalid_argument("Unknown method");
 	else if (pitch==1 && speed==1) y=x;
