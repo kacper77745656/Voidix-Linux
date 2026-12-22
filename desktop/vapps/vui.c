@@ -600,15 +600,16 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 		for (size_t i = 0; i < cnt; i++) strcat(shown, "\xe2\x80\xa2");
 		text = shown;
 	}
-	/* character positions for the caret and the selection (for a password the dots) */
+	/* character positions for the caret and the selection (for a password the dots). ui->cursor and ui->anchor belong to the
+	   field with the focus: any other shows its text from the start */
 	int caret_x = 0, sel_a = 0, sel_b = 0;
-	if (password) {
+	if (focused && password) {
 		int dot = vk_text_width(ui->font, VK_REGULAR, px, "\xe2\x80\xa2");
 		size_t ci = 0, cc = 0, ac = 0;
 		for (size_t i = 0; i < n; i = next_char(buf, i, n)) { if (i < (size_t)ui->cursor) cc++; if (i < (size_t)ui->anchor) ac++; ci++; }
 		(void)ci;
 		caret_x = (int)cc * dot; sel_a = (int)ac * dot; sel_b = caret_x;
-	} else {
+	} else if (focused) {
 		char tmp[2048];
 		size_t cl = (size_t)ui->cursor < sizeof tmp - 1 ? (size_t)ui->cursor : sizeof tmp - 1;
 		memcpy(tmp, buf, cl); tmp[cl] = 0;
@@ -622,9 +623,17 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 	else {
 		if (focused && sel_a != sel_b) {
 			int a = sel_a < sel_b ? sel_a : sel_b, b = sel_a < sel_b ? sel_b : sel_a;
+			if (a < scroll_x) a = scroll_x;                /* (only what the field shows of it) */
+			if (b > scroll_x + maxw) b = scroll_x + maxw;
 			vk_rrect(ui->cv, (float)VX(ui, tx + a - scroll_x), (float)VY(ui, r.y + S(ui, 6)), (float)(b - a), (float)(r.h - S(ui, 12)), 2, C_HOVER);
 		}
-		vui_text(ui, tx - scroll_x, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw + scroll_x);
+		if (!scroll_x) vui_text(ui, tx, r.y, r.h, text, px, C_TEXT, VK_REGULAR, maxw);
+		else {                                         /* the end of a long text: cut at the field's left edge */
+			int up, down;
+			vk_text_metrics(ui->font, VK_REGULAR, px, &up, &down);
+			vk_text_at(ui->cv, ui->font, VK_REGULAR, px, VX(ui, tx - scroll_x), VY(ui, r.y) + (r.h + up - down) / 2, text, C_TEXT,
+			           VX(ui, tx), VY(ui, r.y), maxw, r.h);
+		}
 	}
 	if (focused) {                                 /* the rows a blink of the caret changes (vui_end) */
 		struct vui_rect sr = screen_rect(ui, r);
