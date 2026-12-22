@@ -2,6 +2,15 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m92 (2026-12-22, local update for m84 and later)
+- Windows have a soft shadow and a thin light edge. The active window's is deeper. Maximised and snapped windows have none.
+- Shut down, Restart and the power button ask first while a Writer, Spreadsheet, Database or V-Media document has unsaved changes. Save first goes through them one by one. A second press of the power button shuts down without saving.
+- Now Playing takes its background from the album cover's colours.
+- Files, Settings, V-Music, V-Media, Database, Activity, Screen Recorder and both viewers share one design: the same top strip, side column, search box, cards, menus and sliders. V-Music and V-Media have new icons.
+- V-Music's library and Activity's names stay usable at half a screen.
+- V-Music uses about a tenth of the CPU while playing, and its record spins twice as smoothly. Scrolling is lighter in every app. Album covers are sharp.
+- V-Media marks unsaved projects in the window title and can save when it closes.
+
 ## m91 (2026-12-22, local audio update for m84 and later)
 - VoidEngine plays the treble from the original recording instead of rebuilding it. Chords, low voices and drum hits stay clearer when the pitch changes.
 - VoidEngine uses about 5% more CPU. Loud songs can still play slightly quieter than Normal.

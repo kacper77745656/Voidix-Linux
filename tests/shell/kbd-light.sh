@@ -1,7 +1,7 @@
 #!/bin/sh
 # (2026-12-10) The keyboard light slider in the quick panel, in the
 # headless compositor hh with the real vshell and the fake vpower of tests/settings/fakes.py (keyboard light at 2 of 3):
-#   - the panel is 360x346 (one row taller), and opening it asks vpower "kbdlight get";
+#   - the panel is 360x351, and opening it asks vpower "kbdlight get";
 #   - the slider is drawn two thirds full (level 2 of 3);
 #   - clicks on the track send the nearest level: 10% -> 0, 98% -> 3, 40% -> 1; the wheel raises it by one level (2);
 #   - the volume and brightness sliders still work in their rows (volume moved down one row);
@@ -12,7 +12,7 @@ HH=${HH:-$B/hh}; VS=${VS:-$B/desktop/vshell/vshell}
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d /tmp/claude-0/kbdl.XXXXXX)
 
-# logical screen 1440x900 (scale 2); the panel: x 1068..1428, y 490..836; rows: brightness 699, keyboard light 739,
+# logical screen 1440x900 (scale 2); the panel: x 1068..1428, y 484..835; rows: brightness 699, keyboard light 739,
 # volume 779 (each 40 high, the track in the middle); the track runs x 1115..1371. hh's pictures hold logical pixels
 # (at the top left of a full-size picture).
 run() {   # run NAME KBD_MAX SCRIPT
@@ -54,7 +54,7 @@ run none 0 "6000 shot $T/none/open.ppm
 pass=0; fail=0
 ok()  { echo "ok   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fail=$((fail+1)); }
-sent() { grep '^power< ' $T/$1/socks/log.txt | sed 's/^power< //' | grep -v '^kbdlight get$' | tr '\n' ',' ; }
+sent() { grep '^power< ' $T/$1/socks/log.txt | sed 's/^power< //' | grep -vx 'kbdlight get\|asks' | tr '\n' ',' ; }
 # px FILE X Y: the colour at logical X Y as rrggbb
 px() { python3 -I -c '
 import sys
@@ -74,9 +74,9 @@ near() { python3 -I -c '
 import sys
 a, b = bytes.fromhex(sys.argv[1]), bytes.fromhex(sys.argv[2])
 sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= 12 else 1)' "$1" "$2"; }
-ACC=4a7ac4; BOR=323642
+ACC=39597e; BOR=464749          # the accent and the empty track
 
-grep -q "quickrect 1068 490 360 346" $T/on/dump.txt && ok "the panel is 360x346 at 1068,490" || bad "panel: $(grep quickrect $T/on/dump.txt)"
+grep -q "quickrect 1068 484 360 351" $T/on/dump.txt && ok "the panel is 360x351 at 1068,484" || bad "panel: $(grep quickrect $T/on/dump.txt)"
 grep -q '^power< kbdlight get$' $T/on/socks/log.txt && ok "opening the panel asks \"kbdlight get\"" || bad "no kbdlight get: $(cat $T/on/socks/log.txt)"
 c1=$(px $T/on/open.ppm 1243 759); c2=$(px $T/on/open.ppm 1340 759)
 near $c1 $ACC && near $c2 $BOR && ok "level 2 of 3: the track is filled to two thirds ($c1, $c2)" || bad "track colours $c1 $c2"

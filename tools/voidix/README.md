@@ -25,6 +25,7 @@ B=$HOME/vwork/plain sh tests/vcomp-headless/real-gpu.sh
 
 1. Update package versions and source archives together. Keep the core Makefile version aligned with its recipe. Record user-visible changes in [the changelog](../../CHANGELOG.md).
 2. Build a kit with `sh kit/make-kit.sh NAME "RECIPE..." "NOTE"`. Include the generated release metadata.
+   `sh tools/voidix/stage-kit.sh` does steps 2 to 4 in one go and unpacks the packages into a private root for the tests. It installs nothing.
 3. Compile the packaged sources through the kit’s `build-set.sh` with real `vx build` isolation. Run the relevant tests against the packaged binaries.
 4. Run `sh kit/dry-run.sh kit-out/build-kit-NAME.tar` and check for `ROUND OK`. For EFI kits set `ESP` to a disposable fixture containing the previous boot file.
 5. Review the contents for local data before publishing. Check the downloaded archive against SHA256SUMS and verify the remote branch tip.

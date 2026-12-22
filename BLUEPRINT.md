@@ -6,7 +6,9 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-Local m91 (desktop 0.115) takes the VoidEngine treble above 1 kHz from the original waveform, so chords and low voices keep their texture. Generation 121 is installed for the next start, including vmedia-local. Generation 120 (m90) is running and becomes the fallback.
+Local m92 (desktop 0.116, core 0.51) adds window shadows, Now Playing in the cover's colours, one frame for every app and the question before shutting down with unsaved work, and lowers the CPU use of V-Music and scrolling. It includes m91. Generation 122 is installed for the next start, including vmedia-local. Generation 120 (m90) is running and becomes the fallback.
+
+Local m91 (desktop 0.115) takes the VoidEngine treble above 1 kHz from the original waveform, so chords and low voices keep their texture. It was replaced by m92 before it was started.
 
 Local m90 (desktop 0.114) refines VoidEngine. It keeps harmonics in step through connected notes and glides, restores the stereo width and recovers faster after loud peaks.
 
@@ -73,7 +75,9 @@ Reduce [VoidEngine](VoidEngine.md) startup delay and high-rate CPU cost in both 
 
 ## 5. Verification backlog
 
-- Compare m91 VoidEngine with m90 and Normal at matched loudness, blind, at −1 to −4. Use chords, connected singing, bells and wide mixes.
+- Check m92 on the laptop: window shadows and moving windows at 120 Hz, the question before shutting down from the home menu, Settings and the power button, and Save first with several documents.
+
+- Compare m92 VoidEngine (the m91 treble stage) with m90 and Normal at matched loudness, blind, at −1 to −4. Use chords, connected singing, bells and wide mixes.
 
 - Listen to m90 VoidEngine with Keep formants on and off, especially the weak correction on test 36, accompaniment on 25 and 40 and vocals on 43. Check the 185 Hz crossing at −1, early percussion, stacked voices and stereo hardware. Check startup, seeks, gain changes and transitions on hardware. At 192 kHz both tested shifts with formants exceeded real time on the build host.
 
@@ -104,6 +108,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-22 · Built and installed local m92 for the next start, with everything from the review of the apps and desktop. Checksum, kit dry run and staged package verification passed. On the packaged programs: 41 desktop, shell and Settings tests, Files (20) and Writer (28), V-Music and V-Media at both scales, V-Media's Print FX with the add-on, the mixer, DSP and stream tests, and 212 power checks. Five tests fail as they did before the review (activity-scroll, grow-text, home-scroll, partial-redraw, suspend-bg). Three need Python's PIL, which this machine lacks (menus, level-bar, look-page). All installed files and links match the tested ones. `tools/voidix/stage-kit.sh` now does the staged build. Open after the restart: shadows and speed on the real screen, the power button, and how VoidEngine sounds.
 - 2026-12-22 · Shutting down asks about unsaved documents, approved by the owner. The question lists them with Cancel, Shut down anyway and Save first. Save first closes each one through its own save question, then counts down five seconds with a way to stop. V-Media marks unsaved projects in its title and its close page has a Save button. Checks: `tests/shell/ask.py` (25, with real Writer, Spreadsheet and V-Media windows, at both scales), 12 new vpower cases (212 pass), 18 random sessions on the shell and 288 on the apps in a build that stops at undefined behaviour, and the shell, Settings and V-Media tests. Nothing was switched off on real hardware. No kit yet.
 - 2026-12-22 · One frame for every app, approved by the owner. Files, Settings, V-Music, V-Media, Database, Activity, Screen Recorder and both viewers share the strip, column, search box, tools, cards, menus and sliders from `vui`, with 18 new icons in `vk_icon`. V-Music and V-Media have icons of their own. The viewers show the file's name, with their buttons at the right. V-Music's library works at half a screen, where it only showed the player before, and Activity keeps its names there. Desktop, Files (20), Writer (28), Settings, file drop, V-Music and V-Media tests passed on a plain build, and V-Music's partial pictures matched whole ones in ten situations. `tests/settings/pages.sh` replaces nine click scripts that only took pictures. No kit yet.
 - 2026-12-22 · Now Playing takes the album cover's colours as its background, approved by the owner. A whole picture at 2880×1800 costs 3.5 ms where a plain fill costs 2.6 ms, and partial pictures while playing cost the same as before (6.4% of a core at 64 pictures a second). Partial pictures matched whole ones in eight situations, and injected faults were caught. 4,000 random boxes of the background matched the whole. The queue and tools drawer now reaches the player. V-Music, vinyl and mixer tests passed at both scales. No kit yet.
