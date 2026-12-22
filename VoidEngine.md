@@ -1,6 +1,6 @@
 # VoidEngine
 
-**V-Music and V-Media pitch and tempo blueprint · 2026-12-22 · local m90, treble stage on main**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-22 · local m91**
 
 Both apps offer **Normal** and **VoidEngine** for independent timing.
 V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
@@ -63,9 +63,8 @@ preceding samples remains open. Use Normal if playback cannot keep up.
 
 ## Treble from the source
 
-On `main` since 2026-12-22, not in a kit yet. The owner listened to m90 and
-found it better than m89 but still slightly airy beside Normal. The goal is a
-smooth, clear sound.
+Part of local m91. The owner listened to m90 and found it better than m89 but
+still slightly airy beside Normal. The goal is a smooth, clear sound.
 
 **Cause.** Rebuilding each partial keeps its pitch but loosens the fine texture
 between partials. Connected notes were fixed in m90. Chords were not: a plain
@@ -234,7 +233,7 @@ tracks releases. This file carries the pitch research. Work from `main`.
 Use the following prompt to resume in a fresh session.
 
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
-> tests, then compare any changes against `main`, m90 (`aa579b1`) and Normal. Check formant
+> tests, then compare any changes against m91, m90 (`aa579b1`) and Normal. Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
 > ±1 texture, the 185 Hz crossing at −1 and the 192 kHz cost.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
@@ -253,7 +252,7 @@ choosing the algorithm.
   records the plan and clipping tests, `f02ccb5` adds the offline lab,
   and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
   to inspect the exact control. Keep a separate build of it before tuning.
-- **Delivery** — m90 runs locally. The treble stage is newer than m90. See the
+- **Delivery** — m91 was installed locally for the next start. See the
   [OS blueprint](BLUEPRINT.md) for generation status. Further research
   carries no approval to install another kit, publish or reboot.
 - **Scope** — preserve the saved quality flag and defaults. Keep formants

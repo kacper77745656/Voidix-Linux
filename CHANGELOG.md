@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m91 (2026-12-22, local audio update for m84 and later)
+- VoidEngine plays the treble from the original recording instead of rebuilding it. Chords, low voices and drum hits stay clearer when the pitch changes.
+- VoidEngine uses about 5% more CPU. Loud songs can still play slightly quieter than Normal.
+
 ## m90 (2026-12-21, local audio update for m84 and later)
 - VoidEngine keeps the treble clearer when notes run into each other or glide, and no longer widens the stereo image. Low voices with vibrato can still sound soft at the very top.
 - Loud songs lose less volume with VoidEngine on. They can still play slightly quieter than Normal.

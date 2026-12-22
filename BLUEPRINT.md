@@ -6,7 +6,9 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-Local m90 (desktop 0.114) refines VoidEngine. It keeps harmonics in step through connected notes and glides, restores the stereo width and recovers faster after loud peaks. Generation 120 is running, including vmedia-local. Generation 119 (m89) remains the fallback.
+Local m91 (desktop 0.115) takes the VoidEngine treble above 1 kHz from the original waveform, so chords and low voices keep their texture. Generation 121 is installed for the next start, including vmedia-local. Generation 120 (m90) is running and becomes the fallback.
+
+Local m90 (desktop 0.114) refines VoidEngine. It keeps harmonics in step through connected notes and glides, restores the stereo width and recovers faster after loud peaks.
 
 Local m89 (desktop 0.113, FFmpeg 8.1.2 release 5) replaces High Quality with VoidEngine in V-Music and V-Media. The public kit is still m84.
 
@@ -70,7 +72,7 @@ Reduce [VoidEngine](VoidEngine.md) startup delay and high-rate CPU cost in both 
 
 ## 5. Verification backlog
 
-- Compare the VoidEngine treble stage on `main` with m90 and Normal at matched loudness, blind, at −1 to −4. Use chords, connected singing, bells and wide mixes.
+- Compare m91 VoidEngine with m90 and Normal at matched loudness, blind, at −1 to −4. Use chords, connected singing, bells and wide mixes.
 
 - Listen to m90 VoidEngine with Keep formants on and off, especially the weak correction on test 36, accompaniment on 25 and 40 and vocals on 43. Check the 185 Hz crossing at −1, early percussion, stacked voices and stereo hardware. Check startup, seeks, gain changes and transitions on hardware. At 192 kHz both tested shifts with formants exceeded real time on the build host.
 
@@ -101,6 +103,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-22 · Built and installed local m91 for the next start, with the VoidEngine treble stage. Checksum, kit dry run, staged package verification and 29 jobs on the packaged V-Music, V-Media, mixer, DSP and stream tests passed. All 368 installed files and links matched staging. Listening remains open.
 - 2026-12-22 · The owner found m90 better than m89 but still slightly airy beside Normal. VoidEngine now takes the treble above 1 kHz from the original waveform, with phase-matched joins. Chords and low voices with vibrato keep their texture. `pulse` checks both, and m90 fails them. Three lab limits changed, as recorded in VoidEngine.md. `quality --full`, the stream test and 30 native V-Music, V-Media, DSP and mixer jobs passed on a plain build. No kit and no listening test yet.
 - 2026-12-21 · Built and installed local m90 for the next start. The VoidEngine output guard now uses a 0.88 ceiling and an 80 ms release. `quality --full` and the lab, stream and native tests passed. Packaged V-Music and V-Media checks at both scales, mixer, checksum, kit dry run and staged package verification passed. All 368 installed files and links matched staging. Hardware listening remains open.
 - 2026-12-21 · VoidEngine sounded airy beside Normal. Connected notes lost their treble pulse and the projections widened the stereo image. Both are corrected in the shared engine, with a new `pulse` lab check that m89 fails. Lab checks including `quality --full`, the stream test, V-Music at both scales, mixer, vinyl, and V-Media preview and export passed on a plain build. No kit and no listening test. Low voices with vibrato and the level difference from Normal remain open.
