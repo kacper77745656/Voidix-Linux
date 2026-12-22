@@ -88,7 +88,6 @@ struct vcomp {
 	int hwcur;                     /* the display shows the pointer (kms cursor plane): it is not in the picture */
 	struct region hist[4];         /* what changed in each of the last frames (newest first), for drawing only part of the screen */
 	struct region clips;           /* the parts of the screen the frame being drawn covers (frame_clip; at most FRAME_BOXES) */
-	int covered;                   /* TEMPORARY measuring: this frame skipped what a window hides (in every part) */
 	int nhist;
 
 	int test, trace, stress, nobox;
@@ -618,17 +617,15 @@ static void scene(struct vcomp *v)
 	struct gpu *g = &v->gpu;
 	if (v->box.w > 0 && v->box_tex_dirty) gpu_make_box(v);
 	struct rect sr = { v->stress_x, v->kms.height / 2 - 100, 200, 200 }, cr = cursor_box(v);
-	int covered = v->clips.n > 0;
 	for (int i = 0; i < v->clips.n; i++) {
 		struct rect c = v->clips.r[i];
 		gpu_set_clip(g, c.x, c.y, c.w, c.h);
 		gpu_begin(g);
-		if (!srv_render_frame(v->srv, c, draw_bg, v)) covered = 0;   /* (covered: TEMPORARY measuring) */
+		srv_render_frame(v->srv, c, draw_bg, v);
 		if (v->box.w > 0 && v->box_tex && !rect_empty(rect_intersect(v->box, c))) gpu_draw_texture(g, v->box_tex, v->box, GPU_OPAQUE, 1.0f);
 		if (v->stress && !rect_empty(rect_intersect(sr, c))) gpu_fill(g, sr, 0x4a7ac4, 1.0f);
 		if (!v->hwcur && !rect_empty(rect_intersect(cr, c))) gpu_draw_texture(g, v->cur_tex[v->cur_kind], cr, GPU_STRAIGHT, 1.0f);
 	}
-	v->covered = covered;
 }
 
 /* Which parts of the screen this frame must draw: what changed now, plus what changed since the buffer being drawn into was

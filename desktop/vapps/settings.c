@@ -1146,9 +1146,9 @@ static void scan_dir(const char *dir, const char *where, int depth)
 		if (!S_ISREG(st.st_mode) || !dot || (strcasecmp(dot, ".png") && strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg"))) continue;
 		if (strlen(p) >= sizeof look.picture) continue;         /* the look file could not keep where it came from */
 		struct pic *g = vk_grow(pics, &pics_cap, npics + 1, sizeof *pics);
+		if (g) pics = g;                                        /* (the old list is gone, also when the next line fails) */
 		char *cp = g ? strdup(p) : NULL;
 		if (!cp) break;
-		pics = g;
 		struct pic *q = &pics[npics++];
 		q->path = cp;
 		q->name = cp + strlen(cp) - strlen(e->d_name);
