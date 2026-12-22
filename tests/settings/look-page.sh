@@ -60,6 +60,6 @@ $E VSETTINGS_ROOT=$T/root VSETTINGS_HOME=$T/home $VSET --page 4 --pick 2 --secs 
 cp $LOOK/look $T/look-after-progressive 2>/dev/null
 sha256sum $LOOK/wallpaper > $T/wp-sum-2 2>/dev/null
 wait $HP
-cp /run/vcomp-debug.log $T/vcomp-debug.log 2>/dev/null
+cp $T/sock/vcomp-debug.log $T/vcomp-debug.log 2>/dev/null
 kill $VP 2>/dev/null; wait 2>/dev/null
 python3 -I "$HERE/look-page-check.py" $T

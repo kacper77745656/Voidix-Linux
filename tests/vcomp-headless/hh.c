@@ -540,6 +540,15 @@ int main(int argc, char **argv)
 		if (sscanf(line, "%ld %15s %255[^\n]", &st->ms, st->cmd, st->arg) >= 2) nsteps++;
 	}
 	fclose(fp);
+	/* Never the real desktop's app groups or log. A test app belongs to the group of the Terminal the test was started from:
+	   until 2026-12-22 this compositor ended that whole group (the real Terminal and all in it) 5 s after a test's last
+	   window closed. A test that needs groups makes its own and sets these. */
+	char own[512];
+	snprintf(own, sizeof own, "%s/no-app-groups", argv[1]);
+	setenv("VCOMP_APPS_CGROUP", own, 0);
+	setenv("VCOMP_APPS_UIDS", own, 0);
+	snprintf(own, sizeof own, "%s/vcomp-debug.log", argv[1]);
+	setenv("VCOMP_DEBUG_LOG", own, 0);
 	int SC = getenv("HH_SCALE") ? atoi(getenv("HH_SCALE")) : 1;
 	struct srv_output out = { .width = W, .height = H, .scale = SC, .refresh_mhz = 60000, .mm_w = 300, .mm_h = 190 };
 	snprintf(out.name, sizeof out.name, "HH-1");

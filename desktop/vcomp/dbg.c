@@ -53,7 +53,11 @@ int log_allowed(void)
 void dbg(const char *fmt, ...)
 {
 	if (!dbg_on()) return;
-	if (!opened) { opened = 1; t0 = now_s(); lf = fopen("/run/vcomp-debug.log", "w"); }
+	if (!opened) {
+		const char *path = getenv("VCOMP_DEBUG_LOG");                     /* (for tests) */
+		opened = 1; t0 = now_s();
+		lf = fopen(path && path[0] ? path : "/run/vcomp-debug.log", "w");
+	}
 	if (!lf || lines > DBG_MAX_LINES) return;
 	if (lines++ == DBG_MAX_LINES) { fprintf(lf, "(log full)\n"); fflush(lf); return; }
 	fprintf(lf, "[%8.3f] ", now_s() - t0);
