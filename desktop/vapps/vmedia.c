@@ -1917,10 +1917,9 @@ static int toggle(int x,int y,int width,const char *name,int on,int enabled)
 	int s=ui.s;
 	struct vui_rect r=box(x,y,width,34);
 	int clicked=vui_row(&ui,r,0,6*s);
-	uint32_t tint=VK_RGB(0x61d9ab);
-	if (on) vk_rrect(ui.cv,r.x,r.y,r.w,r.h,6*s,vk_blend(C_PANEL,tint,38));
-	vk_rrect(ui.cv,(x+4)*s,(y+10)*s,25*s,14*s,7*s,on?tint:vk_blend(C_TILE,C_TEXT,80));
-	vk_circle(ui.cv,(x+(on?22:11))*s,(y+17)*s,5*s,on?C_BG:C_TEXT);
+	/* vui_toggle's look, small enough for the tool rows */
+	vk_rrect_border(ui.cv,(x+3)*s,(y+9)*s,28*s,16*s,8*s,s,on?C_ACCENT:C_TILE,C_BORDER);
+	vk_circle(ui.cv,(x+(on?23:11))*s,(y+17)*s,5*s,enabled?C_TEXT:C_OFF);
 	label(x+34,y+1,width-34,name,13,enabled?C_TEXT:C_OFF);
 	return clicked && enabled;
 }
@@ -3251,7 +3250,7 @@ static void popover(int w,int h)
 	if (page==SOUNDS) { sounds(w,h); return; }
 	if (page==SNAP_MENU) {
 		if (ui.press && !vui_over(&ui,box(598,94,130,195))) { page=MAIN; refresh(); return; }
-		vk_rrect_border(ui.cv,598*s,94*s,130*s,195*s,9*s,s,C_PANEL,C_BORDER);
+		vui_popup(&ui,box(598,94,130,195));
 		for (int i=0;i<5;i++)
 			if (toggle(604,99+i*37,116,snap_names[i],snap==i,1)) {
 				snap=i; page=MAIN; refresh();
@@ -3321,7 +3320,7 @@ static void popover(int w,int h)
 			int col=5, width=620/col;
 			int bx=x+20+(i%col)*width,by=y+51+95*(i/col);
 			int preview=kind>0 && kind<9;
-			if (vui_tile(&ui,box(bx,by,width-7,preview?60:88),8*s) && idle) {
+			if (vui_tile(&ui,box(bx,by,width-7,88),12*s) && idle) {
 				stop_preview();
 				if (job==PLAY && !preview) { after_play=kind==0?1:2; cancel=1; page=MAIN; refresh(); }
 				else if (kind==0) picker();
@@ -3329,13 +3328,13 @@ static void popover(int w,int h)
 				else if (patch_count) choose_patch(kind);
 				else add_instrument(kind,-1);
 			}
-			sound_icon(bx+width/2-18,by+(preview?3:11),kind==9?10:kind,28,vk_blend(C_TEXT,VK_RGB(colors[i%TRACKS]),145));
+			sound_icon(bx+10,by+8,kind==9?10:kind,26,vk_blend(C_TEXT,VK_RGB(colors[i%TRACKS]),145));
 			const char *name=i==0?"Import file":i==1?"Drums":i==9?"Microphone":instruments[i];
-			vui_text(&ui,(bx+9)*s,(by+(preview?31:41))*s,26*s,name,14*s,C_TEXT,VK_SEMIBOLD,(width-18)*s);
-			if (!preview) label(bx+10,by+58,width-18,kind?"Start take":"Browse",12,C_TEXT2);
-			if (preview) triangle(bx+width/2-38,by+69,10,0,C_LIGHT);
-			if (preview) label(bx+width/2-21,by+58,68,"Listen",13,C_TEXT2);
-			if (preview && vui_row(&ui,box(bx,by+61,width-7,27),0,5*s) && idle) {
+			vui_text(&ui,(bx+12)*s,(by+36)*s,24*s,name,14*s,C_TEXT,VK_SEMIBOLD,(width-24)*s);
+			int listen=preview && vui_row(&ui,box(bx+4,by+60,width-15,25),0,8*s);
+			if (preview) triangle(bx+12,by+68,9,0,C_LIGHT);
+			vui_text(&ui,(bx+(preview?27:12))*s,(by+60)*s,25*s,preview?"Listen":kind?"Start a take":"Browse",12*s,C_TEXT2,VK_REGULAR,(width-30)*s);
+			if (listen && idle) {
 				struct sequence q={.instrument=kind,.octave=1};
 				uint64_t mask=kind==BEAT_TRACK?5:1ULL<<(kind==BASS_TRACK?15:39);
 				audition_note(&q,mask);
@@ -3528,8 +3527,8 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	int W=cv->w/ui.s,H=cv->h/ui.s, idle=job==IDLE;
 	char line[512];
 	vk_fill(cv,C_BG);
-	vui_top_row(&ui,box(0,0,W,LOOK_TOP));
-	if (W>=1230 || !DOC.tracks || page==PICK || page==SAVE || page==RENAME || page==NUMBER || page==DISCARD) label(LOOK_DOTS_W+6,8,W-400,saved==index_now?"V-Media":"V-Media  •",16,C_TEXT);
+	int named=W>=1230 || !DOC.tracks || page==PICK || page==SAVE || page==RENAME || page==NUMBER || page==DISCARD;
+	vui_header(&ui,!named?NULL:saved==index_now?"V-Media":"V-Media  •",0);
 	if (page==GUITAR) guitar_panel(W,H);
 	else if (job==RECORD && !DOC.tracks) {
 		label(28,100,W-56,"Recording microphone",20,C_TEXT);
@@ -3598,8 +3597,11 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		else {
 			vui_scroll_begin(&ui,box(20,104,W-40,H-158),count*44*ui.s,&scroll_y);
 			for (int i=scroll_y/(44*ui.s); i<count && i*44*ui.s<scroll_y+H*ui.s; i++) {
-				snprintf(line,sizeof line,"%s%s",files[i]->d_type==DT_DIR?"Folder   /   ":"",files[i]->d_name);
-				if (button(24,104+i*44,W-64,line,0,idle)) {
+				int dir=files[i]->d_type==DT_DIR;
+				int picked=vui_row(&ui,box(24,104+i*44,W-64,40),0,10*ui.s) && idle;
+				vk_icon(cv,dir?VK_ICON_FOLDER:VK_ICON_WAVE,VX(&ui,36*ui.s),VY(&ui,(114+i*44)*ui.s),20*ui.s,dir?C_TEXT:C_TEXT2);
+				label(68,107+i*44,W-120,files[i]->d_name,14,idle?C_TEXT:C_OFF);
+				if (picked) {
 					char path[4608];
 					snprintf(path,sizeof path,"%s/%s",browser,files[i]->d_name);
 					if (files[i]->d_type==DT_DIR) {
@@ -3620,7 +3622,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 			label(cx-94,cy-85,270,"Start a new song",22,C_TEXT);
 			label(cx-177,cy-44,400,"Drop an audio file or MIDI clip here to start.",16,C_TEXT2);
 			if (button(cx-162,cy+12,150,"Open file",0,idle)) picker();
-			if (button(cx+12,cy+12,150,"+ Add",1,idle)) add_menu();
+			if (button(cx+12,cy+12,150,"Add a track",1,idle)) add_menu();
 		} else studio(W,H);
 		if (overlay) {
 			ui.click=click; ui.press=press; ui.down=down; ui.active=active;

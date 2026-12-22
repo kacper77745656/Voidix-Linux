@@ -1,7 +1,0 @@
-1500 click 314 328
-2000 move 800 500
-2100 wheel 400
-2200 wheel 400
-2300 wheel 400
-2400 wheel 400
-3000 shot /work/s-pw1.ppm

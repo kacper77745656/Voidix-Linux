@@ -130,13 +130,8 @@ static int frequency_x(int hz)
 static void equalizer(int x)
 {
 	static const char *views[]={"Simple","Graphic","Parametric"};
-	for (int i=0;i<3;i++) {
-		if (button(x+116*i,100,114,views[i],eq_view==i)) {
-			eq_view=i;
-			tools_scroll=0;
-			redraw();
-		}
-	}
+	int view=vui_choice(&ui,rect(x,100,346,34),views,3,eq_view,1,C_TILE);
+	if (view>=0) { eq_view=view; tools_scroll=0; redraw(); }
 	if (switch_control(x,140,"Bypass EQ",&knobs.bypass,1)) change_volume();
 	if (eq_view==SIMPLE_EQ) {
 		static const char *names[]={"Bass","Mid","Treble","Preamp"};
@@ -226,8 +221,9 @@ static void speed_page(int x,int changed)
 {
 	char buf[64];
 	text(x,97,346,28,"Speed & pitch",15,C_LIGHT,0);
-	if (button(x,129,172,"Independent",!tape) && tape) { tape=0; changed=1; }
-	if (button(x+174,129,172,"Vinyl",tape) && !tape) { tape=1; changed=1; }
+	static const char *const links[]={"Independent","Vinyl"};
+	int link=vui_choice(&ui,rect(x,129,346,34),links,2,tape,1,C_TILE);
+	if (link>=0 && link!=tape) { tape=link; changed=1; }
 	snprintf(buf,sizeof buf,"Speed   %.2fx",speed*.01);
 	changed|=slider(x,172,346,buf,&speed,50,200,100,1);
 	ticks(x,201,0);
@@ -311,28 +307,40 @@ static void sleep_due(struct vwin *w)
 	say("Sleep timer finished");
 }
 
-static void tools_page(int w,int bottom)
+static void tools_page(int x,int w,int bottom)
 {
-	text(28,56,w-64,38,"Settings",21,C_TEXT,0);
-	vui_scroll_begin(&ui,rect(16,104,w-32,bottom-104),SCL(330),&tools_scroll);
-	{
-		if (slider(28,116,w-56,"Crossfade sec",&crossfade,0,12,0,1) && playing) transport(current,position,1);
-		if (button(28,166,186,"Track ReplayGain",knobs.normalize)) { knobs.normalize^=1; change_volume(); }
-		text(226,166,w-260,34,"Uses track gain when available.",14,C_TEXT2,0);
-		text(28,225,w-56,36,deadline?"Sleep timer active":"Sleep timer",16,C_TEXT,0);
-		int minutes[]={15,30,45,60,0};
-		for (int i=0;i<5;i++) {
-			char label[24]="Off";
-			if (minutes[i]) snprintf(label,sizeof label,"%d min",minutes[i]);
-			if (button(28+i*106,270,100,label,0)) {
-				deadline=minutes[i]?vwin_now_ms()+minutes[i]*60000:0;
-				vwin_wake_at(ui.win,deadline); redraw();
-			}
-		}
-		if (button(28,338,165,"+ Add music",0)) browse();
-		if (lib.folders && button(206,338,190,"Stop watching folders",0)) {
-			lib.folders=0; watch_folders(); save();
-		}
+	static const char *const times[]={"Off","15 min","30 min","45 min","1 hour"};
+	static const int minutes[]={0,15,30,45,60};
+	static int timer;
+	int y=60;
+	vui_scroll_begin(&ui,rect(x-8,y,w+16,bottom-y),SCL(420),&tools_scroll);
+	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Playback");
+	y+=VUI_SECTION;
+	vui_card(&ui,rect(x,y,w,124));
+	char fade[40]="Crossfade   off";
+	if (crossfade) snprintf(fade,sizeof fade,"Crossfade   %d s",crossfade);
+	if (slider(x+16,y+14,w-32,fade,&crossfade,0,12,0,1) && playing) transport(current,position,1);
+	vui_divider(&ui,SCL(x+16),SCL(y+60),SCL(w-32));
+	text(x+16,y+70,w-90,24,"Even volume",15,C_TEXT,0);
+	text(x+16,y+93,w-90,20,"Uses the ReplayGain a song brings with it.",13,C_TEXT2,0);
+	if (vui_toggle(&ui,SCL(x+w-60),SCL(y+80),knobs.normalize,1)) { knobs.normalize^=1; change_volume(); }
+	y+=148;
+	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Sleep timer");
+	y+=VUI_SECTION;
+	vui_card(&ui,rect(x,y,w,66));
+	int c=vui_choice(&ui,rect(x+16,y+16,w-32,34),times,5,deadline?timer:0,1,C_TILE);
+	if (c>=0) {
+		timer=c;
+		deadline=c?vwin_now_ms()+minutes[c]*60000:0;
+		vwin_wake_at(ui.win,deadline); redraw();
+	}
+	y+=90;
+	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Library");
+	y+=VUI_SECTION;
+	vui_card(&ui,rect(x,y,w,66));
+	text(x+16,y,w-210,66,lib.folders?"New songs in watched folders are added by themselves.":"No watched folder",14,C_TEXT,0);
+	if (lib.folders && button(x+w-176,y+16,160,"Stop watching",0)) {
+		lib.folders=0; watch_folders(); save();
 	}
 	vui_scroll_end(&ui);
 }

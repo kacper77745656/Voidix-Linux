@@ -32,10 +32,10 @@ static struct vui ui;
 static struct vbase *db;
 static long long quit_at;
 
-#define NAV_W 208
+#define NAV_W LOOK_SIDEBAR
 #define TOOL_H rb_height()                           /* includes the document header and tabs */
 #define TAB_H 32
-#define NAVBAR_H 34
+#define NAVBAR_H 40
 #define ST_H 28
 #define ROW_H 28
 #define COL_W 170
@@ -702,20 +702,6 @@ static void frame(struct vk_canvas *c, int x, int y, int w, int h, int t, uint32
 	vk_rrect(c, (float)(x + w - t), (float)y, (float)t, (float)h, 0, col);
 }
 
-/* a name cut to fit `maxw` px with an ellipsis, so a long table name never ends in the middle of a letter */
-static const char *fit(const char *t, int weight, int px, int maxw, char *out, size_t n)
-{
-	if (vk_text_width(ui.font, weight, px, t) <= maxw) return t;
-	size_t len = strlen(t);
-	while (len > 1) {
-		len--;
-		while (len > 0 && ((unsigned char)t[len] & 0xC0) == 0x80) len--;
-		snprintf(out, n, "%.*s\xe2\x80\xa6", (int)len, t);
-		if (vk_text_width(ui.font, weight, px, out) <= maxw) return out;
-	}
-	return t;
-}
-
 static void toolbar(struct vk_canvas *c)
 {
 	int s = win->scale;
@@ -773,7 +759,7 @@ static void toolbar(struct vk_canvas *c)
 	if (rb_cmd(&ui,x+118,0,104,VK_ICON_UP,"Sort",popup==P_SORT || cur.sfield>=0,data))
 		open_popup(P_SORT,rb_rect(&ui,x+118,RB_FIRST,104,34));
 	r = rb_rect(&ui,x+118,RB_SECOND,104,34);
-	if (rb_cmd(&ui,x+118,1,110,VK_ICON_DATABASE,"Save view",popup==P_SAVEVIEW,data)) {
+	if (rb_cmd(&ui,x+118,1,110,VK_ICON_EYE,"Save view",popup==P_SAVEVIEW,data)) {
 		if (cur_saved >= 0) snprintf(view_name, sizeof view_name, "%s", db->v[cur_saved].name);
 		else snprintf(view_name, sizeof view_name, "View %d", db->nv + 1);
 		open_popup(P_SAVEVIEW, r);
@@ -794,84 +780,67 @@ static void toolbar(struct vk_canvas *c)
 	}
 }
 
+/* The cross at the end of a row of the left column, while the pointer is over the row: 1: clicked. */
+static int side_cross(struct vui_rect r, struct vui_rect *x)
+{
+	*x = R(r.x + r.w - s_(32), r.y + (r.h - s_(26)) / 2, s_(26), s_(26));
+	if (!vui_over(&ui, r)) return 0;
+	int click = vui_row(&ui, *x, 0, (float)s_(6));
+	vk_icon(ui.cv, VK_ICON_CLOSE, x->x + s_(5), x->y + s_(5), s_(16), vui_over(&ui, *x) ? C_TEXT : C_TEXT2);
+	return click;
+}
+
 static void navpane(struct vk_canvas *c)
 {
-	int w = s_(NAV_W), y0 = s_(TOOL_H);
-	vk_rrect(c, 0, (float)y0, (float)w, (float)(c->h - y0), 0, C_PANEL);
-	vk_rrect(c, (float)w, (float)y0, 1, (float)(c->h - y0), 0, C_LINE);
-	int y = y0 + s_(8);
-	vk_icon(c, VK_ICON_DATABASE, s_(12), y + s_(4), s_(18), C_TEXT2);
-	vui_text(&ui, s_(38), y, s_(26), "All Tables", s_(14), C_TEXT, VK_SEMIBOLD, w - s_(50));
-	y += s_(34);
-	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), 1, 0, C_LINE);
-	y += s_(8);
-	vui_text(&ui, s_(16), y, s_(20), "TABLES", s_(11), C_TEXT2, VK_SEMIBOLD, w);
-	y += s_(24);
-	for (int i = 0; i < db->nt; i++) {
-		struct vui_rect r = R(s_(8), y, w - s_(16), s_(32));
-		struct vui_rect tx = R(r.x + r.w - s_(30), r.y + s_(5), s_(22), s_(22));
-		int over_tx = vui_over(&ui, tx);
-		int open = 0, active = i == cur.table;
-		for (int k = 0; k < ntabs; k++) if (tabs[k].table == i) open = 1;
-		if (vui_row(&ui, r, active, (float)s_(8)) && !over_tx) go_open(i);
-		vk_icon(c, VK_ICON_SHEET, r.x + s_(8), r.y + s_(7), s_(18), active ? C_LIGHT : C_TEXT2);
-		{ char fb[VB_NAME + 8]; int nwd = r.w - s_(80); vui_text(&ui, r.x + s_(34), r.y, r.h, fit(db->t[i].name, active || open ? VK_SEMIBOLD : VK_REGULAR, s_(14), nwd, fb, sizeof fb), s_(14), C_TEXT, active || open ? VK_SEMIBOLD : VK_REGULAR, nwd); }
-		if (vui_over(&ui, r)) {
-			if (vui_row(&ui, tx, 0, (float)s_(6))) {     /* delete this table (asks first) */
-				if (i != cur.table) go_open(i);
-				if (popup == P_NONE && i == cur.table) { popup = P_DELTAB; pop_anchor = tx; }
-				return;
-			}
-			vk_icon(c, VK_ICON_CLOSE, tx.x + s_(3), tx.y + s_(3), s_(16), C_TEXT2);
-		} else {
-			char n[16];
-			snprintf(n, sizeof n, "%d", db->t[i].nrec);
-			int nw = vk_text_width(ui.font, VK_REGULAR, s_(12), n);
-			vui_text(&ui, r.x + r.w - s_(10) - nw, r.y, r.h, n, s_(12), C_TEXT2, VK_REGULAR, s_(60));
+	int y = s_(TOOL_H), design = mode == M_DESIGN;
+	vk_rrect(c, 0, (float)y, (float)s_(NAV_W), (float)(c->h - y), 0, C_PANEL);
+	vk_rrect(c, (float)s_(NAV_W), (float)y, 1, (float)(c->h - y), 0, C_LINE);
+	y += s_(4);
+	vui_side_title(&ui, y, "Tables");
+	y += s_(VUI_SIDE_TITLE);
+	struct vui_rect x;
+	for (int i = 0; i < db->nt; i++, y += s_(VUI_SIDE_STEP)) {
+		struct vui_rect r = vui_side_rect(&ui, y);
+		int over = vui_over(&ui, r);
+		char n[16];
+		snprintf(n, sizeof n, "%d", db->t[i].nrec);
+		if (vui_side_row(&ui, y, VK_ICON_SHEET, db->t[i].name, over ? "      " : n, i == cur.table)) go_open(i);
+		if (side_cross(r, &x)) {                         /* delete this table (asks first) */
+			if (i != cur.table) go_open(i);
+			if (popup == P_NONE && i == cur.table) { popup = P_DELTAB; pop_anchor = x; }
+			return;
 		}
-		y += s_(34);
 	}
-	y += s_(10);
-	vk_rrect(c, (float)s_(8), (float)y, (float)(w - s_(16)), 1, 0, C_LINE);
 	y += s_(8);
-	vui_text(&ui, s_(16), y, s_(20), "VIEWS", s_(11), C_TEXT2, VK_SEMIBOLD, w);
-	y += s_(24);
-	int design = mode == M_DESIGN;
-	struct vui_rect r = R(s_(8), y, w - s_(16), s_(30));
-	if (design) vui_text(&ui, r.x + s_(12), r.y, r.h, "All records", s_(13), C_OFF, VK_REGULAR, r.w - s_(20));
-	else {
-		if (vui_row(&ui, r, cur_saved < 0, (float)s_(8))) { int t = cur.table; view_all(t); }
-		vui_text(&ui, r.x + s_(12), r.y, r.h, "All records", s_(13), C_TEXT, cur_saved < 0 ? VK_SEMIBOLD : VK_REGULAR, r.w - s_(20));
-	}
-	y += s_(32);
+	vui_side_title(&ui, y, "Views");
+	y += s_(VUI_SIDE_TITLE);
+	/* (a table that is being designed shows no records: its views wait) */
+	int smx = ui.mx, smy = ui.my;
+	if (design) ui.mx = ui.my = -1;
+	if (vui_side_row(&ui, y, VK_ICON_LIST, "All records", NULL, !design && cur_saved < 0)) view_all(cur.table);
+	y += s_(VUI_SIDE_STEP);
 	for (int i = 0; i < db->nv; i++) {
 		if (db->v[i].table != cur.table) continue;
-		r = R(s_(8), y, w - s_(16), s_(30));
-		if (design) { vui_text(&ui, r.x + s_(12), r.y, r.h, db->v[i].name, s_(13), C_OFF, VK_REGULAR, r.w - s_(20)); y += s_(32); continue; }
-		struct vui_rect x = R(r.x + r.w - s_(28), r.y + s_(4), s_(22), s_(22));
-		int over_x = vui_over(&ui, x);
-		if (vui_row(&ui, r, cur_saved == i, (float)s_(8)) && !over_x) {
+		struct vui_rect r = vui_side_rect(&ui, y);
+		if (vui_side_row(&ui, y, VK_ICON_EYE, db->v[i].name, vui_over(&ui, r) ? "      " : NULL, !design && cur_saved == i)) {
 			cur = db->v[i];
 			cur_saved = i;
 			snprintf(search_buf, sizeof search_buf, "%s", cur.search);
 			sel = -1; scroll_px = 0; form_loaded = -1;
 			requery();
 		}
-		{ char fb[VB_NAME + 8]; int nwd = r.w - s_(44); vui_text(&ui, r.x + s_(12), r.y, r.h, fit(db->v[i].name, cur_saved == i ? VK_SEMIBOLD : VK_REGULAR, s_(13), nwd, fb, sizeof fb), s_(13), C_TEXT, cur_saved == i ? VK_SEMIBOLD : VK_REGULAR, nwd); }
-		if (vui_over(&ui, r)) {
-			if (vui_row(&ui, x, 0, (float)s_(6))) {      /* forget this view */
-				checkpoint();
-				memmove(&db->v[i], &db->v[i + 1], sizeof db->v[0] * (size_t)(db->nv - i - 1));
-				db->nv--;
-				for (int k = 0; k < ntabs; k++) { if (tabs[k].saved == i) tabs[k].saved = -1; else if (tabs[k].saved > i) tabs[k].saved--; }
-				if (cur_saved == i) cur_saved = -1; else if (cur_saved > i) cur_saved--;
-				changed();
-				return;
-			}
-			vk_icon(c, VK_ICON_CLOSE, x.x + s_(3), x.y + s_(3), s_(16), C_TEXT2);
+		if (side_cross(r, &x)) {                         /* forget this view */
+			checkpoint();
+			memmove(&db->v[i], &db->v[i + 1], sizeof db->v[0] * (size_t)(db->nv - i - 1));
+			db->nv--;
+			for (int k = 0; k < ntabs; k++) { if (tabs[k].saved == i) tabs[k].saved = -1; else if (tabs[k].saved > i) tabs[k].saved--; }
+			if (cur_saved == i) cur_saved = -1; else if (cur_saved > i) cur_saved--;
+			changed();
+			break;
 		}
-		y += s_(32);
+		y += s_(VUI_SIDE_STEP);
 	}
+	ui.mx = smx; ui.my = smy;
 }
 
 static void tabstrip(struct vk_canvas *c)
@@ -1027,7 +996,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 			show_cell();
 		}
 		if (vui_row(&ui, ar, 0, (float)s_(4))) { if (!commit_edit()) return; selc = k; open_dropdown(DD_COLTYPE, k, 0, r); return; }
-		vk_text(c, ui.font, VK_REGULAR, s_(11), ar.x + s_(8), y0, hh, "v", over_ar ? C_TEXT : C_OFF, s_(14));
+		vk_icon(c, VK_ICON_DOWN, ar.x + s_(4), y0 + (hh - s_(14)) / 2, s_(14), over_ar ? C_TEXT : C_OFF);
 		char h[96];
 		snprintf(h, sizeof h, "%s%s", t->f[k].name, cur.sfield == k ? (cur.sdesc ? "  \xe2\x86\x93" : "  \xe2\x86\x91") : "");
 		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), cx + s_(8), y0, hh, h, C_TEXT, cw - s_(38));
@@ -1137,7 +1106,7 @@ static void design(struct vk_canvas *c, int x0, int y0, int W, int H)
 		struct vui_rect tr = R(c2, y, s_(150), rh);
 		if (vui_row(&ui, tr, 0, 0)) { ed_sel = k; vui_focus(&ui, -1); open_dropdown(DD_TYPE, k, 0, tr); }
 		vk_text(c, ui.font, VK_REGULAR, s_(13), c2 + s_(8), y, rh, vb_type_name[f->type], C_TEXT, s_(110));
-		vk_text(c, ui.font, VK_REGULAR, s_(11), c2 + s_(150) - s_(22), y, rh, "v", C_TEXT2, s_(14));
+		vk_icon(c, VK_ICON_DOWN, c2 + s_(150) - s_(24), y + (rh - s_(14)) / 2, s_(14), C_TEXT2);
 	}
 	/* Field Properties of the selected field */
 	vk_rrect(c, (float)x0, (float)pt, (float)W, (float)(H - (pt - y0)), 0, C_PANEL);
@@ -1168,13 +1137,11 @@ static void navigator(struct vk_canvas *c, int x0, int y0, int W)
 	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)h, 0, C_PANEL);
 	vk_rrect(c, (float)x0, (float)y0, (float)W, 1, 0, C_LINE);
 	query();
-	int p = sel >= 0 ? pos_of(sel) : -1, x = x0 + s_(10), y = y0 + s_(4), bh = h - s_(8), bw = s_(34);
-	vui_text(&ui, x, y, bh, "Record", s_(13), C_TEXT2, VK_REGULAR, s_(60));
-	x += s_(64);
-	if (vui_button(&ui, R(x, y, bw, bh), "|<", 0, nidx > 0 && p != 0)) show_pos(0);
-	x += bw + s_(3);
-	if (vui_button(&ui, R(x, y, bw, bh), "<", 0, nidx > 0 && p != 0)) show_pos(p < 0 ? 0 : p - 1);
-	x += bw + s_(6);
+	int p = sel >= 0 ? pos_of(sel) : -1, x = x0 + s_(10), y = y0 + s_(4), bh = h - s_(8), bw = s_(32);
+	if (vui_icon(&ui, R(x, y, bw, bh), VK_ICON_FIRST, nidx > 0 && p != 0)) show_pos(0);
+	x += bw;
+	if (vui_icon(&ui, R(x, y, bw, bh), VK_ICON_LEFT, nidx > 0 && p != 0)) show_pos(p < 0 ? 0 : p - 1);
+	x += bw + s_(4);
 	char pos[64];
 	if (p >= 0) snprintf(pos, sizeof pos, "%d of %d", p + 1, nidx);
 	else if (!nidx) snprintf(pos,sizeof pos,"No records");
@@ -1182,23 +1149,23 @@ static void navigator(struct vk_canvas *c, int x0, int y0, int W)
 	int pw = s_(100);
 	vk_rrect_border(c, (float)x, (float)y, (float)pw, (float)bh, (float)s_(6), 1, C_FIELD, C_BORDER);
 	label(c, R(x, y, pw, bh), pos, C_TEXT);
-	x += pw + s_(6);
-	if (vui_button(&ui, R(x, y, bw, bh), ">", 0, nidx > 0 && (p < 0 || p + 1 < nidx))) show_pos(p + 1);
-	x += bw + s_(3);
-	if (vui_button(&ui, R(x, y, bw, bh), ">|", 0, nidx > 0 && p != nidx - 1)) show_pos(nidx - 1);
-	x += bw + s_(3);
-	if (vui_button(&ui, R(x, y, s_(64), bh), "+ New", 0, 1)) cmd_new_record();
-	x += s_(76);
+	x += pw + s_(4);
+	if (vui_icon(&ui, R(x, y, bw, bh), VK_ICON_RIGHT, nidx > 0 && (p < 0 || p + 1 < nidx))) show_pos(p + 1);
+	x += bw;
+	if (vui_icon(&ui, R(x, y, bw, bh), VK_ICON_LAST, nidx > 0 && p != nidx - 1)) show_pos(nidx - 1);
+	x += bw + s_(6);
+	if (vui_tool(&ui, &x, y + (bh - s_(36)) / 2, VK_ICON_PLUS, "New record", 1, 0)) cmd_new_record();
+	x += s_(12);
 	int filtered = cur.ffield >= 0 && cur.fval[0];
 	const char *fl = filtered ? "Filtered" : "All records";
 	int fw = vk_text_width(ui.font, filtered ? VK_SEMIBOLD : VK_REGULAR, s_(13), fl);
-	vui_text(&ui, x, y, bh, fl, s_(13), filtered ? C_ACCENT : C_TEXT2, filtered ? VK_SEMIBOLD : VK_REGULAR, fw + s_(4));
+	vui_text(&ui, x, y, bh, fl, s_(13), filtered ? C_LIGHT : C_TEXT2, filtered ? VK_SEMIBOLD : VK_REGULAR, fw + s_(4));
 	x += fw + s_(20);
 	int sw = x0 + W - x - s_(10);
 	if (sw > s_(300)) sw = s_(300);
 	if (sw > s_(80)) {
 		search_fid = ui.nid;
-		vui_field(&ui, R(x, y, sw, bh), search_buf, sizeof search_buf, 0, sw > s_(172) ? "Find record  (Ctrl+F)" : "Find");
+		vui_search(&ui, R(x0 + W - sw - s_(10), y, sw, bh), search_buf, sizeof search_buf, sw > s_(172) ? "Find a record" : "Find", "Ctrl+F");
 		if (strcmp(search_buf, cur.search)) { snprintf(cur.search, sizeof cur.search, "%s", search_buf); requery(); scroll_px = 0; }
 	}
 }
@@ -1281,10 +1248,10 @@ static void draw_popup(struct vk_canvas *c)
 {
 	(void)c;
 	if (popup == P_NONE) return;
-	int s = win->scale, px, py, pw, ph;
+	int px, py, pw, ph;
 	pop_geom(&px, &py, &pw, &ph);
 	struct vb_table *t = T();
-	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
+	vui_popup(&ui, R(px, py, pw, ph));
 	int x = px + s_(14), y = py + s_(10), w = pw - s_(28);
 	if (popup == P_MENU) {
 		static const char *const items[5] = { "New", "Open...", "Save", "Save as...", "Export this table to CSV (.csv)..." };

@@ -925,8 +925,10 @@ char *vs_save(const struct vsheet *s, size_t *n)
 	for (int c = 0; c < VS_COLS; c++) if (s->colw[c] != VS_COLW) { vs_colname(c, cn); vbuf_printf(&b, "width %s %d\n", cn, s->colw[c]); }
 	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
 	if (!v) return NULL;
-	memcpy(v, s->cells, sizeof *v * (size_t)s->n);
-	qsort(v, (size_t)s->n, sizeof *v, cell_order);
+	if (s->n) {
+		memcpy(v, s->cells, sizeof *v * (size_t)s->n);
+		qsort(v, (size_t)s->n, sizeof *v, cell_order);
+	}
 	for (int i = 0; i < s->n; i++) {
 		const struct vs_cell *cl = v[i];
 		if ((!cl->src || !cl->src[0]) && fmt_plain(&cl->f)) continue;
@@ -1076,8 +1078,10 @@ char *vs_xlsx(const struct vsheet *s, size_t *n)
 {
 	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
 	if (!v) return NULL;
-	memcpy(v, s->cells, sizeof *v * (size_t)s->n);
-	qsort(v, (size_t)s->n, sizeof *v, cell_order);
+	if (s->n) {
+		memcpy(v, s->cells, sizeof *v * (size_t)s->n);
+		qsort(v, (size_t)s->n, sizeof *v, cell_order);
+	}
 	/* the styles in use: xf 0 is the plain one */
 	struct vs_fmt xf[MAX_XF];
 	int nxf = 1;

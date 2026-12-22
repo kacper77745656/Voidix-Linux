@@ -894,12 +894,10 @@ static void draw_menu(struct vk_canvas *c)
 	vk_fill(c, C_BG);
 	int M = S_(LOOK_GROUP), W = c->w - 2 * M;
 	if (W > S_(LOOK_WIDTH(360))) { W = S_(LOOK_WIDTH(360)); M = (c->w - W) / 2; }
-	/* the window buttons on the title's line, its free part moves the window (the look redesign, 2026-12-15) */
-	vui_top_row(&ui, R(0, 0, c->w, S_(LOOK_TOP)));
-	vui_text(&ui, S_(LOOK_DOTS_W), S_(9), S_(30), "Screen Recorder", S_(15), C_TEXT, VK_SEMIBOLD, c->w - S_(LOOK_DOTS_W) - S_(LOOK_GROUP));
+	vui_header(&ui, "Screen Recorder", 0);
 	static const char *const pages[] = { "Screenshot", "Record screen", "Audio Recorder" };
 	int busy = recording() || mode != M_MENU;                 /* (the page stays while something runs on it) */
-	int picked = vui_choice(&ui, R(M, S_(57), W, S_(34)), pages, 3, page, !busy, C_PANEL);
+	int picked = vui_choice(&ui, R(M, S_(LOOK_TOP + 13), W, S_(34)), pages, 3, page, !busy, C_PANEL);
 	if (picked >= 0 && !busy) page = picked;
 	if (page == P_SHOT) page_shot(M, W);
 	else if (page == P_VIDEO) page_video(M, W);

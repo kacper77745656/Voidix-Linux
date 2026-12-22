@@ -815,7 +815,7 @@ static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){
 
 static void tile(int x, int y, int w, int h, const char *label, const char *value, const char *sub)
 {
-	vk_soft_rect(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, 19), C_PANEL);
+	vui_card(&ui, R(x, y, w, h));
 	int px = x + S(&ui, LOOK_INSET), pw = w - S(&ui, 2 * LOOK_INSET);
 	vui_text(&ui, px, y + S(&ui, 10), S(&ui, 18), label, S(&ui, 12), C_TEXT2, VK_SEMIBOLD, pw);
 	vui_text(&ui, px, y + S(&ui, 30), S(&ui, 30), value, S(&ui, LOOK_GROUP), C_TEXT, VK_SEMIBOLD, pw);
@@ -825,7 +825,7 @@ static void tile(int x, int y, int w, int h, const char *label, const char *valu
 static void draw_tiles(int x, int y, int w, int *bottom)
 {
 	char v[6][64], s[6][64];
-	const char *lab[6] = { "CPU", "Memory", "Disk", "Network", "GPU", "Temperature" };
+	const char *lab[6] = { "CPU", "Memory", "Disk read", "Network down", "GPU", "Temperature" };
 	if (samples > 1) snprintf(v[0], sizeof v[0], "%.0f%%", tot.cpu); else snprintf(v[0], sizeof v[0], "...");
 	if (tot.fmax_ghz > 0) snprintf(s[0], sizeof s[0], "fastest core %.1f GHz \xc2\xb7 %ld cores", tot.fmax_ghz, ncpu);
 	else snprintf(s[0], sizeof s[0], "%ld cores", ncpu);
@@ -833,16 +833,16 @@ static void draw_tiles(int x, int y, int w, int *bottom)
 	char t[48];
 	fmt_bytes(t, sizeof t, (double)tot.mem_total_kb * 1024);
 	snprintf(s[1], sizeof s[1], "of %s", t);
-	fmt_rate(t, sizeof t, tot.disk_rd); snprintf(v[2], sizeof v[2], "R %s", t);
-	fmt_rate(t, sizeof t, tot.disk_wr); snprintf(s[2], sizeof s[2], "W %s", t);
-	fmt_rate(t, sizeof t, tot.net_down); snprintf(v[3], sizeof v[3], "Down %s", t);
+	fmt_rate(v[2], sizeof v[2], tot.disk_rd);
+	fmt_rate(t, sizeof t, tot.disk_wr); snprintf(s[2], sizeof s[2], "Write %s", t);
+	fmt_rate(v[3], sizeof v[3], tot.net_down);
 	fmt_rate(t, sizeof t, tot.net_up); snprintf(s[3], sizeof s[3], "Up %s", t);
 	if (tot.gpu >= 0) snprintf(v[4], sizeof v[4], "%.0f%%", tot.gpu); else snprintf(v[4], sizeof v[4], samples > 1 ? "-" : "...");
 	snprintf(s[4], sizeof s[4], "%s", tot.gpu >= 0 ? "busiest engine" : samples > 1 ? "no app uses it" : "");
 	if (tot.temp > -200) snprintf(v[5], sizeof v[5], "%.0f °C", tot.temp); else snprintf(v[5], sizeof v[5], "-");
 	snprintf(s[5], sizeof s[5], "processor");
 	int gap = S(&ui, LOOK_GAP), per = 6;
-	if ((w - 5 * gap) / 6 < S(&ui, 190)) per = 3;                 /* the rates need room ("R 588.3 MB/s"): two rows of three */
+	if ((w - 5 * gap) / 6 < S(&ui, 190)) per = 3;                 /* the lines under the numbers need room: two rows of three */
 	int tw = (w - (per - 1) * gap) / per, th = S(&ui, 88);
 	for (int i = 0; i < 6; i++) {
 		int cx = x + (i % per) * (tw + gap), cy = y + (i / per) * (th + gap);
@@ -871,6 +871,7 @@ static void header(struct cols c, int y)
 	int xs[5] = { c.name, c.cpu, c.mem, c.disk, c.net };
 	int ws[5] = { c.cpu - c.name, c.mem - c.cpu, c.disk - c.mem, c.net - c.disk, c.end - c.net };
 	for (int k = 0; k < 5; k++) {
+		if (ws[k] <= 0) continue;                     /* left out (draw_whole) */
 		struct vui_rect r = R(xs[k] - S(&ui, 6), y, ws[k], S(&ui, 30));
 		if (vui_row(&ui, r, 0, (float)S(&ui, 6))) { reversed = sort_col == k && !reversed; sort_col = k; list_off = 0; vwin_redraw(win); }
 		char lab[64];
@@ -943,8 +944,8 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 		y += rh;
 		if (i) vui_divider(&ui, c.name, ry, c.right - c.name);
 		/* a click on the row (not on its End button) opens or closes the list of its processes */
-		if (vui_row(&ui, R(c.name - S(&ui, 14), ry + S(&ui, 2), c.end - c.name + S(&ui, 14), rh - S(&ui, 4)), w->open, (float)S(&ui, 6))) w->open = !w->open;
-		vui_text(&ui, c.name - S(&ui, 12), ry, rh, w->open ? "\xe2\x96\xbc" : "\xe2\x96\xb6", S(&ui, 8), C_TEXT2, VK_REGULAR, S(&ui, 12));
+		if (vui_row(&ui, R(c.name - S(&ui, 18), ry + S(&ui, 2), c.right - c.name + S(&ui, 24), rh - S(&ui, 4)), w->open, (float)S(&ui, 10))) w->open = !w->open;
+		vk_icon(ui.cv, w->open ? VK_ICON_DOWN : VK_ICON_RIGHT, VX(&ui, c.name - S(&ui, 17)), VY(&ui, ry + (rh - S(&ui, 14)) / 2), S(&ui, 14), C_TEXT2);
 		int isz = S(&ui, 22), tx = c.name;
 		if (!service) {
 			int ic = w->icon != VK_ICON_NONE ? w->icon : VK_ICON_APP;
@@ -961,9 +962,9 @@ static int draw_rows(struct cols c, int y, const int *idx, int k, int service)
 		fmt_rate(b2, sizeof b2, w->wr);
 		char d2[120];
 		snprintf(d2, sizeof d2, "%s / %s", b, b2);
-		vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.net - c.disk);
+		if (c.net > c.disk) vui_text(&ui, c.disk, ry, rh, d2, S(&ui, 13), (w->rd + w->wr) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.net - c.disk);
 		fmt_net(d2, sizeof d2, w);
-		vui_text(&ui, c.net, ry, rh, d2, S(&ui, 13), (w->down + w->up) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.net);
+		if (c.end > c.net) vui_text(&ui, c.net, ry, rh, d2, S(&ui, 13), (w->down + w->up) >= 1e6 ? C_LIGHT : C_TEXT2, VK_REGULAR, c.end - c.net);
 		if (w->open) y = draw_details(c, y, idx[i]);
 		if (service || !strcmp(w->key, "activity")) continue;
 		int bh = S(&ui, 28), by = ry + (rh - bh) / 2;
@@ -985,18 +986,18 @@ static int draw_list(struct cols c, struct vui_rect area, int w)
 {
 	const int *idx;
 	int ly = area.y + S(&ui, 6);
-	vui_text(&ui, c.name, ly, S(&ui, 24), "APPS", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "Apps", S(&ui, 13), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
 	int k = list_rows(0, &idx);
 	if (!k) { vui_text(&ui, c.name, ly, S(&ui, 36), "No apps running.", S(&ui, 13), C_TEXT2, VK_REGULAR, w); ly += S(&ui, 36); }
 	else ly = draw_rows(c, ly, idx, k, 0);
 	ly += S(&ui, 14);
-	vui_text(&ui, c.name, ly, S(&ui, 24), "VOIDIX SERVICES", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "Voidix services", S(&ui, 13), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
 	k = list_rows(1, &idx);
 	ly = draw_rows(c, ly, idx, k, 1);
 	ly += S(&ui, 14);
-	vui_text(&ui, c.name, ly, S(&ui, 24), "SYSTEM (MEMORY NO APP OR SERVICE OWNS)", S(&ui, 11), C_TEXT2, VK_SEMIBOLD, w);
+	vui_text(&ui, c.name, ly, S(&ui, 24), "System (memory no app or service owns)", S(&ui, 13), C_TEXT2, VK_SEMIBOLD, w);
 	ly += S(&ui, 24);
 	const char *sn[4] = { "Graphics memory", "Kernel", "Other (caches, small programs)", "Graphics cache (given back when needed)" };
 	long long sv[4] = { sys_graphics_kb, sys_kernel_kb, sys_other_kb, sys_gcache_kb };
@@ -1009,8 +1010,8 @@ static int draw_list(struct cols c, struct vui_rect area, int w)
 		char b[48];
 		fmt_bytes(b, sizeof b, (double)sv[i] * 1024);
 		vui_text(&ui, c.mem, ry, rh, b, S(&ui, 14), dim ? C_TEXT2 : C_TEXT, VK_REGULAR, c.disk - c.mem);
-		vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.net - c.disk);
-		vui_text(&ui, c.net, ry, rh, "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.net);
+		if (c.net > c.disk) vui_text(&ui, c.disk, ry, rh, dim ? "not counted" : "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.net - c.disk);
+		if (c.end > c.net) vui_text(&ui, c.net, ry, rh, "-", S(&ui, 13), C_TEXT2, VK_REGULAR, c.end - c.net);
 	}
 	ly += nsys * rh;
 	return ly - area.y + S(&ui, 12);
@@ -1201,17 +1202,12 @@ static void draw_whole(struct vk_canvas *cv)
 {
 	int had_input = ui.had_input;
 	vk_fill(cv, C_BG);
-	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, 7);
-	/* the window buttons on the title's line, as near the corner as Terminal's;
-	   its free part moves the window */
-	vk_rrect(cv,0,0,cv->w,S(&ui,LOOK_TOP),0,C_PANEL);
-	vui_top_row(&ui, R(0, 0, cv->w, S(&ui, LOOK_TOP)));
-	vui_text(&ui, S(&ui, LOOK_DOTS_W), y, S(&ui, 34), "Activity", S(&ui, 15), C_TEXT, VK_SEMIBOLD, cv->w - S(&ui, LOOK_DOTS_W) - pad);
-	if (vui_button(&ui,R(cv->w-pad-S(&ui,122),y,S(&ui,122),S(&ui,34)),"Refresh  (F5)",0,1)) {
+	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, LOOK_TOP + LOOK_INSET);
+	vui_header(&ui, "Activity", 0);
+	if (vui_icon(&ui, R(cv->w - S(&ui, 44), S(&ui, 8), S(&ui, 32), S(&ui, 32)), VK_ICON_RESTART, 1)) {      /* (or F5) */
 		next_at = vwin_now_ms();
 		schedule_timer(win);
 	}
-	y += S(&ui, 54);
 	int bottom;
 	draw_tiles(x, y, w, &bottom);
 	y = bottom + S(&ui, 6);
@@ -1219,8 +1215,10 @@ static void draw_whole(struct vk_canvas *cv)
 	c.name = x + S(&ui, 14);
 	c.right = x + w - S(&ui, 14);
 	c.end = c.right - S(&ui, 144);                                 /* room for "Cancel  End" (the columns do not move) */
-	c.net = c.end - S(&ui, 170);
-	c.disk = c.net - S(&ui, 170);
+	/* The names need room: a narrow window leaves out the network column, then the disk's. */
+	int rate = S(&ui, 170), room = c.end - S(&ui, 180) - c.name - S(&ui, 180);
+	c.net = c.end - (room >= 2 * rate ? rate : 0);
+	c.disk = c.net - (room >= rate ? rate : 0);
 	c.mem = c.disk - S(&ui, 100);
 	c.cpu = c.mem - S(&ui, 80);
 	header(c, y);

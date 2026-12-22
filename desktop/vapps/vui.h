@@ -93,6 +93,8 @@ int vui_choice(struct vui *ui, struct vui_rect r, const char *const *labels, int
 int vui_toggle(struct vui *ui, int x, int y, int on, int enabled);
 /* Outlined action tile. The caller draws the icon and labels. */
 int vui_tile(struct vui *ui, struct vui_rect r, int radius);
+/* A button that is only an icon (VK_ICON_*), 20 px, on nothing until the pointer is over it. */
+int vui_icon(struct vui *ui, struct vui_rect r, int icon, int enabled);
 /* A row that can be clicked (selection lists): hover fill, `selected` fill. Returns 1 when clicked. */
 int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius);
 /* The app menu button: three dots in a column, always at the top right of the top bar. `open` draws it pressed while its popup is shown. Returns 1 when clicked. */
@@ -102,6 +104,10 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max);
 /* A text field. Returns 1 when Enter was pressed in it, -1 when Escape was. `password` shows dots.
    The field takes the keys while it has the focus (click it to give it the focus; vui_focus sets it from code). */
 int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint);
+/* A search field, the same in every app: a magnifier, `hint`, and while it is empty the shortcut at the right (`keys`, NULL:
+   none); with text a cross that clears it. Esc clears it and gives the keys back. Returns as vui_field; the app compares the
+   text to see what changed. */
+int vui_search(struct vui *ui, struct vui_rect r, char *buf, size_t cap, const char *hint, const char *keys);
 /* The same for text on the heap, of the size it needs: *buf (malloc'd, or vk_nothing with *cap 0) grows as it is typed into,
    up to max bytes with its 0. vui_buf_set puts a text in (at most max - 1 bytes of it; max 0: all), vui_buf_free gives the
    room back (*buf becomes vk_nothing). (2026-12-06) */
@@ -135,5 +141,38 @@ void vui_divider(struct vui *ui, int x, int y, int w);
    vui_top_area: the same, with the buttons centred in the top dots_h of r (r can be taller: the whole head of the app). */
 void vui_top_row(struct vui *ui, struct vui_rect r);
 void vui_top_area(struct vui *ui, struct vui_rect r, int dots_h);
+
+/* The frame of an app (2026-12-22; before, every app drew its own, all a little different): a strip of C_PANEL across the
+   top, LOOK_TOP high, with the window buttons and the app's name, and where it has places or pages a column of C_PANEL at the
+   left, LOOK_SIDEBAR wide, down to `bottom`. vui_header is called where vui_top_row would be; a press on nothing moves the
+   window as far down as `head` (px; 0: the strip). */
+void vui_header(struct vui *ui, const char *name, int head);
+void vui_title(struct vui *ui, const char *name, int head);       /* the same on what is drawn already, without the strip */
+/* The tools under the strip, a row 36 high: an icon and a word, with its left at *x, which moves on to the next one's place.
+   compact: the words alone, a little smaller. vui_tool_gap: a thin line between two groups of them. */
+int vui_tool(struct vui *ui, int *x, int y, int icon, const char *label, int enabled, int compact);
+void vui_tool_gap(struct vui *ui, int *x, int y);
+/* The box of a menu or a list of choices that opens over the window, and a row in it (VUI_MENU_ROW high; mark: a dot before
+   the choice that is set, and room for it before the others; -1: no choices). 1: clicked. */
+#define VUI_MENU_ROW 34
+void vui_popup(struct vui *ui, struct vui_rect r);
+int vui_popup_row(struct vui *ui, struct vui_rect r, int icon, const char *label, int mark, int enabled);
+void vui_side(struct vui *ui, int bottom);
+/* A row of the column at y: icon (VK_ICON_NONE: none), name, and at the right a small note (NULL: none). Rows are
+   VUI_SIDE_ROW high, one every VUI_SIDE_STEP; the first at VUI_SIDE_TOP is level with a bar of buttons beside it. 1: clicked.
+   vui_side_rect: its place. vui_side_title: the name of a group of rows, VUI_SIDE_TITLE high. */
+#define VUI_SIDE_TOP 51
+#define VUI_SIDE_ROW 38
+#define VUI_SIDE_STEP 40
+#define VUI_SIDE_TITLE 30
+struct vui_rect vui_side_rect(struct vui *ui, int y);
+int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *note, int selected);
+void vui_side_title(struct vui *ui, int y, const char *name);
+/* The name over a group of settings, 28 high, and the card they lie on. */
+#define VUI_SECTION 28
+void vui_section(struct vui *ui, int x, int y, int w, const char *name);
+void vui_card(struct vui *ui, struct vui_rect r);
+/* How a slider looks: a line from x, w long, filled up to `at`, with a knob. */
+void vui_track(struct vui *ui, int x, int cy, int w, int at, int held);
 
 #endif

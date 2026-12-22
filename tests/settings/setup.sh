@@ -18,5 +18,4 @@ echo 73 > $R/sys/class/power_supply/BAT0/capacity
 echo Discharging > $R/sys/class/power_supply/BAT0/status
 echo Battery > $R/sys/class/power_supply/BAT0/type
 cp $HERE/scripts/*.txt $V/work/ 2>/dev/null
-cp $HERE/vdiskpw-fake $V/work/ 2>/dev/null
 exit 0

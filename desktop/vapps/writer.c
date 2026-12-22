@@ -2044,7 +2044,7 @@ static void draw_popup(struct vk_canvas *c)
 		int sw = 30 * s, pw = 4 * sw + 5 * 6 * s, ph = 2 * sw + 3 * 6 * s;
 		int px = pa.x, py = pa.y + pa.h + 4 * s;
 		if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
-		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
+		vui_popup(&ui, R(px, py, pw, ph));
 		int pick = -1;
 		for (int i = 0; i < WD_NCOLOURS; i++) {
 			struct vui_rect r = R(px + 6 * s + (i % 4) * (sw + 6 * s), py + 6 * s + (i / 4) * (sw + 6 * s), sw, sw);
@@ -2057,20 +2057,15 @@ static void draw_popup(struct vk_canvas *c)
 		pop_size(&pw, &ph, &n);
 		int px = pa.x, py = pa.y + pa.h + 4 * s;
 		if (px + pw > c->w - 6 * s) px = c->w - pw - 6 * s;
-		vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
+		vui_popup(&ui, R(px, py, pw, ph));
 		int pick = -1;
 		for (int i = 0; i < n; i++) {
 			struct vui_rect r = R(px + 4 * s, py + 4 * s + i * ih, pw - 8 * s, ih);
 			int cur = popup == P_SPACE ? (i == 0 ? 100 : i == 1 ? 115 : i == 2 ? 150 : 200) == in.spacing : 0;
-			if (vui_row(&ui, r, cur, (float)(6 * s))) pick = i;
-			if (popup == P_MENU) {
-				const char *l[] = { "Save as...", "Export to Word (.docx)...", dark ? "Light mode" : "Dark mode",
-				                    "Find…   Ctrl+F", "Replace…   Ctrl+H" };
-				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
-			} else {
-				static const char *const l[4] = { "1.0", "1.15", "1.5", "2.0" };
-				vui_text(&ui, r.x + 12 * s, r.y, r.h, l[i], 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
-			}
+			const char *const menu[] = { "Save as...", "Export to Word (.docx)...", dark ? "Light mode" : "Dark mode",
+			                             "Find...   Ctrl+F", "Replace...   Ctrl+H" };
+			static const char *const spaces[4] = { "1.0", "1.15", "1.5", "2.0" };
+			if (vui_popup_row(&ui, r, VK_ICON_NONE, popup == P_MENU ? menu[i] : spaces[i], popup == P_SPACE ? cur : -1, 1)) pick = i;
 		}
 		if (pick >= 0) {
 			int which = popup;

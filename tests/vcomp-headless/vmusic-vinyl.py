@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="vmusic-vinyl.") as name:
     plugin = os.getenv("VA_PLUGIN", "/usr/lib/alsa-lib/libasound_module_pcm_voidix.so")
     (root / "alsa").write_text(f'pcm_type.voidix {{ lib "{plugin}" }}\n' +
                              Path("core/vaudio/asound.conf").read_text())
-    (root / "script").write_text(f"""350 click 212 742
+    (root / "script").write_text(f"""350 click 46 850
 1500 shot {root}/playing.ppm
 2600 key 57
 3000 shot {root}/pause1.ppm
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="vmusic-vinyl.") as name:
     env = dict(os.environ, HOME=name, XDG_RUNTIME_DIR=str(root / "sock"),
                WAYLAND_DISPLAY="wayland-0", HH_LOOK=name, VWIN_LOOK_DIR=name,
                ALSA_CONFIG_PATH=str(root / "alsa"), VAUDIO_SOCKET=str(root / "va"),
-               HH_SCALE=str(scale))
+               HH_SCALE=str(scale), HH_OPENMAX="1")
     with open(root / "mixer.log", "w") as mixer_log, open(root / "trace", "w") as trace:
         mixer = subprocess.Popen([os.getenv("VA", "/usr/bin/vaudio"), "--listen", root / "va",
                                   "--sink32", root / "out", "--app", "vmusic",

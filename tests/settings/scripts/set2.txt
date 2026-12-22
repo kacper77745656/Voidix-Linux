@@ -1,9 +1,0 @@
-1500 click 867 510
-1800 click 1107 382
-2200 shot /work/s-apps1.ppm
-2400 click 314 232
-3200 shot /work/s-wifi0.ppm
-3400 click 314 281
-3800 shot /work/s-disp.ppm
-4000 click 314 328
-4400 shot /work/s-power.ppm

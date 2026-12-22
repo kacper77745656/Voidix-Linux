@@ -11,21 +11,21 @@ cp /usr/share/voidix/wallpapers/smoke.thumb "$art/"
 printf 'palette 4\nanim off\nmaxgap 0\nwallpaper smoke\n' > "$look/look"
 cat > "$d/script" <<SCRIPT
 400 shot $d/centre.ppm
-500 click 403 273
+500 click 376 312
 750 shot $d/pills.ppm
-850 click 880 273
+850 click 876 312
 1100 shot $d/left.ppm
-1200 down 915 333
+1200 down 914 371
 1300 up
-1400 down 915 379
+1400 down 914 417
 1500 up
-1600 down 435 425
+1600 down 399 463
 1700 up
-1850 click 955 484
+1850 click 959 522
 2050 shot $d/hidden.ppm
-2150 move 550 239
+2150 move 550 278
 2350 shot $d/shown.ppm
-2450 move 550 180
+2450 move 550 219
 2650 shot $d/away.ppm
 2800 quit
 SCRIPT
@@ -50,9 +50,9 @@ def region(name,x,y,w,h):
     width = int(dims.split()[0])
     # hh draws in logical pixels with the physical framebuffer stride.
     return b''.join(buf[3*(width*i+x):3*(width*i+x+w)] for i in range(y,y+h))
-assert len(set(region('centre',310,95,660,75))) > 8, 'wallpaper missing'
+assert len(set(region('centre',310,134,660,75))) > 8, 'wallpaper missing'
 def bar(name):
-    return region(name,300,183,680,55)
+    return region(name,300,222,680,55)
 assert len({bar(name) for name in ('centre','pills','left')}) == 3
 assert bar('hidden') == bar('away') != bar('shown'), 'hover reveal'
 print('Desktop bar layouts, wallpaper, sliders, saved values and auto-hide passed')

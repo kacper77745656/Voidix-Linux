@@ -1,6 +1,0 @@
-#!/usr/bin/sh
-read old; read new
-echo "$old|$new" > /work/socks/diskpw.txt
-sleep 1.5
-[ "$old" = oldpass ] || { echo "The current password is wrong."; exit 1; }
-exit 0

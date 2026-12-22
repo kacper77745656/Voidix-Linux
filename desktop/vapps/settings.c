@@ -221,6 +221,26 @@ struct app {
 	int trusted, net, bg;                 /* what the settings files say: read when the list is loaded and after a change made
 	                                         here, not for every picture (net: 1 allowed, 0 denied, -1 never asked) */
 };
+/* The app icons that are files (Chromium's, Homelab's), at the size they are shown: read once each. */
+static struct app_pic { char path[128]; int px; struct vk_image *im; } *app_pics;
+static int napp_pics, app_pics_cap;
+
+static const struct vk_image *app_picture(const char *file, int px)
+{
+	for (int i = 0; i < napp_pics; i++) if (app_pics[i].px == px && !strcmp(app_pics[i].path, file)) return app_pics[i].im;
+	struct app_pic *g = vk_grow(app_pics, &app_pics_cap, napp_pics + 1, sizeof *app_pics);
+	if (!g) return NULL;
+	app_pics = g;
+	struct app_pic *p = &app_pics[napp_pics++];
+	snprintf(p->path, sizeof p->path, "%s", file);
+	p->px = px;
+	char err[128];
+	struct vk_image *im = vk_png_load(path("%s", file), err, sizeof err);
+	p->im = im ? vk_image_scaled(im, px, px) : NULL;     /* (NULL is kept too: the letter is drawn, the file not tried again) */
+	vk_image_free(im);
+	return p->im;
+}
+
 static struct app *apps;                  /* every app file, by name (grows as needed; before 2026-12-06 64, the rest not shown) */
 static int napps, apps_cap;
 static char confirm_id[64];                /* the app whose "Trust" is being confirmed */
@@ -705,30 +725,28 @@ static void mark_setting(const char *label, int y)
 	vk_rrect(ui.cv, VX(&ui, target_x), VY(&ui,y+S(&ui,8)), S(&ui,3), S(&ui,28), S(&ui,1), C_LIGHT);
 }
 
-static int heading(int x, int y, int w, const char *title, const char *sub)
+/* The page's name: at the same place on every page, and it stays there while the page scrolls. */
+#define PAGE_Y (LOOK_TOP + 14)
+#define PAGE_TOP (PAGE_Y + 46)
+static void page_title(int x, int w, const char *title)
 {
-	vui_text(&ui, x, y, S(&ui, 36), title, S(&ui, 26), C_TEXT, VK_SEMIBOLD, w);
-	y += S(&ui, 36);
-	if (sub && sub[0]) {
-		vui_text(&ui, x, y, S(&ui, 20), sub, S(&ui, 13), C_TEXT2, VK_REGULAR, w);
-		y += S(&ui, 20);
-	}
-	return y + S(&ui, LOOK_GROUP);
+	vui_text(&ui, x, S(&ui, PAGE_Y), S(&ui, 36), title, S(&ui, 26), C_TEXT, VK_SEMIBOLD, w);
 }
 
 static int section(int x, int y, int w, const char *title)
 {
 	mark_setting(title, y);
-	vui_text(&ui, x, y, S(&ui, 24), title, S(&ui, 14), C_TEXT2, VK_SEMIBOLD, w);
-	return y + S(&ui, 28);
+	vui_section(&ui, x, y, w, title);
+	return y + S(&ui, VUI_SECTION);
 }
 
 /* A card background of the given height. */
-static void card(int x, int y, int w, int h) { vk_soft_rect(ui.cv, VX(&ui, x), VY(&ui, y), w, h, S(&ui, 19), C_PANEL); }
+static void card(int x, int y, int w, int h) { vui_card(&ui, R(x, y, w, h)); }
 
 static void draw_apps(int x, int y, int w)
 {
-	y = heading(x, y, w, "Apps", "Local means home network only. Applies next launch.");
+	vui_text(&ui, x, y, S(&ui, 20), "Local means home network only. Applies next launch.", S(&ui, 13), C_TEXT2, VK_REGULAR, w);
+	y += S(&ui, 34);
 	mark_setting("App permissions", y);
 	if (!napps) { vui_text(&ui, x, y, S(&ui, 24), "No apps found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w); return; }
 	int compact = w < S(&ui,620);
@@ -753,7 +771,9 @@ static void draw_apps(int x, int y, int w)
 			}
 		}
 		int isz = S(&ui, 32);
+		const struct vk_image *pic = a->vk_icon == VK_ICON_NONE && a->icon[0] ? app_picture(a->icon, isz) : NULL;
 		if (a->vk_icon != VK_ICON_NONE) vk_icon(ui.cv, a->vk_icon, VX(&ui, x + S(&ui, 16)), VY(&ui, ry + S(&ui,16)), isz, C_LIGHT);
+		else if (pic) vk_image_draw(ui.cv, pic, VX(&ui, x + S(&ui, 16)), VY(&ui, ry + S(&ui, 16)));
 		else {
 			vk_rrect(ui.cv, (float)VX(&ui, x + S(&ui, 16)), (float)VY(&ui, ry + S(&ui,16)), (float)isz, (float)isz, (float)S(&ui, 8), C_PANEL);
 			char l[2] = { (char)toupper((unsigned char)a->name[0]), 0 };
@@ -868,7 +888,6 @@ static int signal_bars(int dbm) { return dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >
 
 static void draw_wifi(int x, int y, int w)
 {
-	y = heading(x, y, w, "Wi-Fi", NULL);
 	mark_setting("Wi-Fi", y);
 	int rowh = S(&ui, 56);
 	/* switches */
@@ -978,30 +997,13 @@ static const int dim_choices[] = { 0, 30, 60, 120, 300, 600, 900 };
 static const char *const dim_names[] = { "Never", "30 s", "1 min", "2 min", "5 min", "10 min", "15 min" };
 #define NCHOICES(a) ((int)(sizeof a / sizeof a[0]))
 
-/* A row of n chips: returns the choice clicked (index) or -1. */
-static int chips(int x, int y, int w, int current, const int *choices, const char *const *names, int n)
+/* A row of times: returns the one clicked (its index) or -1. */
+static int times(int x, int y, int w, int current, const int *choices, const char *const *names, int n)
 {
-	int gap = S(&ui, 6), cw = (w - (n - 1) * gap) / n, hit = -1;
-	for (int i = 0; i < n; i++) {
-		struct vui_rect r = R(x + i * (cw + gap), y, cw, S(&ui, 32));
-		int sel = choices[i] == current;
-		int clicked = 0;
-		if (sel) vk_rrect(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, (float)S(&ui, 8), C_ACCENT);
-		else clicked = vui_button(&ui, r, names[i], 0, 1);
-		if (sel) {
-			int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 12), names[i]);
-			vui_text(&ui, r.x + (r.w - tw) / 2, r.y, r.h, names[i], S(&ui, 12), C_TEXT, VK_SEMIBOLD, r.w);
-		}
-		if (clicked) hit = i;
-	}
-	return hit;
-}
-
-static void display_group(int x, int y, int w, int h, int icon, const char *name)
-{
-	vk_icon(ui.cv, icon, VX(&ui,x), VY(&ui,y-S(&ui,38)), S(&ui,24), C_LIGHT);
-	vui_text(&ui,x+S(&ui,34),y-S(&ui,40),S(&ui,28),name,S(&ui,18),C_TEXT,VK_SEMIBOLD,w-S(&ui,34));
-	vk_soft_rect(ui.cv,VX(&ui,x),VY(&ui,y),w,h,S(&ui,25),C_PANEL);
+	int sel = -1;
+	for (int i = 0; i < n; i++) if (choices[i] == current) sel = i;
+	int c = vui_choice(&ui, R(x, y, w, S(&ui, 34)), names, n, sel, 1, C_TILE);
+	return c == sel ? -1 : c;
 }
 
 static int level(int x, int y, int w, const char *name, int *value, int max)
@@ -1009,7 +1011,7 @@ static int level(int x, int y, int w, const char *name, int *value, int max)
 	int left = w / 3, right = S(&ui,58);
 	if (left > S(&ui,202)) left = S(&ui,202);
 	if (left < S(&ui,108)) left = S(&ui,108);
-	vui_text(&ui,x,y,S(&ui,30),name,S(&ui,16),C_TEXT,VK_SEMIBOLD,left);
+	vui_text(&ui,x,y,S(&ui,30),name,S(&ui,15),C_TEXT,VK_SEMIBOLD,left);
 	if (max <= 0) {
 		vui_text(&ui,x+left,y,S(&ui,30),"Unavailable on this screen",S(&ui,13),C_TEXT2,VK_REGULAR,w-left);
 		return 0;
@@ -1017,53 +1019,52 @@ static int level(int x, int y, int w, const char *name, int *value, int max)
 	int changed = vui_slider(&ui,R(x+left,y,w-left-right,S(&ui,30)),value,max);
 	char text[24];
 	snprintf(text,sizeof text,"%d%%",(int)((100LL * *value + max/2)/max));
-	int tw = vk_text_width(ui.font,VK_SEMIBOLD,S(&ui,15),text);
-	vui_text(&ui,x+w-tw,y,S(&ui,30),text,S(&ui,15),C_LIGHT,VK_SEMIBOLD,tw);
+	int tw = vk_text_width(ui.font,VK_SEMIBOLD,S(&ui,14),text);
+	vui_text(&ui,x+w-tw,y,S(&ui,30),text,S(&ui,14),C_LIGHT,VK_SEMIBOLD,tw);
 	return changed;
 }
 
 static void draw_display(int x, int y, int w)
 {
-	int narrow = w < S(&ui,480), pad = S(&ui,narrow ? 14 : 24);
-	int left = x + pad, width = w - 2*pad;
-	y = heading(x,y-S(&ui,9),w,"Display and sound",NULL) + S(&ui,44);
-	display_group(x,y,w,S(&ui,214),VK_ICON_BRIGHTNESS,"Display");
+	int narrow = w < S(&ui,480), left = x + S(&ui,16), width = w - S(&ui,32), v = bright;
+	y = section(x,y,w,"Display");
+	card(x,y,w,S(&ui,64 + 114));
 	mark_setting("Brightness",y);
-	int v = bright;
-	if (level(left,y+S(&ui,24),width,"Brightness",&v,bright_steps)) {
+	if (level(left,y+S(&ui,17),width,"Brightness",&v,bright_steps)) {
 		bright = v < 1 ? 1 : v;
 		power_send("brightness %d",bright);
 	}
-	vui_divider(&ui,left,y+S(&ui,77),width);
-	mark_setting("Screen dimming",y+S(&ui,77));
-	vui_text(&ui,left,y+S(&ui,94),S(&ui,26),"Dim the screen after",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
-	vui_text(&ui,left,y+S(&ui,120),S(&ui,22),narrow ? "Dims to 30% unless audio is playing." :
+	y += S(&ui,64);
+	vui_divider(&ui,left,y,width);
+	mark_setting("Screen dimming",y);
+	vui_text(&ui,left,y+S(&ui,10),S(&ui,24),"Dim the screen after",S(&ui,15),C_TEXT,VK_SEMIBOLD,width);
+	vui_text(&ui,left,y+S(&ui,33),S(&ui,20),narrow ? "Dims to 30% unless audio is playing." :
 	         "The screen dims to 30% unless audio is playing.",S(&ui,13),C_TEXT2,VK_REGULAR,width);
-	int sel = -1;
-	for (int i = 0; i < NCHOICES(dim_choices); i++) if (dim_choices[i] == idle_dim) sel = i;
-	int c = vui_choice(&ui,R(left,y+S(&ui,153),width,S(&ui,narrow ? 34 : 38)),
-	                   dim_names,NCHOICES(dim_choices),sel,1,C_TILE);
-	if (c >= 0 && c != sel) { idle_dim = dim_choices[c]; power_send("idle dim %d",idle_dim); }
+	int c = times(left,y+S(&ui,63),width,idle_dim,dim_choices,dim_names,NCHOICES(dim_choices));
+	if (c >= 0) { idle_dim = dim_choices[c]; power_send("idle dim %d",idle_dim); }
+	y += S(&ui,114 + 24);
 
-	y += S(&ui,284);
-	display_group(x,y,w,S(&ui,201),VK_ICON_VOLUME,"Sound");
+	y = section(x,y,w,"Sound");
+	card(x,y,w,S(&ui,64 + 56 + 66));
 	mark_setting("Volume",y);
 	v = volume;
-	if (level(left,y+S(&ui,19),width,"Volume",&v,100)) {
+	if (level(left,y+S(&ui,17),width,"Volume",&v,100)) {
 		volume = v; muted = 0; power_send("volume %d",v);
 	}
-	vui_divider(&ui,left,y+S(&ui,67),width);
-	mark_setting("Mute",y+S(&ui,67));
-	vui_text(&ui,left,y+S(&ui,67),S(&ui,58),"Mute",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
-	int tx = left + width - S(&ui,44);
-	if (vui_toggle(&ui,tx,y+S(&ui,84),muted,1)) { muted = !muted; power_send("mute %d",muted); }
-	vui_divider(&ui,left,y+S(&ui,125),width);
-	mark_setting("Microphone",y+S(&ui,125));
-	vui_text(&ui,left,y+S(&ui,140),S(&ui,24),"Microphone",S(&ui,16),C_TEXT,VK_SEMIBOLD,width);
-	vui_text(&ui,left,y+S(&ui,166),S(&ui,20),narrow ? "Trusted apps only. Off at startup." :
-	         "Only trusted apps can record. Off at startup.",S(&ui,13),C_TEXT2,VK_REGULAR,width-S(&ui,52));
-	if (vui_toggle(&ui,tx,y+S(&ui,151),mic,power_fd >= 0)) power_send("mic %d",!mic);
-	page_h[PG_DISPLAY] = y + S(&ui,230);
+	y += S(&ui,64);
+	vui_divider(&ui,left,y,width);
+	mark_setting("Mute",y);
+	vui_text(&ui,left,y,S(&ui,56),"Mute",S(&ui,15),C_TEXT,VK_SEMIBOLD,width);
+	int tx = x + w - S(&ui,60);
+	if (vui_toggle(&ui,tx,y+S(&ui,16),muted,1)) { muted = !muted; power_send("mute %d",muted); }
+	y += S(&ui,56);
+	vui_divider(&ui,left,y,width);
+	mark_setting("Microphone",y);
+	vui_text(&ui,left,y+S(&ui,10),S(&ui,24),"Microphone",S(&ui,15),C_TEXT,VK_SEMIBOLD,width);
+	vui_text(&ui,left,y+S(&ui,33),S(&ui,20),narrow ? "Trusted apps only. Off at startup." :
+	         "Only trusted apps can record. Off at startup.",S(&ui,13),C_TEXT2,VK_REGULAR,width-S(&ui,56));
+	if (vui_toggle(&ui,tx,y+S(&ui,21),mic,power_fd >= 0)) power_send("mic %d",!mic);
+	page_h[PG_DISPLAY] = y + S(&ui,66 + 24);
 }
 
 static int read_int(const char *p, int def)
@@ -1166,7 +1167,7 @@ static void pics_scan(void)
 	scan_dir(d, "Gallery", 3);
 	snprintf(d, sizeof d, "%s/Downloads", home_dir());
 	scan_dir(d, "Downloads", 1);
-	qsort(pics, (size_t)npics, sizeof pics[0], pic_newer);
+	if (npics) qsort(pics, (size_t)npics, sizeof pics[0], pic_newer);
 }
 
 /* The screen's size, for cutting the picture: the laptop's own screen (eDP) from the kernel, else the Book's 2880 x 1800. */
@@ -1645,7 +1646,7 @@ static void bar_sample(int x, int y, int w, int h)
 		if (!showing) return;
 	} else bar_background(x,y,w,h);
 	int compact = w < 540*s;
-	int status_w = (compact ? 74 : 134)*s;
+	int status_w = (compact ? 74 : 156)*s;
 	if (look.bar) {
 		/* Clip the top corners so the bar runs straight across the picture. */
 		struct vk_canvas strip = *ui.cv;
@@ -1662,7 +1663,7 @@ static void bar_sample(int x, int y, int w, int h)
 	vk_rrect(ui.cv,VX(&ui,start+2*step-5*s),VY(&ui,by+bh-4*s),10*s,2*s,s,C_LIGHT);
 	static const int status[] = { VK_ICON_WIFI,VK_ICON_VOLUME,VK_ICON_BATTERY };
 	for (int i=0; i<3; i++) vk_icon(ui.cv,status[i],VX(&ui,end-status_w+(compact?7:14)*s+i*22*s),VY(&ui,cy-8*s),16*s,ink);
-	if (!compact) vui_text(&ui,end-48*s,by,bh,"10:24",12*s,ink,VK_SEMIBOLD,42*s);
+	if (!compact) vui_text(&ui,end-70*s,by,bh,"10:24 AM",12*s,ink,VK_SEMIBOLD,64*s);
 }
 
 static int draw_bar(int x, int y, int w)
@@ -1812,7 +1813,7 @@ static void draw_power(int x, int y, int w)
 		/* buttons */
 		y = section(x, y, w, "Session");
 		int bw = (w - 3 * S(&ui, 10)) / 4;
-		struct { const char *t; const char *cmd; int kind; } b[4] = { { "Lock", "lock", 0 }, { "Sleep", "sleep", 0 }, { "Restart", "reboot", 0 }, { "Power off", "poweroff", 2 } };
+		struct { const char *t; const char *cmd; int kind; } b[4] = { { "Lock", "lock", 0 }, { "Sleep", "sleep", 0 }, { "Restart", "reboot", 0 }, { "Shut down", "poweroff", 2 } };
 		for (int i = 0; i < 4; i++)
 			if (vui_button(&ui, R(x + i * (bw + S(&ui, 10)), y, bw, S(&ui, 40)), b[i].t, b[i].kind, 1)) power_send("%s", b[i].cmd);
 		y += S(&ui, 40) + S(&ui, 28);
@@ -1822,11 +1823,11 @@ static void draw_power(int x, int y, int w)
 		mark_setting("Lock the screen after", y);
 		mark_setting("Go to sleep after", y + S(&ui,84));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 10), S(&ui, 24), "Lock the screen after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-		int c = chips(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_lock, idle_choices, idle_names, NCHOICES(idle_choices));
+		int c = times(x + S(&ui, 16), y + S(&ui, 38), w - S(&ui, 32), idle_lock, idle_choices, idle_names, NCHOICES(idle_choices));
 		if (c >= 0) { idle_lock = idle_choices[c]; power_send("idle lock %d", idle_lock); }
 		vui_divider(&ui, x + S(&ui, 16), y + S(&ui, 84), w - S(&ui, 32));
 		vui_text(&ui, x + S(&ui, 16), y + S(&ui, 94), S(&ui, 24), "Go to sleep after", S(&ui, 15), C_TEXT, VK_SEMIBOLD, w);
-		c = chips(x + S(&ui, 16), y + S(&ui, 122), w - S(&ui, 32), idle_sleep, idle_choices, idle_names, NCHOICES(idle_choices));
+		c = times(x + S(&ui, 16), y + S(&ui, 122), w - S(&ui, 32), idle_sleep, idle_choices, idle_names, NCHOICES(idle_choices));
 		if (c >= 0) { idle_sleep = idle_choices[c]; power_send("idle sleep %d", idle_sleep); }
 		y += 2 * S(&ui, 84) + S(&ui, 8);
 		vui_text(&ui, x, y, S(&ui, 20), "Sleep waits while a sound is playing.", S(&ui, 12), C_TEXT2, VK_REGULAR, w);
@@ -1976,7 +1977,6 @@ static void draw_about(int x, int y, int w)
 {
 	if (!about_loaded) about_load();
 	about_states();
-	y = heading(x, y, w, "About", NULL);
 	char t[160];
 	/* the system */
 	y = section(x, y, w, "System");
@@ -2096,9 +2096,8 @@ static void results(struct vui_rect area, int x, int w, int enter)
 	for (size_t i = 0; i < sizeof index_items / sizeof *index_items; i++)
 		if (matches_setting(&index_items[i])) hits[count++] = &index_items[i];
 	if (result_index >= count) result_index = count ? count-1 : 0;
-	int y = heading(x,S(&ui,22),w,count ? "Search results" : "No matching settings",NULL);
-	int h = S(&ui,54);
-	area.y = y; area.h -= y;
+	int y = area.y, h = S(&ui,54);
+	page_title(x,w,count ? "Search results" : "No matching settings");
 	if (follow_result) {
 		follow_result = 0;
 		if (result_index*h < results_off) results_off = result_index*h;
@@ -2108,7 +2107,7 @@ static void results(struct vui_rect area, int x, int w, int enter)
 	int chosen = enter && count ? result_index : -1;
 	for (int i=0; i<count; i++, y+=h) {
 		struct vui_rect r = R(x,y,w,h-S(&ui,2));
-		if (vui_row(&ui,r,i==result_index,S(&ui,8))) chosen = i;
+		if (vui_row(&ui,r,i==result_index,S(&ui,12))) chosen = i;
 		vui_text(&ui,x+S(&ui,14),y+S(&ui,4),S(&ui,24),hits[i]->label,S(&ui,15),C_TEXT,VK_SEMIBOLD,w-S(&ui,28));
 		const struct setting *hit = hits[i];
 		const struct destination *d = &sidebar[destination(hit->page,hit->tab)];
@@ -2123,24 +2122,24 @@ static void results(struct vui_rect area, int x, int w, int enter)
 /* Only the list moves. Its offset is independent of the content pane's touchpad rebound. */
 static void draw_sidebar(int sw, int height)
 {
-	int top = S(&ui,100), y = top, rows[DEST_COUNT], groups[DEST_COUNT] = {0};
+	int top = S(&ui,96), y = top, rows[DEST_COUNT], groups[DEST_COUNT] = {0};
 	int active = destination(page,task[page]);
 	for (int i = 0; i < DEST_COUNT; i++) {
 		if (!i || strcmp(sidebar[i].group,sidebar[i-1].group)) {
-			y += S(&ui,i ? 15 : 9);
+			if (i) y += S(&ui,8);
 			groups[i] = y;
-			y += S(&ui,26);
+			y += S(&ui,VUI_SIDE_TITLE);
 		}
 		rows[i] = y;
-		y += S(&ui,42);
+		y += S(&ui,VUI_SIDE_STEP);
 	}
 	struct vui_rect area = R(0,top,sw,height-top);
-	int total = y + S(&ui,3) - top, limit = total - area.h;
+	int total = y + S(&ui,8) - top, limit = total - area.h;
 	if (vui_over(&ui,area)) { side_off += ui.scroll; ui.scroll = 0; }
 	if (reveal) {
 		int first = groups[active] ? groups[active] : rows[active];
 		if (first - side_off < top) side_off = first - top;
-		if (rows[active] + S(&ui,42) - side_off > height) side_off = rows[active] + S(&ui,42) - height;
+		if (rows[active] + S(&ui,VUI_SIDE_STEP) - side_off > height) side_off = rows[active] + S(&ui,VUI_SIDE_STEP) - height;
 		reveal = 0;
 	}
 	if (side_off > limit) side_off = limit;
@@ -2149,13 +2148,8 @@ static void draw_sidebar(int sw, int height)
 	vui_scroll_part(&ui,area,top,height,side_off);
 	for (int i = 0; i < DEST_COUNT; i++) {
 		const struct destination *d = &sidebar[i];
-		if (groups[i]) vui_text(&ui,S(&ui,26),groups[i],S(&ui,24),d->group,S(&ui,13),C_TEXT2,VK_SEMIBOLD,sw-S(&ui,32));
-		struct vui_rect r = R(S(&ui,14),rows[i],sw-S(&ui,28),S(&ui,40));
-		int selected = active == i && !*search;
-		if (vui_row(&ui,r,selected,S(&ui,15))) navigate(d->page,d->tab,NULL);
-		vk_icon(ui.cv,d->icon,S(&ui,26),VY(&ui,r.y+S(&ui,9)),S(&ui,22),selected ? C_LIGHT : C_TEXT2);
-		vui_text(&ui,S(&ui,60),r.y,r.h,d->name,S(&ui,sw < S(&ui,240) ? 14 : 15),C_TEXT,
-		         selected ? VK_SEMIBOLD : VK_REGULAR,sw-S(&ui,76));
+		if (groups[i]) vui_side_title(&ui,groups[i],d->group);
+		if (vui_side_row(&ui,rows[i],d->icon,d->name,NULL,active == i && !*search)) navigate(d->page,d->tab,NULL);
 	}
 	vui_scroll_end(&ui);
 	if (limit > 0) {
@@ -2169,52 +2163,32 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	(void)w;
 	vui_begin(&ui, c);
 	vk_fill(c, C_BG);
-	int sw = S(&ui,c->w < S(&ui,900) ? LOOK_SIDEBAR : 250);
-	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
-	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
-	/* the window buttons at the top of the sidebar; the whole top of the window, down past the page's title, moves it */
-	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 52)), S(&ui, LOOK_TOP));
-	vui_text(&ui, S(&ui, LOOK_DOTS_W), 0, S(&ui, LOOK_TOP), "Settings", S(&ui, 15), C_TEXT, VK_SEMIBOLD, sw - S(&ui, LOOK_DOTS_W));
-	/* the sidebar */
-	int y = S(&ui,57);
+	int sw = S(&ui, LOOK_SIDEBAR);
+	vui_header(&ui, "Settings", S(&ui, PAGE_TOP));       /* the page's name moves the window too */
+	vui_side(&ui, c->h);
 	search_id = ui.nid;
 	char previous[sizeof search];
 	memcpy(previous, search, sizeof search);
 	int pending = ui.focus == -2;
 	if (pending) ui.focus = -1;
-	int clear = *search != 0;
-	int enter = vui_field(&ui,R(S(&ui,15),y,sw-S(&ui,clear ? 72 : 30),S(&ui,38)),search,sizeof search,0,"Search   Ctrl+F");
-	if (!*search && ui.focus != search_id && !pending) {
-		vk_soft_rect(c,S(&ui,15),y,sw-S(&ui,30),S(&ui,38),S(&ui,14),C_TILE);
-		vk_icon(c,VK_ICON_SEARCH,S(&ui,27),y+S(&ui,10),S(&ui,18),C_TEXT2);
-		vui_text(&ui,S(&ui,53),y,S(&ui,38),"Search",S(&ui,14),C_TEXT2,VK_REGULAR,sw-S(&ui,132));
-		vui_text(&ui,sw-S(&ui,72),y,S(&ui,38),"Ctrl+F",S(&ui,12),C_TEXT2,VK_REGULAR,S(&ui,55));
-	}
-	if (clear && vui_button(&ui,R(sw-S(&ui,53),y,S(&ui,38),S(&ui,38)),"×",0,1)) enter = -1;
+	int enter = vui_search(&ui,R(S(&ui,10),S(&ui,VUI_SIDE_TOP+2),sw-S(&ui,20),S(&ui,36)),search,sizeof search,"Search","Ctrl+F");
 	if (pending && ui.focus < 0) ui.focus = -2;
-	if (enter < 0) { search[0] = 0; vui_focus(&ui,-1); }
 	if (strcmp(previous,search)) {
 		results_off = result_index = 0;
-		if (clear != (*search != 0)) vwin_redraw(win);
+		if (!*previous != !*search) vwin_redraw(win);
 	}
 	reveal_strip = R(0,0,0,0);
 	draw_sidebar(sw,c->h);
-	/* the page, in a scroll area */
-	struct vui_rect area = R(sw + S(&ui, 1), 0, c->w - sw - S(&ui, 1), c->h);
+	/* the page, in a scroll area under its name */
+	struct vui_rect area = R(sw + S(&ui, 1), S(&ui, PAGE_TOP), c->w - sw - S(&ui, 1), c->h - S(&ui, PAGE_TOP));
 
 	int margin = S(&ui,c->w < S(&ui,760) ? 16 : PAD);
 	int cx, cw = area.w - 2 * margin;
 	if (cw > S(&ui, 760)) cw = S(&ui, 760);
 	cx = area.x + (area.w - cw) / 2;
 	if (*search) { results(area,cx,cw,enter == 1); vui_end(&ui); return; }
-	int cy = S(&ui, PAD);
-	if (page == PG_LOOK || page == PG_POWER) {
-		const char *title = sidebar[destination(page,task[page])].name;
-		vui_text(&ui,cx,S(&ui,22),S(&ui,36),title,S(&ui,26),C_TEXT,VK_SEMIBOLD,cw);
-		area.y = S(&ui,68);
-		area.h -= area.y;
-		cy = area.y + S(&ui,8);
-	}
+	page_title(cx, cw, sidebar[destination(page,task[page])].name);
+	int cy = area.y + S(&ui, 6);
 	vui_scroll_begin(&ui, area, page_h[page], &scroll_off[page]);
 	target_x = cx - S(&ui, 9);
 	target_top = area.y;
@@ -2227,7 +2201,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	case PG_ABOUT: draw_about(cx, cy, cw); break;
 	}
 	vui_scroll_end(&ui);
-	if (area.y) page_h[page] -= area.y;  /* the task header stays outside the scrolling content */
+	page_h[page] -= area.y;                              /* the name stays outside the scrolling content */
 	if (jumping) {
 		jumping = 0;
 		scroll_off[page] = target_top - area.y;

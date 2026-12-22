@@ -80,8 +80,7 @@ static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int
 		float fw = (float)TRACK_W * (float)pct / 100.0f;
 		if (fw > 0) vk_rrect(c, (float)(TRACK_X * sc), ty * (float)sc, fw * (float)sc, (float)(4 * sc), (float)(2 * sc), C_ACCENT);
 		float kx = (float)TRACK_X + fw, ky = ty + 2;
-		vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(8 * sc), C_ACCENT);
-		vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(5 * sc), C_TEXT);
+		vk_circle(c, kx * (float)sc, ky * (float)sc, (float)(7 * sc), C_TEXT);        /* as the apps' (vui_track) */
 		snprintf(v, sizeof v, "%d", shown);
 	}
 	int w = text_w(sh, VK_REGULAR, 12, v);

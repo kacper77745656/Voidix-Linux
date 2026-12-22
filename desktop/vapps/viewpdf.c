@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "viewer.h"
+#include "vk.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,7 @@
 
 const char viewer_name[] = "PDF Viewer", viewer_id[] = "pdf";
 const char viewer_empty[] = "Drop a PDF here from Files.";
+const int viewer_icon = VK_ICON_TEXT;
 
 typedef struct _PopplerDocument PopplerDocument;
 typedef struct _PopplerPage PopplerPage;

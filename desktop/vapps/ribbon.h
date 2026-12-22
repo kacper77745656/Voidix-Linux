@@ -62,7 +62,7 @@ static inline int rb_header(struct vui *u, const char *app, const char *name, in
 	int enabled[] = { dirty, undo, redo };
 	for (int i=0; i<3; i++) {
 		struct vui_rect r = rb_rect(u,LOOK_DOTS_W+i*50,8,50,32);
-		if (vui_row(u,r,!i && dirty,10*s) && enabled[i]) action = RB_SAVE+i;
+		if (vui_row(u,r,0,10*s) && enabled[i]) action = RB_SAVE+i;
 		rb_label(u,r,quick[i],13,i ? VK_REGULAR : VK_SEMIBOLD,
 		         !enabled[i] ? C_OFF : i ? C_TEXT : C_LIGHT);
 	}

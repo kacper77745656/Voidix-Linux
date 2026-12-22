@@ -947,7 +947,7 @@ static void launch_request(const char *id, const char *file)
 	launch_fd = fd;
 	launch_len = 0;
 	vwin_watch_fd(win, fd, launch_cb, NULL);
-	say("Starting the app ...");
+	say("Starting the app...");
 }
 
 /* ---- opening files ----------------------------------------------------------------------------------------------------- */
@@ -980,7 +980,7 @@ static void open_target(const char *file, const char *id, uint32_t token)
 	if (job_start(&js, id, cls)) { free(js.p[0]); free(js.p); }
 	else {
 		job.drop_token = token;
-		say("Copying the file to Downloads for the app ...");
+		say("Copying the file to Downloads for the app...");
 	}
 }
 
@@ -1511,6 +1511,23 @@ static void menu_add(const char *label, int act, int enabled, int line_before)
 	if (menu_n < (int)(sizeof menu / sizeof menu[0])) menu[menu_n++] = (struct mitem){ label, act, enabled, line_before };
 }
 
+static int menu_icon(int act)
+{
+	switch (act) {
+	case A_OPEN: return VK_ICON_FILES;
+	case A_OPENWITH: return VK_ICON_APP;
+	case A_CUT: return VK_ICON_CUT;
+	case A_COPY: return VK_ICON_COPY;
+	case A_PASTE: return VK_ICON_PASTE;
+	case A_RENAME: return VK_ICON_RENAME;
+	case A_RESTORE: return VK_ICON_BACK;
+	case A_NEWFOLDER: return VK_ICON_PLUS;
+	case A_SELECTALL: return VK_ICON_LIST;
+	case A_HIDDEN: return VK_ICON_EYE;
+	default: return VK_ICON_TRASH;
+	}
+}
+
 static void menu_show(int x, int y, int on_item)
 {
 	menu_n = 0;
@@ -1526,7 +1543,7 @@ static void menu_show(int x, int y, int on_item)
 	} else if (on_item) {
 		int isfile = one && rows[first_sel()].type == FT_FILE;
 		menu_add("Open", A_OPEN, one, 0);
-		menu_add("Open with ...", A_OPENWITH, isfile, 0);
+		menu_add("Open with...", A_OPENWITH, isfile, 0);
 		menu_add("Cut", A_CUT, !busy, 1);
 		menu_add("Copy", A_COPY, !busy, 0);
 		menu_add("Rename", A_RENAME, one && !busy, 0);
@@ -1536,7 +1553,7 @@ static void menu_show(int x, int y, int on_item)
 		menu_add("New folder", A_NEWFOLDER, view == V_FOLDER && !busy, 0);
 		menu_add("Paste", A_PASTE, view == V_FOLDER && nclip > 0 && !busy, 0);
 		menu_add("Select all", A_SELECTALL, nrows > 0, 1);
-		menu_add("Show hidden files", A_HIDDEN, 1, 0);
+		menu_add(show_hidden ? "Hide hidden files" : "Show hidden files", A_HIDDEN, 1, 0);
 	}
 	menu_x = x;
 	menu_y = y;
@@ -1548,42 +1565,9 @@ static void menu_show(int x, int y, int on_item)
 
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
 
-static int icon_btn(struct vui_rect r, int icon, int enabled)
-{
-	/* Always a widget, so the numbers of the widgets after it (the search field's, which is what keeps the focus) do not change
-	   when the button is enabled or not; a disabled one is drawn with the pointer taken away. */
-	int smx = ui.mx, smy = ui.my;
-	if (!enabled) ui.mx = ui.my = -1;
-	int c = vui_row(&ui, r, 0, (float)S(&ui, 8));
-	ui.mx = smx; ui.my = smy;
-	if (!enabled) c = 0;
-	vk_icon(ui.cv, icon, VX(&ui, r.x) + (r.w - S(&ui, 20)) / 2, VY(&ui, r.y) + (r.h - S(&ui, 20)) / 2, S(&ui, 20), enabled ? C_TEXT : C_OFF);
-	return c;
-}
-
 static int tbtn(int *left, int top, const char *label, int icon, int enabled)
 {
-	int available = ui.cv->w - S(&ui, SIDEBAR);
-	int compact = available < S(&ui, 680);
-	int size = S(&ui, compact ? 13 : 14);
-	int pad = S(&ui, compact ? 6 : 10);
-	int space = compact ? 0 : S(&ui, 24);
-	int width = vk_text_width(ui.font, VK_REGULAR, size, label) + 2 * pad + space;
-	struct vui_rect rect = R(*left, top, width, S(&ui, 36));
-	int primary = enabled && (icon == VK_ICON_PLUS || icon == VK_ICON_PASTE || icon == VK_ICON_BACK);
-	int clicked = vui_row(&ui, rect, primary, (float)S(&ui, 8));
-	uint32_t colour = !enabled ? C_OFF : primary ? C_LIGHT : icon == VK_ICON_TRASH && vui_over(&ui, rect) ? C_DANGER : C_TEXT;
-	if (space) vk_icon(ui.cv, icon, rect.x + pad, top + S(&ui, 9), S(&ui, 18), colour);
-	vui_text(&ui, rect.x + pad + space, top, rect.h, label, size, colour, VK_REGULAR, width - 2 * pad - space);
-	*left += width + S(&ui, 4);
-	return enabled && clicked;
-}
-
-static void toolbar_gap(int *left, int top)
-{
-	int gap = S(&ui, 12);
-	vk_rrect(ui.cv, *left + S(&ui, 4), top + S(&ui, 8), 1, S(&ui, 20), 0, C_LINE);
-	*left += gap;
+	return vui_tool(&ui, left, top, icon, label, enabled, ui.cv->w - S(&ui, SIDEBAR) < S(&ui, 680));
 }
 
 static const struct { const char *name; int icon; const char *dir; } places[] = {
@@ -1593,27 +1577,25 @@ static const struct { const char *name; int icon; const char *dir; } places[] = 
 
 static void draw_sidebar(struct vk_canvas *c, int sw)
 {
-	vk_rrect(c, 0, 0, (float)sw, (float)c->h, 0, C_PANEL);
-	vk_rrect(c, (float)sw, 0, 1, (float)c->h, 0, C_LINE);
-	int y = S(&ui, LOOK_TOP);
+	vui_side(&ui, c->h);
+	int y = S(&ui, VUI_SIDE_TOP);
 	int places_count = (int)(sizeof places / sizeof places[0]) - !!pick_sock[0];
 	int scrolling = media_count > 0;
 	if (scrolling) {
-		vui_scroll_begin(&ui, R(0, y, sw, c->h - y), S(&ui, 48) * (places_count + media_count) + S(&ui, 30), &sidebar_scroll);
+		vui_scroll_begin(&ui, R(0, y, sw, c->h - y), S(&ui, VUI_SIDE_STEP) * places_count + S(&ui, 46) * media_count + S(&ui, VUI_SIDE_TITLE), &sidebar_scroll);
 	}
-	/* below the window buttons (draw: vui_top_area), level with the actions */
 	for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) {
 		if (pick_sock[0] && !places[i].dir) continue;                 /* (no Trash when picking a document) */
 		char p[PATH_MAX];
 		int cur;
 		if (!places[i].dir) cur = view == V_TRASH;
 		else { if (places[i].dir[0]) pj(p, sizeof p, home, places[i].dir); else snprintf(p, sizeof p, "%s", home); cur = view != V_TRASH && !strcmp(cwd, p); }
-		struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
-		int sclick = vui_row(&ui, r, cur, S(&ui, 15));
+		struct vui_rect r = vui_side_rect(&ui, y);
+		int sclick = vui_side_row(&ui, y, places[i].icon, places[i].name, NULL, cur);
 		if (drag_on) {
 			char dp[PATH_MAX] = "";
 			if (places[i].dir) { if (places[i].dir[0]) pj(dp, sizeof dp, home, places[i].dir); else snprintf(dp, sizeof dp, "%s", home); }
-			drop_zone(r, dp, !places[i].dir, (float)S(&ui, 10));
+			drop_zone(r, dp, !places[i].dir, (float)S(&ui, LOOK_INSET));
 		}
 		if (sclick) {
 			if (!places[i].dir) { if (view != V_TRASH) enter_trash(1); }
@@ -1622,29 +1604,27 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 				if (!cur || view == V_SEARCH) enter_folder(p, 1);
 			}
 		}
-		vk_icon(ui.cv, places[i].icon, VX(&ui, r.x + S(&ui, 12)), VY(&ui, r.y + (r.h - S(&ui, 22)) / 2), S(&ui, 22), cur ? C_LIGHT : C_TEXT2);
-		vui_text(&ui, r.x + S(&ui, 46), r.y, r.h, places[i].name, S(&ui, 14), cur ? C_LIGHT : C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, r.w - S(&ui, 52));
-		y += S(&ui, 48);
+		y += S(&ui, VUI_SIDE_STEP);
 	}
 	if (scrolling) {
-		vui_text(&ui, S(&ui, 22), y, S(&ui, 28), "Drives", S(&ui, 13), C_TEXT2, VK_SEMIBOLD, sw - S(&ui, 40));
-		y += S(&ui, 30);
+		vui_side_title(&ui, y, "Drives");
+		y += S(&ui, VUI_SIDE_TITLE);
 		for (int i = 0; i < media_count; i++) {
 			struct media *m = &media[i];
 			struct vui_rect r = R(S(&ui, 10), y, sw - S(&ui, 20), S(&ui, 44));
 			int cur = view != V_TRASH && media_for(cwd) == m;
-			int ew = m->mounted ? S(&ui, 49) : 0;
+			int ew = m->mounted ? S(&ui, 58) : 0;
 			struct vui_rect name = R(r.x, r.y, r.w - ew, r.h);
-			if (vui_row(&ui, name, cur, S(&ui, 10)) && !job.active) {
+			if (vui_row(&ui, name, cur, S(&ui, LOOK_INSET)) && !job.active) {
 				if (media_mount(m)) show_message("Cannot open drive", "%s: %s", m->label, strerror(errno));
 				else {
 					enter_folder(m->mountpoint, 1);
 					if (m->readonly) say("This drive is read-only.");
 				}
 			}
-			drop_zone(name, m->mountpoint, 0, S(&ui, 10));
-			vk_icon(ui.cv, VK_ICON_FOLDER, VX(&ui, r.x + S(&ui, 12)), VY(&ui, r.y + S(&ui, 11)), S(&ui, 22), C_TEXT2);
-			vui_text(&ui, r.x + S(&ui, 44), r.y, S(&ui, 26), m->label, S(&ui, 14), C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, name.w - S(&ui, 48));
+			drop_zone(name, m->mountpoint, 0, S(&ui, LOOK_INSET));
+			vk_icon(ui.cv, VK_ICON_FOLDER, VX(&ui, r.x + S(&ui, 13)), VY(&ui, r.y + S(&ui, 12)), S(&ui, 20), cur ? C_LIGHT : C_TEXT2);
+			vui_text(&ui, r.x + S(&ui, 44), r.y + S(&ui, 1), S(&ui, 26), m->label, S(&ui, 14), C_TEXT, cur ? VK_SEMIBOLD : VK_REGULAR, name.w - S(&ui, 48));
 			vui_text(&ui, r.x + S(&ui, 44), r.y + S(&ui, 22), S(&ui, 17),
 			         m->readonly ? "Read-only" : m->mounted ? "Connected" : "Open drive",
 			         S(&ui, 12), C_TEXT2, VK_REGULAR, name.w - S(&ui, 48));
@@ -1706,9 +1686,8 @@ static void draw_crumbs(int x0, int y, int h, int maxw)
 		x += wd[i];
 	}
 	if (view == V_SEARCH) {
-		char t[300];
-		snprintf(t, sizeof t, "  \xe2\x80\xba  search results");
-		vui_text(&ui, x, y, h, t, px, C_TEXT, VK_SEMIBOLD, S(&ui, 220));
+		vui_text(&ui, x + S(&ui, 4), y, h, "\xe2\x80\xba", px, C_OFF, VK_REGULAR, sep);
+		vui_text(&ui, x + sep + pad, y, h, "Search results", px, C_TEXT, VK_SEMIBOLD, S(&ui, 200));
 	}
 }
 
@@ -1717,6 +1696,10 @@ static int icon_for(const struct row *r)
 	if (r->type == FT_DIR) return VK_ICON_FOLDER;
 	const char *o = opener_for(row_name(r));
 	if (o && !strcmp(o, "image")) return VK_ICON_IMAGE;
+	if (o && !strcmp(o, "spreadsheet")) return VK_ICON_SHEET;
+	if (o && !strcmp(o, "database")) return VK_ICON_DATABASE;
+	if (o && !strcmp(o, "vmusic")) return VK_ICON_NOTE;
+	if (o && !strcmp(o, "vmedia")) return VK_ICON_WAVE;
 	if (o && !strcmp(o, "chromium")) {
 		const char *dot = strrchr(row_name(r), '.');
 		if (dot && strcasecmp(dot, ".pdf") && strcasecmp(dot, ".html") && strcasecmp(dot, ".htm") && strcasecmp(dot, ".xhtml")) return VK_ICON_IMAGE;
@@ -1801,17 +1784,14 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	if (blocked) ui.mx = ui.my = -1;
 
 	int sw = S(&ui, SIDEBAR), x0 = sw + S(&ui, 1);
-	draw_sidebar(c, sw);
 	/* the window buttons at the top of the sidebar, as near the corner as Terminal's; the free part of the whole head (both rows above the column heads) moves the window */
-	vui_top_area(&ui, R(0, 0, c->w, S(&ui, 92)), S(&ui, LOOK_TOP));
-
-	vui_text(&ui,S(&ui,LOOK_DOTS_W),0,S(&ui,LOOK_TOP),pick_sock[0] && !strcmp(pickers[pick_kind].ext1,".png") ? "Insert picture" : "Files",S(&ui,15),C_TEXT,VK_SEMIBOLD,sw-S(&ui,LOOK_DOTS_W));
-	vk_rrect(c,x0,0,c->w-x0,S(&ui,LOOK_TOP),0,C_PANEL);
+	vui_header(&ui, pick_sock[0] && !strcmp(pickers[pick_kind].ext1, ".png") ? "Insert picture" : "Files", S(&ui, 92));
+	draw_sidebar(c, sw);
 	/* top row: back, up, where we are, search */
 	int ty = S(&ui, 8), th = S(&ui, 32);
 	int bx = x0 + S(&ui, 10);
-	if (icon_btn(R(bx, ty, th, th), VK_ICON_BACK, nhist > 0 || view == V_SEARCH)) go_back();
-	if (icon_btn(R(bx + th + S(&ui, 4), ty, th, th), VK_ICON_UP, view != V_FOLDER || strcmp(cwd, home))) go_up();
+	if (vui_icon(&ui, R(bx, ty, th, th), VK_ICON_BACK, nhist > 0 || view == V_SEARCH)) go_back();
+	if (vui_icon(&ui, R(bx + th + S(&ui, 4), ty, th, th), VK_ICON_UP, view != V_FOLDER || strcmp(cwd, home))) go_up();
 	int fw = view == V_TRASH ? 0 : S(&ui, 240);
 	if (fw > (c->w - x0) / 3) fw = (c->w - x0) / 3;
 	int fx = c->w - S(&ui, 12) - fw;
@@ -1819,7 +1799,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int saved_focus = ui.focus;
 		if (blocked && saved_focus == -2) ui.focus = -3;           /* a dialog's field is to get the focus, not this one */
 		search_fid = ui.nid;
-		int r = vui_field(&ui, R(fx, ty, fw, th), search_buf, sizeof search_buf, 0, "Search  (Ctrl+F)");
+		int r = vui_search(&ui, R(fx, ty, fw, th), search_buf, sizeof search_buf, "Search", "Ctrl+F");
 		if (ui.focus == -3) ui.focus = saved_focus;
 		if (r == -1) { search_buf[0] = 0; vui_focus(&ui, -1); search_due = vwin_now_ms(); }
 		else if (r == 1) search_due = vwin_now_ms();
@@ -1838,18 +1818,13 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (tbtn(&ax, ay, "Empty the Trash", VK_ICON_TRASH, nrows > 0 && !busy)) do_action(A_EMPTYTRASH);
 	} else {
 		if (tbtn(&ax, ay, "New folder", VK_ICON_PLUS, view == V_FOLDER && !busy)) do_action(A_NEWFOLDER);
-		toolbar_gap(&ax, ay);
+		vui_tool_gap(&ui, &ax, ay);
 		if (tbtn(&ax, ay, "Cut", VK_ICON_CUT, ns > 0 && !busy)) do_action(A_CUT);
 		if (tbtn(&ax, ay, "Copy", VK_ICON_COPY, ns > 0 && !busy)) do_action(A_COPY);
 		if (tbtn(&ax, ay, "Paste", VK_ICON_PASTE, view == V_FOLDER && nclip > 0 && !busy)) do_action(A_PASTE);
-		toolbar_gap(&ax, ay);
+		vui_tool_gap(&ui, &ax, ay);
 		if (tbtn(&ax, ay, "Rename", VK_ICON_RENAME, ns == 1 && !busy)) do_action(A_RENAME);
 		if (tbtn(&ax, ay, media_for(cwd) ? "Delete" : "Trash", VK_ICON_TRASH, ns > 0 && !busy)) do_action(media_for(cwd) ? A_DELFOREVER : A_TRASH);
-	}
-	if (ns && c->w - ax > S(&ui,150)) {
-		char count[40];
-		snprintf(count,sizeof count,"%d selected",ns);
-		vui_text(&ui,c->w-S(&ui,136),ay,S(&ui,36),count,S(&ui,13),C_LIGHT,VK_SEMIBOLD,S(&ui,124));
 	}
 	int head_y = S(&ui, 96);
 	vui_divider(&ui, x0, head_y - S(&ui, 2), c->w - x0);
@@ -1937,7 +1912,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		vui_text(&ui, mod_x, rr.y, rh, tm, S(&ui, 13), C_TEXT2, VK_REGULAR, S(&ui, 150));
 	}
 	if (!nrows) {
-		const char *msg = view == V_TRASH ? "The Trash is empty" : view == V_SEARCH ? (search_done ? "Nothing found" : "Searching ...") : "This folder is empty";
+		const char *msg = view == V_TRASH ? "The Trash is empty" : view == V_SEARCH ? (search_done ? "Nothing found" : "Searching...") : "This folder is empty";
 		int tw = vk_text_width(ui.font, VK_REGULAR, S(&ui, 15), msg);
 		vui_text(&ui, area.x + (area.w - tw) / 2, area.y + S(&ui, 40), S(&ui, 30), msg, S(&ui, 15), C_OFF, VK_REGULAR, area.w);
 	}
@@ -2005,7 +1980,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	/* ---- things on top ---- */
 	if (modal != M_NONE || job_visible()) vk_rrect(c, 0, 0, (float)c->w, (float)c->h, 0, VK_RGBA(0x000000, 150));
 	if (job_visible() && modal == M_NONE) {
-		static const char *const verbs[] = { "Copying ...", "Moving ...", "Moving to the Trash ...", "Deleting ...", "Restoring ...", "Emptying the Trash ...", "Copying to Downloads ..." };
+		static const char *const verbs[] = { "Copying...", "Moving...", "Moving to the Trash...", "Deleting...", "Restoring...", "Emptying the Trash...", "Copying to Downloads..." };
 		int cw = S(&ui, 420), ch = S(&ui, 150);
 		struct vui_rect cr = R((c->w - cw) / 2, (c->h - ch) / 2, cw, ch);
 		vk_soft_border(c, (float)cr.x, (float)cr.y, (float)cr.w, (float)cr.h, (float)S(&ui, 14), 1, C_TILE, C_BORDER);
@@ -2080,18 +2055,15 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		if (close_modal) { modal = M_NONE; if (ui.focus >= 0) vui_focus(&ui, -1); vwin_redraw(win); }
 	}
 	if (menu_open) {
-		int mw = S(&ui, 220), mh = S(&ui, 8), ih = S(&ui, 34);
+		int mw = S(&ui, 232), mh = S(&ui, 12), ih = S(&ui, VUI_MENU_ROW);
 		for (int i = 0; i < menu_n; i++) mh += ih + (menu[i].line_before ? S(&ui, 9) : 0);
 		int mx = menu_x + mw > c->w ? c->w - mw - S(&ui, 6) : menu_x, my = menu_y + mh > c->h ? c->h - mh - S(&ui, 6) : menu_y;
 		struct vui_rect mr = R(mx, my, mw, mh);
-		vk_soft_border(c, (float)mr.x, (float)mr.y, (float)mr.w, (float)mr.h, (float)S(&ui, 10), 1, C_TILE, C_BORDER);
-		int y = my + S(&ui, 4), picked = A_NONE;
+		vui_popup(&ui, mr);
+		int y = my + S(&ui, 6), picked = A_NONE;
 		for (int i = 0; i < menu_n; i++) {
 			if (menu[i].line_before) { vui_divider(&ui, mx + S(&ui, 10), y + S(&ui, 4), mw - S(&ui, 20)); y += S(&ui, 9); }
-			struct vui_rect ir = R(mx + S(&ui, 4), y, mw - S(&ui, 8), ih);
-			int cl = menu[i].enabled ? vui_row(&ui, ir, 0, (float)S(&ui, 6)) : 0;
-			vui_text(&ui, ir.x + S(&ui, 12), ir.y, ir.h, menu[i].label, S(&ui, 14), menu[i].enabled ? C_TEXT : C_OFF, VK_REGULAR, ir.w - S(&ui, 24));
-			if (cl) picked = menu[i].act;
+			if (vui_popup_row(&ui, R(mx + S(&ui, 6), y, mw - S(&ui, 12), ih), menu_icon(menu[i].act), menu[i].label, -1, menu[i].enabled)) picked = menu[i].act;
 			y += ih;
 		}
 		int outside = (ui.press || ui.rclick) && !(ui.mx >= mr.x && ui.mx < mr.x + mr.w && ui.my >= mr.y && ui.my < mr.y + mr.h);

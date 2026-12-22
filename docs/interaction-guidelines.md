@@ -13,10 +13,33 @@ Keep the window controls together at the upper left in the order Close, Maximise
 | Writer, Spreadsheet, Database | Save, Undo, Redo and tabs share the top row. Click the active tab to fold the ribbon, then any tab to reopen it. In narrow windows, File shows the document name. |
 | Settings | Keep search pinned above Device, Personalisation and System. Highlight the current destination. A search result reveals both the destination and the control. |
 | Files | The current location, the selected items and the destination of a file operation. |
-| Image Viewer, PDF Viewer | The file being viewed, how to fit it to the window and how to see it at actual size. |
+| Image Viewer, PDF Viewer | The name of the file at the left. At the right the page, the zoom, Fit and 100%. |
 | Terminal, Screen Recorder, Activity | The active session, the page and capture mode or a running recording, or the selected process. Keep the header compact. |
 
 Check the smallest supported window and the normal laptop scale. A primary action that disappears at the minimum width is a navigation problem.
+
+## Build on the shared frame
+
+Every app starts from the same parts in [`vui.h`](../desktop/vapps/vui.h). Use them before drawing something of your own.
+
+| Part | Place and size (logical pixels) | Shared control |
+| --- | --- | --- |
+| Top strip | 48 high, window buttons first, then the app's name, the page's buttons from x 224 and its name | `vui_header`, `vui_icon` |
+| Search | In the strip, 240 × 32, 12 from the right edge and 8 from the top. A cross clears it, Esc leaves it | `vui_search` |
+| Column | 216 wide on the left, rows 40 apart from y 70, an icon before each name | `vui_side`, `vui_side_row`, `vui_side_title` |
+| Tools | A row at y 52 below the strip, icon and word. Only the icon where there is no room | `vui_tool`, `vui_tool_gap` |
+| Groups of settings | A heading over a rounded card | `vui_section`, `vui_card` |
+| Menus | One rounded box, with icons or a mark for the current choice | `vui_popup`, `vui_popup_row` |
+| Sliders | A thin track in the accent colour with a round white knob | `vui_slider`, `vui_track` |
+
+Writer, Spreadsheet and Database put their ribbon in the strip instead. Full pictures such as Now Playing draw the strip's text over
+the picture.
+
+The filled accent row means *selected*. Do not use it for a button that merely stands out. Icons come from `vk_icon`. Add a missing
+one there so that every app draws it alike.
+
+Look at each app at half a screen (720 × 900) and a quarter (720 × 450). Leave out the least useful column before names lose their
+room. V-Music hides its library there and shows it from the button beside the title. Activity leaves out network, then disk.
 
 ## Keep shapes symmetrical
 

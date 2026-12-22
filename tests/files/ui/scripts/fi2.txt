@@ -1,7 +1,7 @@
-1500 click 320 212
+1500 click 260 220
 2000 shot /work/fi-docs.ppm
-2300 click 520 267
-2400 click 520 267
+2300 click 520 255
+2400 click 520 255
 2900 shot /work/fi-letters.ppm
 3200 key 14
 3600 shot /work/fi-up.ppm

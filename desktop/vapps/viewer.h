@@ -11,6 +11,7 @@ struct view_document {
 };
 
 extern const char viewer_name[], viewer_id[], viewer_empty[];
+extern const int viewer_icon;                /* shown while no file is open */
 int view_open(struct view_document *doc, const char *file, char *error, size_t error_size);
 int view_page(struct view_document *doc, int page);
 void view_paint(const struct view_document *doc, cairo_t *cr, double scale);

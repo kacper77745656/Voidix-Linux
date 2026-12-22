@@ -1,6 +1,6 @@
 name = V-Media
 command = /usr/bin/vmedia
-icon = vk:volume
+icon = vk:wave
 windows = many
 join = yes
 titlebar = app

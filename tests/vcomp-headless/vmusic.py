@@ -63,7 +63,7 @@ def run(root, script, *args):
                       f'file "{root}/pcm" format "raw" }}\n')
     (root/"pcm").unlink(missing_ok=True)
     (root/"script").write_text(script)
-    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(sock), WAYLAND_DISPLAY="wayland-0",
+    env = dict(os.environ, HH_OPENMAX="1", HOME=str(root), XDG_RUNTIME_DIR=str(sock), WAYLAND_DISPLAY="wayland-0",
                ALSA_CONFIG_PATH=str(config), VWIN_LOOK_DIR=str(root), HH_LOOK=str(root))
     with subprocess.Popen([build/"hh", sock, "/usr/share/fonts/inter", root/"script",
                            str(1440*scale), str(900*scale)], env=env,
@@ -87,11 +87,11 @@ with tempfile.TemporaryDirectory() as temp:
             assert output == expected
         print(song, "passed")
     # Rate two tracks, then create a playlist from the first row's menu.
-    run(root, """400 click 1217 307
-550 click 1183 359
-700 rclick 490 307
-850 click 550 406
-1050 click 254 276
+    run(root, """400 click 1398 151
+550 click 1364 203
+700 rclick 490 151
+850 click 548 243
+1050 click 533 112
 1250 key 50
 1350 key 23
 1450 key 45
@@ -104,11 +104,11 @@ with tempfile.TemporaryDirectory() as temp:
     assert lines[1] == "P\tmix", lines[:4]
     assert lines[2].startswith("S\t4\t1\t") and lines[3].startswith("S\t2\t0\t")
     # Filter to rated songs, change B to 5, then seek halfway through A in mix.
-    run(root, """400 click 1210 226
-600 click 1120 346
-800 click 1234 359
-1050 click 237 538
-1300 click 720 766
+    run(root, """400 click 400 70
+600 click 400 183
+800 click 1415 203
+1050 click 90 428
+1300 click 720 876
 1550 key 57
 2150 chord 29 17
 2400 quit
@@ -117,12 +117,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert (root/"pcm").read_bytes() == expected[len(expected)//2:]
     print("Ratings, filter, playlist, persistence and seek passed")
     # Add C to mix. C opens a new ALSA stream at 44.1 kHz after A at 48 kHz.
-    run(root, """400 click 237 538
-600 click 1030 180
-800 click 314 335
-1000 click 1210 190
-1250 click 480 308
-1360 click 480 308
+    run(root, """400 click 90 428
+600 click 535 70
+800 click 900 208
+1000 click 276 24
+1250 click 480 151
+1360 click 480 151
 2150 chord 29 17
 2400 quit
 """)
@@ -144,15 +144,15 @@ with tempfile.TemporaryDirectory() as temp:
                                  for i in range(144000)))
     library = root/".vmusic-library-v2"
     library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
-    run(root, """400 click 1210 725
-600 down 1066 298
+    run(root, """400 click 1388 834
+600 down 1236 188
 750 up
-900 down 1110 350
+900 down 1280 240
 1020 up
-1180 click 1040 401
-1340 click 1040 184
-1500 click 939 184
-1680 click 1150 184
+1180 click 1217 291
+1340 click 1215 72
+1500 click 1118 72
+1680 click 1319 72
 1830 key 1
 2000 key 57
 6200 chord 29 17
@@ -165,34 +165,34 @@ with tempfile.TemporaryDirectory() as temp:
     hz = sum(a < 0 <= b for a,b in zip(samples[4800:-4800], samples[4801:-4800]))*48000/182400
     assert abs(hz-370) < 3, hz
     print("Speed, pitch, VoidEngine, save, reset, load and Escape passed")
-    run(root, """400 click 1155 725
-550 down 1190 311
+    run(root, """400 click 1327 834
+550 down 1360 201
 650 up
-760 down 1084 356
+760 down 1253 246
 870 up
-980 down 1164 401
+980 down 1333 291
 1090 up
-1200 click 1040 184
-1320 click 939 184
-1450 click 1150 184
-1580 click 1040 184
+1200 click 1215 72
+1320 click 1118 72
+1450 click 1319 72
+1580 click 1215 72
 1800 chord 29 17
 2000 quit
 """)
     levels = list(map(int, Path(str(library)+".eq").read_text().split()))
     assert levels[-3:]==[6,-6,3], levels
     print("Simple EQ bass, mid, treble and preset round trip passed")
-    run(root, """400 click 1155 725
-480 click 1070 226
-550 down 979 506
+    run(root, """400 click 1327 834
+480 click 1249 117
+550 down 1149 394
 670 up
-850 click 1190 226
-1050 click 1010 485
-1230 down 1118 363
-1370 move 1090 333
+850 click 1363 117
+1050 click 1190 370
+1230 down 1287 253
+1370 move 1259 223
 1500 up
 1650 wheel -1
-1830 click 1040 184
+1830 click 1215 72
 2050 chord 29 17
 2250 quit
 """)
@@ -209,14 +209,14 @@ with tempfile.TemporaryDirectory() as temp:
     image = folder/"cover.png"
     image.write_bytes(png)
     assert "Unknown artist\tUnknown album" in library.read_text()
-    run(root, """350 rclick 470 307
-490 click 520 441
-620 click 520 220
+    run(root, """350 rclick 470 151
+490 click 540 275
+620 click 700 87
 700 chord 29 30
 780 key 45
-900 click 360 435
-1060 click 320 290
-1240 click 336 518
+900 click 1118 243
+1060 click 600 167
+1240 click 628 360
 1680 chord 29 17
 1820 quit
 """)

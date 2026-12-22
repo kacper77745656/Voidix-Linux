@@ -1,24 +1,24 @@
-1500 click 320 212
+1500 click 260 220
 2200 click 520 369
 2800 chord 29 46
-3300 click 320 260
+3300 click 260 260
 3900 chord 29 47
 4600 shot /work/fi4-a.ppm
-5000 click 320 212
-5600 click 520 335
+5000 click 260 220
+5600 click 520 331
 6100 chord 29 45
-6600 click 320 308
+6600 click 260 300
 7200 chord 29 47
 7900 shot /work/fi4-b.ppm
-8300 click 520 301
+8300 click 520 293
 8800 key 111
-9400 click 320 356
+9400 click 260 340
 10000 shot /work/fi4-c.ppm
-10300 click 520 267
-10800 click 472 193
-11400 click 320 308
+10300 click 520 255
+10800 click 472 180
+11400 click 260 300
 12000 shot /work/fi4-d.ppm
-12300 click 480 193
+12300 click 480 180
 12900 type photos
 13200 key 28
 13900 shot /work/fi4-e.ppm

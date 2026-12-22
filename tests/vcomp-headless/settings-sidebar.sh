@@ -16,15 +16,15 @@ for width in 1036 640; do
 	if [ "$width" = 640 ]; then height=420; fi
 	t=400
 	echo "300 move 5 5" > "$d/script"
-	for y in 155 197 239 322 364 406 448 531 573 615; do
+	for y in 145 185 225 303 343 383 423 501 541 581; do
 		cy=$y
-		if [ "$width" = 640 ] && [ "$y" -ge 406 ]; then
-			if [ "$y" = 406 ]; then
+		if [ "$width" = 640 ] && [ "$y" -ge 423 ]; then
+			if [ "$y" = 423 ]; then
 				echo "$t move 90 220" >> "$d/script"
 				echo "$((t+50)) finger 100" >> "$d/script"
 				t=$((t+350))
 			fi
-			cy=$((y-220))
+			cy=$((y-190))
 		fi
 		cat >> "$d/script" <<SCRIPT
 $t click 90 $cy
@@ -32,18 +32,18 @@ $((t+80)) move 5 5
 $((t+180)) shot $d/$y.ppm
 SCRIPT
 		t=$((t+250))
-		if [ "$width" = 640 ] && [ "$y" = 364 ]; then
+		if [ "$width" = 640 ] && [ "$y" = 343 ]; then
 			cat >> "$d/script" <<SCRIPT
-$t click 530 100
+$t click 532 138
 $((t+80)) move 5 5
 $((t+180)) shot $d/custom.ppm
-$((t+260)) click 530 100
+$((t+260)) click 532 138
 SCRIPT
 			t=$((t+400))
 		fi
 	done
 	cat >> "$d/script" <<SCRIPT
-$t click 60 76
+$t click 60 71
 $((t+140)) type brightness
 $((t+320)) key 28
 $((t+550)) shot $d/search.ppm
@@ -85,16 +85,16 @@ for w in (1036,640):
     def region(buf,x,y,width,height):
         return b''.join(buf[3*(w*i+x):3*(w*i+x+width)] for i in range(y,y+height))
     titles = set()
-    search = region(image(155),15,57,180,38)
-    for y in (155,197,239,322,364,406,448,531,573,615):
+    search = region(image(145),15,57,180,32)
+    for y in (145,185,225,303,343,383,423,501,541,581):
         buf = image(y)
-        cy = y-220 if w==640 and y>=406 else y
+        cy = y-190 if w==640 and y>=423 else y
         assert region(buf,20,cy,1,1)==bytes.fromhex('203047'), (w,y)
-        assert region(buf,15,57,180,38)==search, (w,y,'search moved')
-        titles.add(region(buf,285 if w==1036 else 233,20,300,46))
+        assert region(buf,15,57,180,32)==search, (w,y,'search moved')
+        titles.add(region(buf,251 if w==1036 else 233,62,300,36))
     assert len(titles)==10, (w,len(titles))
-    assert region(image('search'),20,155,1,1)==bytes.fromhex('203047'), 'destination hidden after search'
+    assert region(image('search'),20,145,1,1)==bytes.fromhex('203047'), 'destination hidden after search'
     if w==640:
-        assert region(image('custom'),500,100,1,1)==bytes.fromhex('39597e'), 'custom editor'
+        assert region(image('custom'),497,130,1,1)==bytes.fromhex('39597e'), 'custom editor'
     print(w,'all ten destinations and pinned search passed')
 PY

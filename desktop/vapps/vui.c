@@ -370,6 +370,16 @@ int vui_row(struct vui *ui, struct vui_rect r, int selected, float radius)
 	return clicked;
 }
 
+int vui_icon(struct vui *ui, struct vui_rect r, int icon, int enabled)
+{
+	int id = reg(ui, r), hover, held, clicked, size = S(ui, 20);
+	state(ui, id, r, &hover, &held, &clicked);
+	if (!enabled) hover = held = clicked = 0;
+	if (hover || held) vk_soft_rect(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, S(ui, 8), held ? C_ACCENT : C_TILE);
+	vk_icon(ui->cv, icon, VX(ui, r.x) + (r.w - size) / 2, VY(ui, r.y) + (r.h - size) / 2, size, enabled ? C_TEXT : C_OFF);
+	return clicked;
+}
+
 int vui_kebab(struct vui *ui, struct vui_rect r, int open)
 {
 	int clicked = vui_row(ui, r, open, (float)S(ui, 8));
@@ -389,12 +399,16 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max)
 		v = v < 0 ? 0 : v > max ? max : v;
 		if (v != *value) { *value = v; changed = 1; }
 	}
-	int th = S(ui, 6), cy = r.y + r.h / 2;
-	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)track, (float)th, (float)th / 2, C_TILE);
-	int fw = max ? (int)((long long)track * *value / max) : 0;
-	vk_rrect(ui->cv, (float)VX(ui, r.x + pad), (float)VY(ui, cy - th / 2), (float)fw, (float)th, (float)th / 2, C_ACCENT);
-	vk_circle(ui->cv, (float)VX(ui, r.x + pad + fw), (float)VY(ui, cy), (float)S(ui, held || hover ? 9 : 8), C_TEXT);
+	vui_track(ui, r.x + pad, r.y + r.h / 2, track, max ? (int)((long long)track * *value / max) : 0, held || hover);
 	return changed;
+}
+
+void vui_track(struct vui *ui, int x, int cy, int w, int at, int held)
+{
+	int th = S(ui, 4);
+	vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, cy - th / 2), (float)w, (float)th, (float)th / 2, C_BORDER);
+	if (at > 0) vk_rrect(ui->cv, (float)VX(ui, x), (float)VY(ui, cy - th / 2), (float)at, (float)th, (float)th / 2, C_ACCENT);
+	vk_circle(ui->cv, (float)VX(ui, x + at), (float)VY(ui, cy), (float)S(ui, held ? 8 : 7), C_TEXT);
 }
 
 /* ---- text field -------------------------------------------------------------------------------------------------------- */
@@ -526,7 +540,8 @@ static int field_keys(struct vui *ui, struct fbuf *f, int password, int which)
 	return result;
 }
 
-static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password, const char *hint)
+/* `left` and `right`: what is kept free beside the text (px). */
+static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password, const char *hint, int left, int right)
 {
 	char *buf = *f->s;
 	int id = reg(ui, r), hover, held, clicked, result = 0;
@@ -549,14 +564,14 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 	int focused = ui->focus == id;
 	size_t n = strlen(buf);
 	if (focused && (size_t)ui->cursor > n) ui->cursor = ui->anchor = (int)n;   /* only the focused field owns the caret */
-	int px = S(ui, 14), pad = S(ui, 10), tx = r.x + pad, maxw = r.w - 2 * pad;
+	int px = S(ui, 14), tx = r.x + left, maxw = r.w - left - right;
 	/* A click puts the caret at the character whose left edge is nearest. This happens before this frame's keys are
 	   handled, so keys that arrive together with the click (fast typing) act on the caret in order. */
 	if (ui->press && vui_over(ui, r) && n) {
 		struct vui_rect sr = screen_rect(ui, r);
 		int cw = width_upto(ui, buf, n, password, px, (size_t)ui->cursor);
 		int sx0 = cw > maxw - S(ui, 4) ? cw - (maxw - S(ui, 4)) : 0;
-		int want = ui->mx - sr.x - pad + sx0, best = 0, bestd = 1 << 30;
+		int want = ui->mx - sr.x - left + sx0, best = 0, bestd = 1 << 30;
 		for (size_t i = 0;; i = next_char(buf, i, n)) {
 			int w = width_upto(ui, buf, n, password, px, i);
 			int d = w > want ? w - want : want - w;
@@ -627,13 +642,34 @@ static int field(struct vui *ui, struct vui_rect r, struct fbuf *f, int password
 int vui_field(struct vui *ui, struct vui_rect r, char *buf, size_t cap, int password, const char *hint)
 {
 	struct fbuf f = { &buf, &cap, 0 };
-	return field(ui, r, &f, password, hint);
+	return field(ui, r, &f, password, hint, S(ui, 10), S(ui, 10));
 }
 
 int vui_field_grow(struct vui *ui, struct vui_rect r, char **buf, size_t *cap, size_t max, int password, const char *hint)
 {
 	struct fbuf f = { buf, cap, max };
-	return field(ui, r, &f, password, hint);
+	return field(ui, r, &f, password, hint, S(ui, 10), S(ui, 10));
+}
+
+int vui_search(struct vui *ui, struct vui_rect r, char *buf, size_t cap, const char *hint, const char *keys)
+{
+	int id = ui->nid, px = S(ui, 12), size = S(ui, 18);
+	int kw = keys && r.w > S(ui, 170) ? vk_text_width(ui->font, VK_REGULAR, px, keys) + S(ui, 8) : 0;
+	struct fbuf f = { &buf, &cap, 0 };
+	int result = field(ui, r, &f, 0, hint, S(ui, 34), *buf ? S(ui, 32) : kw + S(ui, 10));
+	vk_icon(ui->cv, VK_ICON_SEARCH, VX(ui, r.x + S(ui, 10)), VY(ui, r.y + (r.h - size) / 2), size, C_TEXT2);
+	if (*buf) {
+		struct vui_rect x = { r.x + r.w - S(ui, 30), r.y + (r.h - S(ui, 24)) / 2, S(ui, 24), S(ui, 24) };
+		int xid = reg(ui, x), hover, held, clicked;
+		state(ui, xid, x, &hover, &held, &clicked);
+		vk_icon(ui->cv, VK_ICON_CLOSE, VX(ui, x.x + S(ui, 4)), VY(ui, x.y + S(ui, 4)), S(ui, 16), hover ? C_TEXT : C_TEXT2);
+		if (clicked) { buf[0] = 0; vui_focus(ui, id); }
+	} else {
+		ui->nid++;                     /* (the cross has its number also when it is not there: the widgets after it keep theirs) */
+		if (kw && ui->focus != id) vui_text(ui, r.x + r.w - kw - S(ui, 4), r.y, r.h, keys, px, C_OFF, VK_REGULAR, kw);
+	}
+	if (result < 0) { buf[0] = 0; vui_focus(ui, -1); }
+	return result;
 }
 
 void vui_buf_set(char **buf, size_t *cap, size_t max, const char *s)
@@ -755,4 +791,110 @@ void vui_top_area(struct vui *ui, struct vui_rect r, int dots_h)
 		if (clicked) vwin_dot_do(ui->win, i);
 	}
 	vwin_dots_draw(ui->win, ui->cv, VY(ui, r.y), dots_h, hover, held);
+}
+
+/* ---- the frame of an app ------------------------------------------------------------------------------------------------- */
+
+void vui_header(struct vui *ui, const char *name, int head)
+{
+	vk_rrect(ui->cv, 0, 0, (float)ui->cv->w, (float)S(ui, LOOK_TOP), 0, C_PANEL);
+	vui_title(ui, name, head);
+}
+
+void vui_title(struct vui *ui, const char *name, int head)
+{
+	int w = ui->cv->w, h = S(ui, LOOK_TOP);
+	vui_top_area(ui, (struct vui_rect){ 0, 0, w, head > h ? head : h }, h);
+	if (name) vui_text(ui, S(ui, LOOK_DOTS_W), 0, h, name, S(ui, 15), C_TEXT, VK_SEMIBOLD, w - S(ui, LOOK_DOTS_W));
+}
+
+int vui_tool(struct vui *ui, int *x, int y, int icon, const char *label, int enabled, int compact)
+{
+	int px = S(ui, compact ? 13 : 14), pad = S(ui, compact ? 6 : 10), space = compact || icon == VK_ICON_NONE ? 0 : S(ui, 24);
+	int width = vk_text_width(ui->font, VK_REGULAR, px, label) + 2 * pad + space, mx = ui->mx, my = ui->my;
+	struct vui_rect r = { *x, y, width, S(ui, 36) };
+	if (!enabled) ui->mx = ui->my = -1;                       /* (nothing lights up, but it keeps its number) */
+	int clicked = vui_row(ui, r, 0, (float)S(ui, 8)) && enabled;
+	ui->mx = mx; ui->my = my;
+	uint32_t col = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(ui, r) ? C_DANGER : C_TEXT;
+	if (space) vk_icon(ui->cv, icon, VX(ui, r.x + pad), VY(ui, y + S(ui, 9)), S(ui, 18), enabled && icon == VK_ICON_PLUS ? C_LIGHT : col);
+	vui_text(ui, r.x + pad + space, y, r.h, label, px, col, VK_REGULAR, width - 2 * pad - space);
+	*x += width + S(ui, 4);
+	return clicked;
+}
+
+void vui_tool_gap(struct vui *ui, int *x, int y)
+{
+	vk_rrect(ui->cv, (float)VX(ui, *x + S(ui, 4)), (float)VY(ui, y + S(ui, 8)), 1, (float)S(ui, 20), 0, C_LINE);
+	*x += S(ui, 12);
+}
+
+void vui_popup(struct vui *ui, struct vui_rect r)
+{
+	int radius = S(ui, 12);
+	for (int i = 6; i > 0; i--) {                                /* a soft shadow, a little lower than the box */
+		int d = S(ui, 3 * i);
+		vk_rrect(ui->cv, (float)VX(ui, r.x - d), (float)VY(ui, r.y - d + S(ui, 6)), (float)(r.w + 2 * d), (float)(r.h + 2 * d), (float)(radius + d), VK_RGBA(0x000000, 14));
+	}
+	vk_soft_border(ui->cv, (float)VX(ui, r.x), (float)VY(ui, r.y), (float)r.w, (float)r.h, (float)radius, 1, C_TILE, C_BORDER);
+}
+
+int vui_popup_row(struct vui *ui, struct vui_rect r, int icon, const char *label, int mark, int enabled)
+{
+	int mx = ui->mx, my = ui->my, x = r.x + S(ui, 12);
+	if (!enabled) ui->mx = ui->my = -1;
+	int clicked = vui_row(ui, r, 0, (float)S(ui, 8)) && enabled;
+	ui->mx = mx; ui->my = my;
+	uint32_t col = !enabled ? C_OFF : icon == VK_ICON_TRASH && vui_over(ui, r) ? C_DANGER : C_TEXT;
+	if (mark > 0) vk_circle(ui->cv, (float)VX(ui, x + S(ui, 4)), (float)VY(ui, r.y + r.h / 2), (float)S(ui, 3), C_LIGHT);
+	if (mark >= 0) x += S(ui, 18);
+	if (icon != VK_ICON_NONE) {
+		vk_icon(ui->cv, icon, VX(ui, x), VY(ui, r.y + (r.h - S(ui, 18)) / 2), S(ui, 18), col);
+		x += S(ui, 28);
+	}
+	vui_text(ui, x, r.y, r.h, label, S(ui, 14), col, mark > 0 ? VK_SEMIBOLD : VK_REGULAR, r.x + r.w - x - S(ui, 8));
+	return clicked;
+}
+
+void vui_side(struct vui *ui, int bottom)
+{
+	int y = S(ui, LOOK_TOP), w = S(ui, LOOK_SIDEBAR);
+	vk_rrect(ui->cv, 0, (float)y, (float)w, (float)(bottom - y), 0, C_PANEL);
+	vk_rrect(ui->cv, (float)w, (float)y, 1, (float)(bottom - y), 0, C_LINE);
+}
+
+struct vui_rect vui_side_rect(struct vui *ui, int y)
+{
+	return (struct vui_rect){ S(ui, 10), y, S(ui, LOOK_SIDEBAR - 20), S(ui, VUI_SIDE_ROW) };
+}
+
+int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *note, int selected)
+{
+	struct vui_rect r = vui_side_rect(ui, y);
+	int size = S(ui, 20), x = r.x + S(ui, icon == VK_ICON_NONE ? 14 : 44), right = r.x + r.w - S(ui, 12);
+	int clicked = vui_row(ui, r, selected, (float)S(ui, LOOK_INSET));
+	if (icon != VK_ICON_NONE)
+		vk_icon(ui->cv, icon, VX(ui, r.x + S(ui, 13)), VY(ui, y + (r.h - size) / 2), size, selected ? C_LIGHT : C_TEXT2);
+	if (note) {
+		int w = vk_text_width(ui->font, VK_REGULAR, S(ui, 12), note);
+		vui_text(ui, right - w, y, r.h, note, S(ui, 12), C_TEXT2, VK_REGULAR, w + S(ui, 2));
+		right -= w + S(ui, 8);
+	}
+	vui_text(ui, x, y, r.h, name, S(ui, 14), C_TEXT, selected ? VK_SEMIBOLD : VK_REGULAR, right - x);
+	return clicked;
+}
+
+void vui_side_title(struct vui *ui, int y, const char *name)
+{
+	vui_text(ui, S(ui, 24), y + S(ui, 6), S(ui, VUI_SIDE_TITLE - 6), name, S(ui, 13), C_TEXT2, VK_SEMIBOLD, S(ui, LOOK_SIDEBAR - 40));
+}
+
+void vui_section(struct vui *ui, int x, int y, int w, const char *name)
+{
+	vui_text(ui, x, y, S(ui, 24), name, S(ui, 14), C_TEXT2, VK_SEMIBOLD, w);
+}
+
+void vui_card(struct vui *ui, struct vui_rect r)
+{
+	vk_soft_rect(ui->cv, VX(ui, r.x), VY(ui, r.y), r.w, r.h, S(ui, 19), C_PANEL);
 }

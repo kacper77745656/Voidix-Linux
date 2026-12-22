@@ -42,11 +42,12 @@ a video, the rest of its sound track is silence.
 Use **+ Add music** in the sidebar or Settings. Choose two songs in Downloads
 with different album and artist tags. Files can also drop songs into V-Music.
 Keep the copies in Downloads for sandbox access. Use the sidebar icon next to
-the window title to collapse and restore navigation.
+the page's name to hide and show the library. In half a screen the library starts
+hidden, the artist moves under the title and the player keeps all its buttons.
 
 Search by title, artist or album. Open **Albums** and **Artists**, click a
 cover and check the results. In Songs, hover over Rating, give one track four
-stars and the other five. **Rated 4+** includes both and **Favourites** shows
+stars and the other five. **Top rated** includes both and **Favourites** shows
 the five-star song. Click a rating again to clear it. The filter sets a minimum.
 Double-click a song to play. Click the cover at bottom left for Now Playing.
 Check that the label turns with the record and the arm lifts when paused.

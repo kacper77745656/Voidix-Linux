@@ -1075,7 +1075,7 @@ static void draw_popup(struct vk_canvas *c)
 	if (popup == P_NONE) { filter_fid = -1; return; }
 	int s = win->scale, px, py, pw, ph, n;
 	pop_geom(&px, &py, &pw, &ph, &n);
-	vk_rrect_border(c, (float)px, (float)py, (float)pw, (float)ph, (float)(10 * s), 1, C_TILE, C_BORDER);
+	vui_popup(&ui, R(px, py, pw, ph));
 	if (popup == P_FIND) {
 		vui_text(&ui,px+12*s,py+4*s,30*s,"Find in visible cells and formulas",13*s,C_TEXT,VK_SEMIBOLD,360*s);
 		int id = ui.nid, y = py+40*s;
@@ -1140,12 +1140,12 @@ static void draw_popup(struct vk_canvas *c)
 	for (int i = 0; i < n; i++) {
 		struct vui_rect r = R(px + 4 * s, py + 4 * s + i * 36 * s, pw - 8 * s, 36 * s);
 		int cur = popup == P_NUM ? (f->num & 3) == i : popup == P_CHART && chart_sel >= 0 ? sh->chart[chart_sel].kind == i : 0;
-		if (vui_row(&ui, r, cur, (float)(6 * s))) pick = i;
 		static const char *const menu[] = { "Save as...", "Export to Excel (.xlsx)...",
 		                                   "AutoSum   Alt+=", "Fill down   Ctrl+D", "Fill right   Ctrl+R" };
 		static const char *const charts[3] = { "Bar chart", "Line chart", "Pie chart" };
 		const char *t = popup == P_MENU ? menu[i] : popup == P_NUM ? numfmt_name[i] : charts[i];
-		vui_text(&ui, r.x + 12 * s, r.y, r.h, t, 14 * s, C_TEXT, VK_REGULAR, r.w - 16 * s);
+		int marks = popup == P_NUM || (popup == P_CHART && chart_sel >= 0);
+		if (vui_popup_row(&ui, r, VK_ICON_NONE, t, marks ? cur : -1, 1)) pick = i;
 	}
 	if (pick >= 0) {
 		int which = popup;

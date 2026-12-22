@@ -9,8 +9,8 @@
 5600 chord 29 33
 6200 type main
 7200 shot /work/fi9-d.ppm
-8000 click 520 267
-8100 click 520 267
+8000 click 520 255
+8100 click 520 255
 9000 shot /work/fi9-e.ppm
 9400 key 1
 10000 key 1

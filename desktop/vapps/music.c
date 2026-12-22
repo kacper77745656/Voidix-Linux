@@ -23,7 +23,7 @@ static struct vui ui;
 static struct library lib;
 #include "music_tags.h"
 enum category { ALL, ALBUMS, ARTISTS, GENRES, ADDED, FAVOURITES, RECENT, RATED };
-static const char *categories[]={"Songs","Albums","Artists","Genres","Recently added","Favourites","Recently played","Rated 4+"};
+static const char *categories[]={"Songs","Albums","Artists","Genres","Recently added","Favourites","Recently played","Top rated"};
 static int category, group=-1, sort_by, collapsed, side_scroll, repeat, shuffle, volume=100;
 static int play_order[TRACKS],order_count,cursor=-1,drawer;
 static char origin[300]="Songs";
@@ -32,7 +32,7 @@ static char search[192], edit_title[256], edit_artist[192], edit_album[192], edi
 static int popup, menu_x, menu_y;
 static int tools_scroll, count_play;
 static int playlist=-1, rating, current=-1, selected=-1, offset, visible[TRACKS], nvisible;
-static enum page { SONGS, PLAYLISTS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IMPORT, CHOOSE, NOW, SETTINGS, INFO, QUEUE, EQUALIZER, SPEED } page;
+static enum page { SONGS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IMPORT, CHOOSE, NOW, SETTINGS, INFO, QUEUE, EQUALIZER, SPEED } page;
 static char entry[80], notice[256];
 static int writable, dirty, add_after=-1;
 static struct dirent **files;
@@ -477,7 +477,8 @@ static void star(float x,float y,float r,uint32_t col,int fill)
 	for (int i=0;i<10;i++) vk_line(ui.cv,px[i],py[i],px[(i+1)%10],py[(i+1)%10],1.25f*ui.s,col);
 }
 
-static void stars(int id,int x,int y,int pitch)
+/* The empty ones show while the pointer is over them or what they belong to (shown). */
+static void stars(int id,int x,int y,int pitch,int shown)
 {
 	int hover=vui_over(&ui,rect(x,y,5*pitch,32));
 	for (int n=1;n<=5;n++) {
@@ -485,77 +486,70 @@ static void stars(int id,int x,int y,int pitch)
 		int yes=n<=value;
 
 		if (row(x,y,pitch,32,0)) rate(id,n==value?0:n);
-		if (hover || yes) star(SCL(x+pitch/2)-ui.ox,SCL(y+16)+ui.shy-ui.oy,SCL(pitch*.35f),yes?VK_RGB(0xf2c778):C_TEXT2,yes);
+		if (hover || shown || yes) star(SCL(x+pitch/2)-ui.ox,SCL(y+16)+ui.shy-ui.oy,SCL(pitch*.35f),yes?VK_RGB(0xf2c778):hover?C_TEXT2:C_OFF,yes);
 		x+=pitch;
 	}
 }
 
-static void panel(int width,int height)
+/* The pages for playlists and for adding music, w wide at x, down to `bottom`. The strip above them has the name and the way back. */
+static void panel(int x,int w,int bottom)
 {
-
-	if (button(width-100,62,82,page==MEMBERSHIP || page==CHOOSE?"Done":"Back",0)) { cancel_page(); return; }
 	if (page==CHOOSE) {
-		text(20,62,width-126,34,"Songs in playlist",18,C_TEXT,0);
-		if (!lib.count) text(20,112,width-40,40,"Use Add music to import songs first.",14,C_TEXT2,0);
-		vui_scroll_begin(&ui,rect(14,112,width-28,height-156),SCL(lib.count*46),&offset);
-		for (int i=offset/SCL(46);i<lib.count && SCL(i*46)<offset+SCL(height-110);i++) {
-			int y=112+46*i;
+		text(x,58,w,30,lib.names[playlist],15,C_TEXT,0);
+		if (!lib.count) text(x,96,w,40,"Add music first, then choose the songs here.",14,C_TEXT2,0);
+		vui_scroll_begin(&ui,rect(x-8,96,w+16,bottom-96),SCL(lib.count*46),&offset);
+		for (int i=offset/SCL(46);i<lib.count && SCL(i*46)<offset+SCL(bottom-96);i++) {
+			int y=96+46*i;
 			uint64_t bit=UINT64_C(1)<<playlist;
 			int on=!!(lib.songs[i].lists&bit);
-			if (row(16,y,width-32,42,on)) { lib.songs[i].lists^=bit; save(); }
-			text(26,y,width-122,42,lib.songs[i].title,14,C_TEXT,0);
-			text(width-95,y,70,42,on?"Remove":"Add",13,C_LIGHT,1);
+			if (row(x-8,y,w+16,42,on)) { lib.songs[i].lists^=bit; save(); }
+			text(x+4,y,w-90,42,lib.songs[i].title,14,C_TEXT,0);
+			text(x+w-74,y,70,42,on?"Remove":"Add",13,C_LIGHT,1);
 		}
 		vui_scroll_end(&ui);
 		return;
 	}
 	if (page==CREATE || page==RENAME) {
-		text(20,62,width-128,34,page==CREATE?"New playlist":"Rename playlist",18,C_TEXT,0);
-		vui_field(&ui,rect(20,122,width-40,42),entry,sizeof entry,0,"Playlist name");
-		if (button(20,182,138,page==CREATE?"Create":"Save",1)) commit_name();
+		vui_field(&ui,rect(x,68,w,40),entry,sizeof entry,0,"Playlist name");
+		if (button(x,122,120,page==CREATE?"Create":"Save",1)) commit_name();
 		return;
 	}
 	if (page==DELETE_LIST) {
-		text(20,62,width-130,34,"Delete playlist?",18,C_TEXT,0);
-		text(20,115,width-40,30,lib.names[playlist],16,C_TEXT,0);
-		text(20,149,width-40,32,"All songs stay in your library.",14,C_TEXT2,0);
-		if (button(20,201,146,"Delete playlist",2)) { playlist_remove(&lib,playlist); view(-1); save(); }
+		text(x,62,w,30,lib.names[playlist],16,C_TEXT,0);
+		text(x,92,w,28,"Its songs stay in your library.",14,C_TEXT2,0);
+		if (button(x,134,140,"Delete playlist",2)) { playlist_remove(&lib,playlist); view(-1); save(); }
 		return;
 	}
-	int importing=page==IMPORT, member=page==MEMBERSHIP;
-	text(20,62,width-130,34,importing?folder:member?"Song options":"Playlists",18,C_TEXT,0);
-	int top=161;
+	int importing=page==IMPORT, top=146;
 	if (importing) {
-		if (picking) text(20,110,310,34,"Choose a PNG or JPEG",16,C_TEXT,0);
-		else if (button(20,110,135,"Import folder",1)) { import_folder(0); return; }
-		if (!picking && button(165,110,165,"Import and watch",0)) { import_folder(1); return; }
-		if (strcmp(folder,lib.downloads) && !strncmp(folder,lib.downloads,strlen(lib.downloads)) &&
-		    button(340,110,84,"Up",0)) { show_folder(folder); return; }
-		if (file_count<=0) text(20,120,width-40,44,picking?"No pictures here.":"No music in this folder.",14,C_TEXT2,0);
-	} else {
-		if (member) {
-			text(20,106,width-36,30,lib.songs[selected].title,15,C_TEXT,0);
-			top=200;
-		} else if (button(20,110,104,"All songs",0)) { view(-1); return; }
-		if (button(member?20:136,top-51,146,"+ New playlist",1)) {
-			add_after=member?selected:-1;
-			show(CREATE); return;
+		int up=strcmp(folder,lib.downloads) && !strncmp(folder,lib.downloads,strlen(lib.downloads));
+		if (vui_icon(&ui,rect(x-6,57,32,32),VK_ICON_UP,up)) { show_folder(folder); return; }
+		text(x+34,57,w-34,32,folder,14,C_TEXT2,0);
+		if (picking) text(x,98,w,34,"Choose a PNG or JPEG picture.",14,C_TEXT,0);
+		else {
+			if (button(x,98,130,"Import folder",1)) { import_folder(0); return; }
+			if (button(x+138,98,150,"Import and watch",0)) { import_folder(1); return; }
 		}
+		if (file_count<=0) text(x,top,w,44,picking?"No pictures here.":"No music in this folder.",14,C_TEXT2,0);
+	} else {
+		text(x,58,w,30,lib.songs[selected].title,15,C_TEXT,0);
+		if (button(x,96,130,"New playlist",1)) { add_after=selected; show(CREATE); return; }
 	}
 	int total=importing?file_count:lib.nlists;
 	if (total<=0) return;
-	vui_scroll_begin(&ui,rect(14,top,width-28,height-top-46),SCL(total*46),&offset);
-	for (int i=offset/SCL(46);i<total && SCL(i*46)<offset+SCL(height-top);i++) {
-		int y=top+i*46;
-		int on=member && (lib.songs[selected].lists&(UINT64_C(1)<<i));
-		if (row(16,y,width-32,42,on || (page==PLAYLISTS && playlist==i))) {
+	vui_scroll_begin(&ui,rect(x-8,top,w+16,bottom-top),SCL(total*46),&offset);
+	for (int i=offset/SCL(46);i<total && SCL(i*46)<offset+SCL(bottom-top);i++) {
+		int y=top+i*46,dir=importing && files[i]->d_type==DT_DIR;
+		int on=!importing && (lib.songs[selected].lists&(UINT64_C(1)<<i));
+		if (row(x-8,y,w+16,42,on)) {
 			if (importing) add_files(i);
-			else if (member) { lib.songs[selected].lists^=UINT64_C(1)<<i; save(); }
-			else view(i);
+			else { lib.songs[selected].lists^=UINT64_C(1)<<i; save(); }
 			break;
 		}
-		text(26,y,width-122,42,importing?files[i]->d_name:lib.names[i],14,C_TEXT,0);
-		text(width-95,y,70,42,importing?(files[i]->d_type==DT_DIR?"Open":"Add"):member?(on?"Remove":"Add"):"Open",13,C_LIGHT,1);
+		vk_icon(ui.cv,!importing?VK_ICON_LIST:dir?VK_ICON_FOLDER:picking?VK_ICON_IMAGE:VK_ICON_NOTE,
+		        VX(&ui,SCL(x+4)),VY(&ui,SCL(y+11)),SCL(20),dir?C_TEXT:C_TEXT2);
+		text(x+36,y,w-122,42,importing?files[i]->d_name:lib.names[i],14,C_TEXT,0);
+		text(x+w-74,y,70,42,importing?(dir?"Open":picking?"Pick":"Add"):on?"Remove":"Add",13,C_LIGHT,1);
 	}
 	vui_scroll_end(&ui);
 }

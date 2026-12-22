@@ -50,16 +50,20 @@ static struct layout layout(const struct vwin *w, struct viewer *v)
 	return g;
 }
 
-static const struct { const char *label; int x, width; } buttons[BUTTONS] = {
-	[PREV] = { "Prev", 82, 52 }, [NEXT] = { "Next", 138, 52 },
-	[SMALLER] = { "−", 202, 32 }, [LARGER] = { "+", 238, 32 },
-	[FIT] = { "Fit", 274, 40 }, [ACTUAL] = { "100%", 318, 52 },
+/* The bar: the window buttons, the file's name, and at the right the pages, the size and how it fits. */
+static const struct { const char *label; int icon, width; } buttons[BUTTONS] = {
+	[PREV] = { NULL, VK_ICON_LEFT, 32 }, [NEXT] = { NULL, VK_ICON_RIGHT, 32 },
+	[SMALLER] = { NULL, VK_ICON_MINUS, 32 }, [LARGER] = { NULL, VK_ICON_PLUS, 32 },
+	[FIT] = { "Fit", VK_ICON_NONE, 40 }, [ACTUAL] = { "100%", VK_ICON_NONE, 52 },
 };
 
-/* A button's left edge, logical: with one page there is no Prev and Next, and the rest move up to the window buttons. */
-static int button_x(const struct viewer *v, int i)
+/* A button's left edge, logical, counted from the window's right; the page and the size stand in the room between two. */
+static int button_x(const struct vwin *w, int i)
 {
-	return buttons[i].x - (v->doc.pages <= 1 ? buttons[SMALLER].x - buttons[PREV].x : 0);
+	int x = w->w / w->scale - 12, wide = x >= 640;
+	const int before[BUTTONS] = { [NEXT] = wide ? 104 : 54, [SMALLER] = 14, [LARGER] = 46, [FIT] = 8, [ACTUAL] = 4 };
+	for (int k = BUTTONS - 1; k > i; k--) x -= buttons[k].width + before[k];
+	return x - buttons[i].width;
 }
 
 static int enabled(const struct viewer *v, int button)
@@ -73,6 +77,13 @@ static int enabled(const struct viewer *v, int button)
 static void text(struct vwin *w, struct vk_canvas *c, const char *s, int x, int y, int height, int maxw, uint32_t color)
 {
 	if (maxw > 0) vk_text(c, w->font, VK_REGULAR, 13 * w->scale, x, y, height, s, color, maxw);
+}
+
+/* A word of the bar in the middle of its room. */
+static void middle(struct vwin *w, struct vk_canvas *c, const char *s, int x, int width, uint32_t color)
+{
+	int tw = vk_text_width(w->font, VK_REGULAR, 13 * w->scale, s);
+	text(w, c, s, x + (tw < width ? (width - tw) / 2 : 0), 8 * w->scale, 32 * w->scale, width, color);
 }
 
 static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g);
@@ -119,7 +130,9 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		const char *message = v->message[0] ? v->message : viewer_empty;
 		int width = vk_text_width(w->font, VK_REGULAR, 13 * s, message);
 		if (width > w->w - 48 * s) width = w->w - 48 * s;
-		text(w, c, message, (w->w - width) / 2, (w->h + g.top - 32 * s) / 2, 32 * s,
+		int middle = (w->h + g.top) / 2;
+		vk_icon(c, viewer_icon, w->w / 2 - 22 * s, middle - 56 * s, 44 * s, VK_RGB(LOOK_DISABLED));
+		text(w, c, message, (w->w - width) / 2, middle, 32 * s,
 		     width, VK_RGB(v->message[0] ? LOOK_TEXT : LOOK_MUTED));
 	}
 	draw_bar(w, c, g);
@@ -135,35 +148,31 @@ static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g)
 		vk_text(c,w->font,VK_SEMIBOLD,15*s,LOOK_DOTS_W*s,0,g.top,viewer_name,VK_RGB(LOOK_TEXT),w->w-100*s);
 		return;
 	}
-	for (int i = 0; i < BUTTONS; i++) {
-		if (i <= NEXT && v->doc.pages <= 1) continue;
-		int x = button_x(v, i) * s, width = buttons[i].width * s;
+	int first = v->doc.pages > 1 ? PREV : SMALLER;
+	for (int i = first; i < BUTTONS; i++) {
+		int x = button_x(w, i) * s, width = buttons[i].width * s;
 		int on = enabled(v, i);
 		int over = on && i == v->btn_hover;
 		uint32_t bg = over && i == v->btn_down ? vwin_look(w)->accent :
 		              i == FIT && v->fit && on ? LOOK_SELECTED : over ? LOOK_BORDER : LOOK_TILE;
 		if (on && (over || (i == FIT && v->fit)))
-			vk_soft_rect(c, x, 8*s, width, 32*s, 11*s, VK_RGB(bg));
-		if (i == SMALLER && v->doc.pages > 1)
-			vk_rrect(c, x-3*s, 15*s, s, 18*s, 0, LOOK_HAIRLINE);
-		int tw = vk_text_width(w->font, VK_REGULAR, 13 * s, buttons[i].label);
-		text(w, c, buttons[i].label, x + (width - tw) / 2, 8 * s, 32 * s, width, VK_RGB(on ? LOOK_TEXT : LOOK_DISABLED));
+			vk_soft_rect(c, x, 8*s, width, 32*s, 8*s, VK_RGB(bg));
+		uint32_t col = VK_RGB(on ? LOOK_TEXT : LOOK_DISABLED);
+		if (buttons[i].label) middle(w, c, buttons[i].label, x, width, col);
+		else vk_icon(c, buttons[i].icon, x + (width - 20 * s) / 2, 14 * s, 20 * s, col);
 	}
-	if (v->doc.backend) {
-		char buf[72];
-		if (v->doc.pages > 1) snprintf(buf, sizeof buf, "Page %d of %d    %.0f%%", v->page + 1, v->doc.pages, g.scale * 100);
-		else snprintf(buf, sizeof buf, "%.0f%%", g.scale * 100);
-		int tx = button_x(v, ACTUAL) + buttons[ACTUAL].width + 14;
-		int room = w->w - (tx+12)*s;
-		if (room < vk_text_width(w->font,VK_REGULAR,13*s,buf) && v->doc.pages > 1)
-			snprintf(buf,sizeof buf,"%d/%d",v->page+1,v->doc.pages);
-		text(w,c,buf,tx*s,8*s,32*s,room,VK_RGB(LOOK_MUTED));
-		int start = tx*s + vk_text_width(w->font,VK_REGULAR,13*s,buf) + 24*s;
-		if (v->name[0] && w->w-start > 110*s) {
-			vk_rrect(c,start-12*s,14*s,s,20*s,0,VK_RGB(LOOK_LINE));
-			vk_text(c,w->font,VK_SEMIBOLD,14*s,start,0,g.top,v->name,VK_RGB(LOOK_TEXT),w->w-start-16*s);
-		}
+	char buf[72];
+	snprintf(buf, sizeof buf, "%.0f%%", g.scale * 100);
+	int x = (button_x(w, SMALLER) + 32) * s;
+	middle(w, c, buf, x, button_x(w, LARGER) * s - x, VK_RGB(LOOK_MUTED));
+	if (v->doc.pages > 1) {
+		x = (button_x(w, PREV) + 32) * s;
+		int room = button_x(w, NEXT) * s - x;
+		snprintf(buf, sizeof buf, room > 60 * s ? "Page %d of %d" : "%d/%d", v->page + 1, v->doc.pages);
+		middle(w, c, buf, x, room, VK_RGB(LOOK_MUTED));
 	}
+	int room = button_x(w, first) - 16 - LOOK_DOTS_W;
+	if (room > 40) vk_text(c,w->font,VK_SEMIBOLD,15*s,LOOK_DOTS_W*s,0,g.top,v->name,VK_RGB(LOOK_TEXT),room*s);
 }
 
 static void page(struct vwin *w, int n)
@@ -237,7 +246,7 @@ static void pointer(struct vwin *w, int state, int x, int y, int button)
 	int hit = -1;
 	if (state != VW_PTR_LEAVE && y >= 8 * s && y < 40 * s)
 		for (int i = v->doc.pages > 1 ? PREV : SMALLER; i < BUTTONS; i++)
-			if (x >= button_x(v, i) * s && x < (button_x(v, i) + buttons[i].width) * s) hit = i;
+			if (x >= button_x(w, i) * s && x < (button_x(w, i) + buttons[i].width) * s) hit = i;
 	if (hit != v->btn_hover) { v->btn_hover = hit; vwin_redraw(w); }
 	if (state == VW_PTR_LEAVE) v->btn_down = -1;
 	if (state == VW_PTR_UP && button == BTN_LEFT && v->btn_down >= 0) {

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "viewer.h"
+#include "vk.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <setjmp.h>
@@ -20,6 +21,7 @@
 
 const char viewer_name[] = "Image Viewer", viewer_id[] = "image";
 const char viewer_empty[] = "Drop a PNG, JPEG or WebP image here from Files.";
+const int viewer_icon = VK_ICON_IMAGE;
 
 struct image {
 	cairo_surface_t *pixels;
