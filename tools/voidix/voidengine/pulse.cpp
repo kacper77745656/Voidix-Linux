@@ -1,5 +1,6 @@
 // Checks that quality.cpp misses: harmonics that stay in step through glides
-// and note changes, held notes under a melody and stereo width. Every signal
+// and note changes, the texture of chords, ringing tones, held notes under a
+// melody and stereo width. Every signal
 // is synthetic. The reference is the engine at tempo = pitch, a plain resample.
 #include "pitch.h"
 #include <algorithm>
@@ -65,6 +66,52 @@ static double pulse(const Audio &x,double from,double to)
 		if (hz>=70 && hz<400) power+=2*std::norm(s[k]);
 	}
 	return 20*log10(sqrt(power)/n/mean);
+}
+
+// Three buzzing notes at once, panned apart. Rebuilding each partial keeps
+// the pitch but flattens the texture between them, which sounds airy.
+static void chord(int semitones)
+{
+	Audio x(8*rate);
+	const double notes[]={220,277.6,329.1};
+	for (int j=0;j<3;j++) for (int h=1;h*notes[j]<11000;h++) for (int i=0;i<4*rate;i++) {
+		double v=.05/h*cos(tau*h*notes[j]*i/rate+j);
+		x[2*i]+=v*(1-.25*j);
+		x[2*i+1]+=v*(.5+.25*j);
+	}
+	double p=exp2(semitones/12.);
+	auto y=shift(x,p,1), ref=shift(x,p,p);
+	double low=pulse(y,2000,5000)-pulse(ref,2000,5000), high=pulse(y,5000,9000)-pulse(ref,5000,9000);
+	printf("Chord %+d, texture %+.2f dB at 2-5 kHz, %+.2f dB at 5-9 kHz\n",semitones,low,high);
+	assert(std::abs(low)<1.5 && std::abs(high)<1.5);
+}
+
+// Tones that ring on through the joins in the treble must not flutter.
+static void ringing(int semitones)
+{
+	const double tones[]={1318.5,2657.6,3639.1,4857.6,7311};
+	Audio x(8*rate);
+	for (int i=0;i<4*rate;i++) {
+		double sum=0;
+		for (double hz:tones) sum+=.08*sin(tau*hz*i/rate+hz);
+		x[2*i]=x[2*i+1]=sum*exp(-.5*i/rate);
+	}
+	double p=exp2(semitones/12.), worst=0;
+	auto y=shift(x,p,1);
+	constexpr int n=rate/50;
+	for (double hz:tones) {
+		double low=1e9, high=0;
+		for (int t=rate;t+n<3*rate;t+=n/8) {
+			Complex sum=0;
+			for (int i=0;i<n;i++)
+				sum+=(1-cos(tau*(i+.5)/n))*exp(.5*(t+i)/rate)*y[2*(t+i)]*std::polar(1.,-tau*hz*p*(t+i)/rate);
+			low=std::min(low,std::abs(sum));
+			high=std::max(high,std::abs(sum));
+		}
+		worst=std::max(worst,20*log10(high/low));
+	}
+	printf("Ringing tones %+d, level range %.2f dB\n",semitones,worst);
+	assert(worst<1);
 }
 
 static void connected(const Audio &x,int semitones,double tempo)
@@ -197,11 +244,11 @@ int main()
 	connected(tune,-3,.75);
 	for (double level:{.5,1.}) sustained(level);
 	for (int st:{-3,3}) {
+		chord(st);
+		ringing(st);
 		assert(vibrato(250,60,st)<.3);
+		assert(vibrato(125,35,st)<.3);
 		width(st);
 	}
-	// Known limit, printed only. The high harmonics of a low voice sweep
-	// past their neighbours within one analysis window.
-	vibrato(125,35,-3);
-	puts("Connected notes, held notes, vibrato and stereo width passed");
+	puts("Connected notes, chords, ringing tones, held notes, vibrato and stereo width passed");
 }

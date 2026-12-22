@@ -8,6 +8,7 @@ to the output clock. The spectral path advances phase at peaks, locks
 neighbouring bins together and separates attacks from sustained notes.
 It adapts the bass window to the stability of the low frequencies. Stereo
 direction helps separate voices when they briefly share a spectral peak.
+Above 1 kHz it plays the original waveform with phase-matched joins.
 Both use one fractional sinc resampler. The offline tools collect up to 15
 seconds for measurement and fixed gain. The apps use the same spectral
 engine with bounded history and linked peak protection after effects.
@@ -32,8 +33,8 @@ python3 "$lab/listen.py" "$out/sets"
 The build runs the DSP checks, including `quality` for vibrato, six chord
 fundamentals, 12 stereo crossings, rapid clicks, noise bursts and
 percussion over a chord in both channels. `pulse` checks notes that
-follow without a gap, held notes under a melody, vibrato and stereo width
-against a plain resample. The build also
+follow without a gap, the texture of chords, ringing tones, held notes under
+a melody, vibrato and stereo width against a plain resample. The build also
 runs six vowel cases and checks for spillover, bypass and stereo routing.
 Run `"$out/quality" --full` for 36 additional crossings with different
 relative phases, pan positions and glide speeds. For a blind comparison

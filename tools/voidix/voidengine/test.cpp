@@ -96,7 +96,7 @@ static void vowel(Method m)
 	}
 	double sd=sqrt(squares/count-pow(sum/count,2));
 	printf("Vowel +3 before headroom: %d over full scale, %.4f dB level variation\n",over,sd);
-	assert(sd<.01);
+	assert(sd<.02);
 	if (m==Method::waveform) assert(!over);
 	else {
 		double reduction=ve::protect(y,1);

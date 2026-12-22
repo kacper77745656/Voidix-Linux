@@ -533,6 +533,185 @@ struct Projection : Synthesis {
 	}
 };
 
+// Treble taken from the original waveform. Rebuilding every partial keeps
+// its pitch but loosens the fine texture between partials, which sounds
+// airy. Here the source plays untouched at a constant delay and jumps
+// between matching moments to follow the output clock.
+struct Treble : Synthesis {
+	static constexpr double crossover=1000;
+	int rate,reach,span,split=1;
+	double scale,fill=1;
+	Time offset=0;
+	Detector detector;
+	signalsmith::linear::RealFFT<double> wide;
+	vector<double> high,shared,playing,nearby,score,here,there;
+	vector<Complex> bed,source,target,turn,fresh,cross,a,b,match;
+	vector<int> bands;
+
+	Treble(int ch,int r,double ratio,int n,int capacity)
+	    : Synthesis(ch,n,n/4,capacity),rate(r),
+	      reach(int(r*.005*std::clamp(5*std::abs(1/ratio-1),1.,2.))),span(2*reach+1),scale(ratio),
+	      wide(windowSize(r,double(span+n)/r)),high(bins),shared(bins),bed(ch*bins),source(ch*bins),
+	      target(ch*bins),turn(bins,1.),fresh(bins),cross(bins) {
+		// A quarter octave of overlap with the band below.
+		for (int k=1;k<bins;k++) {
+			high[k]=.5-.5*cos(tau/2*std::clamp(4*log2(k*double(r)/n/crossover)+.5,0.,1.));
+			if (high[k]<1) split=k+1;
+		}
+		int length=wide.size();
+		for (auto v:{&playing,&nearby,&score}) v->resize(length);
+		for (auto v:{&a,&b,&match}) v->resize(length/2);
+		double third=std::exp2(1/3.);
+		for (double hz=1.1*crossover;hz<std::min(13000.,.45*r);hz*=third) bands.push_back(int(hz*length/r));
+		here.resize(bands.size());
+		there.resize(bands.size());
+	}
+
+	// Turn each critical band of x to continue what is playing. In the
+	// overlap, follow the band below so the two add up.
+	void align(const vector<Complex> &x,int last) {
+		for (int k=1;k<last;k++) {
+			Complex sum=0;
+			double level=0;
+			for (int c=0;c<channels;c++) {
+				int i=c*bins+k;
+				Complex now=k<split?bed[i]:turn[k]*source[i];
+				sum+=now*std::conj(x[i]);
+				level+=std::abs(now)*std::abs(x[i]);
+			}
+			cross[k]=cross[k-1]+sum;
+			shared[k]=shared[k-1]+level;
+		}
+		for (int k=1;k<last;k++) {
+			double width=.108*k*rate/size+24.7;
+			int w=std::max(1,int(llround(.5*width*size/rate)));
+			int left=std::max(0,k-w-1), right=std::min(last-1,k+w);
+			Complex sum=cross[right]-cross[left];
+			double all=shared[right]-shared[left]+1e-30, size=std::abs(sum)+1e-30;
+			// A dominant tone turns as a whole and rings on without a dip.
+			// A dense band has no common phase, so leave its texture alone.
+			double agree=std::min(1.,size/all), trust=agree*agree*agree*agree;
+			Complex next=trust/size*sum+(1.2-trust);
+			fresh[k]=next/(std::abs(next)+1e-30);
+		}
+		std::copy(fresh.begin()+1,fresh.begin()+last,turn.begin()+1);
+	}
+
+	void jump(const Samples &input,Time next) {
+		analyse(input,y+next,target,power);
+		align(target,bins);
+		source.swap(target);
+		offset=next;
+	}
+
+	// Correlate the moment playing now with every reachable one. Weigh
+	// thirds of an octave evenly, or the lowest would decide alone.
+	double search(const Samples &input,Time first,Time lowest,Time highest,Time &best) {
+		int length=wide.size();
+		std::fill(match.begin(),match.end(),Complex(0));
+		std::fill(here.begin(),here.end(),1e-15);
+		std::fill(there.begin(),there.end(),1e-15);
+		for (int c=0;c<channels;c++) {
+			auto at=[&](Time t) { return t>=0 && t<input.end?double(input[t*channels+c]):0.; };
+			std::fill(playing.begin(),playing.end(),0.);
+			std::fill(nearby.begin(),nearby.end(),0.);
+			for (int j=0;j<size;j++) playing[j]=window[j]*at(y+offset+j-bins);
+			for (int j=0;j<span+size-1;j++) nearby[j]=at(y+first+j-bins);
+			wide.fft(playing.data(),a.data());
+			wide.fft(nearby.data(),b.data());
+			for (size_t i=0;i+1<bands.size();i++) for (int k=bands[i];k<bands[i+1];k++) {
+				match[k]+=b[k]*std::conj(a[k]*turn[int64_t(k)*size/length]);
+				here[i]+=std::norm(a[k]);
+				there[i]+=std::norm(b[k]);
+			}
+		}
+		double total=0;
+		for (size_t i=0;i+1<bands.size();i++) {
+			// Only the shorter block is windowed. Scale a perfect match to one.
+			double norm=2*sqrt(here[i]*there[i]*2/3*size/(span+size-1));
+			double weight=pow(here[i]/length,.3);
+			total+=weight;
+			for (int k=bands[i];k<bands[i+1];k++) match[k]*=weight/norm;
+		}
+		wide.ifft(match.data(),score.data());
+		// Prefer long jumps, so there are fewer of them.
+		double top=-1, way=scale<1?1:-1;
+		for (int d=0;d<span;d++) {
+			double leap=way*double(first+d-offset);
+			if (leap<rate*.003 || first+d<lowest || first+d>highest) continue;
+			double value=score[d]/total-.1*(1-std::min(1.,.5*leap/reach));
+			if (value>top) { top=value; best=first+d; }
+		}
+		return top;
+	}
+
+	void decide(const Samples &input) {
+		// How much of the reach has the drift used up?
+		double used=(scale<1?-1:1)*(double(y+offset)-y/scale)/reach;
+		// Land each attack exactly on the output clock. Every window that
+		// holds it, before or after the jump, must use the same delay.
+		auto &marks=detector.marks;
+		Time lowest=-y-size, highest=input.end;
+		for (size_t i=0;i<marks.size();i++) {
+			Time mark=marks[i], at=llround(mark*scale);
+			if (at+bins<=y || (i+1<marks.size() && 2*y>at+llround(marks[i+1]*scale))) {
+				lowest=mark+bins-y;
+				continue;
+			}
+			highest=std::min(highest,mark-bins-hop-y);
+			Time heard=std::min(at,mark-offset)-y;
+			if (heard>bins+4*hop) break;
+			if (heard>bins && used<1) return;
+			if (heard<=bins) {
+				if (mark-at!=offset) jump(input,mark-at);
+				return;
+			}
+		}
+		// Take an excellent match early. Accept less as the drift grows.
+		if (used<.3) return;
+		Time best=offset;
+		double match=search(input,llround(y/scale)-y-reach,lowest,highest,best);
+		if (best!=offset && (used>=1 || match>=.95-.75*(used-.3)/.7)) jump(input,best);
+	}
+
+	void run(const Samples &input,const Samples &signal,Time length,bool finish) {
+		detector.scan(input,channels,rate,true,finish);
+		auto &marks=detector.marks;
+		while (out.end<length) {
+			if (y+bins>signal.end && !(finish && signal.end==length)) break;
+			Time ahead=llround((y+bins+4*hop+reach)/scale)+reach+size;
+			if (!finish && ahead>std::min(input.end,detector.cursor)) break;
+			analyse(signal,y,bed,power);
+			analyse(input,y+offset,source,power);
+			decide(input);
+			align(source,split);
+			double wanted=1e-16, got=1e-16;
+			for (int c=0;c<channels;c++) {
+				auto s=&spectrum[c*bins], low=&bed[c*bins], top=&source[c*bins];
+				// Bin zero packs DC and Nyquist, one from each side.
+				s[0]=Complex(low[0].real(),top[0].imag());
+				for (int k=1;k<bins;k++) {
+					s[k]=(1-high[k])*low[k]+high[k]*turn[k]*top[k];
+					if (k<split && high[k]>0) {
+						wanted+=(1-high[k])*std::norm(low[k])+high[k]*std::norm(top[k]);
+						got+=std::norm(s[k]);
+					}
+				}
+			}
+			// Restore the energy that still cancels in the overlap.
+			fill+=.3*(std::clamp(sqrt(wanted/got),.7,1.5)-fill);
+			for (int c=0;c<channels;c++) {
+				auto s=&spectrum[c*bins];
+				for (int k=1;k<split;k++) s[k]*=1+4*high[k]*(1-high[k])*(fill-1);
+				fft.ifft(s,block.data());
+				add(c);
+			}
+			advance(length);
+			marks.erase(marks.begin(),std::lower_bound(marks.begin(),marks.end(),llround(y/scale)-rate/10));
+		}
+	}
+};
+
 // Only the sustained residual receives formant correction. Accumulate
 // just the difference so a zero gain change is a bit-exact bypass.
 struct Envelope : Window {
@@ -625,12 +804,14 @@ struct Pipeline {
 	Split split;
 	Spectral phase;
 	std::deque<Projection> stages;
+	Treble treble;
 	std::unique_ptr<Envelope> envelope;
 
 	Pipeline(int ch,int r,double pitch,double ratio,int n,int inputCount,bool voice)
 	    : channels(ch),rate(r),size(n),scale(ratio),bed(inputCount*ch),
 	      hits(int(n*(12+4*scale))*ch),split(ch,windowSize(r,.008)),
-	      phase(ch,r,scale,n,std::max(1,int(n/32*std::min(1.,scale))),int(n*(12+4*scale))) {
+	      phase(ch,r,scale,n,std::max(1,int(n/32*std::min(1.,scale))),int(n*(12+4*scale))),
+	      treble(ch,r,scale,windowSize(r,.02),int(size*(4+scale))) {
 		// Retain the entire drain horizon. All thirteen projections
 		// together span under eight large windows, plus the input lookahead.
 		// Adjacent stages only need their last few windows and one
@@ -666,7 +847,8 @@ struct Pipeline {
 			stages[i].run(i>=stages.size()-2?input:bed,signal,phase,
 			              join?Window::join:predict?Window::predict:Window::plain,other,length,finish);
 		}
-		auto &out=stages.back().out;
+		treble.run(input,stages.back().out,length,finish);
+		auto &out=treble.out;
 		if (!envelope) return out.end;
 		envelope->run(bed,out,hits,phase,length,finish);
 		return envelope->ready;
@@ -686,7 +868,7 @@ class Stream {
 		Time frames=llround(input.end/speed);
 		Time length=std::max<Time>(1,llround(input.end*scale));
 		Time ready=pipeline?pipeline->run(input,length,finish):input.end;
-		const Samples &signal=pipeline?pipeline->stages.back().out:input;
+		const Samples &signal=pipeline?pipeline->treble.out:input;
 		float block[2048];
 		int n=0;
 		while (emitted<frames) {
