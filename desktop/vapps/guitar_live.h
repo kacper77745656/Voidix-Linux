@@ -21,7 +21,7 @@ static void guitar_load(void)
 static int guitar_stream(void)
 {
 	snd_pcm_t *in=NULL,*out=NULL;
-	int rate=frozen.tracks?src.rate:48000,playing=0,peak=0,started=0;
+	int rate=frozen.tracks?frozen.format.rate:48000,playing=0,peak=0,started=0;
 	pthread_t player;
 	struct guitar_fx fx;
 	guitar_setup(&fx,guitar_tone,rate);

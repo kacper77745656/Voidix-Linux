@@ -1,29 +1,45 @@
 /* VMP1–9: little-endian 64-bit fields, then length-delimited names and inline PCM.
    VMP3 also stores independent instrument tracks without PCM payloads.
+   Up to 9 each row has one recording, which all its clips play. VMPA (10) lists the recordings by themselves, each once.
+   Rows, clips and drum pads give a place in that list. A song is written as the oldest format that holds it.
    No project-supplied path is opened. Validate all counts before using them.
-   VME1–9: the same without the PCM, for the autosave (edits_save). */
+   VME1–9, A: the same without the PCM, for the autosave (edits_save). */
 #include "arrange.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-void release_sources(struct session *d,int first,int end)
+enum { NEWEST=10 };
+static const char versions[]="0123456789A";
+
+void empty_session(struct session *d)
 {
-	for (int i=first;i<end;i++) {
-		if (d->sources[i].fd>=0) close(d->sources[i].fd);
-		d->sources[i].fd=-1;
-		free(d->hits[i]);
-		d->hits[i]=NULL;
-		d->hit_len[i]=0;
-	}
+	memset(d,0,sizeof *d);
+	for (int i=0;i<SOURCES;i++) d->sources[i].fd=-1;
+}
+
+void release_source(struct session *d,int i)
+{
+	if (d->sources[i].fd>=0) close(d->sources[i].fd);
+	d->sources[i]=(struct source){.fd=-1};
+	free(d->hits[i]);
+	d->hits[i]=NULL;
+	d->hit_len[i]=0;
+	d->names[i][0]=0;
+}
+
+void release_sources(struct session *d)
+{
+	for (int i=0;i<SOURCES;i++) release_source(d,i);
 }
 
 /* Cache the first second of an imported drum sample outside the render loop. */
 int cache_hit(struct session *d,int id)
 {
-	if (id<0 || id>=TRACKS || d->sources[id].fd<0) return 0;
+	if (id<0 || id>=SOURCES || d->sources[id].fd<0) return 0;
 	if (d->hits[id]) return 1;
 	struct source *src=&d->sources[id];
 	int n=src->frames<src->rate?src->frames:src->rate;
@@ -49,13 +65,16 @@ static int data(struct io io,void *p,size_t n)
 	return (io.writing?write(io.fd,p,n):read(io.fd,p,n))==(ssize_t)n;
 }
 
-static int metadata(struct io io,struct song *s,int version)
+/* `count`: how many recordings the file has. */
+static int metadata(struct io io,struct song *s,int version,int *count)
 {
 	static const int lo[ADVANCED]={50,-12,-99,0,-36,-100,0,0,-12,-12,-12,200,0,0,30,0,-48,1,1,10};
 	static const int hi[ADVANCED]={200,12,99,1,12,100,5000,5000,12,12,12,2500,100,90,500,80,0,12,100,500};
 	Frame v;
 #define FIELD(x,min,max) do { v=(x); if (!data(io,&v,8) || v<(min) || v>(max)) return 0; (x)=v; } while (0)
 	FIELD(s->tracks,1,TRACKS);
+	if (version>=10) FIELD(*count,0,SOURCES);
+	else *count=s->tracks;
 	FIELD(s->n,0,CLIPS);                            /* 0: every row is empty (possible since 2026-12-22) */
 	FIELD(s->bpm,40,240);
 	FIELD(s->fx.disabled,0,31);
@@ -126,7 +145,7 @@ static int metadata(struct io io,struct song *s,int version)
 			for (int d=0;d<PADS;d++) {
 				FIELD(q->pad_gain[d],-60,12);
 				FIELD(q->pad_pitch[d],-12,12);
-				FIELD(q->pad_sound[d],0,PADS+s->tracks);
+				FIELD(q->pad_sound[d],0,PADS+*count);
 			}
 			for (int b=0;b<PATTERNS;b++) FIELD(q->length[b],0,stride);
 			FIELD(q->swing,0,60);
@@ -174,13 +193,32 @@ static int metadata(struct io io,struct song *s,int version)
 				FIELD(m->chain[j].amount,0,100);
 				FIELD(m->chain[j].bypass,0,1);
 			}
-			FIELD(m->frozen_from,0,i);
+			FIELD(m->frozen_from,0,(version>=10?s->tracks:i));
+			if (m->frozen_from==i+1) return 0;
 			FIELD(m->enabled,0,(1<<LANES)-1);
 			for (int j=0;j<LANES;j++) if (m->enabled&(1u<<j)) {
 				if (!data(io,m->curve[j],POINTS)) return 0;
 				for (int k=0;k<POINTS;k++) if (m->curve[j][k]>100) return 0;
 			}
 		}
+	}
+	if (version>=10) {
+		FIELD(s->format.rate,1,768000);
+		FIELD(s->format.channels,1,2);
+		FIELD(s->format.bits,16,32);
+		if (s->format.bits%8) return 0;
+	}
+	for (int i=0;i<s->tracks;i++) {
+		if (io.writing && version<10) break;
+		if (version<10) s->own[i]=i;
+		else if (!s->sequence[i].instrument) FIELD(s->own[i],0,*count-1);
+		if (!io.writing) s->key[i]=new_key();
+	}
+	for (int i=0;i<s->n;i++) {
+		struct clip *c=s->clips+i;
+		if (io.writing && version<10) break;
+		if (version<10) c->source=c->track;
+		else if (!s->sequence[c->track].instrument) FIELD(c->source,0,*count-1);
 	}
 	extent(s);
 	FIELD(s->a,0,s->length);
@@ -204,9 +242,59 @@ static int header(struct io io,struct source *src,char *name)
 }
 #undef FIELD
 
-/* The oldest format that holds the song. */
-static int version_of(const struct song *s)
+/* Whether each row has one recording, as the formats up to 9 have it. */
+static int simple(const struct session *d,const struct song *s)
 {
+	int rows=0;                             /* a bit for each audio row */
+	for (int i=0;i<s->tracks;i++) {
+		if (s->mixer[i].frozen_from>i) return 0;
+		if (!s->sequence[i].instrument) rows|=1<<i;
+	}
+	const struct source *first=d->sources+s->own[0];
+	if ((rows&1) && (first->channels!=s->format.channels || first->bits!=s->format.bits)) return 0;
+	for (int i=0;i<s->n;i++) {
+		const struct clip *c=s->clips+i;
+		if ((rows>>c->track&1) && c->source!=s->own[c->track]) return 0;
+	}
+	for (int i=0;i<s->tracks;i++) for (int k=0;k<PADS;k++) {
+		int id=s->sequence[i].pad_sound[k]-PADS-1,found=id<0;
+		for (int j=0;j<s->tracks;j++) found|=(rows>>j&1) && s->own[j]==id;
+		if (!found) return 0;
+	}
+	return 1;
+}
+
+static int place(const int *list,int n,int id)
+{
+	for (int i=0;i<n;i++) if (list[i]==id) return i;
+	return -1;
+}
+
+/* The recordings a project file of the song holds, in their order there. -1: the place of an instrument's row, which old
+   formats have. */
+int project_list(const struct session *d,const struct song *s,int list[SOURCES])
+{
+	int n=0,old=simple(d,s);
+	for (int i=0;i<s->tracks;i++) {
+		int id=s->sequence[i].instrument?-1:s->own[i];
+		if (old || (id>=0 && place(list,n,id)<0)) list[n++]=id;
+	}
+	if (old) return n;
+	for (int i=0;i<s->n && n<SOURCES;i++) {
+		const struct clip *c=s->clips+i;
+		if (!s->sequence[c->track].instrument && place(list,n,c->source)<0) list[n++]=c->source;
+	}
+	for (int i=0;i<s->tracks;i++) for (int k=0;k<PADS && n<SOURCES;k++) {
+		int id=s->sequence[i].pad_sound[k]-PADS-1;
+		if (id>=0 && place(list,n,id)<0) list[n++]=id;
+	}
+	return n;
+}
+
+/* The oldest format that holds the song. */
+static int version_of(const struct session *d,const struct song *s)
+{
+	if (!simple(d,s)) return NEWEST;
 	int version=1;
 	for (int i=ADVANCED;i<PARAMS;i++) if (s->fx.v[i]) version=2;
 	for (int i=0;i<s->tracks;i++) if (s->sequence[i].instrument || s->title[i][0] || s->color[i] || s->mixer[i].room) version=4;
@@ -237,21 +325,36 @@ static int version_of(const struct song *s)
 	return version;
 }
 
-int project_save(const char *path,const struct session *d,const struct song *song)
+/* `from` NULL: the whole project. Else its edits, where `from` tells which recording of a full copy each one is. */
+static int save(const char *path,const struct session *d,const struct song *song,const int *from)
 {
+	static const struct source none={.fd=-1,.frames=1};
+	int list[SOURCES],n=project_list(d,song,list),version=version_of(d,song);
 	struct song s=*song;
+	for (int i=0;i<s.tracks;i++) {
+		s.own[i]=s.sequence[i].instrument?0:place(list,n,s.own[i]);
+		for (int k=0;k<PADS;k++) {
+			int *sound=s.sequence[i].pad_sound+k;
+			if (*sound>PADS) *sound=PADS+1+place(list,n,*sound-PADS-1);
+		}
+	}
+	for (int i=0;i<s.n;i++) s.clips[i].source=s.sequence[s.clips[i].track].instrument?0:place(list,n,s.clips[i].source);
 	struct io io={open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600),1};
 	if (io.fd<0) return errno==EEXIST?-1:0;
-	int version=version_of(&s);
-	char magic[]="VMP1";
-	magic[3]='0'+version;
-	int ok=write(io.fd,magic,4)==4 && metadata(io,&s,version);
-	for (int i=0;ok && i<s.tracks;i++) {
-		struct source src=d->sources[i];
+	char magic[]={'V','M',from?'E':'P',versions[version]};
+	int ok=data(io,magic,4) && metadata(io,&s,version,&n);
+	for (int i=0;ok && i<n;i++) {
+		int id=list[i];
+		struct source src=id<0?none:d->sources[id];
 		char name[256];
-		memcpy(name,d->names[i],256);
-		ok=header(io,&src,name);
-		if (s.sequence[i].instrument) continue;
+		snprintf(name,sizeof name,"%s",id<0?"Instrument":d->names[id]);
+		if (id<0) { src.rate=s.format.rate; src.channels=s.format.channels; src.bits=s.format.bits; }
+		if (from) {
+			int64_t in=id<0?-1:from[id];
+			ok=data(io,&in,8);
+		}
+		ok=ok && header(io,&src,name);
+		if (id<0 || from) continue;
 		Frame bytes=src.frames*src.stride;
 		unsigned char buf[65536];
 		for (Frame p=0;ok && p<bytes;) {
@@ -269,77 +372,75 @@ int project_save(const char *path,const struct session *d,const struct song *son
 	return ok;
 }
 
-/* Everything but the recordings: `from` names the track of a full copy that has the one of each track. */
-int edits_save(const char *path,const struct session *d,const struct song *song,const int from[TRACKS])
+int project_save(const char *path,const struct session *d,const struct song *song)
 {
-	struct song s=*song;
-	struct io io={open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600),1};
-	if (io.fd<0) return 0;
-	int version=version_of(&s);
-	char magic[]="VME1";
-	magic[3]='0'+version;
-	int ok=data(io,magic,4) && metadata(io,&s,version);
-	for (int i=0;ok && i<s.tracks;i++) {
-		struct source src=d->sources[i];
-		char name[256];
-		int64_t id=from[i];
-		memcpy(name,d->names[i],256);
-		ok=data(io,&id,8) && header(io,&src,name);
-	}
-	ok=ok && !fsync(io.fd);
-	if (close(io.fd)) ok=0;
-	if (!ok) unlink(path);
-	return ok;
+	return save(path,d,song,NULL);
 }
 
-static int clips_fit(const struct song *s,const struct session *d)
+int edits_save(const char *path,const struct session *d,const struct song *song,const int from[SOURCES])
 {
+	return save(path,d,song,from)==1;
+}
+
+static int fits(const struct song *s,struct session *d)
+{
+	for (int i=0;i<s->tracks;i++) {
+		if (!s->sequence[i].instrument && d->sources[s->own[i]].fd<0) return 0;
+		for (int pad=0;pad<PADS;pad++) {
+			int id=s->sequence[i].pad_sound[pad]-PADS-1;
+			if (id>=0 && !cache_hit(d,id)) return 0;
+		}
+	}
 	for (int i=0;i<s->n;i++) {
 		struct clip c=s->clips[i];
-		if (!s->sequence[c.track].instrument && c.start+c.len>d->sources[c.track].frames) return 0;
+		if (!s->sequence[c.track].instrument && (d->sources[c.source].fd<0 || c.start+c.len>d->sources[c.source].frames)) return 0;
 	}
 	return 1;
 }
 
-static int load_hits(const struct song *s,struct session *d)
-{
-	for (int i=0;i<s->tracks;i++) for (int pad=0;pad<PADS;pad++) {
-		int id=s->sequence[i].pad_sound[pad]-PADS-1;
-		if (id>=0 && !cache_hit(d,id)) return 0;
-	}
-	return 1;
-}
-
-/* The newest edits on top of the full copy they were made from. The recordings are shared with it. */
-int edits_load(const char *path,const struct session *full,int tracks,struct session *d,struct song *song)
+/* `full` NULL: a project. Else the edits made to that one, whose recordings the result shares. */
+static int load(const char *path,const struct session *full,struct session *d,struct song *song)
 {
 	struct io io={open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK),0};
 	if (io.fd<0) return 0;
 	struct stat st;
-	char magic[4];
+	char magic[5]={0};
 	struct song s={0};
-	struct session loaded={0};
-	int opened=0;
-	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VME",3) && magic[3]>='1' && magic[3]<='9' && metadata(io,&s,magic[3]-'0');
-	for (int i=0;ok && i<s.tracks;i++) {
-		struct source *src=loaded.sources+i;
-		int64_t id;
-		ok=data(io,&id,8) && header(io,src,loaded.names[i]) && src->rate==loaded.sources[0].rate;
+	struct session loaded;
+	int n=0,version=0;
+	empty_session(&loaded);
+	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) && !memcmp(magic,full?"VME":"VMP",3);
+	if (ok) for (version=NEWEST;version && versions[version]!=magic[3];) version--;
+	ok=version && metadata(io,&s,version,&n);
+	for (int i=0;ok && i<n;i++) {
+		struct source src={.fd=-1};
+		int64_t id=-1;
+		ok=(!full || data(io,&id,8)) && header(io,&src,loaded.names[i]);
 		if (!ok) break;
-		src->fd=-1;
-		if (!s.sequence[i].instrument) {
-			const struct source *f=id>=0 && id<tracks?full->sources+id:NULL;
-			ok=f && f->fd>=0 && f->frames==src->frames && f->stride==src->stride && f->bits==src->bits && f->rate==src->rate;
+		if (version<10 && !i) s.format=(struct source){.fd=-1,.rate=src.rate,.channels=src.channels,.bits=src.bits};
+		if (src.rate!=s.format.rate) { ok=0; break; }
+		if (version<10 && s.sequence[i].instrument) { loaded.names[i][0]=0; continue; }
+		if (full) {
+			const struct source *f=id>=0 && id<SOURCES?full->sources+id:NULL;
+			ok=f && f->fd>=0 && f->frames==src.frames && f->stride==src.stride && f->bits==src.bits && f->rate==src.rate;
 			if (!ok) break;
-			*src=*f;
-			ok=(src->fd=fcntl(f->fd,F_DUPFD_CLOEXEC,3))>=0;
+			src=*f;
+			src.fd=fcntl(f->fd,F_DUPFD_CLOEXEC,3);
+		} else {
+			src.offset=lseek(io.fd,0,SEEK_CUR);
+			src.original=st;
+			Frame bytes=src.frames*src.stride;
+			if (src.offset<0 || bytes>st.st_size-src.offset || lseek(io.fd,bytes,SEEK_CUR)<0) { ok=0; break; }
+			src.fd=fcntl(io.fd,F_DUPFD_CLOEXEC,3);
 		}
-		opened++;
+		ok=src.fd>=0;
+		loaded.sources[i]=src;
 	}
-	ok=ok && clips_fit(&s,&loaded) && load_hits(&s,&loaded) && lseek(io.fd,0,SEEK_CUR)==st.st_size;
+	s.format.fd=-1;
+	s.format.stride=s.format.channels*s.format.bits/8;
+	ok=ok && fits(&s,&loaded) && lseek(io.fd,0,SEEK_CUR)==st.st_size;
 	close(io.fd);
-	if (!ok) { release_sources(&loaded,0,opened); return 0; }
+	if (!ok) { release_sources(&loaded); return 0; }
 	*d=loaded;
 	*song=s;
 	return 1;
@@ -347,34 +448,11 @@ int edits_load(const char *path,const struct session *full,int tracks,struct ses
 
 int project_load(const char *path,struct session *d,struct song *song)
 {
-	struct io io={open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK),0};
-	if (io.fd<0) return 0;
-	struct stat st;
-	char magic[4];
-	struct song s={0};
-	struct session loaded={0};
-	int opened=0;
-	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) &&
-	       !memcmp(magic,"VMP",3) && magic[3]>='1' && magic[3]<='9' && metadata(io,&s,magic[3]-'0');
-	for (int i=0;ok && i<s.tracks;i++) {
-		struct source *src=loaded.sources+i;
-		if (!header(io,src,loaded.names[i]) || src->rate!=loaded.sources[0].rate) { ok=0; break; }
-		if (s.sequence[i].instrument) {
-			src->fd=-1;
-			opened++;
-			continue;
-		}
-		src->offset=lseek(io.fd,0,SEEK_CUR);
-		Frame bytes=src->frames*src->stride;
-		if (src->offset<0 || bytes>st.st_size-src->offset || lseek(io.fd,bytes,SEEK_CUR)<0 ||
-		    (src->fd=fcntl(io.fd,F_DUPFD_CLOEXEC,3))<0) { ok=0; break; }
-		src->original=st;
-		opened++;
-	}
-	ok=ok && clips_fit(&s,&loaded) && load_hits(&s,&loaded) && lseek(io.fd,0,SEEK_CUR)==st.st_size;
-	close(io.fd);
-	if (!ok) { release_sources(&loaded,0,opened); return 0; }
-	*d=loaded;
-	*song=s;
-	return 1;
+	return load(path,NULL,d,song);
+}
+
+/* The newest edits on top of the full copy they were made from. The recordings are shared with it. */
+int edits_load(const char *path,const struct session *full,struct session *d,struct song *song)
+{
+	return load(path,full,d,song);
 }

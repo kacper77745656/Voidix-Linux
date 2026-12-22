@@ -57,7 +57,7 @@ cat >"$T/script" <<END
 2350 key 46
 2450 key 33
 2600 rclick 1000 330
-2800 click 1040 374
+2800 click 1040 344
 3000 key 1
 3100 click 750 380
 3200 key 111
@@ -103,7 +103,7 @@ cat >"$T/script" <<END
 600 click 355 525
 800 click 510 338
 1100 rclick 356 334
-1300 click 436 585
+1300 click 436 654
 1600 click 317 289
 1800 click 355 525
 2000 click 510 294

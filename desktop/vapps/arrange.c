@@ -16,12 +16,104 @@ void extent(struct song *s)
 	if (s->b>s->length) s->b=s->length;
 }
 
-int add_track(struct song *s,Frame frames,Frame at)
+int new_key(void)
+{
+	static int keys;
+	return ++keys;
+}
+
+/* An empty row at the end. Rows keep their colour when others move or go, so a new one takes one that is free. */
+int add_row(struct song *s,int source)
+{
+	if (s->tracks>=TRACKS) return -1;
+	int id=s->tracks,used=0,color=id;
+	for (int i=0;i<id;i++) used|=1<<(s->color[i]?s->color[i]-1:i);
+	if (used&(1<<color)) for (color=0;used&(1<<color);) color++;
+	s->color[id]=color==id?0:color+1;
+	s->own[id]=source;
+	s->key[id]=new_key();
+	s->sequence[id]=(struct sequence){0};
+	s->mixer[id]=(struct strip){0};
+	memset(s->title[id],0,sizeof *s->title);
+	s->tracks++;
+	return id;
+}
+
+int add_track(struct song *s,int source,Frame frames,Frame at)
 {
 	if (s->tracks>=TRACKS || s->n>=CLIPS || frames<1 || frames>MAX_FRAMES-at) return 0;
-	s->clips[s->n++]=(struct clip){.track=s->tracks++,.at=at,.len=frames};
+	int id=add_row(s,source);
+	s->clips[s->n++]=(struct clip){.track=id,.at=at,.len=frames,.source=source};
 	extent(s);
 	return 1;
+}
+
+/* Recordings go on any audio row. A region plays the patterns of its row and stays there. A frozen row stands in for
+   another one and goes when that is thawed: it takes nothing else. */
+int row_takes(const struct song *s,const struct clip *c,int row)
+{
+	if (row==c->track) return 1;
+	return row>=0 && row<s->tracks && !s->sequence[c->track].instrument && !s->sequence[row].instrument && !s->mixer[row].frozen_from;
+}
+
+/* Put the rows in the order of `from`, the old place of each. Rows that are not in it are gone, with their clips. */
+static void order_rows(struct song *s,const int *from,int n)
+{
+	struct song next=*s;
+	int to[TRACKS],clips=0;
+	for (int i=0;i<TRACKS;i++) to[i]=-1;
+	for (int i=0;i<TRACKS;i++) {
+		int id=i<n?from[i]:-1;
+		next.sequence[i]=id<0?(struct sequence){0}:s->sequence[id];
+		next.mixer[i]=id<0?(struct strip){0}:s->mixer[id];
+		next.color[i]=id<0?0:s->color[id]?s->color[id]:id+1;
+		next.own[i]=id<0?0:s->own[id];
+		next.key[i]=id<0?0:s->key[id];
+		if (id<0) { memset(next.title[i],0,sizeof *next.title); continue; }
+		memcpy(next.title[i],s->title[id],sizeof *next.title);
+		to[id]=i;
+		if (next.color[i]==i+1) next.color[i]=0;
+	}
+	for (int i=0;i<n;i++) {
+		int *frozen=&next.mixer[i].frozen_from;
+		if (*frozen) *frozen=to[*frozen-1]+1;
+	}
+	for (int i=0;i<s->n;i++) {
+		struct clip c=s->clips[i];
+		c.track=to[c.track];
+		if (c.track>=0) next.clips[clips++]=c;
+	}
+	next.n=clips; next.tracks=n;
+	extent(&next);
+	*s=next;
+}
+
+/* The row goes `to` its new place, the ones between move over. */
+int move_row(struct song *s,int row,int to)
+{
+	if (row<0 || row>=s->tracks || to<0 || to>=s->tracks || row==to) return 0;
+	int from[TRACKS],n=0;
+	for (int i=0;i<s->tracks;i++) if (i!=row) from[n++]=i;
+	memmove(from+to+1,from+to,(n-to)*sizeof *from);
+	from[to]=row;
+	order_rows(s,from,n+1);
+	return 1;
+}
+
+void remove_row(struct song *s,const struct session *d,int row)
+{
+	int from[TRACKS]={0},n=0;
+	for (int i=0;i<s->tracks;i++) if (i!=row) from[n++]=i;
+	order_rows(s,from,n);
+	/* The song keeps its format as long as a recording in it has that. Else it is the first row's. */
+	for (int i=0;i<n+s->n;i++) {
+		int track=i<n?i:s->clips[i-n].track;
+		const struct source *r=d->sources+(i<n?s->own[i]:s->clips[i-n].source);
+		if (!s->sequence[track].instrument && r->channels==s->format.channels && r->bits==s->format.bits) return;
+	}
+	if (!n || s->sequence[0].instrument) return;
+	const struct source *r=d->sources+s->own[0];
+	s->format.channels=r->channels; s->format.bits=r->bits; s->format.stride=r->stride;
 }
 
 static int part(struct song *s,struct clip c,Frame a,Frame b,Frame shift)
@@ -123,6 +215,17 @@ static int intact(const struct source *s)
 	struct stat st;
 	return !fstat(s->fd,&st) && st.st_size==s->original.st_size &&
 	       st.st_mtim.tv_sec==s->original.st_mtim.tv_sec && st.st_mtim.tv_nsec==s->original.st_mtim.tv_nsec;
+}
+
+static int unchanged(const struct song *s,const struct source *sources)
+{
+	const struct source *last=NULL;
+	for (int i=0;i<s->n;i++) {
+		if (s->sequence[s->clips[i].track].instrument || sources+s->clips[i].source==last) continue;
+		last=sources+s->clips[i].source;
+		if (!intact(last)) return 0;
+	}
+	return 1;
 }
 
 static double db(int n) { return pow(10,n/20.); }
@@ -229,7 +332,7 @@ static double sample_voice(const struct sequence *seq,const int16_t *samples,int
 }
 
 /* Synth voices stop at the step boundary. The envelope suppresses hard clicks. */
-double voice(const struct session *d,uint64_t mask,double t,double remaining,Frame frame,const struct sequence *seq)
+double voice(const struct session *d,uint64_t mask,double t,double remaining,Frame frame,const struct sequence *seq,int rate)
 {
 	int instrument=seq?seq->instrument:0, octave=seq?seq->octave:4;
 	double env=1;
@@ -240,7 +343,6 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		if (seq->tune) t*=exp2(seq->tune/12.);
 	}
 	if (instrument==BEAT_TRACK && seq->kit) t*=seq->kit==1?0.76:1.28;
-	double rate=d && d->sources[0].rate?d->sources[0].rate:48000;
 	double tuning=instrument==BEAT_TRACK?(seq->kit==1?.76:seq->kit?1.28:1):
 	              seq && seq->tune?exp2(seq->tune/12.):1;
 	double x=0;
@@ -265,7 +367,7 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		switch (sound) {
 		default: {
 			int id=sound-PADS;
-			if (id<0 || id>=TRACKS || !d->hits[id]) break;
+			if (id<0 || id>=SOURCES || !d->hits[id]) break;
 			double pos=p*d->sources[id].rate;
 			int i=(int)pos;
 			if (i>=d->hit_len[id]) break;
@@ -348,7 +450,7 @@ void merge_repeats(struct song *s,int track,int rate)
 
 /* Step masks include held pitches. Each pitch keeps its attack velocity and
    oscillator phase across ties, even when playback begins inside a note. */
-double step_sound(const struct session *d,const struct sequence *q,int k,int length,double phase,int bpm,Frame frame)
+double step_sound(const struct session *d,const struct sequence *q,int k,int length,double phase,int bpm,Frame frame,int rate)
 {
 	uint64_t notes=q->steps[k];
 	if (!notes) return 0;
@@ -356,7 +458,7 @@ double step_sound(const struct session *d,const struct sequence *q,int k,int len
 	int end=k-k%PATTERN_STEPS+length;
 	if (!q->strum && !q->ties[k] && (k+1>=end || !q->ties[k+1])) {
 		double gain=q->velocity[k]?q->velocity[k]/100.:1;
-		return gain*voice(d,notes,phase*unit,(1-phase)*unit,frame,q);
+		return gain*voice(d,notes,phase*unit,(1-phase)*unit,frame,q,rate);
 	}
 	double sum=0;
 	for (;notes;notes&=notes-1) {
@@ -377,7 +479,7 @@ double step_sound(const struct session *d,const struct sequence *q,int k,int len
 			unsigned seed=(first*131u+__builtin_ctzll(bit)*3571u)*2654435761u;
 			gain*=1+q->humanize*.01*((seed>>16)/32767.5-1);
 		}
-		sum+=gain*voice(d,bit,start,(last-k+1-phase)*unit,frame,q);
+		sum+=gain*voice(d,bit,start,(last-k+1-phase)*unit,frame,q,rate);
 	}
 	return sum;
 }
@@ -387,9 +489,8 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 	struct arrangement *a=ctx;
 	const struct song *s=a->song;
 	const struct source *sources=a->session->sources;
-	int rate=sources->rate, nc=sources->channels, bytes=sources->bits/8;
-	for (int i=0;i<s->tracks;i++)
-		if (!s->sequence[i].instrument && !intact(sources+i)) return 0;
+	int rate=s->format.rate, nc=s->format.channels, bytes=s->format.bits/8;
+	if (!unchanged(s,sources)) return 0;
 	struct song live;
 	if (a->update) { live=*s; s=&live; }
 	/* Delay and short, diffused room returns. Only allocate for a send or live mixing. */
@@ -428,7 +529,7 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 			if (m->mute || (solo && !m->solo)) continue;
 			if (pos+n<=c.at || pos>=c.at+c.len) continue;
 			int first=c.at>pos?c.at-pos:0, last=c.at+c.len<pos+n?c.at+c.len-pos:n;
-			const struct source *src=sources+(seq?0:c.track);
+			const struct source *src=generated?&s->format:sources+c.source;
 			int bytes=(last-first)*src->stride;
 			if (!generated && pread(src->fd,buf,bytes,src->offset+(c.start+pos+first-c.at)*src->stride)!=bytes) { free(rings); free(delay); return 0; }
 			double gain=db(c.gain+m->gain);
@@ -469,14 +570,14 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 								int k=swung_step(s,&c,frame,rate,&f,swing);
 								if (!(sequence->steps[k]&(1ULL<<d))) continue;
 								double gain=sequence->velocity[k]?sequence->velocity[k]/100.:1;
-								note+=gain*voice(a->session,1ULL<<d,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence);
+								note+=gain*voice(a->session,1ULL<<d,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence,rate);
 							}
 						} else {
 							int k=sequence_step(s,&c,frame,rate,&f);
-							note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame);
+							note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame,rate);
 						}
 					}
-					if (mask) note=voice(a->session,mask,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence);
+					if (mask) note=voice(a->session,mask,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence,rate);
 				}
 				for (int k=0;k<nc;k++) {
 					int ch=src->channels==1?0:k;
@@ -549,9 +650,7 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 		pos+=n;
 	}
 	free(rings); free(delay);
-	for (int i=0;i<s->tracks;i++)
-		if (!s->sequence[i].instrument && !intact(sources+i)) return 0;
-	return 1;
+	return unchanged(s,sources);
 }
 
 int arrange_stream(void *ctx,wave_sink sink,void *out)

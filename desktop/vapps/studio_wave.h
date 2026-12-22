@@ -1,7 +1,7 @@
 /* Waveforms of the arrangement. A thread reads each recording once and keeps the lowest and highest sample of every 64
    frames and of every 2048. Each zoom step and edit draws from those (until 2026-12-22 each one read all the audio in view
    again, and the controls waited for it). Closer than 64 frames to a pixel, the frames in view are read from the file. */
-enum { WAVE_BIN=64, WAVE_GROUP=32, WAVES=24 };
+enum { WAVE_BIN=64, WAVE_GROUP=32, WAVES=SOURCES };
 struct wave_range { int16_t low,high; };
 struct wave {
 	struct source s;                /* which recording: the file, its place in it and the layout. fd: only while reading */
@@ -122,6 +122,12 @@ static void free_waves(void)
 	wave_finished();
 	for (int i=0;i<WAVES;i++) drop_wave(waves+i);
 	free(wave_pcm);
+}
+
+static void forget_wave(const struct source *s)
+{
+	for (int i=0;i<WAVES;i++)
+		if (waves[i].fine && waves+i!=wave_reading && same_wave(&waves[i].s,s)) drop_wave(waves+i);
 }
 
 /* The lowest and highest sample for each of the pixels first..last-1. Pixel i shows the frames of the recording from

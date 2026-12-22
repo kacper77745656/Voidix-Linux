@@ -6,18 +6,20 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 int main(void)
 {
 	char dir[]="/tmp/studio.XXXXXX";
 	assert(mkdtemp(dir) && !chdir(dir));
-	struct song song={.bpm=120,.fx=DEFAULT_FX};
-	struct session d={.names={"Keys","Drums","Sample"}};
 	struct source fmt={.rate=44100,.channels=2,.bits=16,.stride=4,.frames=88200,.fd=-1};
+	struct song song={.bpm=120,.fx=DEFAULT_FX,.format=fmt};
+	static struct session d;
+	empty_session(&d);
+	strcpy(d.names[2],"Sample");
 	for (int i=0;i<2;i++) {
-		d.sources[i]=fmt;
-		assert(add_track(&song,fmt.frames,0));
+		assert(add_track(&song,0,fmt.frames,0));
 		song.clips[i].pattern=1;
 	}
 	struct sequence *keys=song.sequence,*drums=keys+1;
@@ -50,7 +52,7 @@ int main(void)
 	close(p.output_fd);
 	assert(!unlink("mix.flac") && !unlink("mix.pcm"));
 	assert(save_mix(&render,"mix.wav")==1);
-	assert(wav_read(d.sources+2,"mix.wav") && add_track(&song,song.length,0));
+	assert(wav_read(d.sources+2,"mix.wav") && add_track(&song,2,song.length,0));
 	assert(cache_hit(&d,2) && d.hit_len[2]==44100);
 	song.clips[1].pattern=8;
 	drums->pad_sound[0]=PADS+3;
@@ -60,12 +62,12 @@ int main(void)
 	drums->steps[7*PATTERN_STEPS+31]=32;
 	song.mixer[1].room=43;
 	assert(project_save("song.vmedia",&d,&song)==1);
-	release_sources(&d,0,3);
+	release_sources(&d);
 	assert(!unlink("mix.wav") && project_load("song.vmedia",&d,&song));
 	assert(song.mixer[1].room==43 && song.clips[1].pattern==8 && drums->steps[7*PATTERN_STEPS+31]==32);
 	assert(d.hits[2] && drums->pad_gain[0]==-5 && drums->pad_pitch[0]==3 && drums->length[7]==32);
-	assert(voice(&d,1,.003,.1,0,drums)!=0);
-	release_sources(&d,0,3);
+	assert(voice(&d,1,.003,.1,0,drums,44100)!=0);
+	release_sources(&d);
 	assert(!unlink("song.vmedia"));
 	for (int i=0;i<LOOP_COUNT;i++) {
 		struct sequence seq;
@@ -78,11 +80,11 @@ int main(void)
 		}
 		assert(attacks);
 	}
-	struct song notes={.bpm=113,.fx=DEFAULT_FX};
-	struct session synth={.names={"Piano"}};
-	synth.sources[0]=fmt;
+	struct song notes={.bpm=113,.fx=DEFAULT_FX,.format=fmt};
+	static struct session synth;
+	empty_session(&synth);
 	Frame bar=beat_frame(44100,113,16);
-	assert(add_track(&notes,bar,0));
+	assert(add_track(&notes,0,bar,0));
 	seed_loop(notes.sequence,2);
 	notes.clips[0].pattern=1;
 	notes.b=bar;
@@ -100,7 +102,7 @@ int main(void)
 	struct song again;
 	assert(project_load("held.vmedia",&d,&again));
 	assert(again.sequence[0].ties[1]==(1ULL<<39));
-	release_sources(&d,0,1);
+	release_sources(&d);
 	assert(!unlink("held.vmedia"));
 	assert(write_midi("held.mid",&notes,44100)==1);
 	readback=(struct sequence){0};
@@ -122,7 +124,7 @@ int main(void)
 	assert(again.sequence[0].attack==32 && again.tonic==2 && again.sequence[0].stagger==25);
 	assert(again.mixer[0].chain[1].kind==CHORUS && again.mixer[0].chain[1].bypass);
 	assert(again.mixer[0].curve[2][127]==95);
-	release_sources(&d,0,1);
+	release_sources(&d);
 	assert(!unlink("rack.vmedia"));
 	assert(!chdir("/") && !rmdir(dir));
 	puts("Tempo, MIDI, FLAC, samples, VMP4/5, loop library, region merging and held notes passed");

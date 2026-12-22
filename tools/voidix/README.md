@@ -110,6 +110,8 @@ sh tests/vcomp-headless/vmedia-tracks.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-tracks.sh
 sh tests/vcomp-headless/vmedia-clips.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-clips.sh
+sh tests/vcomp-headless/vmedia-rows.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-rows.sh
 sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```

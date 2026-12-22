@@ -22,6 +22,11 @@ Right-click the clip and lower its volume. Delete everything, then press
 Ctrl+Z until it is back. Repeat a move and a cut during playback and listen
 for the change on the spot.
 
+Drop a second song in. Drag it up onto the row of the first, half over it. Both
+waveforms should show and both songs play. Lower the volume of that row and
+listen for both getting quieter. Drag a row by its name above the other. Give the
+second song a row of its own from its right-click menu. Save, reopen and compare.
+
 **Listen.** Press L to enable looping and Space to play. Watch the header and
 master peaks. Toggle a kick step in the drum editor. Listen for the change on
 the next pass. Undo with Ctrl+Z, redo with Ctrl+Shift+Z. Change BPM during
