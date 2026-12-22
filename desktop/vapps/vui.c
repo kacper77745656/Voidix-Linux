@@ -108,7 +108,28 @@ void vui_pointer(struct vui *ui, int what, int x, int y, int button)
 	}
 }
 
-void vui_scroll(struct vui *ui, int dy) { ui->scroll += dy; vwin_redraw(ui->win); }
+void vui_scroll(struct vui *ui, int dy)
+{
+	/* At the end of a list, or over one that fits, the picture would be the same: until 2026-12-22 each step of the wheel
+	   drew the whole window there. (Past the end a touchpad stretches the list, see recoil.) */
+	int over = 0, moves = 0;
+	for (int i = 0; i < ui->nslides && i < 6; i++) {
+		const struct vui_slide *a = &ui->slides[i];
+		if (ui->mx < a->r.x || ui->my < a->r.y || ui->mx >= a->r.x + a->r.w || ui->my >= a->r.y + a->r.h) continue;
+		over = 1;
+		if (a->max && (!ui->win->scroll_wheel || (dy < 0 ? a->off > 0 : a->off < a->max))) moves = 1;
+	}
+	if (over && !moves && !ui->scroll && ui->nslides <= 6) return;
+	ui->scroll += dy;
+	vwin_redraw(ui->win);
+}
+
+void vui_slide(struct vui *ui, struct vui_rect r, int off, int max)
+{
+	r.x += ui->shx; r.y += ui->shy;
+	if (ui->nslides < 6) ui->slides[ui->nslides] = (struct vui_slide){ r, off, max > 0 ? max : 0 };
+	ui->nslides++;
+}
 
 void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods)
 {
@@ -157,6 +178,7 @@ void vui_begin(struct vui *ui, struct vk_canvas *c)
 	ui->shx = ui->shy = 0;
 	ui->nid = 0;
 	ui->nhits = 0;
+	ui->nslides = 0;
 	ui->top_id = -1;
 	ui->clip_on = 0;
 	ui->caret_y0 = ui->caret_y1 = 0;
@@ -667,6 +689,7 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	if (delta) ui->scroll = 0;
 	int wanted = *offset + delta;
 	*offset = wanted < 0 ? 0 : wanted > max ? max : wanted;
+	vui_slide(ui, r, *offset, max);
 	int shift = recoil(ui, max && delta ? wanted - *offset : 0,
 	                   !max || (delta && wanted == *offset) || (*offset > 0 && *offset < max));
 	/* The area is drawn straight into the window's picture, through a canvas that is the part of it inside r: what the

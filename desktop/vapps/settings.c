@@ -2145,6 +2145,7 @@ static void draw_sidebar(int sw, int height)
 	}
 	if (side_off > limit) side_off = limit;
 	if (side_off < 0) side_off = 0;
+	vui_slide(&ui,area,side_off,limit);
 	vui_scroll_part(&ui,area,top,height,side_off);
 	for (int i = 0; i < DEST_COUNT; i++) {
 		const struct destination *d = &sidebar[i];

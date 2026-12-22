@@ -41,6 +41,8 @@ struct vui {
 	int press;                            /* the left button went down since the last picture */
 	struct look_recoil recoil;
 	int scroll;                           /* wheel movement since the last picture (physical px) */
+	struct vui_slide { struct vui_rect r; int off, max; } slides[6];   /* the last picture's scroll areas in the window */
+	int nslides;                          /* (more than there is room for: vui_scroll does not go by them) */
 	int had_input;                        /* this picture follows a click, a press or a key */
 	int nid, active, focus;               /* widget numbers in call order; the one being held; the text field with the keys */
 	int hover_id;                         /* the hit under the pointer in the last picture (for deciding redraws) */
@@ -71,6 +73,8 @@ struct vui {
 void vui_init(struct vui *ui, struct vwin *w);
 /* Call these from the window's callbacks. */
 void vui_pointer(struct vui *ui, int what, int x, int y, int button);
+/* No picture is asked for when all scroll areas under the pointer are at that end already (or fit). An app that uses
+   ui->scroll itself over a scroll area adds to it and calls vwin_redraw instead. */
 void vui_scroll(struct vui *ui, int dy);
 void vui_key(struct vui *ui, unsigned code, uint32_t ch, int mods);
 /* Around one picture. */
@@ -117,6 +121,8 @@ long long vui_caret_due(struct vui *ui);
    widgets inside use window coordinates as if the area was not scrolled and started at r.x, r.y. */
 void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *offset);
 void vui_scroll_end(struct vui *ui);
+/* An area the app scrolls itself (vui_scroll_begin does this for its own): r is at `off` of `max`, for vui_scroll. */
+void vui_slide(struct vui *ui, struct vui_rect r, int off, int max);
 /* Only rows y0 .. y1 - 1 (of the picture) of a scroll area r are drawn: the widgets are placed as between vui_scroll_begin
    and vui_scroll_end with this offset, but only that part of the picture is drawn into (the rest is left as it is). The
    offset is not changed (the app applied the scrolling itself). Ends with vui_scroll_end. */

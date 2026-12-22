@@ -1244,7 +1244,8 @@ static void draw_whole(struct vk_canvas *cv)
 }
 
 static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
-static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
+/* (not vui_scroll: scroll_only moves the list without telling vui where it is now, and draws next to nothing at its ends) */
+static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)x; (void)y; ui.scroll += dy; vwin_redraw(w); }
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w;

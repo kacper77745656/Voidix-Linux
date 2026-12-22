@@ -5,6 +5,7 @@
 #include "music_audio.h"
 #include "music_vinyl.h"
 #include <dirent.h>
+#include <emmintrin.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -230,7 +231,7 @@ static void note_play(void)
 
 static void update(struct vwin *w,int fd,void *ud)
 {
-	(void)w; (void)ud;
+	(void)ud;
 	char c;
 	if (read(fd,&c,1)!=1) return;
 	if (c=='+') {
@@ -240,7 +241,7 @@ static void update(struct vwin *w,int fd,void *ud)
 			if (audio.position>audio.start) note_play();
 			if (!dragging) position=audio.position;
 			/* An active record already has a compositor frame pending. */
-			if (page!=NOW || !vinyl_clock.ready) redraw();
+			if (page!=NOW || !vinyl_clock.ready) vwin_redraw_moving(w);
 		}
 		return;
 	}
@@ -408,7 +409,8 @@ static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 static void scroll(struct vwin *w,int x,int y,int dy)
 {
 	(void)w; (void)x; (void)y;
-	vui_scroll(&ui,dy);
+	if (drawer==EQUALIZER) { ui.scroll+=dy; redraw(); }       /* (the wheel also changes a band's width) */
+	else vui_scroll(&ui,dy);
 }
 
 static void pointer(struct vwin *w,int what,int x,int y,int button)
@@ -558,14 +560,57 @@ static void panel(int width,int height)
 	vui_scroll_end(&ui);
 }
 
-/* Cache the vinyl grooves and directional reflection. Only the label, edge
- * marks and tonearm move with the transport. */
-static void vinyl(int x,int y,int radius,double angle,double fraction)
+/* A box of the window (pixels), and whether two of them meet. */
+struct spot { int x0,y0,x1,y1; };
+static struct spot around(double x,double y,double r)
+{
+	return (struct spot){floor(x-r),floor(y-r),ceil(x+r)+1,ceil(y+r)+1};
+}
+static int meets(struct spot a,struct spot b) { return a.x0<b.x1 && b.x0<a.x1 && a.y0<b.y1 && b.y0<a.y1; }
+static void changed(struct spot b) { vwin_touched_box(ui.win,b.x0,b.y0,b.x1-b.x0,b.y1-b.y0); }
+
+/* The colour between the four pixels at p, p+1, p+w and p+w+1, fx and fy 256ths of the way across and down (SSE2: the
+ * record's label is 70,000 of these a picture). */
+static inline uint32_t between(const uint32_t *p,int w,int fx,int fy)
+{
+	__m128i none=_mm_setzero_si128();
+	__m128i top=_mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)p),none);
+	__m128i low=_mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)(p+w)),none);
+	__m128i two=_mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(top,_mm_set1_epi16(256-fy)),
+	                                         _mm_mullo_epi16(low,_mm_set1_epi16(fy))),8);
+	__m128i one=_mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(two,_mm_set1_epi16(256-fx)),
+	                                         _mm_mullo_epi16(_mm_srli_si128(two,8),_mm_set1_epi16(fx))),8);
+	return _mm_cvtsi128_si32(_mm_packus_epi16(one,one));
+}
+
+/* The cover turned by the angle whose cosine and sine are c and s, `d` pixels around (cx,cy). */
+static void label(struct vk_image *im,int cx,int cy,int d,double c,double s)
+{
+	int w=im->w,du=lrint(c*65536),dv=lrint(-s*65536);
+	for (int j=-d;j<=d;j++) {
+		double half=(d+.5)*(d+.5)-(double)j*j;
+		half=half>0?sqrt(half):0;
+		int n=half;
+		if (!n || n>d) continue;
+		uint32_t *line=vk_row(ui.cv,cy+j)+cx;
+		int u=lrint((s*j-c*n+d+.5)*65536),v=lrint((c*j+s*n+d+.5)*65536);
+		for (int i=-n;i<=n;i++,u+=du,v+=dv) {
+			uint32_t pixel=0xff000000u|between(im->pix+(size_t)(v>>16)*w+(u>>16),w,u>>8&255,v>>8&255);
+			line[i]=abs(i)<n?pixel:vk_blend(line[i],pixel,(half-n)*255);   /* a smooth rim */
+		}
+	}
+}
+
+/* The grooves and their fixed reflection are kept. Only the label, edge marks and
+ * tonearm move with the transport: with `whole` 0 only they are drawn again. */
+static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 {
 	static int size,scale;
 	static uint32_t *pixels,background,accent,light;
-	int r=SCL(radius),cx=SCL(x),cy=SCL(y),pad=SCL(8),d=2*(r+pad);
-	if (r<10 || cx-r-pad<0 || cy-r-pad<0 || cx+r+pad>ui.cv->w || cy+r+pad>ui.cv->h) return;
+	static struct spot marks[3],arm;             /* where the last picture has them */
+	static double played;                        /* the arm's place in it */
+	int r=SCL(radius),cx=SCL(x),cy=SCL(y),pad=SCL(8),d=2*(r+pad),left=cx-r-pad,top=cy-r-pad;
+	if (r<10 || left<0 || top<0 || cx+r+pad>ui.cv->w || cy+r+pad>ui.cv->h) return;
 	if (size!=r || scale!=ui.s || background!=C_BG || accent!=C_ACCENT || light!=C_LIGHT) {
 		free(pixels);
 		pixels=malloc((size_t)d*d*sizeof *pixels);
@@ -590,24 +635,44 @@ static void vinyl(int x,int y,int radius,double angle,double fraction)
 		vk_circle(&platter,center,center,.294*r,C_LIGHT);
 		vk_circle(&platter,center,center,.288*r,C_ACCENT);
 	}
-	for (int j=0;j<d;j++)
-		memcpy(vk_row(ui.cv,cy-r-pad+j)+cx-r-pad,pixels+(size_t)j*d,(size_t)d*sizeof *pixels);
+	struct spot was[3],middle=around(cx,cy,.288*r);
+	memcpy(was,marks,sizeof was);
+	for (int k=0;k<3;k++) {
+		double a=angle+k*.048;
+		marks[k]=around(cx+.939*r*cos(a),cy+.939*r*sin(a),1.25*ui.s+1);
+	}
+	/* The arm crosses the record once in a song: it is moved when it is a quarter of a pixel behind, and drawn again
+	   when something turns under it. */
+	int lift=whole || fabs(fraction-played)*.59*r>=.25 || meets(middle,arm);
+	for (int k=0;k<3;k++) lift|=meets(marks[k],arm) || meets(was[k],arm);
+	if (lift) played=fraction;
+	float pivot=cx+VINYL_PIVOT_X*r, base_y=cy+VINYL_PIVOT_Y*r;
+	struct vinyl_arm tip=vinyl_arm_at(played);
+	float tip_x=cx+tip.x*r,tip_y=cy+tip.y*r;
+	float dx=tip_x-pivot,dy=tip_y-base_y;
+	float joint=pivot+.86f*dx+.045f*dy,base=base_y+.86f*dy-.045f*dx;
+	float head_x=tip_x+.06f*dx,head_y=tip_y+.06f*dy;
+	struct spot old=arm;
+	if (lift) arm=(struct spot){fmin(fmin(pivot-.115*r,joint-.036*r),head_x-.036*r)-1,base_y-.115*r-1,
+	                            pivot+.115*r+2,fmax(base,head_y)+.036*r+2};
+	/* The bare record under all of that. */
+	struct spot bare[6]={middle,was[0],was[1],was[2],old,arm};
+	int count=lift?6:4;
+	if (whole) { bare[0]=(struct spot){left,top,left+d,top+d}; count=1; }
+	for (int k=0;k<count;k++) {
+		struct spot b=bare[k];
+		if (b.x0<left) b.x0=left;
+		if (b.y0<top) b.y0=top;
+		if (b.x1>left+d) b.x1=left+d;
+		if (b.y1>top+d) b.y1=top+d;
+		if (b.x1>b.x0) for (int j=b.y0;j<b.y1;j++)
+			memcpy(vk_row(ui.cv,j)+b.x0,pixels+(size_t)(j-top)*d+b.x0-left,(size_t)(b.x1-b.x0)*sizeof *pixels);
+	}
 	double c=cos(angle),s=sin(angle);
-	struct vk_image *im=artwork(current);
-	if (im) {
-		int d=r*.28;
-		for (int j=-d;j<=d;j++) for (int i=-d;i<=d;i++) {
-			if (i*i+j*j>=d*d) continue;
-			double u=(c*i+s*j+d)*(im->w-1)/(2*d);
-			double v=(c*j-s*i+d)*(im->h-1)/(2*d);
-			int ix=(int)u,iy=(int)v;
-			int nx=ix+1<im->w?ix+1:ix,ny=iy+1<im->h?iy+1:iy;
-			unsigned fx=(u-ix)*255,fy=(v-iy)*255;
-			uint32_t top=vk_blend(im->pix[iy*im->w+ix],im->pix[iy*im->w+nx],fx);
-			uint32_t bottom=vk_blend(im->pix[ny*im->w+ix],im->pix[ny*im->w+nx],fx);
-			vk_row(ui.cv,cy+j)[cx+i]=vk_blend(top,bottom,fy);
-		}
-	} else for (int k=-4;k<=4;k++) {
+	int reach=r*.28;
+	struct vk_image *im=artwork(current,2*reach+2);
+	if (im) label(im,cx,cy,reach,c,s);
+	else for (int k=-4;k<=4;k++) {
 		double u=k*r*.031, v=-.16*r,h=(.018+.04*fabs(cos(.8*k)))*r;
 		vk_line(ui.cv,cx+c*u-s*(v-h),cy+s*u+c*(v-h),cx+c*u-s*(v+h),cy+s*u+c*(v+h),r*.014,C_TEXT);
 	}
@@ -618,22 +683,21 @@ static void vinyl(int x,int y,int radius,double angle,double fraction)
 		double a=angle+k*.048;
 		vk_circle(ui.cv,cx+.939*r*cos(a),cy+.939*r*sin(a),1.25*ui.s,C_LIGHT);
 	}
-	float pivot=cx+VINYL_PIVOT_X*r, top=cy+VINYL_PIVOT_Y*r;
-	struct vinyl_arm arm=vinyl_arm_at(fraction);
-	float tip_x=cx+arm.x*r,tip_y=cy+arm.y*r;
-	float dx=tip_x-pivot,dy=tip_y-top;
-	float joint=pivot+.86f*dx+.045f*dy,base=top+.86f*dy-.045f*dx;
-	float head_x=tip_x+.06f*dx,head_y=tip_y+.06f*dy;
-	vk_circle(ui.cv,pivot,top,.115*r,C_BORDER);
-	vk_circle(ui.cv,pivot,top,.081*r,C_BG);
-	vk_line(ui.cv,pivot,top,joint,base,r*.038,VK_RGB(0xa8afb9));
-	vk_line(ui.cv,joint,base,head_x,head_y,r*.048,VK_RGB(0xa8afb9));
-	vk_line(ui.cv,joint+.35f*(head_x-joint),base+.35f*(head_y-base),
-	        head_x,head_y,r*.068,C_LIGHT);
-	vk_circle(ui.cv,tip_x,tip_y,.016*r,VK_RGB(0xd8dce1));
+	if (lift) {
+		vk_circle(ui.cv,pivot,base_y,.115*r,C_BORDER);
+		vk_circle(ui.cv,pivot,base_y,.081*r,C_BG);
+		vk_line(ui.cv,pivot,base_y,joint,base,r*.038,VK_RGB(0xa8afb9));
+		vk_line(ui.cv,joint,base,head_x,head_y,r*.048,VK_RGB(0xa8afb9));
+		vk_line(ui.cv,joint+.35f*(head_x-joint),base+.35f*(head_y-base),
+		        head_x,head_y,r*.068,C_LIGHT);
+		vk_circle(ui.cv,tip_x,tip_y,.016*r,VK_RGB(0xd8dce1));
+	}
+	if (whole) return;
+	for (int k=0;k<count;k++) changed(bare[k]);
+	for (int k=0;k<3;k++) changed(marks[k]);
 }
 
-static void draw_vinyl(int x,int y,int radius)
+static void draw_vinyl(int x,int y,int radius,int whole)
 {
 	int running=playing && active && !audio.stop && !audio.probe && !dragging && audio.position>audio.start;
 	int64_t heard=running?audio.position:position;
@@ -641,7 +705,7 @@ static void draw_vinyl(int x,int y,int radius)
 	clock_gettime(CLOCK_MONOTONIC,&ts);
 	double now=ts.tv_sec+ts.tv_nsec*1e-9;
 	double elapsed=vinyl_position(&vinyl_clock,now,heard,duration,speed*.01,running);
-	vinyl(x,y,radius,elapsed*VINYL_RADIANS_PER_US/(speed*.01),duration?elapsed/duration:0);
+	vinyl(x,y,radius,elapsed*VINYL_RADIANS_PER_US/(speed*.01),duration?elapsed/duration:0,whole);
 	if (running) vwin_next_frame(ui.win);
 }
 
@@ -690,7 +754,7 @@ static int instance(const char *home,const char *file)
 
 int main(int argc,char **argv)
 {
-	static const struct vwin_ops ops={.timer=sleep_due,.draw=draw,.pointer=pointer,.scroll=scroll,.key=key,.drop=drop};
+	static const struct vwin_ops ops={.timer=sleep_due,.draw=draw,.pointer=pointer,.scroll=scroll,.key=key,.drop=drop,.moving=moving};
 	const char *home=getenv("HOME");
 	if (!home || !*home) return 1;
 	umask(0077);

@@ -9,18 +9,46 @@ static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v
 static inline int imin(int a, int b) { return a < b ? a : b; }
 static inline int imax(int a, int b) { return a > b ? a : b; }
 
+/* Two channels side by side (0x00XX00XX), each times `a` and divided by 255 to the nearest whole number. */
+static inline uint32_t scale2(uint32_t v, unsigned a)
+{
+	v = v * a + 0x7f007f;
+	return ((v + 0x10001 + ((v >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+}
+
+static inline uint32_t scale4(uint32_t v, unsigned a)
+{
+	return scale2(v & 0xff00ff, a) | scale2((v >> 8) & 0xff00ff, a) << 8;
+}
+
 /* `col` (straight 0xAARRGGBB) with `cov` of its strength over the premultiplied pixel `dst`. */
 uint32_t vk_blend(uint32_t dst, uint32_t col, unsigned cov)
 {
 	unsigned a = ((col >> 24) * cov + 127) / 255;
 	if (!a) return dst;
 	if (a == 255) return col | 0xff000000u;     /* covers it (the sums below give exactly this; 2026-11-22: most of Activity's time) */
-	unsigned inv = 255 - a;
-	uint32_t out = 0;
-	for (int sh = 0; sh <= 16; sh += 8)
-		out |= (((((col >> sh) & 255) * a + 127) / 255) + (((dst >> sh) & 255) * inv + 127) / 255) << sh;
-	out |= (a + (((dst >> 24) & 255) * inv + 127) / 255) << 24;
-	return out;
+	return scale4(col | 0xff000000u, a) + scale4(dst, 255 - a);
+}
+
+/* vk_blend for `n` pixels in a row with one coverage: the straight parts of shapes (a dialog's dimmed window is 5 million). */
+typedef uint16_t half4 __attribute__((vector_size(16), aligned(4), may_alias));       /* 4 pixels, two channels a number */
+static void blend_span(uint32_t *row, int n, uint32_t col, unsigned cov)
+{
+	unsigned a = ((col >> 24) * cov + 127) / 255;
+	if (!a) return;
+	if (a == 255) {
+		col |= 0xff000000u;
+		for (int i = 0; i < n; i++) row[i] = col;
+		return;
+	}
+	uint32_t c = scale4(col | 0xff000000u, a);
+	uint16_t inv = (uint16_t)(255 - a), lo = (uint16_t)c, hi = (uint16_t)(c >> 16);
+	const half4 add = { lo, hi, lo, hi, lo, hi, lo, hi };
+	for (; n >= 4; n -= 4, row += 4) {
+		half4 d = *(half4 *)row, x = (d & 255) * inv + 127, y = (d >> 8) * inv + 127;
+		*(half4 *)row = add + ((x + 1 + (x >> 8)) >> 8) + ((y + 1 + (y >> 8)) & 0xff00);
+	}
+	for (; n > 0; n--, row++) *row = c + scale4(*row, inv);
 }
 
 void vk_clear(struct vk_canvas *c)
@@ -49,8 +77,11 @@ static inline float rr_cover(int px, int py, float cx, float cy, float hx, float
 		if (v >= hi*hi*hi) return 0;
 		return hi - cbrtf(v);
 	}
-	float d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
-	return clampf(0.5f - d, 0, 1);
+	if (qx <= 0 || qy <= 0) return clampf(0.5f - (fmaxf(qx, qy) - r), 0, 1);
+	float v = qx*qx + qy*qy;                    /* well inside or outside the corner: no root needed */
+	if (r > 1 && v < (r - 1) * (r - 1)) return 1;
+	if (v > (r + 1) * (r + 1)) return 0;
+	return clampf(0.5f - (hypotf(qx, qy) - r), 0, 1);
 }
 
 /* Draw the rounded rectangle in `col` (its alpha times the coverage); with `ring` > 0 only what is NOT inside the same
@@ -63,6 +94,10 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 	float ihx = hx - ring, ihy = hy - ring, ir = fmaxf(r - ring, 0);
 	int x0 = imax(0, (int)floorf(x)), x1 = imin(c->w, (int)ceilf(x + w));
 	int y0 = imax(vk_top(c), (int)floorf(y)), y1 = imin(vk_bottom(c), (int)ceilf(y + h));
+	/* Between the corners (and a pixel away from them) a row has one coverage, whatever the column: worked out once a row. */
+	float flat = hx - r;
+	if (ring > 0 && ihx - ir < flat) flat = ihx - ir;
+	int ma = imax(x0, (int)ceilf(cx - flat + 1.5f)), mb = imin(x1 - 1, (int)floorf(cx + flat - 2.5f));
 	for (int py = y0; py < y1; py++) {
 		uint32_t *row = vk_row(c, py);
 		float dy = fabsf((float)py + 0.5f - cy);
@@ -79,18 +114,13 @@ static void rr_draw(struct vk_canvas *c, float x, float y, float w, float h, flo
 			sb = imin(x1 - 1, (int)floorf(cx + (ihx - 1.0f) - 0.5f));
 		}
 		for (int px = x0; px < x1; px++) {
-			if (px >= fa && px <= fb) {
-				/* Solid spans need neither distance checks nor alpha blending. */
-				if ((col >> 24) == 255) {
-					for (int i = px; i <= fb; i++) row[i] = col;
-					px = fb;
-				} else row[px] = vk_blend(row[px], col, 255);
-				continue;
-			}
+			if (px >= fa && px <= fb) { blend_span(row + px, fb - px + 1, col, 255); px = fb; continue; }
 			if (px >= sa && px <= sb) { px = sb; continue; }
 			float cov = rr_cover(px, py, cx, cy, hx, hy, r, soft);
 			if (ring > 0) cov -= (ihx > 0 && ihy > 0) ? rr_cover(px, py, cx, cy, ihx, ihy, ir, soft) : 0;
-			if (cov > 0) row[px] = vk_blend(row[px], col, (unsigned)(cov * 255.0f + 0.5f));
+			int same = px >= ma && px <= mb ? mb - px + 1 : 1;
+			if (cov > 0) blend_span(row + px, same, col, (unsigned)(cov * 255.0f + 0.5f));
+			px += same - 1;
 		}
 	}
 }
@@ -124,7 +154,10 @@ void vk_circle(struct vk_canvas *c, float cx, float cy, float r, uint32_t col)
 	for (int py = y0; py < y1; py++) {
 		uint32_t *row = vk_row(c, py);
 		for (int px = x0; px < x1; px++) {
-			float d = hypotf((float)px + 0.5f - cx, (float)py + 0.5f - cy) - r;
+			float qx = (float)px + 0.5f - cx, qy = (float)py + 0.5f - cy, v = qx*qx + qy*qy;
+			if (v > (r + 1) * (r + 1)) continue;            /* (no root for pixels clear of the edge) */
+			if (r > 1 && v < (r - 1) * (r - 1)) { row[px] = vk_blend(row[px], col, 255); continue; }
+			float d = hypotf(qx, qy) - r;
 			float cov = clampf(0.5f - d, 0, 1);
 			if (cov > 0) row[px] = vk_blend(row[px], col, (unsigned)(cov * 255.0f + 0.5f));
 		}
@@ -142,7 +175,9 @@ void vk_line(struct vk_canvas *c, float x0, float y0, float x1, float y1, float 
 		for (int px = bx0; px < bx1; px++) {
 			float qx = (float)px + 0.5f - x0, qy = (float)py + 0.5f - y0;
 			float t = len2 > 0 ? clampf((qx * dx + qy * dy) / len2, 0, 1) : 0;
-			float d = hypotf(qx - t * dx, qy - t * dy) - hw;
+			float ex = qx - t * dx, ey = qy - t * dy;
+			if (ex*ex + ey*ey > (hw + 1) * (hw + 1)) continue;
+			float d = hypotf(ex, ey) - hw;
 			float cov = clampf(0.5f - d, 0, 1);
 			if (cov > 0) row[px] = vk_blend(row[px], col, (unsigned)(cov * 255.0f + 0.5f));
 		}

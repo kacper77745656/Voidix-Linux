@@ -87,6 +87,9 @@ struct priv {
 	int mv_set, mv_y, mv_h, mv_dy;    /* vwin_moved in this draw call */
 	int part, part_y0, part_y1;       /* a picture is asked for in which only these rows change (vwin_redraw_rows); `dirty`
 	                                     (a whole picture) wins */
+	int moving;                       /* a picture by ops->moving is asked for (either of the two above wins) */
+	struct vk_box box[16];            /* what it drew (vwin_touched_box) */
+	int nbox;
 	long long part_at;                /* the same at a time (vwin_redraw_rows_at: a caret's next blink), these rows: */
 	int part_at_y0, part_at_y1;
 	struct look look;                 /* vwin_look */
@@ -94,7 +97,7 @@ struct priv {
 	int look_fd;                      /* inotify on look_dir, -1 none */
 };
 
-static int wants_picture(struct priv *p) { return p->dirty || p->part; }
+static int wants_picture(struct priv *p) { return p->dirty || p->part || p->moving; }
 
 static int (*prepare_cb)(struct wl_display *, void *);
 static void *prepare_ud;
@@ -172,7 +175,25 @@ static void frame_ready(void *data, struct wl_callback *cb, uint32_t time)
 	(void)time;
 	wl_callback_destroy(cb);
 	p->frame = NULL;
-	vwin_redraw(p->pub);
+	if (p->pub->ops->moving) vwin_redraw_moving(p->pub); else vwin_redraw(p->pub);
+}
+
+void vwin_redraw_moving(struct vwin *w) { struct priv *p = w->priv; p->moving = 1; p->draw_tried = 0; }
+
+void vwin_touched_box(struct vwin *w, int x, int y, int bw, int bh)
+{
+	struct priv *p = w->priv;
+	int x1 = x + bw < w->w ? x + bw : w->w, y1 = y + bh < w->h ? y + bh : w->h;
+	if (x < 0) x = 0;
+	if (y < 0) y = 0;
+	if (x1 <= x || y1 <= y) return;
+	if (p->nbox < 16) { p->box[p->nbox++] = (struct vk_box){ x, y, x1 - x, y1 - y }; return; }
+	struct vk_box *b = &p->box[15];                             /* (too many: the last one grows) */
+	int ox1 = b->x + b->w, oy1 = b->y + b->h;
+	if (x < b->x) b->x = x;
+	if (y < b->y) b->y = y;
+	b->w = (x1 > ox1 ? x1 : ox1) - b->x;
+	b->h = (y1 > oy1 ? y1 : oy1) - b->y;
 }
 
 void vwin_next_frame(struct vwin *w)
@@ -185,6 +206,42 @@ void vwin_next_frame(struct vwin *w)
 		wl_callback_add_listener(p->frame, &listener, p);
 		p->frame_pending = 1;
 	}
+}
+
+/* The picture given to the compositor: n boxes of it changed (-1: all of it). */
+static void send_picture(struct priv *p, const struct vk_box *box, int n)
+{
+	struct vwin *w = p->pub;
+	int callback = p->frame_pending, mv = p->mv_set;
+	p->frame_pending = 0;
+	if (n == 0 && !mv) {
+		if (callback) wl_surface_commit(p->surf); /* two frames can round to the same pixel */
+		return;
+	}
+	wl_surface_set_buffer_scale(p->surf, w->scale);
+	wl_surface_attach(p->surf, p->buf.b, 0, 0);
+	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
+	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
+	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
+	wl_surface_commit(p->surf);
+	p->buf.busy = 1;
+}
+
+/* A picture of only what moves by itself. 0: a whole one is wanted. */
+static int draw_moving(struct priv *p, struct vk_canvas *cv)
+{
+	struct vwin *w = p->pub;
+	struct buf *b = &p->buf;
+	p->moving = 0;
+	p->nbox = 0;
+	p->mv_set = 0;
+	if (!w->ops->moving || !b->dmg.known || p->highlight || p->clear_highlight || !w->ops->moving(w, cv) || p->dirty) return 0;
+	int rows[16][2];
+	struct vk_box unused[16];
+	for (int i = 0; i < p->nbox; i++) { rows[i][0] = p->box[i].y; rows[i][1] = p->box[i].y + p->box[i].h; }
+	if (p->nbox) vk_dmg_find(&b->dmg, b->map, w->w, w->h, (const int (*)[2])rows, p->nbox, 1, unused, 16);  /* (their numbers: not known now) */
+	send_picture(p, p->box, p->nbox);
+	return 1;
 }
 
 static void do_draw(struct priv *p)
@@ -201,6 +258,7 @@ static void do_draw(struct priv *p)
 	if (b->b && (b->w != w->w || b->h != w->h)) buf_free(b);
 	if (!b->b && buf_make(p, b, w->w, w->h)) return;
 	struct vk_canvas cv = { w->w, w->h, b->map };
+	if (p->moving && !p->dirty && !p->part && draw_moving(p, &cv)) return;
 	/* Only some rows (vwin_redraw_rows; review 2026-12-06: a caret blink in Writer drew and checked all 5 million pixels of a
 	   full-screen window twice a second): the buffer still holds the last picture, so the app's drawing is kept to those rows
 	   (the canvas's clip) and only they are looked at and sent. */
@@ -214,6 +272,7 @@ static void do_draw(struct priv *p)
 	p->dirty = 0;
 	p->part = 0;
 	p->part_at = 0;
+	if (!part) p->moving = 0;                       /* (a whole picture has it) */
 	w->fresh = !b->dmg.known || p->highlight || p->clear_highlight;
 	w->touched_sure = 0;
 	p->ntouch = -1;
@@ -251,19 +310,8 @@ static void do_draw(struct priv *p)
 	}
 	struct vk_box box[16];                          /* (vcomp takes 16 boxes a picture; more: all of it, srv_priv.h) */
 	int n = vk_dmg_find(&b->dmg, b->map, w->w, w->h, (const int (*)[2])p->touch, p->ntouch, w->touched_sure, box, 16);
-	int callback = p->frame_pending;
-	p->frame_pending = 0;
-	if (n == 0 && !mv) {
-		if (callback) wl_surface_commit(p->surf); /* two frames can round to the same pixel */
-		return;
-	}
-	wl_surface_set_buffer_scale(p->surf, w->scale);
-	wl_surface_attach(p->surf, b->b, 0, 0);
-	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
-	if (n < 0) wl_surface_damage_buffer(p->surf, 0, 0, w->w, w->h);
-	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
-	wl_surface_commit(p->surf);
-	b->busy = 1;
+	p->mv_set = mv;
+	send_picture(p, box, n);
 }
 
 void vwin_redraw(struct vwin *w) { struct priv *p = w->priv; p->dirty = 1; p->draw_tried = 0; }

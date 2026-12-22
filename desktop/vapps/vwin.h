@@ -29,6 +29,7 @@ struct vwin_ops {
 	/* NULL asks whether this window can be reused. A path is a completed Files drop. */
 	int (*drop)(struct vwin *w, const char *path);
 	void (*fallback)(const char *app, const char *path); /* Files launches a new window */
+	int (*moving)(struct vwin *w, struct vk_canvas *c);  /* draws only what moves by itself (vwin_redraw_moving, below) */
 };
 
 struct vwin {
@@ -86,6 +87,13 @@ void vwin_touched(struct vwin *w, int y0, int y1);
    moved them itself, e.g. with memmove); the |dy| rows that came in at one edge must be drawn and touched. The compositor
    moves its own copy (voidix_scroll_v1, scrolling on the GPU), so the moved rows need not be touched. One per picture. */
 void vwin_moved(struct vwin *w, int y, int h, int dy);
+/* Something that moves by itself (a turning record, a progress bar) in a window that otherwise stays as it is (2026-12-22:
+   V-Music drew and checked all 5 million pixels for each step of its record). An app that sets ops->moving gets a call of
+   it instead of ops->draw for a picture asked for only by vwin_next_frame or vwin_redraw_moving: it draws into the last
+   picture and names every box it drew (vwin_touched_box, physical px); only those are sent, without looking for changes.
+   When it returns 0, or anything else asked for a picture as well, a whole one is made. */
+void vwin_redraw_moving(struct vwin *w);
+void vwin_touched_box(struct vwin *w, int x, int y, int bw, int bh);
 void vwin_wake_at(struct vwin *w, long long ms);   /* call ops->timer at this time (vwin_now_ms), 0 cancels */
 void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a time before `ms` is already set */
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */

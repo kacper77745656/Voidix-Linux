@@ -1,7 +1,7 @@
 static void cover(int id,int x,int y,int size)
 {
 	int d=SCL(size),left=VX(&ui,SCL(x)),top=VY(&ui,SCL(y));
-	struct vk_image *im=artwork(id);
+	struct vk_image *im=artwork(id,d);
 	if (!im) {
 		vk_rrect(ui.cv,left,top,d,d,d/8,C_TILE);
 		const unsigned char *p=(const unsigned char *)(id<0?"V Music":lib.songs[id].title);
@@ -20,9 +20,35 @@ static void cover(int id,int x,int y,int size)
 	}
 	for (int j=0;j<d;j++) {
 		if (top+j<0 || top+j>=ui.cv->h) continue;
-		uint32_t *line=vk_row(ui.cv,top+j);
-		for (int i=0;i<d;i++) if (left+i>=0 && left+i<ui.cv->w)
-			line[left+i]=im->pix[(j*im->h/d)*im->w+i*im->w/d];
+		int from=left<0?-left:0,to=left+d>ui.cv->w?ui.cv->w-left:d;
+		if (to>from) memcpy(vk_row(ui.cv,top+j)+left+from,im->pix+(size_t)j*d+from,(size_t)(to-from)*4);
+	}
+}
+
+/* What moves by itself while a song plays, where the last whole picture has it (moving, at the end of this file). */
+static struct {
+	int ready,starting,line,mini;
+	int record_x,record_y,radius;                /* the record; radius 0: not shown */
+	int beat,list_x,list_w,list_h;               /* the bars beside the song that plays: its row's top; 0: not shown */
+	int wave_x,wave_y,wave_step;                 /* the spectrum; step 0: not shown */
+	int played,second,wave[24];                  /* what the player and the spectrum show */
+	uint32_t under[28*4*24*4];                   /* the row behind the bars */
+} motion;
+
+/* The bars beside a song, in its row at `y` of the list, over the row's own pixels (keep: these are taken from the
+   picture first). */
+static void beat(int y,int keep)
+{
+	int x0=SCL(12),y0=VY(&ui,SCL(y+13)),w=SCL(28),h=SCL(24);
+	if (ui.s<=4) for (int j=0;j<h;j++) {
+		if (y0+j<0 || y0+j>=ui.cv->h || x0+w>ui.cv->w) continue;
+		uint32_t *line=vk_row(ui.cv,y0+j)+x0;
+		if (keep) memcpy(motion.under+j*w,line,w*4);
+		else memcpy(line,motion.under+j*w,w*4);
+	}
+	for (int k=0;k<4;k++) {
+		int height=13+8*sin(position*1.7e-5+k*2.);
+		vk_rrect(ui.cv,SCL(13+7*k),VY(&ui,SCL(y+36-height)),SCL(4),SCL(height),ui.s,C_LIGHT);
 	}
 }
 
@@ -166,10 +192,8 @@ static void song_list(int x,int w,int bottom)
 			vk_rrect(ui.cv,0,top+SCL(6),SCL(3),SCL(38),ui.s,C_LIGHT);
 		}
 		if (playing && !rendering && current==i) {
-			for (int k=0;k<4;k++) {
-				int height=13+8*sin(position*1.7e-5+k*2.);
-				vk_rrect(ui.cv,SCL(13+7*k),VY(&ui,SCL(y+36-height)),SCL(4),SCL(height),ui.s,C_LIGHT);
-			}
+			motion.beat=y; motion.list_x=x; motion.list_w=w; motion.list_h=bottom-172;
+			beat(y,1);
 		} else cover(i,x+7,y+7,36);
 		text(x+54,y,unit-8,50,s->title,15,current==i?C_LIGHT:C_TEXT,0);
 		text(x+54+unit,y,unit-8,50,s->artist,14,C_TEXT2,0);
@@ -350,6 +374,39 @@ static void open_drawer(int kind)
 	redraw();
 }
 
+/* The time played and the bar that shows it. */
+static void timeline(int w,int y)
+{
+	clock_text(183,y+60,position);
+	clock_text(w-243,y+60,duration);
+	int span=w-492;
+	int played=motion.played=duration?fmin(SCL(span),SCL(span)*(double)position/duration):0;
+	motion.second=position/1000000;
+	vk_rrect(ui.cv,SCL(246),SCL(y+70),SCL(span),SCL(4),SCL(2),C_BORDER);
+	vk_rrect(ui.cv,SCL(246),SCL(y+70),played,SCL(4),SCL(2),C_LIGHT);
+	vk_circle(ui.cv,SCL(246)+played,SCL(y+72),SCL(5),C_TEXT);
+	if (duration && loop_a>=0) {
+		int a=246+span*fmin(1,(double)loop_a/duration);
+		int b=246+span*fmin(1,(double)loop_b/duration);
+		if (b>a) vk_rrect(ui.cv,SCL(a),SCL(y+66),SCL(b-a),SCL(12),SCL(2),C_ACCENT);
+		for (int i=0;i<1+(b>a);i++) {
+			int x=i?b:a;
+			vk_rrect(ui.cv,SCL(x-1),SCL(y+63),SCL(2),SCL(18),0,C_TEXT);
+			text(x-9,y+79,18,16,i?"B":"A",11,C_LIGHT,1);
+		}
+		vk_circle(ui.cv,SCL(246)+played,SCL(y+72),SCL(5),C_TEXT);
+	}
+}
+
+static void waves(void)
+{
+	for (int i=0;i<24;i++) {
+		int level=motion.wave[i]=spectrum[i];
+		vk_rrect(ui.cv,SCL(motion.wave_x+i*motion.wave_step),SCL(motion.wave_y-level),SCL(motion.wave_step-4),
+		         SCL(level),SCL(2),C_LIGHT);
+	}
+}
+
 static void player(int w,int h,int mini)
 {
 	int y=h-96,mid=w/2;
@@ -370,24 +427,7 @@ static void player(int w,int h,int mini)
 	if (tool_icon(mid+138,y+30,REPEAT_MODE,repeat,0,repeat==2?"Repeat one":repeat?"Repeat all":"Repeat off")) {
 		repeat=(repeat+1)%3; redraw();
 	}
-	clock_text(183,y+60,position);
-	clock_text(w-243,y+60,duration);
-	int span=w-492;
-	int played=duration?fmin(span,span*(double)position/duration):0;
-	vk_rrect(ui.cv,SCL(246),SCL(y+70),SCL(span),SCL(4),SCL(2),C_BORDER);
-	vk_rrect(ui.cv,SCL(246),SCL(y+70),SCL(played),SCL(4),SCL(2),C_LIGHT);
-	vk_circle(ui.cv,SCL(246+played),SCL(y+72),SCL(5),C_TEXT);
-	if (duration && loop_a>=0) {
-		int a=246+span*fmin(1,(double)loop_a/duration);
-		int b=246+span*fmin(1,(double)loop_b/duration);
-		if (b>a) vk_rrect(ui.cv,SCL(a),SCL(y+66),SCL(b-a),SCL(12),SCL(2),C_ACCENT);
-		for (int i=0;i<1+(b>a);i++) {
-			int x=i?b:a;
-			vk_rrect(ui.cv,SCL(x-1),SCL(y+63),SCL(2),SCL(18),0,C_TEXT);
-			text(x-9,y+79,18,16,i?"B":"A",11,C_LIGHT,1);
-		}
-		vk_circle(ui.cv,SCL(246+played),SCL(y+72),SCL(5),C_TEXT);
-	}
+	timeline(w,y);
 	int bands=0;
 	for (int i=0;i<3;i++) bands+=knobs.tone[i]!=0;
 	for (int i=0;i<10;i++) bands+=knobs.gain[i]!=0;
@@ -441,6 +481,12 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	int width=w->w/ui.s,height=w->h/ui.s,bottom=height-120;
 	int mini=width<850 || height<500;
 	vk_fill(cv,C_BG);
+	cover_picture++;
+	motion.radius=motion.beat=motion.wave_step=0;
+	motion.starting=rendering;
+	motion.line=lyric_now();
+	motion.mini=mini;
+	motion.ready=!cv->clip_on;
 	int click=ui.click,press=ui.press,down=ui.down,rclick=ui.rclick,overlay=popup;
 	if (overlay) ui.click=ui.press=ui.down=ui.rclick=0;
 	vui_top_row(&ui,rect(0,0,width,LOOK_TOP));
@@ -469,15 +515,14 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 			spectrum_on=visual;
 			int space=drawer?room:width/2;
 			int radius=fmin(space*.38,(bottom-136)/2);
-			draw_vinyl(space/2,66+radius,radius);
+			motion.record_x=space/2; motion.record_y=66+radius; motion.radius=radius;
+			draw_vinyl(space/2,66+radius,radius,1);
 			if (!drawer) queue_panel(space,width-space-24,bottom-(visual?60:0));
 			if (visual && playing) {
-				int size=((drawer?space:width-space)-26)/24;
-				for (int i=0;i<24;i++) {
-					int level=spectrum[i];
-					vk_rrect(ui.cv,SCL((drawer?12:space)+i*size),SCL(bottom-level),SCL(size-4),
-					         SCL(level),SCL(2),C_LIGHT);
-				}
+				motion.wave_step=((drawer?space:width-space)-26)/24;
+				motion.wave_x=drawer?12:space;
+				motion.wave_y=bottom;
+				waves();
 			}
 			lyrics(space,bottom-(visual && drawer?52:0));
 		} else if (page==INFO || page==SETTINGS) {
@@ -502,4 +547,38 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		else menu(width-(drawer && popup>=2?380:0),height);
 	}
 	vui_end(&ui);
+}
+
+/* A picture of only what moves by itself while a song plays: the record or the bars beside the song, the spectrum and
+   the time played. The rest of the window stays as draw() left it. */
+static int moving(struct vwin *w,struct vk_canvas *cv)
+{
+	int width=w->w/ui.s,y=w->h/ui.s-96;
+	if (!motion.ready || popup || dragging || ui.down || ui.click || ui.press || ui.rclick || ui.nkeys || ui.scroll ||
+	    ui.recoil.peak || rendering!=motion.starting || lyric_now()!=motion.line) return 0;
+	ui.cv=cv;
+	if (motion.radius) draw_vinyl(motion.record_x,motion.record_y,motion.radius,0);
+	if (motion.beat) {
+		vui_scroll_part(&ui,rect(motion.list_x,172,motion.list_w,motion.list_h),0,cv->h,offset);
+		beat(motion.beat,0);
+		vui_scroll_end(&ui);
+		int top=SCL(motion.beat+13)-offset,end=top+SCL(24);
+		if (top<SCL(172)) top=SCL(172);
+		if (end>SCL(172+motion.list_h)) end=SCL(172+motion.list_h);
+		vwin_touched_box(w,SCL(motion.list_x+12),top,SCL(28),end-top);
+	}
+	int same=1;
+	for (int i=0;i<24;i++) same&=motion.wave[i]==spectrum[i];
+	if (motion.wave_step && !same) {
+		vk_rrect(cv,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(24*motion.wave_step),SCL(48),0,C_BG);
+		waves();
+		vwin_touched_box(w,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(24*motion.wave_step),SCL(48));
+	}
+	int span=SCL(width-492),played=duration?fmin(span,span*(double)position/duration):0;
+	if (!motion.mini && (played!=motion.played || position/1000000!=motion.second)) {
+		vk_rrect(cv,SCL(183),SCL(y+59),SCL(width-366),SCL(37),0,C_PANEL);
+		timeline(width,y);
+		vwin_touched_box(w,SCL(183),SCL(y+59),SCL(width-366),SCL(37));
+	}
+	return 1;
 }

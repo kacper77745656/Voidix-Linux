@@ -2383,11 +2383,12 @@ static void on_scroll(struct vwin *w, int x, int y, int dy)
 {
 	(void)w; (void)x; (void)y;
 	if (modal != M_NONE) return;
+	int was = scroll_y;
 	scroll_y += dy * 2;
 	int m = max_scroll();
 	if (scroll_y < 0) scroll_y = 0;
 	if (scroll_y > m) scroll_y = m;
-	vwin_redraw(win);
+	if (scroll_y != was) vwin_redraw(win);
 }
 
 static void on_resized(struct vwin *w) { ui.s = w->scale; }

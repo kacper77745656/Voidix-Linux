@@ -41,9 +41,16 @@ static void load_lyrics(void)
 	qsort(lines,line_count,sizeof *lines,lyric_order);
 }
 
-static void lyrics(int width,int bottom)
+/* How many lines have begun. */
+static int lyric_now(void)
 {
 	int i=0;
 	while (i<line_count && lines[i].at<=position) i++;
+	return i;
+}
+
+static void lyrics(int width,int bottom)
+{
+	int i=lyric_now();
 	if (i && lines[i-1].text) text(12,bottom-44,width-24,38,lines[i-1].text,16,C_LIGHT,1);
 }

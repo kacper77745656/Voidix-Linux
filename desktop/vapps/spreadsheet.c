@@ -1468,6 +1468,7 @@ static void on_scroll(struct vwin *w, int x, int y, int dy)
 	int n = wheel_acc / step;
 	if (!n) return;
 	wheel_acc -= n * step;
+	int was_row = top_row, was_col = left_col;
 	if (w->mods & VW_SHIFT) {
 		left_col += n > 0 ? 1 : -1;
 		if (left_col < 0) left_col = 0;
@@ -1476,7 +1477,7 @@ static void on_scroll(struct vwin *w, int x, int y, int dy)
 		for (int i = 0; i < abs(n); i++) top_row = step_row(top_row, n > 0 ? 1 : -1);
 		if (top_row < 0) top_row = 0;
 	}
-	vwin_redraw(win);
+	if (top_row != was_row || left_col != was_col) vwin_redraw(win);
 }
 
 static void key_nav(unsigned code, int shift, int ctrl)

@@ -169,26 +169,31 @@ static void blit_glyph(struct canvas *c, const struct glyph *g, int x, int basel
 	}
 }
 
+/* A pixel's four channels times `a`, divided by 255 to the nearest whole number (as vkit's vk_blend; vcomp has no vkit). */
+static inline uint32_t scale4(uint32_t v, unsigned a)
+{
+	uint32_t x = (v & 0xff00ff) * a + 0x7f007f, y = ((v >> 8) & 0xff00ff) * a + 0x7f007f;
+	x = ((x + 0x10001 + ((x >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+	return x | ((y + 0x10001 + ((y >> 8) & 0xff00ff)) & 0xff00ff00u);
+}
+
 /* The same into a picture with transparency (premultiplied 0xAARRGGBB, `w` x `h` pixels, `stride` pixels from row to row). */
 static void blit_glyph_argb(uint32_t *pix, int w, int h, int stride, const struct glyph *g, int x, int baseline, uint32_t rgb, unsigned alpha, struct rect clip)
 {
 	if (!g->cov) return;
 	int x0 = x + g->left, y0 = baseline - g->top;
+	int left = clip.x > 0 ? clip.x : 0, right = clip.x + clip.w < w ? clip.x + clip.w : w;
+	int i0 = left > x0 ? left - x0 : 0, i1 = right - x0 < g->w ? right - x0 : g->w;
+	uint32_t col = rgb | 0xff000000u;
 	for (int j = 0; j < g->h; j++) {
 		int y = y0 + j;
 		if (y < clip.y || y >= clip.y + clip.h || y < 0 || y >= h) continue;
 		uint32_t *row = pix + (size_t)y * (size_t)stride;
-		for (int i = 0; i < g->w; i++) {
-			int px = x0 + i;
-			unsigned cov = g->cov[(size_t)j * g->w + i];
-			if (!cov || px < clip.x || px >= clip.x + clip.w || px < 0 || px >= w) continue;
-			unsigned a = (cov * alpha + 127) / 255, inv = 255 - a;
-			uint32_t d = row[px];
-			uint32_t out = 0;
-			for (int sh = 0; sh <= 16; sh += 8)
-				out |= (((((rgb >> sh) & 255) * a + 127) / 255) + (((d >> sh) & 255) * inv + 127) / 255) << sh;
-			out |= (a + (((d >> 24) & 255) * inv + 127) / 255) << 24;
-			row[px] = out;
+		const uint8_t *cov = g->cov + (size_t)j * g->w;
+		for (int i = i0; i < i1; i++) {
+			if (!cov[i]) continue;
+			unsigned a = (cov[i] * alpha + 127) / 255;
+			row[x0 + i] = a == 255 ? col : scale4(col, a) + scale4(row[x0 + i], 255 - a);
 		}
 	}
 }

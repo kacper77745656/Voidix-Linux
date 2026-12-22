@@ -63,6 +63,7 @@ static int sel = -1;                        /* the selected record (index into t
 static int selc;                            /* the selected field of the datasheet */
 static int mode;                            /* M_DATA, M_FORM, M_DESIGN */
 static int scroll_px, hscroll_px;           /* datasheet scroll (physical px) */
+static int scroll_max;                      /* the end of it in the last picture */
 static char search_buf[128];
 static int search_fid = -1;                 /* the search box's widget number (for Ctrl+F) */
 static long long last_click;
@@ -912,6 +913,7 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 	int rows = nidx + 1;                                           /* and the new record row */
 	int total = rows * rh, maxs = total - (H - hh) > 0 ? total - (H - hh) : 0;
 	int maxh = (t->nf + 1) * cw + rsw - W > 0 ? (t->nf + 1) * cw + rsw - W : 0;
+	scroll_max = maxs;
 	if (scroll_px > maxs) scroll_px = maxs;
 	if (scroll_px < 0) scroll_px = 0;
 	if (hscroll_px > maxh) hscroll_px = maxh;
@@ -1506,8 +1508,11 @@ static void on_scroll(struct vwin *w, int x, int y, int dy)
 	if (da_modal() || popup != P_NONE || mode == M_FORM) return;
 	if (mode == M_DESIGN) { ed_top += dy > 0 ? 1 : -1; if (ed_top < 0) ed_top = 0; }
 	else {
+		int was = scroll_px;
 		scroll_px += dy * 2;
+		if (scroll_px > scroll_max) scroll_px = scroll_max;
 		if (scroll_px < 0) scroll_px = 0;
+		if (scroll_px == was) return;
 	}
 	vwin_redraw(win);
 }
