@@ -1110,6 +1110,7 @@ static char folder_label[3][40];
 static int after_quit;                       /* quit when the save is done */
 static char *pending_path = vk_nothing;
 static int overwrite_ok;
+static struct fstamp file_seen;                /* the file as this window last read or wrote it */
 static int name_fid = -1;
 
 static void show_message(const char *title, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -1123,28 +1124,6 @@ static void show_message(const char *title, const char *fmt, ...)
 	modal = M_MESSAGE;
 	if (dbg) fprintf(stderr, "message: %s | %s\n", modal_title, modal_text);
 	vwin_redraw(win);
-}
-
-static char *read_file(const char *path, size_t *n, char *err, size_t el)
-{
-	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
-	if (fd < 0) { snprintf(err, el, "%s", strerror(errno)); return NULL; }
-	struct stat st;
-	if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { snprintf(err, el, "That is not a file."); close(fd); return NULL; }
-	if ((unsigned long long)st.st_size > MAX_FILE) { snprintf(err, el, "The file is too big for Writer."); close(fd); return NULL; }
-	char *b = malloc((size_t)st.st_size + 1);
-	if (!b) { snprintf(err, el, "Out of memory."); close(fd); return NULL; }
-	size_t got = 0;
-	while (got < (size_t)st.st_size) {
-		ssize_t r = read(fd, b + got, (size_t)st.st_size - got);
-		if (r < 0 && errno == EINTR) continue;
-		if (r <= 0) break;
-		got += (size_t)r;
-	}
-	close(fd);
-	b[got] = 0;
-	*n = got;
-	return b;
 }
 
 static void update_title(void)
@@ -1237,7 +1216,7 @@ static void insert_picture(const char *path)
 {
 	char err[200];
 	size_t len;
-	char *data = read_file(path,&len,err,sizeof err);
+	char *data = fops_read(path,MAX_FILE,&len,err,sizeof err);
 	if (!data) { show_message("Cannot insert picture","%s",err); return; }
 	insert_picture_data((const unsigned char *)data, len, 0);
 	free(data);
@@ -1267,7 +1246,9 @@ static int open_path(const char *path)
 		}
 	}
 	size_t n;
-	char *data = read_file(path, &n, err, sizeof err);
+	struct fstamp seen;
+	fops_stamp(path, &seen);
+	char *data = fops_read(path, MAX_FILE, &n, err, sizeof err);
 	if (!data) { show_message("Cannot open the file", "%s: %s", base_of(path), err); return -1; }
 	int kind = ext_is(path, ".vxd") ? WF_VXD : ext_is(path, ".txt") ? WF_TXT : (n >= 4 && !memcmp(data, "VXD", 3)) ? WF_VXD : WF_TXT;
 	if (kind == WF_TXT && memchr(data, 0, n < 4096 ? n : 4096)) {
@@ -1287,39 +1268,12 @@ static int open_path(const char *path)
 	for (int i=0; i<nlay; i++) lay[i].hash = 0;
 	lay_ver = ~0u;
 	set_path(&file_path, path);
+	file_seen = seen;
 	file_kind = kind;
 	txt_ok = 0;
 	caret = anchor_ = 0;
 	caret_eol = 0; pend_on = 0; scroll_y = 0; want_x = -1;
 	touch();
-	return 0;
-}
-
-static int write_atomic(const char *path, const char *data, size_t n, char *err, size_t el)
-{
-	char real[PATH_MAX], tmp[PATH_MAX + 40];
-	if (!realpath(path, real)) cp(real, sizeof real, path);
-	struct stat st;
-	int have = !stat(real, &st);
-	if (have && !S_ISREG(st.st_mode)) { snprintf(err, el, "%.100s is not a plain file.", base_of(real)); return -1; }
-	char dir[PATH_MAX];
-	cp(dir, sizeof dir, real);
-	char *sl = strrchr(dir, '/');
-	if (sl) { if (sl == dir) dir[1] = 0; else *sl = 0; } else cp(dir, sizeof dir, ".");
-	snprintf(tmp, sizeof tmp, "%s/.%s.writer-%d", dir, base_of(real), (int)getpid());
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, have ? (st.st_mode & 07777) | 0600 : 0644);
-	if (fd < 0) { snprintf(err, el, "%s", strerror(errno)); return -1; }
-	size_t done = 0;
-	while (done < n) {
-		ssize_t w = write(fd, data + done, n - done);
-		if (w < 0 && errno == EINTR) continue;
-		if (w <= 0) { snprintf(err, el, "%s", strerror(errno)); close(fd); unlink(tmp); return -1; }
-		done += (size_t)w;
-	}
-	if (have) { (void)!fchown(fd, st.st_uid, st.st_gid); (void)!fchmod(fd, st.st_mode & 07777); }
-	if (fsync(fd)) { snprintf(err, el, "%s", strerror(errno)); close(fd); unlink(tmp); return -1; }
-	close(fd);
-	if (rename(tmp, real)) { snprintf(err, el, "%s", strerror(errno)); unlink(tmp); return -1; }
 	return 0;
 }
 
@@ -1334,18 +1288,16 @@ static void do_write(const char *path, int kind)
 		after_quit = 0;
 		return;
 	}
-	if (write_atomic(path, data, n, err, sizeof err)) {
+	if (fops_write(home, APPS_GID, path, data, n, err, sizeof err)) {
 		free(data);
 		show_message("Cannot save", "%s: %s", base_of(path), err);
 		after_quit = 0;
 		return;
 	}
 	free(data);
-	char dl[PATH_MAX];
-	snprintf(dl, sizeof dl, "%.4000s/Downloads", home);
-	if (fops_inside(dl, path)) fops_share(path, APPS_GID);
 	if (strcmp(path, file_path)) txt_ok = 0;
 	set_path(&file_path, path);
+	fops_stamp(path, &file_seen);
 	file_kind = kind;
 	doc->modified = 0;
 	say("Saved %s.", base_of(path));
@@ -1363,15 +1315,12 @@ static void do_export(const char *path)
 	unsigned char *data = wd_docx(doc, pal, head_pt, &n);
 	char err[300];
 	if (!data) { show_message("Cannot export", "Out of memory."); return; }
-	if (write_atomic(path, (const char *)data, n, err, sizeof err)) {
+	if (fops_write(home, APPS_GID, path, data, n, err, sizeof err)) {
 		free(data);
 		show_message("Cannot export", "%s: %s", base_of(path), err);
 		return;
 	}
 	free(data);
-	char dl[PATH_MAX];
-	snprintf(dl, sizeof dl, "%.4000s/Downloads", home);
-	if (fops_inside(dl, path)) fops_share(path, APPS_GID);
 	say("Exported %s.", base_of(path));
 }
 
@@ -1379,10 +1328,12 @@ static void finish_target(const char *path)
 {
 	int kind = kind_of(path);
 	struct stat st;
-	if ((exporting || strcmp(path, file_path)) && !overwrite_ok && !lstat(path, &st)) {
+	int other = exporting || strcmp(path, file_path);
+	if (!overwrite_ok && (other ? !lstat(path, &st) : fops_changed(path, &file_seen))) {
 		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Replace the file?");
-		snprintf(modal_text, sizeof modal_text, "A file called %s is already there. %s will replace it.", base_of(path), exporting ? "Exporting" : "Saving");
+		if (other) snprintf(modal_text, sizeof modal_text, "A file called %.200s is already there. %s will replace it.", base_of(path), exporting ? "Exporting" : "Saving");
+		else snprintf(modal_text, sizeof modal_text, "%.200s was changed outside this window since you opened it. Saving replaces those changes.", base_of(path));
 		modal = M_OVERWRITE;
 		return;
 	}
@@ -1478,7 +1429,7 @@ static void saveas_ok(void)
 static void cmd_save(int as)
 {
 	if (as || !file_path[0]) { open_saveas(); return; }
-	overwrite_ok = 1;
+	overwrite_ok = 0;                               /* (asks only when something else changed the file) */
 	finish_target(file_path);
 }
 

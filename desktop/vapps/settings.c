@@ -2273,7 +2273,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--page") && i + 1 < argc) page = (unsigned)atoi(argv[++i]) % PG_COUNT;
 		else if (!strcmp(argv[i], "--secs") && i + 1 < argc) shot = atoi(argv[++i]);
-		else if (!strcmp(argv[i], "--pick") && i + 1 < argc) pick = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--pick") && i + 1 < argc) { pick = atoi(argv[++i]); task[PG_LOOK] = 3; }
 	}
 	win = vwin_create("Settings", "settings", LOOK_WIDTH(640), 640, 640, 420, &ops, NULL);
 	if (!win) return 1;

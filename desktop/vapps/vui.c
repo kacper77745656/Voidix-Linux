@@ -868,11 +868,10 @@ struct vui_rect vui_side_rect(struct vui *ui, int y)
 	return (struct vui_rect){ S(ui, 10), y, S(ui, LOOK_SIDEBAR - 20), S(ui, VUI_SIDE_ROW) };
 }
 
-int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *note, int selected)
+void vui_side_label(struct vui *ui, int y, int icon, const char *name, const char *note, int selected)
 {
 	struct vui_rect r = vui_side_rect(ui, y);
 	int size = S(ui, 20), x = r.x + S(ui, icon == VK_ICON_NONE ? 14 : 44), right = r.x + r.w - S(ui, 12);
-	int clicked = vui_row(ui, r, selected, (float)S(ui, LOOK_INSET));
 	if (icon != VK_ICON_NONE)
 		vk_icon(ui->cv, icon, VX(ui, r.x + S(ui, 13)), VY(ui, y + (r.h - size) / 2), size, selected ? C_LIGHT : C_TEXT2);
 	if (note) {
@@ -881,6 +880,12 @@ int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *
 		right -= w + S(ui, 8);
 	}
 	vui_text(ui, x, y, r.h, name, S(ui, 14), C_TEXT, selected ? VK_SEMIBOLD : VK_REGULAR, right - x);
+}
+
+int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *note, int selected)
+{
+	int clicked = vui_row(ui, vui_side_rect(ui, y), selected, (float)S(ui, LOOK_INSET));
+	vui_side_label(ui, y, icon, name, note, selected);
 	return clicked;
 }
 

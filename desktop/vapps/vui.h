@@ -167,6 +167,7 @@ void vui_side(struct vui *ui, int bottom);
 #define VUI_SIDE_TITLE 30
 struct vui_rect vui_side_rect(struct vui *ui, int y);
 int vui_side_row(struct vui *ui, int y, int icon, const char *name, const char *note, int selected);
+void vui_side_label(struct vui *ui, int y, int icon, const char *name, const char *note, int selected);      /* only its icon and words, over a mark of your own */
 void vui_side_title(struct vui *ui, int y, const char *name);
 /* The name over a group of settings, 28 high, and the card they lie on. */
 #define VUI_SECTION 28

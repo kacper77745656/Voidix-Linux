@@ -33,7 +33,7 @@ drag() { echo "$5 down $1 $2"; echo "$(($5+100)) move $(($1+12)) $(($2+12))"; ec
 	drag 418 293 520 255 6000; echo "6500 up"                 # 3 a.txt (selected with the rest) onto Sub (also selected)
 	echo "7200 click 900 700"                                  # (a click on nothing: nothing selected)
 	drag 418 293 505 130 7600; echo "8100 up"                 # 4 a.txt onto "Home" in the path
-	drag 418 293 320 368 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
+	drag 418 293 320 340 9000; echo "9500 up"                 # 5 b.txt (now row 1) onto the Trash
 	drag 418 293 520 255 10500; echo "10950 key 1"; echo "11100 up"   # 6 notes.txt onto Sub, Esc first
 	echo "12000 click 520 293"
 	echo "12400 shot $T/end.ppm"

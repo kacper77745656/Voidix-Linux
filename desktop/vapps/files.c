@@ -672,7 +672,7 @@ static void child_error(const char *name, int err)
 	char n[256];
 	snprintf(n, sizeof n, "%s", name);
 	clean_text(n);
-	say_parent("E %s: %s\n", n, err == ECANCELED ? "cancelled" : strerror(err));
+	say_parent("E %s: %s\n", n, err == ECANCELED ? "cancelled" : fops_why(err));
 }
 
 static void child_run(const struct jobspec *js, int out)
@@ -1483,8 +1483,8 @@ static void modal_ok(void)
 	char dst[PATH_MAX];
 	if (modal_act == A_NEWFOLDER) {
 		if (pj(dst, sizeof dst, cwd, modal_field)) { snprintf(modal_text, sizeof modal_text, "That name is too long."); return; }
-		if (mkdir(dst, 0755)) {
-			snprintf(modal_text, sizeof modal_text, "%s", errno == EEXIST ? "Something with that name is already here." : strerror(errno));
+		if (fops_mkdir(dst)) {
+			snprintf(modal_text, sizeof modal_text, "%s", errno == EEXIST ? "Something with that name is already here." : fops_why(errno));
 			return;
 		}
 		if (inside_downloads(dst)) fops_share(dst, APPS_GID);
@@ -1497,7 +1497,7 @@ static void modal_ok(void)
 		if (pj(dst, sizeof dst, dir, modal_field)) { snprintf(modal_text, sizeof modal_text, "That name is too long."); return; }
 		struct stat st;
 		if (!lstat(dst, &st)) { snprintf(modal_text, sizeof modal_text, "Something with that name is already here."); return; }
-		if (renameat2(AT_FDCWD, modal_target, AT_FDCWD, dst, RENAME_NOREPLACE)) { snprintf(modal_text, sizeof modal_text, "%s", strerror(errno)); return; }
+		if (fops_move(modal_target, dst, NULL, NULL)) { snprintf(modal_text, sizeof modal_text, "%s", fops_why(errno)); return; }
 	}
 	snprintf(pending_select, sizeof pending_select, "%s", modal_field);
 	modal = M_NONE;
@@ -1591,12 +1591,13 @@ static void draw_sidebar(struct vk_canvas *c, int sw)
 		if (!places[i].dir) cur = view == V_TRASH;
 		else { if (places[i].dir[0]) pj(p, sizeof p, home, places[i].dir); else snprintf(p, sizeof p, "%s", home); cur = view != V_TRASH && !strcmp(cwd, p); }
 		struct vui_rect r = vui_side_rect(&ui, y);
-		int sclick = vui_side_row(&ui, y, places[i].icon, places[i].name, NULL, cur);
+		int sclick = vui_row(&ui, r, cur, (float)S(&ui, LOOK_INSET));
 		if (drag_on) {
 			char dp[PATH_MAX] = "";
 			if (places[i].dir) { if (places[i].dir[0]) pj(dp, sizeof dp, home, places[i].dir); else snprintf(dp, sizeof dp, "%s", home); }
 			drop_zone(r, dp, !places[i].dir, (float)S(&ui, LOOK_INSET));
 		}
+		vui_side_label(&ui, y, places[i].icon, places[i].name, NULL, cur);
 		if (sclick) {
 			if (!places[i].dir) { if (view != V_TRASH) enter_trash(1); }
 			else {

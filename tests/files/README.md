@@ -2,9 +2,11 @@
 
 The Files app (`desktop/vapps/files.c`, program `vfiles`) is in two parts: the file work (`fops.c`, no window) and the window.
 
-- `run-tests.sh` builds `fops.c` with the address and undefined-behaviour checkers and runs `fops-tests.c`: 83 checks (listing and
+- `run-tests.sh` builds `fops.c` with the address and undefined-behaviour checkers and runs `fops-tests.c`: 107 checks (listing and
   sorting, unique names, copy, move, remove, links, the Trash with restore and its list, search in small steps, the rules about
   paths that may never be moved or removed, cancelling).
+  Then `race-tests.c`: a second thread keeps swapping a folder for a link while the tree around it is copied, shared, moved and
+  removed. Nothing outside may be touched. Without the sanitizers' libraries (Voidix) the first undefined step stops the program.
 - `ui/check.sh` runs the window in the headless compositor (`tests/vcomp-headless/hh`, dev root `/home/claude/build/vroot`, see
   `tests/sandbox`) on a fake home folder made by `ui/setup.sh`, with a fake launch socket (`ui/launcher-fake.py`) that logs what the
   app asked for. The scripts in `ui/scripts` click and type (`hh` script lines: `MS click X Y`, `rclick`, `key CODE`, `chord K1 K2`,

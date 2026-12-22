@@ -7,8 +7,10 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -281,6 +283,83 @@ int main(void)
 	fsearch_hits(s, &nh);
 	CHECK("zero-millisecond steps still finish (many small steps) with the right count (pic-1, pic-10..19, pic-100..199, pic-1000..1200 = 1+10+100+201)", steps > 10 && nh == 1 + 10 + 100 + 201);
 	fsearch_free(s);
+
+	/* ---- links on the way ---- */
+	fops_prepare_home(H, 20000);
+	sh("cd '%s'; mkdir outside/room; echo keep > outside/room/note; ln -s '%s/outside/room' home/Downloads/mine; ln -s '%s/outside/room' home/Downloads/theirs; "
+	   "chown -h 20007 home/Downloads/theirs; echo new > home/Downloads/file", T, T, T);
+	snprintf(p, sizeof p, "%s/Downloads/theirs/note", H);
+	CHECK("a link made by an app on the way to a file is not followed", fops_remove(p, NULL, NULL) == -1 && errno == ELOOP && exists(p));
+	CHECK("... nor when sharing", fops_share(p, 20000) == -1 && !stat(p, &st) && st.st_gid != 20000);
+	snprintf(q, sizeof q, "%s/Downloads/file", H);
+	snprintf(p, sizeof p, "%s/Downloads/theirs/file", H);
+	CHECK("... nor when moving", fops_move(q, p, NULL, NULL) == -1 && errno == ELOOP && exists(q));
+	snprintf(p, sizeof p, "%s/Downloads/mine/note", H);
+	CHECK("the user's own link on the way works", fops_remove(p, NULL, NULL) == 0 && !exists(p));
+	sh("cd '%s/Documents' && rm -rf self && mkdir -p self/a && ln -s self way", H);
+	snprintf(p, sizeof p, "%s/Documents/self", H);
+	snprintf(q, sizeof q, "%s/Documents/way/copy", H);
+	CHECK("a folder is not copied into itself through a link, and nothing is left behind", fops_copy(p, q, NULL, NULL) == -1 && errno == EINVAL && !exists(q));
+
+	/* ---- the Trash ---- */
+	snprintf(p, sizeof p, "%s/Downloads/x\npath=%s/Documents/chosen", H, H);
+	sh("mkdir -p '%s/Downloads/x\npath=%s/Documents'", H, H);
+	FILE *odd = fopen(p, "w");
+	if (odd) fclose(odd);
+	where[0] = 0;
+	snprintf(q, sizeof q, "%s/Documents/chosen", H);
+	CHECK("a name with a line break cannot choose where it is put back", odd && !fops_trash(H, p) && !fops_restore(H, "chosen", where, sizeof where) && !strncmp(where, H, strlen(H)) && (unlink(where), 1));
+
+	/* ---- documents ---- */
+	char err[200], big[4000], *text;
+	size_t len = 0;
+	memset(big, 'x', sizeof big);
+	snprintf(p, sizeof p, "%s/Documents/doc.txt", H);
+	CHECK("a new document", fops_write(H, 20000, p, "one", 3, err, sizeof err) == 0 && !strcmp(slurp(p), "one") && !stat(p, &st) && (st.st_mode & 0777) == 0644 && st.st_gid != 20000);
+	struct fstamp seen;
+	fops_stamp(p, &seen);
+	CHECK("nothing changed it", !fops_changed(p, &seen));
+	sh("chmod 640 '%s'; chown 0:20001 '%s'", p, p);
+	fops_stamp(p, &seen);
+	CHECK("a changed one keeps its rights and owner", fops_write(H, 20000, p, "two!", 4, err, sizeof err) == 0 && !strcmp(slurp(p), "two!") && !stat(p, &st) && (st.st_mode & 07777) == 0640 && st.st_gid == 20001);
+	CHECK("the other window sees that it changed", fops_changed(p, &seen));
+	text = fops_read(p, 100, &len, err, sizeof err);
+	CHECK("reading it back", text && len == 4 && !strcmp(text, "two!"));
+	free(text);
+	CHECK("too big to read", !fops_read(p, 3, &len, err, sizeof err) && strstr(err, "too big"));
+	snprintf(q, sizeof q, "%s/Documents", H);
+	CHECK("a folder is not a document", !fops_read(q, 100, &len, err, sizeof err) && fops_write(H, 20000, q, "x", 1, err, sizeof err) == -1);
+	signal(SIGXFSZ, SIG_IGN);
+	struct rlimit whole, small = { 1000, RLIM_INFINITY };
+	getrlimit(RLIMIT_FSIZE, &whole);
+	small.rlim_max = whole.rlim_max;
+	setrlimit(RLIMIT_FSIZE, &small);
+	int r = fops_write(H, 20000, p, big, sizeof big, err, sizeof err);
+	setrlimit(RLIMIT_FSIZE, &whole);
+	CHECK("no room: the old document stays whole", r == -1 && !strcmp(slurp(p), "two!"));
+	snprintf(q, sizeof q, "%s/Documents/link.txt", H);
+	(void)!symlink("doc.txt", q);
+	CHECK("saving through a link writes the file it points to", fops_write(H, 20000, q, "three", 5, err, sizeof err) == 0 && !strcmp(slurp(p), "three") && !lstat(q, &st) && S_ISLNK(st.st_mode));
+	sh("cd '%s/Downloads' && ln -s ../Documents/link.txt mine.txt && ln -s ../Documents/doc.txt theirs.txt && chown -h 20007 theirs.txt", H);
+	snprintf(q, sizeof q, "%s/Downloads/mine.txt", H);
+	text = fops_read(q, 100, &len, err, sizeof err);
+	CHECK("a link to a link is read and written where it leads", text && !strcmp(text, "three") && fops_write(H, 20000, q, "four", 4, err, sizeof err) == 0 && !strcmp(slurp(p), "four"));
+	free(text);
+	CHECK("... and that place is not opened to the apps", !stat(p, &st) && st.st_gid == 20001);
+	snprintf(q, sizeof q, "%s/Downloads/theirs.txt", H);
+	CHECK("a link made by an app is not written through", fops_write(H, 20000, q, "x", 1, err, sizeof err) == -1 && strstr(err, "app made a link") && !strcmp(slurp(p), "four"));
+	CHECK("... nor read", !fops_read(q, 100, &len, err, sizeof err) && strstr(err, "app made a link"));
+	int left = 0;
+	struct fentry *all;
+	snprintf(q, sizeof q, "%s/Documents", H);
+	int have = fops_list(q, 1, &all);
+	for (int i = 0; i < have; i++) left += !strncmp(all[i].name, ".voidix-save", 12);
+	if (have >= 0) free(all);
+	CHECK("nothing is left over next to it", have > 0 && !left);
+	snprintf(p, sizeof p, "%s/Downloads/shared.txt", H);
+	CHECK("in Downloads the apps may read and change it", fops_write(H, 20000, p, "hi", 2, err, sizeof err) == 0 && !stat(p, &st) && st.st_gid == 20000 && (st.st_mode & 0777) == 0664);
+	snprintf(p, sizeof p, "%s/Documents/%.240s.txt", H, "a name that is almost as long as a file name may be, which left no room for the temporary name the document apps used before, so that such a file could be opened but never saved again, although nothing was wrong with it or with the disk it was on, ok");
+	CHECK("a very long name can be saved", fops_write(H, 20000, p, "a", 1, err, sizeof err) == 0 && fops_write(H, 20000, p, "bc", 2, err, sizeof err) == 0 && !strcmp(slurp(p), "bc"));
 
 	printf("\nRESULT SUMMARY pass=%d fail=%d\n", pass, fail);
 	sh("rm -rf '%s'", T);

@@ -24,6 +24,7 @@ struct da da;
 
 enum { M_NONE, M_SAVEAS, M_UNSAVED, M_OVERWRITE, M_MESSAGE };
 static int modal, modal_fresh, exporting, overwrite_ok, after_quit, name_fid = -1;
+static struct fstamp file_seen;                /* the file as this window last read or wrote it */
 static char modal_title[160], modal_text[800], name_buf[256], *pending_path = vk_nothing;
 static char *folders[3] = { vk_nothing, vk_nothing, vk_nothing }, folder_label[3][64];
 static int nfolders, folder_sel;
@@ -126,57 +127,9 @@ int da_modal(void) { return modal != M_NONE; }
 
 /* ---- files --------------------------------------------------------------------------------------------------------------- */
 
-static char *read_file(const char *path, size_t *n, char *err, size_t el)
-{
-	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
-	if (fd < 0) { snprintf(err, el, "%s", strerror(errno)); return NULL; }
-	struct stat st;
-	if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { snprintf(err, el, "That is not a file."); close(fd); return NULL; }
-	if ((unsigned long long)st.st_size > MAX_FILE) { snprintf(err, el, "The file is too big."); close(fd); return NULL; }
-	char *b = malloc((size_t)st.st_size + 1);
-	if (!b) { snprintf(err, el, "Out of memory."); close(fd); return NULL; }
-	size_t got = 0;
-	while (got < (size_t)st.st_size) {
-		ssize_t r = read(fd, b + got, (size_t)st.st_size - got);
-		if (r < 0 && errno == EINTR) continue;
-		if (r <= 0) break;
-		got += (size_t)r;
-	}
-	close(fd);
-	b[got] = 0;
-	*n = got;
-	return b;
-}
-
 int da_write_file(const char *path, const char *data, size_t n, char *err, size_t el)
 {
-	char real[PATH_MAX], tmp[PATH_MAX + 40];
-	if (!realpath(path, real)) cp(real, sizeof real, path);
-	struct stat st;
-	int have = !stat(real, &st);
-	if (have && !S_ISREG(st.st_mode)) { snprintf(err, el, "%.100s is not a plain file.", da_base(real)); return -1; }
-	char dir[PATH_MAX];
-	cp(dir, sizeof dir, real);
-	char *sl = strrchr(dir, '/');
-	if (sl) { if (sl == dir) dir[1] = 0; else *sl = 0; } else cp(dir, sizeof dir, ".");
-	snprintf(tmp, sizeof tmp, "%s/.%s.%s-%d", dir, da_base(real), da.sp->app_id, (int)getpid());
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, have ? (st.st_mode & 07777) | 0600 : 0644);
-	if (fd < 0) { snprintf(err, el, "%s", strerror(errno)); return -1; }
-	size_t done = 0;
-	while (done < n) {
-		ssize_t w = write(fd, data + done, n - done);
-		if (w < 0 && errno == EINTR) continue;
-		if (w <= 0) { snprintf(err, el, "%s", strerror(errno)); close(fd); unlink(tmp); return -1; }
-		done += (size_t)w;
-	}
-	if (have) { (void)!fchown(fd, st.st_uid, st.st_gid); (void)!fchmod(fd, st.st_mode & 07777); }
-	if (fsync(fd)) { snprintf(err, el, "%s", strerror(errno)); close(fd); unlink(tmp); return -1; }
-	close(fd);
-	if (rename(tmp, real)) { snprintf(err, el, "%s", strerror(errno)); unlink(tmp); return -1; }
-	char dl[PATH_MAX];
-	snprintf(dl, sizeof dl, "%.4000s/Downloads", da.home);
-	if (fops_inside(dl, real)) fops_share(real, APPS_GID);      /* sandboxed apps can read it there */
-	return 0;
+	return fops_write(da.home, APPS_GID, path, data, n, err, el);
 }
 
 int da_open_path(const char *path)
@@ -194,7 +147,9 @@ int da_open_path(const char *path)
 		}
 	}
 	size_t n;
-	char *data = read_file(path, &n, err, sizeof err);
+	struct fstamp seen;
+	fops_stamp(path, &seen);
+	char *data = fops_read(path, MAX_FILE, &n, err, sizeof err);
 	if (!data) { da_message("Cannot open the file", "%s: %s", da_base(path), err); return -1; }
 	if (da.sp->load(data, n, err, sizeof err)) {
 		free(data);
@@ -203,6 +158,7 @@ int da_open_path(const char *path)
 	}
 	free(data);
 	set_path(&da.file_path, path);
+	file_seen = seen;
 	da.modified = 0;
 	da_update_title();
 	vwin_redraw(da.win);
@@ -229,6 +185,7 @@ static void do_write(const char *path)
 	free(data);
 	if (r) { da_message("Cannot save", "%s: %s", da_base(path), err); after_quit = 0; return; }
 	set_path(&da.file_path, path);
+	fops_stamp(path, &file_seen);
 	da.modified = 0;
 	da_update_title();
 	da_say("Saved %s.", da_base(path));
@@ -238,10 +195,12 @@ static void do_write(const char *path)
 static void finish_target(const char *path)
 {
 	struct stat st;
-	if ((exporting || strcmp(path, da.file_path)) && !overwrite_ok && !lstat(path, &st)) {
+	int other = exporting || strcmp(path, da.file_path);
+	if (!overwrite_ok && (other ? !lstat(path, &st) : fops_changed(path, &file_seen))) {
 		set_path(&pending_path, path);
 		cp(modal_title, sizeof modal_title, "Replace the file?");
-		snprintf(modal_text, sizeof modal_text, "A file called %.200s is already there. %s will replace it.", da_base(path), exporting ? "Exporting" : "Saving");
+		if (other) snprintf(modal_text, sizeof modal_text, "A file called %.200s is already there. %s will replace it.", da_base(path), exporting ? "Exporting" : "Saving");
+		else snprintf(modal_text, sizeof modal_text, "%.200s was changed outside this window since you opened it. Saving replaces those changes.", da_base(path));
 		modal = M_OVERWRITE;
 		return;
 	}
@@ -320,7 +279,7 @@ void da_cmd_save(int as)
 {
 	if (as || !da.file_path[0]) { open_saveas(0); return; }
 	exporting = 0;
-	overwrite_ok = 1;
+	overwrite_ok = 0;                               /* (asks only when something else changed the file) */
 	finish_target(da.file_path);
 }
 

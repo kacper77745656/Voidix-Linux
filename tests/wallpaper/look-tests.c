@@ -76,8 +76,8 @@ int main(int argc, char **argv)
 	fprintf(f, "wallpaper fold\nsize 52\npill 191c21\npilltext f7f9ff\naccent 376ab1\nmenus 20242b\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(!strcmp(r.wallpaper, "smoke") && r.size == 52 && r.pill == LOOK_PANEL && r.pilltext == 0xf7f9ff
-	   && r.accent == LOOK_ACCENT_DEFAULT && r.menus == LOOK_PANEL, "m54 Fold becomes Smoke, custom bar settings kept");
+	ok(!strcmp(r.wallpaper, "smoke") && r.size == 52 && r.pill == LOOK_PILL_DEFAULT && r.pilltext == 0xf7f9ff
+	   && r.accent == LOOK_ACCENT_DEFAULT && r.menus == LOOK_MENUS_DEFAULT, "m54 Fold becomes Smoke, custom bar settings kept");
 	strcpy(r.wallpaper, "fold");
 	r.accent = 0x376ab1;
 	ok(!look_write(d, &r) && !look_read(d, &r) && !strcmp(r.wallpaper, "fold") && r.accent == 0x376ab1,
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
 	fprintf(f, "palette 2\nwallpaper fold\npill 0c0d10\npilltext e1e4e9\nmenus 131519\nopacity 100\n");
 	fclose(f);
 	look_read(d, &r);
-	ok(r.pill == 0x1d1d1f && r.pilltext == 0xf5f5f7 && r.menus == r.pill && r.opacity == 92 &&
+	ok(r.pill == LOOK_PILL_DEFAULT && r.pilltext == LOOK_PILLTEXT_DEFAULT && r.menus == LOOK_MENUS_DEFAULT && r.opacity == LOOK_OPACITY &&
 	   !strcmp(r.wallpaper, "fold"), "m55 surfaces migrate without changing the chosen wallpaper");
 	r.opacity = 100; r.pill = 0x0c0d10;
 	ok(!look_write(d, &r) && !look_read(d, &r) && r.opacity == 100 && r.pill == 0x0c0d10,
