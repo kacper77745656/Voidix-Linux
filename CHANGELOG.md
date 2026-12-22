@@ -2,6 +2,15 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Next kit
+- V-Media: drag a clip from anywhere inside it, trim it at both ends and remove it, even the last one. Dragging with Ctrl makes a copy. Right-click a clip, a track or an empty row for a menu, which also sets the clip's volume.
+- V-Media zooms with −, +, Ctrl+scroll or the keys, down to single samples, and keeps your place while you edit. Close up, a cut lands exactly where you point.
+- Most V-Media edits work during playback, and undo and redo do too. Redo after deleting a track brings back the right recording.
+- V-Media uses about 2% of the CPU while playing. Its waveforms appear at once at any zoom.
+- V-Music: choose several songs with Shift or Ctrl and drag them onto a playlist or the queue. Click a column to sort. Albums play in track order. The arrow keys and Enter work in the list.
+- V-Music remembers the song, its place, the volume, shuffle and repeat. It skips a song whose file is gone, and Settings can find and remove such songs.
+- V-Music opens at once with many new songs and reads their tags while you use it. The search ignores accents.
+
 ## m93 (2026-12-22, local update for m84 and later)
 - Files keeps to the folder it was asked to work in. An app that swaps a folder in Downloads for a link while Files copies, shares or deletes no longer reaches anything outside it.
 - Writer, Spreadsheet and Database ask before they replace a file that something else changed since it was opened. Files with very long names can be saved.

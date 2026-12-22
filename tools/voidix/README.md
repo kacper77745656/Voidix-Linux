@@ -62,6 +62,8 @@ c++ -std=c++17 -O2 -Idesktop/vapps tests/voidengine-stream.cpp "$B/desktop/vapps
 "$B/voidengine-stream"
 python3 tests/vcomp-headless/vmusic.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
+python3 tests/vcomp-headless/vmusic-library.py
+HH_SCALE=2 python3 tests/vcomp-headless/vmusic-library.py
 sh tests/vcomp-headless/vmusic-mixer.sh
 cc -O2 -Idesktop/vapps tests/music-vinyl.c -lm -o /tmp/music-vinyl-check
 /tmp/music-vinyl-check
@@ -106,6 +108,8 @@ sh tests/vcomp-headless/vmedia-song.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-song.sh
 sh tests/vcomp-headless/vmedia-tracks.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-tracks.sh
+sh tests/vcomp-headless/vmedia-clips.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-clips.sh
 sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```

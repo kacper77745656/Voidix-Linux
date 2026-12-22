@@ -46,11 +46,15 @@ Keep the copies in Downloads for sandbox access. Use the sidebar icon next to
 the page's name to hide and show the library. In half a screen the library starts
 hidden, the artist moves under the title and the player keeps all its buttons.
 
-Search by title, artist or album. Open **Albums** and **Artists**, click a
-cover and check the results. In Songs, hover over Rating, give one track four
+Search by title, artist, album or genre. Each word counts by itself and accents
+do not matter. Click the name of a column to sort by it and again to turn the
+order around. Open **Albums** and **Artists**, click a cover and check the
+results. An album opens in track order, an artist by album. Right-click a cover
+to play or queue all of it. In Songs, hover over Rating, give one track four
 stars and the other five. **Top rated** includes both and **Favourites** shows
 the five-star song. Click a rating again to clear it. The filter sets a minimum.
-Double-click a song to play. Click the cover at bottom left for Now Playing.
+Double-click a song to play. Click the cover at bottom left for Now Playing and
+the title beside it to find the song in the list.
 Check that the label turns with the record and the arm lifts when paused.
 
 ### 2. Library and playback
@@ -59,6 +63,9 @@ In **+ Add music**, open a subfolder and choose **Import and watch**. Add a
 supported file to the folder while V-Music is running. Check Recently added.
 The watcher uses filesystem events and scans saved folders again at startup.
 Settings can stop all watches. The library holds 16,384 songs and 64 playlists.
+A folder can also be dropped on the list. Songs show at once and their tags fill
+in while you go on. **Look for them** in Settings counts the songs whose files are
+gone and then offers to remove them.
 It reads the older library and saves changes separately in the app's private home.
 
 Try mono or stereo WAV, FLAC, MP3, Ogg Opus, Ogg Vorbis, AAC or M4A with AAC
@@ -70,8 +77,11 @@ to the audio file. Leave the artwork path blank to keep the current image. **Sho
 
 Right-click a song and choose **Add to playlist**, then **+ New playlist**.
 Enter a name and press Enter. Use **Add** in the playlist to toggle membership.
-Right-click two songs and try **Play next** and **Add to queue**. Open Queue,
-drag a row above another and check Next. Clear empties the explicit queue.
+Shift-click and Ctrl-click choose several songs. Drag them onto a playlist or the
+open queue, or right-click for the same menu. Delete takes them out of the open
+playlist. Right-click two songs and try **Play next** and **Add to queue**. Open
+Queue, drag a row above another and check Next. Click a row to play it now and
+its cross to take it out. Clear empties the explicit queue.
 Playback then follows the current playing order. Right-click **Remove from
 library** to forget a song and its memberships. The recording stays on disk.
 
@@ -103,6 +113,10 @@ deadline. Off cancels the timer.
 Space toggles playback, arrows seek five seconds, Ctrl+arrows change tracks,
 Ctrl+F focuses search and +/− change volume. Keys 1–5 rate the current song
 and 0 clears its rating. Ctrl+O opens Downloads and Ctrl+N creates a playlist.
+Up, Down, Page Up, Page Down, Home and End move in the list, with Shift they choose
+a range, Ctrl+A chooses all and Enter plays. Scroll over the volume to change it.
+Previous goes to the start of a song first. The song, its place, the volume,
+shuffle, repeat, crossfade and Even volume are there again at the next start.
 Try media keys while focused. Resize below 850 logical pixels wide or 500 high
 for compact controls. Restore the larger size to browse again.
 
@@ -134,25 +148,39 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   its pencil to rename and recolour it. Compact headers keep names and segmented
   peak meters visible while editing. Use Mixer for volume, mute and solo. Collapse the
   active panel to make room for full headers.
-- Click the ruler to place the playhead or drag a range. **Edit** includes Zoom selection.
-  F fits the arrangement. Left and Right move one frame. Shift+Left and Shift+Right
-  adjust the selection end. Esc clears the range.
+- Click the ruler to place the playhead or drag a range. During playback a click there
+  plays on from that place. Left and Right move the playhead by one pixel, or one frame
+  close up. Shift+Left and Shift+Right adjust the selection end. Home and End go to
+  either end of the song. Esc clears the range.
+- Zoom with **−** and **+**, the same keys or Ctrl+scroll, which keeps the place under the
+  pointer. With a range selected, + shows it first. The closest view shows single samples.
+  Scroll sideways, Shift+scroll or drag the bar above the ruler to move along the song.
+  F or **Fit** shows all of it. Close up, cuts and the playhead land where you point and
+  hold to a grid line only when next to it.
 - Shift-drag inside a clip to select a range on its track. Right-click inside the
   highlighted range and choose **Delete selection** to remove it and close the gap.
-- Drag a region header to move it. Hover for the edge handles. Drag the right handle of
-  an instrument region to shorten or repeat it. Thin seams show loop boundaries.
+- Drag a clip from anywhere inside it to move it along its row. Its ends hold to the ends
+  of other clips and to the grid, and Alt moves it freely. Ctrl-drag makes a copy. Drag
+  either edge to trim it. The right edge of an instrument region also repeats it.
+  Double-click an empty place in an instrument row for a new region. Thin seams show
+  loop boundaries.
+- Delete or Backspace removes the chosen clip or range and closes the gap. Shift+Delete
+  leaves the gap. Removing the last clip of a recording removes its row, and Ctrl+Z
+  brings it back. Right-click a clip, a track or an empty row for its menu. A clip's
+  menu sets its volume from −36 to +12 dB.
   Adjacent full repetitions with matching pattern, phase and gain can join into a
   single region after a move, paste or duplication. Drag the end dots of recorded
   audio inwards to fade it. **Split** (C) shows a guide under the pointer. Click to
-  divide the region. Esc exits the tool. S or Ctrl+B splits at the playhead. Ctrl+scroll zooms around the pointer.
-- Ctrl+C copies a region. Ctrl+X removes it after copying if another region remains.
+  divide the region. Esc exits the tool. S or Ctrl+B splits at the playhead, during playback at the sound.
+- Ctrl+C copies a region. Ctrl+X removes it after copying.
   Ctrl+V pastes on the original track at the playhead. Ctrl+D duplicates. **Crossfade**
   overlaps the nearest adjacent pair by up to 20 ms. Ctrl+T trims to the selection.
-  Delete closes the gap. Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes. The limits
+  Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes. The limits
   are eight tracks, 128 clips and 128 undo steps.
 - Space starts or stops playback. **Loop** repeats the selection or the range from the
-  cursor to the end. The metronome plays during preview and overdubs. Loop previews,
-  instrument additions, tempo changes and project saving are available during playback.
+  cursor to the end. The metronome plays during preview and overdubs. Moving, trimming,
+  splitting and removing clips, undo and redo, loop previews, instrument additions, tempo
+  changes and project saving are available during playback.
   Tempo changes restart playback at the corresponding position. Importing or starting
   a microphone take stops preview. Each pass begins with fresh effects buffers.
 - Enable the system mic switch before choosing **Microphone** or the red transport button.
@@ -312,7 +340,8 @@ master effects in preview and export. **Reset** restores master defaults.
 the **complete recordings, including muted and trimmed material**, current clips, effects,
 patterns and automation. Clip names and colours use VMP6. Library sounds and strum use VMP7. Long patterns, key and lane controls use VMP8. VMP9 stores track processing, curves and freeze links. Library patches require the same external bank. Older projects still open.
 Autosave is enabled by default and can be disabled in **Setup**. A minute after
-an edit, the app saves a private recovery copy with full source recordings.
+an edit, the app saves a private recovery copy with full source recordings. While the
+recordings stay the same, later copies hold only the edits.
 After interruption, launch without a file to recover a project and save a copy.
 Closing a changed project asks whether to save it. Closing normally removes the recovery copy for that window.
 The undo stack is session-only. Use a new name for each version.

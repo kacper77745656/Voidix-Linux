@@ -16,6 +16,12 @@ shrink the window and check that two rows still fit. Rename a clip Verse A
 from its right-click menu. Save with Ctrl+S and reopen. Check the name and
 dock height when you open the editor again.
 
+Drop a song in. Drag it by its middle, then trim both ends. Press + until
+single waves show, cut twice and press Delete on the piece between. Press F.
+Right-click the clip and lower its volume. Delete everything, then press
+Ctrl+Z until it is back. Repeat a move and a cut during playback and listen
+for the change on the spot.
+
 **Listen.** Press L to enable looping and Space to play. Watch the header and
 master peaks. Toggle a kick step in the drum editor. Listen for the change on
 the next pass. Undo with Ctrl+Z, redo with Ctrl+Shift+Z. Change BPM during
