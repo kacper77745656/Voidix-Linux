@@ -10,6 +10,8 @@ B=$HOME/vwork/plain sh tests/vcomp-headless/escape.sh
 sh tools/voidix/bd.sh plain
 ```
 
+`sh tools/voidix/bd.sh trap` makes a second, stricter build that ends an app at the first undefined step in C, such as an overflow or a wrong shift. Use it for tests with random or damaged input.
+
 The headless compositor reuses desktop objects. Rebuild the desktop after testing. Some tests also accept `HH` and `VA` for custom binary paths.
 
 `hh` replaces the GPU with a stand-in, so it cannot show blur, shadows or transparency. `hg` is the same compositor with the real drawing code on the computer's GPU, still without a display. After a change to drawing or to what is repainted, run:

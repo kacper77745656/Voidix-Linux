@@ -40,13 +40,14 @@ void shell_close_menus(struct shell *sh, struct panel *except)
 	if (sh->home.open && sh->home.p != except) home_close(sh);
 	if (sh->quick.open && sh->quick.p != except) quick_close(sh);
 	if (sh->ctx.open && sh->ctx.p != except) ctx_close(sh);
+	ask_close(sh);
 	preview_close(sh);
 }
 
 void shell_fullscreen(struct shell *sh, int active)
 {
 	sh->fullscreen = active;
-	if (active) shell_close_menus(sh, NULL);
+	if (active && !sh->ask.open) shell_close_menus(sh, NULL);
 	bar_autohide(sh);
 }
 
@@ -375,6 +376,9 @@ static void handle_test(struct shell *sh, int fd, const char *line)
 			struct win *w = &sh->wins[i];
 			if (w->used) reply(fd, "win %u app %s flags %u title %s\n", w->id, w->app_id, w->flags, w->title);
 		}
+		if (sh->ask.open || sh->ask.review)
+			reply(fd, "ask %d restart %d n %d counting %d review %u at %d %d %d %d\n", sh->ask.open, sh->ask.restart, sh->ask.n, sh->ask.go_at != 0,
+			      sh->ask.review, sh->ask.p->x, sh->ask.p->y, sh->ask.p->w, sh->ask.p->h);
 		reply(fd, "homeq [%s] rows %d sel %d n %d\n", sh->home.query, sh->home.rows, sh->home.sel, sh->home.n);
 		for (int i = 0; i < sh->home.n && i < 12; i++) reply(fd, "homerow %d %s\n", i, sh->apps[sh->home.list[i]].name);
 		if (sh->ctx.open) reply(fd, "ctxrect %d %d %d %d\n", sh->ctx.p->x, sh->ctx.p->y, sh->ctx.p->w, sh->ctx.p->h);
@@ -546,6 +550,7 @@ int main(int argc, char **argv)
 	home_init(sh);
 	quick_init(sh);
 	ctx_init(sh);                                       /* made after the other menus so that it is above them */
+	ask_init(sh);
 	cards_init(sh);
 	voidix_shell_set_reserved(sh->vs, (uint32_t)shell_reserved(sh));
 	power_connect(sh);
@@ -584,6 +589,8 @@ int main(int argc, char **argv)
 		if (c < dl) dl = c;
 		c = preview_next_deadline(sh);
 		if (c < dl) dl = c;
+		c = ask_next_deadline(sh);
+		if (c < dl) dl = c;
 		if (sh->rep_code && sh->rep_at < dl) dl = sh->rep_at;
 		for (int i = 0; i < MAX_CLI; i++) if (clis[i] && clis[i]->born + 2000 < dl) dl = clis[i]->born + 2000;
 		/* With nothing due the shell sleeps until something happens (it used to wake once a minute at least). */
@@ -613,6 +620,7 @@ int main(int argc, char **argv)
 		launches_tick(sh, now);
 		cards_tick(sh, now);
 		preview_tick(sh, now);
+		ask_tick(sh, now);
 		repeat_tick(sh, now);
 	}
 	int err = wl_display_get_error(sh->dpy);

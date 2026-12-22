@@ -312,6 +312,7 @@ void window_event(struct shell *sh, uint32_t id, const char *app_id, const char 
 	w->flags = flags;
 	bar_rebuild(sh, 0);
 	preview_windows_changed(sh);
+	ask_windows_changed(sh);
 }
 
 void window_closed(struct shell *sh, uint32_t id)
@@ -320,6 +321,7 @@ void window_closed(struct shell *sh, uint32_t id)
 	if (w) { w->used = 0; vk_unset(&w->app_id); vk_unset(&w->title); }
 	bar_rebuild(sh, 0);
 	preview_windows_changed(sh);
+	ask_window_closed(sh, id);
 }
 
 struct win *window_active(struct shell *sh)
@@ -504,6 +506,7 @@ void power_connect(struct shell *sh)
 		sh->power_retry_at = now_ms() + sh->power_retry_ms;
 	} else {
 		sh->power_retry_ms = 0;
+		power_send(sh, "asks");                      /* it may ask here before going off (ask.c) */
 		quick_state_changed(sh);
 	}
 }
@@ -554,6 +557,9 @@ static void power_line(struct shell *sh, char *line)
 			snprintf(sh->wifi_state, sizeof sh->wifi_state, "%s", word);
 			snprintf(sh->wifi_ssid, sizeof sh->wifi_ssid, "%s", ssid);
 		}
+	} else if (!strncmp(line, "ask poweroff", 12) || !strncmp(line, "ask reboot", 10)) {
+		ask_power(sh, line[4] == 'r', strstr(line, " button") != NULL);
+		return;
 	} else if (!strcmp(line, "notice restarted")) {
 		cards_notify(sh, "restart", "Desktop restarted", "It stopped because of a problem and was started again.");
 		return;

@@ -220,7 +220,8 @@ static void home_button(struct panel *p, int x, int y, unsigned button, int down
 		if (r >= 0 && r == dr) { h->sel = r; home_launch_selected(sh); }
 		else if (b >= 0 && b == db) {
 			home_close(sh);
-			power_send(sh, "%s", power_buttons[b].command);
+			if (b >= 2) ask_power(sh, b == 2, 0);             /* restart or off: unsaved work is asked about first */
+			else power_send(sh, "%s", power_buttons[b].command);
 		}
 	} else if (button == BTN_RIGHT && r >= 0) {
 		h->sel = r;

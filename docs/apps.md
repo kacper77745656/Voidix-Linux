@@ -6,6 +6,7 @@
 - In Spreadsheet, select a range and use Insert for a chart or Formulas for AutoSum. Ctrl+F searches visible rows, including formulas and their results. Enter advances, Shift+Enter goes back and Escape closes Find. Ctrl+G goes directly to a cell or range.
 - In Database, use Create to make a table, Design to set field types and defaults, and Form to enter records. Save applies a valid design and saves the file. View lets you return to all records after filtering.
 - In all three, File has New, Open, Save as and export. Ctrl+S saves, Ctrl+Shift+S saves a copy under a new name, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes and Ctrl+W closes with the app's normal unsaved-change check.
+- Shut down and Restart ask first while a document or a V-Media project has unsaved changes. Save first goes through them one by one. Pressing the power button a second time shuts down without saving.
 - In Files, select several items to see the selection count. In Activity, click a column twice to reverse its order, or use F5 to refresh. In Terminal, Ctrl+Shift+T opens a tab, Ctrl+Tab cycles tabs and Ctrl+Shift+W ends the current session immediately.
 - In Screen Recorder (Snipping until m66), choose a delay before selecting the capture mode. Escape cancels a countdown or selection. In either viewer, F fits the document and 1 shows actual size. Space and Shift+Space step through a PDF.
 
@@ -313,7 +314,7 @@ patterns and automation. Clip names and colours use VMP6. Library sounds and str
 Autosave is enabled by default and can be disabled in **Setup**. A minute after
 an edit, the app saves a private recovery copy with full source recordings.
 After interruption, launch without a file to recover a project and save a copy.
-Closing normally removes the recovery copy for that window.
+Closing a changed project asks whether to save it. Closing normally removes the recovery copy for that window.
 The undo stack is session-only. Use a new name for each version.
 Keep source files available until the save finishes. Reopen the project in an empty window.
 

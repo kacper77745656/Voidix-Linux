@@ -181,7 +181,7 @@ void panel_flush(struct panel *p)
 static int panels_of(struct shell *sh, struct panel **all)
 {
 	int n = 0;
-	struct panel *mine[] = { sh->bar.back, sh->bar.mid, sh->bar.right, sh->home.p, sh->quick.p, sh->ctx.p, sh->cards.level, sh->cards.more };
+	struct panel *mine[] = { sh->bar.back, sh->bar.mid, sh->bar.right, sh->home.p, sh->quick.p, sh->ctx.p, sh->ask.p, sh->cards.level, sh->cards.more };
 	for (size_t i = 0; i < sizeof mine / sizeof *mine && n < 96; i++) if (mine[i]) all[n++] = mine[i];
 	for (int i = 0; i < sh->cards.n && n < 96; i++) if (sh->cards.c[i].used && sh->cards.c[i].p) all[n++] = sh->cards.c[i].p;
 	return n;

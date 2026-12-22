@@ -43,7 +43,7 @@ cat >"$T/script" <<END
 3950 click 688 487
 4200 key 28
 5010 chord 29 17
-5230 click 487 326
+5230 click 487 346
 5620 info
 5810 quit
 END

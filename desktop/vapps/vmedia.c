@@ -33,6 +33,7 @@ static int rename_color, pattern_page, drum_pad, advanced_track[TRACKS];
 static int resuming, after_play;
 static Frame resume_at;
 static int saving, save_index;
+static int leaving;                              /* "Save" was chosen when closing: the window closes once the project is saved */
 static pthread_t save_thread;
 static struct song saving_song;
 static char saving_path[4608];
@@ -704,7 +705,7 @@ static void *save_background(void *unused)
 
 static void finished(struct vwin *w, int fd, void *ud)
 {
-	(void)w; (void)ud;
+	(void)ud;
 	char byte;
 	if (read(fd,&byte,1)!=1) return;
 	if (byte=='r' || byte=='f') {
@@ -715,8 +716,9 @@ static void finished(struct vwin *w, int fd, void *ud)
 	if (byte=='s' || byte=='e') {
 		pthread_join(save_thread,NULL);
 		saving=0;
-		if (byte=='s') { saved=save_index; strcpy(message,"Saved project in Downloads."); }
+		if (byte=='s') { saved=save_index; strcpy(message,"Saved project in Downloads."); if (leaving) vwin_quit(w); }
 		else strcpy(message,"Could not save project. Check the name and free space.");
+		leaving=0;
 		refresh(); return;
 	}
 	if (byte=='+') {
@@ -789,6 +791,7 @@ static void finished(struct vwin *w, int fd, void *ud)
 		if (result==1) {
 			if (project) saved=index_now;
 			page=MAIN;
+			if (project && leaving) vwin_quit(w);
 			snprintf(message,sizeof message,"Saved to Downloads / %s",filename);
 		} else strcpy(message,result<0?"Name already used. Choose another name.":"Export failed. Check the source and free space.");
 	} else if (!result && !cancel)
@@ -1071,7 +1074,7 @@ static int closing(struct vwin *w)
 	if (job==RECORD) { cancel=1; return 0; }
 	if (saving || job==WRITE || job==BOUNCE || job==LOOP_SAVE || job==LOOP_LOAD || job==IMPORT) return 0;
 	if (saved==index_now) return 1;
-	page=DISCARD; if (job==PLAY) cancel=1; dragging=0; refresh();
+	page=DISCARD; leaving=0; if (job==PLAY) cancel=1; dragging=0; refresh();
 	return 0;
 }
 
@@ -1265,8 +1268,9 @@ static void action(unsigned key)
 	if (key==KEY_ESC && !collapsed && pad_open && panel==BEATS && page==MAIN) { pad_open=0; refresh(); return; }
 	if (job!=IDLE && !(job==PLAY && (key==KEY_P || key==KEY_ESC || key==KEY_ENTER))) return;
 	if (page!=MAIN) {
-		if (key==KEY_ESC) { loop_drag=-1; page=MAIN; message[0]=0; refresh(); }
+		if (key==KEY_ESC) { loop_drag=-1; leaving=0; page=MAIN; message[0]=0; refresh(); }
 		else if (page==SAVE && key==KEY_ENTER) save();
+		else if (page==DISCARD && key==KEY_ENTER) { page=MAIN; action(KEY_P); leaving=page==SAVE; }
 		else if (page==NUMBER && key==KEY_ENTER) number_done();
 		else if (page==RENAME && key==KEY_ENTER) {
 			checkpoint();
@@ -3529,6 +3533,11 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	vk_fill(cv,C_BG);
 	int named=W>=1230 || !DOC.tracks || page==PICK || page==SAVE || page==RENAME || page==NUMBER || page==DISCARD;
 	vui_header(&ui,!named?NULL:saved==index_now?"V-Media":"V-Media  •",0);
+	static int titled=1;                            /* the desktop asks before shutting down while a title has this mark */
+	if (titled!=(saved==index_now)) {
+		titled=saved==index_now;
+		vwin_set_title(w,titled?"V-Media":"Project * - V-Media");
+	}
 	if (page==GUITAR) guitar_panel(W,H);
 	else if (job==RECORD && !DOC.tracks) {
 		label(28,100,W-56,"Recording microphone",20,C_TEXT);
@@ -3553,9 +3562,11 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		if (button(28,200,110,"Cancel",0,1)) action(KEY_ESC);
 		if (button(150,200,110,"Apply",1,1)) number_done();
 	} else if (page==DISCARD) {
-		label(28,90,W-56,"Close without saving your project?",18,C_TEXT);
-		if (button(28,146,140,"Keep editing",0,1)) { page=MAIN; refresh(); }
-		if (button(180,146,120,"Discard",2,1)) vwin_quit(w);
+		label(28,84,W-56,"Save your changes?",18,C_TEXT);
+		label(28,114,W-56,"This project has changes that are not saved.",14,C_TEXT2);
+		if (button(28,160,110,"Cancel",0,1)) { page=MAIN; refresh(); }
+		if (button(148,160,130,"Don't save",2,1)) vwin_quit(w);
+		if (button(288,160,110,"Save",1,idle)) action(KEY_ENTER);
 	} else if (page==SAVE) {
 		label(28,86,W-56,project?"Save project to Downloads":"Export to Downloads",18,C_TEXT);
 		if (project && job==PLAY) idle=1;

@@ -3,7 +3,8 @@
  * - Lid closed: show the lock screen (vterm), disconnect the Wi-Fi, sync
  *   the disks and go to sleep (s2idle). If the lid is still closed when
  *   something wakes the laptop, it goes back to sleep.
- * - Power button (short press): clean power off, like `poweroff`.
+ * - Power button (short press): clean power off, like `poweroff`. While documents are not saved the desktop asks first
+ *   (ask_shutdown); pressed again, or without an answer from the desktop, it is power off all the same.
  *   A press in the first 2 seconds after waking is ignored (it is the
  *   press that woke the laptop).
  * - Volume up/down (5% steps) and mute, brightness up/down (16 steps):
@@ -257,7 +258,7 @@ static void osd(const char *text, int value, int max) { if (owner != OWN_DESK) v
    Everything sent goes to both; each may send commands. */
 #define SHELLS 2
 static int shell_listen_fd = -1;
-static struct shell_client { int fd; char in[256]; size_t inlen; long long since; } shells[SHELLS] = { { .fd = -1 }, { .fd = -1 } };
+static struct shell_client { int fd; char in[256]; size_t inlen; long long since; int asks; } shells[SHELLS] = { { .fd = -1 }, { .fd = -1 } };
 static int shell_connected(void)
 {
 	for (int i = 0; i < SHELLS; i++) if (shells[i].fd >= 0) return 1;
@@ -1199,10 +1200,30 @@ static void request_shutdown(int restart, const char *who)
 	if (!testing && kill(1, restart ? SIGTERM : SIGUSR2)) say("cannot ask init to %s: %s", restart ? "restart" : "power off", strerror(errno));
 }
 
+/* Documents that are not saved: only the desktop shell knows of them (it sees the windows' titles) and it can ask. So the power
+   button and Settings go through it ("ask poweroff"). It answers at once: "poweroff" or "reboot" (nothing to ask about),
+   or "asking": its question is on the screen, "asked" when that closes without going on. No answer: the button works anyway,
+   as it does when nobody can see a question: the lock screen, the rescue terminal, no desktop. */
+#define ASK_ANSWER_MS 1500
+static long long ask_until;             /* the shell must have answered by then (0: nothing asked) */
+static int ask_restart, ask_shown;      /* what was asked for; its question is on the screen: the button, pressed again, goes ahead */
+
+static void ask_shutdown(int restart, const char *who, int button)
+{
+	int can = 0;
+	for (int i = 0; i < SHELLS; i++) can |= shells[i].fd >= 0 && shells[i].asks;
+	if (!can || locked || owner != OWN_DESK || (button && (ask_until || ask_shown))) { request_shutdown(restart, who); return; }
+	if (power_off_sent || ask_until) return;
+	ask_restart = restart;
+	ask_until = now_ms() + ASK_ANSWER_MS;
+	say("%s: the desktop looks for work that is not saved", who);
+	shell_send("ask %s%s", restart ? "reboot" : "poweroff", button ? " button" : "");
+}
+
 static void lock_screen(const char *why);
 static void sleep_now(int for_lid);
 
-static void handle_shell_line(char *line)
+static void handle_shell_line(struct shell_client *c, char *line)
 {
 	int v;
 	char word[16];
@@ -1263,6 +1284,10 @@ static void handle_shell_line(char *line)
 		wifi_poll_at = now_ms();
 	} else if (!strcmp(line, "poweroff")) request_shutdown(0, "desktop shell");
 	else if (!strcmp(line, "reboot")) request_shutdown(1, "desktop shell");
+	else if (!strcmp(line, "ask poweroff") || !strcmp(line, "ask reboot")) ask_shutdown(line[4] == 'r', "Settings", 0);
+	else if (!strcmp(line, "asks")) c->asks = 1;
+	else if (!strcmp(line, "asking")) { ask_until = 0; ask_shown = 1; }
+	else if (!strcmp(line, "asked")) ask_shown = 0;
 	else if (!strcmp(line, "lock")) { if (!locked) lock_screen("desktop shell"); }
 	else if (!strcmp(line, "sleep")) sleep_now(0);
 }
@@ -1272,7 +1297,7 @@ static void shell_read(int i)
 	struct shell_client *c = &shells[i];
 	if (c->fd < 0) return;
 	ssize_t n = recv(c->fd, c->in + c->inlen, sizeof c->in - 1 - c->inlen, MSG_DONTWAIT);
-	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(c->fd); c->fd = -1; c->inlen = 0; say("desktop client %d gone", i); return; }
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { close(c->fd); c->fd = -1; c->inlen = 0; if (c->asks) c->asks = ask_shown = 0; say("desktop client %d gone", i); return; }
 	if (n < 0) return;
 	c->inlen += n;
 	char *nl;
@@ -1283,7 +1308,7 @@ static void shell_read(int i)
 		line[used - 1] = 0;
 		memmove(c->in, c->in + used, c->inlen - used);
 		c->inlen -= used;
-		handle_shell_line(line);
+		handle_shell_line(c, line);
 	}
 	if (c->fd >= 0 && c->inlen == sizeof c->in - 1) c->inlen = 0;
 }
@@ -1303,6 +1328,7 @@ static void accept_shell(void)
 	}
 	shells[slot].fd = fd;
 	shells[slot].inlen = 0;
+	if (shells[slot].asks) shells[slot].asks = ask_shown = 0;
 	shells[slot].since = now_ms();
 	say("desktop client connected");
 	shell_volume();
@@ -1728,7 +1754,7 @@ static void do_key(int key, int value, int dev)
 		if (value != 1) return;
 		power_pressed_awake = 1;
 		if (woke_at && t - woke_at < WAKE_IGNORE_POWER_MS) { say("power button right after waking: ignored"); return; }
-		request_shutdown(0, "power button");
+		ask_shutdown(0, "power button", 1);
 		break;
 	case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: volume_key(key); break;
 	case KEY_MUTE: if (value == 1) volume_key(key); break;
@@ -2164,6 +2190,7 @@ int main(int argc, char **argv)
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
+		if (ask_until) { long long d = ask_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (want_settle || relock || idle_answered) wait = 0;
 		/* No wake-ups when nothing is pending (the old 5 s heartbeat is gone; ppoll lets SIGUSR1 in only while waiting). */
 		struct timespec ts = { wait / 1000, (wait % 1000) * 1000000L };
@@ -2208,6 +2235,7 @@ int main(int argc, char **argv)
 		if (crash_restart_at && now_ms() >= crash_restart_at) { if (crash_hold && desk_fd < 0) restart_desktop(); else crash_restart_at = 0; }
 		if (start_wait_until && now_ms() >= start_wait_until) { start_wait_until = 0; desktop_gone(0, "did not start"); }
 		if (wifi_search_since && net_running && now_ms() >= wifi_search_since + wifi_search_s * 1000LL) wifi_search_timeout();
+		if (ask_until && now_ms() >= ask_until) { ask_until = 0; request_shutdown(ask_restart, "no answer from the desktop"); }
 		if (want_settle) settle();
 		if (save_at && now_ms() >= save_at) save_state();
 		if (!bl_path[0] && now_ms() < look_until) { bl_find(); if (bl_path[0]) bl_apply(); }

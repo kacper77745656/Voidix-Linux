@@ -1813,7 +1813,7 @@ static void draw_power(int x, int y, int w)
 		/* buttons */
 		y = section(x, y, w, "Session");
 		int bw = (w - 3 * S(&ui, 10)) / 4;
-		struct { const char *t; const char *cmd; int kind; } b[4] = { { "Lock", "lock", 0 }, { "Sleep", "sleep", 0 }, { "Restart", "reboot", 0 }, { "Shut down", "poweroff", 2 } };
+		struct { const char *t; const char *cmd; int kind; } b[4] = { { "Lock", "lock", 0 }, { "Sleep", "sleep", 0 }, { "Restart", "ask reboot", 0 }, { "Shut down", "ask poweroff", 2 } };
 		for (int i = 0; i < 4; i++)
 			if (vui_button(&ui, R(x + i * (bw + S(&ui, 10)), y, bw, S(&ui, 40)), b[i].t, b[i].kind, 1)) power_send("%s", b[i].cmd);
 		y += S(&ui, 40) + S(&ui, 28);

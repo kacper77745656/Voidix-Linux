@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds the desktop (vcomp, vshell, vapps, test windows) in a work copy. Port of tools/workspace/bd.sh for Voidix itself:
-# libraries from /usr (or $DEPS), no rsync. Usage: sh tools/voidix/bd.sh [asan|plain] [make-targets...]
+# libraries from /usr (or $DEPS), no rsync. Usage: sh tools/voidix/bd.sh [asan|trap|plain] [make-targets...]
 # Work copy: $WORK (default ~/vwork); objects stay between runs, so a second run only builds what changed.
-# `asan` needs gcc's libasan/libubsan; `check.sh` says whether they exist here.
+# `asan` needs gcc's libasan/libubsan; `check.sh` says whether they exist here. `trap` needs neither: a program stops (SIGILL)
+# at the first undefined step, such as an index outside an array or a number that does not fit.
 R=$(cd "$(dirname "$0")/../.." && pwd)
 DEPS=${DEPS:-/usr}
 MODE=${1:-plain}; shift 2>/dev/null
@@ -20,5 +21,9 @@ tar -C "$R/core/lib" -cf - . | tar -C "$W/core/lib" -xf -
 cp "$R/core/vterm/term.c" "$R/core/vterm/term.h" "$W/core/vterm/"
 cp -p "$R/core/vaudio/proto.h" "$W/core/vaudio/"
 tar -C "$R/tests" -cf - . | tar -C "$W/tests" -xf -
-if [ "$MODE" = asan ]; then CF="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"; LF="-fsanitize=address,undefined"; else CF="-O2 -g"; LF=""; fi
+case $MODE in
+asan) CF="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"; LF="-fsanitize=address,undefined" ;;
+trap) CF="-O1 -g -fsanitize=undefined -fsanitize-trap=undefined -fno-omit-frame-pointer"; LF="" ;;
+*) CF="-O2 -g"; LF="" ;;
+esac
 cd "$W/desktop" && make -j"${JOBS:-2}" DEPS="$DEPS" CFLAGS="$CF" LDFLAGS="$LF $EXTRA_LDFLAGS" "$@"

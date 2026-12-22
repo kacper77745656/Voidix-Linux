@@ -1257,6 +1257,115 @@ t.close()
 stop()
 del os.environ["VPOWER_DIM_IDLE_MS"]
 
+print("--- work that is not saved: the desktop is asked before the computer goes off")
+
+
+def asking():
+    """vpower, vterm, a desktop that has the screen, and its shell, which says that it can ask."""
+    global seen
+    seen = ""
+    t = fresh()
+    d = Desk("starting")
+    until(lambda: d.got("take"))
+    s = shell_connect()
+    lines(s, 0.6)
+    s.sendall(b"asks\n")
+    time.sleep(0.2)
+    os.set_blocking(proc.stderr.fileno(), False)
+    return t, d, s
+
+
+def log_has(text):
+    global seen
+    try:
+        seen += (os.read(proc.stderr.fileno(), 65536) or b"").decode(errors="replace")
+    except BlockingIOError:
+        pass
+    return text in seen
+
+
+def done(*things):
+    for x in things:
+        x.close()
+    proc.terminate()
+    proc.wait()
+
+
+t, d, sh = asking()
+ev(fifo, "key power")
+o = lines(sh, 0.4)
+ok("power button: the shell is asked first", o == ["ask poweroff button"] and not log_has("powering off"), (o, seen[-300:]))
+sh.sendall(b"asking\n")
+time.sleep(2.0)
+ok("its question is on the screen: the computer waits for the answer", not log_has("powering off"), seen[-300:])
+ev(fifo, "key power")
+ok("the button pressed again: off", until(lambda: log_has("power button: powering off")), seen[-300:])
+done(t, d, sh)
+
+t, d, sh = asking()
+ev(fifo, "key power")
+lines(sh, 0.3)
+sh.sendall(b"asking\nasked\n")
+time.sleep(0.3)
+ev(fifo, "key power")
+o = lines(sh, 0.4)
+ok("after Cancel the button asks again", o == ["ask poweroff button"] and not log_has("powering off"), (o, seen[-300:]))
+sh.sendall(b"poweroff\n")
+ok("nothing to ask about: off at once", until(lambda: log_has("desktop shell: powering off")), seen[-300:])
+done(t, d, sh)
+
+t, d, sh = asking()
+ev(fifo, "key power")
+time.sleep(1.0)
+early = log_has("powering off")
+ok("a shell that does not answer cannot hold the button: off after 1.5 s", not early and until(lambda: log_has("no answer from the desktop: powering off"), 1.5), (early, seen[-300:]))
+done(t, d, sh)
+
+t, d, sh = asking()
+ev(fifo, "key power")
+time.sleep(0.1)
+ev(fifo, "key power")
+ok("pressed twice quickly: off without waiting", until(lambda: log_has("power button: powering off"), 1.0), seen[-300:])
+done(t, d, sh)
+
+t, d, sh = asking()
+ev(fifo, "key lockkeys")
+until(lambda: t.count("lock") == 1)
+time.sleep(0.2)
+ev(fifo, "key power")
+ok("on the lock screen the button works at once", until(lambda: log_has("power button: powering off"), 1.0) and "ask" not in " ".join(lines(sh, 0.3)), seen[-300:])
+done(t, d, sh)
+
+t, d, sh = asking()
+ev(fifo, "key rescue")
+until(lambda: t.count("show") == 1)
+time.sleep(0.2)
+ev(fifo, "key power")
+ok("in the rescue terminal too", until(lambda: log_has("power button: powering off"), 1.0), seen[-300:])
+done(t, d, sh)
+
+t, d, sh = asking()
+s2 = shell_connect()
+lines(s2, 0.6)
+lines(sh, 0.2)
+s2.sendall(b"ask reboot\n")
+o = lines(sh, 0.4)
+ok("Restart in Settings goes through the shell", "ask reboot" in o and not log_has("restarting"), (o, seen[-300:]))
+sh.sendall(b"reboot\n")
+ok("... which lets it restart", until(lambda: log_has("desktop shell: restarting")), seen[-300:])
+done(t, d, sh, s2)
+
+t, d, sh = asking()
+ev(fifo, "key power")
+lines(sh, 0.3)
+sh.sendall(b"asking\n")
+time.sleep(0.2)
+sh.close()
+time.sleep(0.3)
+ev(fifo, "key power")
+ok("a shell that ended with its question open does not matter: off", until(lambda: log_has("power button: powering off"), 1.0), seen[-300:])
+done(t, d)
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"RESULT SUMMARY pass={passed} fail={failed}")
 sys.exit(1 if failed else 0)

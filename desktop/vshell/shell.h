@@ -4,7 +4,7 @@
  *
  * Files: main.c (start, event loop, Wayland input), panel.c (panels and their buffers), data.c (apps, windows, pins, battery,
  * clock, the link to vpower, launching), bar.c (the pills), home.c (home menu), quick.c (quick panel), cards.c (level bar and
- * cards), ctx.c (right-click menus).
+ * cards), ctx.c (right-click menus), ask.c (the question before shutting down with unsaved work).
  */
 #ifndef VSHELL_SHELL_H
 #define VSHELL_SHELL_H
@@ -225,6 +225,20 @@ struct ctx {
 	int return_to_home;                /* give the keyboard back to the home menu when it closes */
 };
 
+/* "Shut down?" while documents are not saved (ask.c). */
+#define ASK_ROWS 5
+struct ask {
+	struct panel *p;
+	int open, restart, by_button;      /* restart: not off; by_button: the laptop's power button asked */
+	uint32_t ids[ASK_ROWS];            /* the documents shown (their windows) */
+	int n;                             /* all of them */
+	int hover, down, key;              /* what is under the pointer and held; the button chosen with the keyboard; -1 none */
+	uint32_t review;                   /* "Save first": the window that was asked to close (0: none) ... */
+	long long review_until;            /* ... and until when its closing counts */
+	long long go_at;                   /* the end of the countdown (0: none) */
+	int shown_s;                       /* the seconds last drawn */
+};
+
 /* ---- the shell --------------------------------------------------------------------------------------------------------- */
 
 #define MAX_LAUNCHES 4
@@ -301,6 +315,7 @@ struct shell {
 	struct cards cards;
 	struct preview preview;
 	struct ctx ctx;
+	struct ask ask;
 };
 
 long long now_ms(void);
@@ -395,6 +410,15 @@ void ctx_init(struct shell *sh);
 void ctx_open_pill(struct shell *sh, int item, int x, int y);
 void ctx_open_home_row(struct shell *sh, int app, int x, int y);
 void ctx_close(struct shell *sh);
+
+/* ask.c */
+void ask_init(struct shell *sh);
+void ask_power(struct shell *sh, int restart, int by_button);   /* off or restart: at once, or after the question */
+void ask_close(struct shell *sh);
+void ask_window_closed(struct shell *sh, uint32_t id);
+void ask_windows_changed(struct shell *sh);
+long long ask_next_deadline(struct shell *sh);
+void ask_tick(struct shell *sh, long long now);
 
 /* main.c */
 void shell_close_menus(struct shell *sh, struct panel *except);

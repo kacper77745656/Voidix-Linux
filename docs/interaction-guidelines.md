@@ -109,9 +109,12 @@ When an action succeeds, show its result where the person was working. When it f
 
 Try closing a changed document, cancelling, then continuing to edit. Also try opening another document over it, declining a file replacement, saving to an unwritable location and exporting to a format that loses content. Check the document, selection, filename and unsaved state after each cancellation or failure.
 
+While a document has unsaved changes its window's title reads *Letter.vxd \* - Writer*. The desktop shell looks for this ending before the computer goes off or restarts, and asks. A new document app keeps the same form, is added to the list in `desktop/vshell/ask.c`, and answers a request to close its window with Cancel, Don't save and Save. *Save first* relies on that question.
+
 ## Current gaps and evidence
 
 - [Settings navigation](../tests/vcomp-headless/settings-sidebar.sh) checks all ten destinations, pinned search and the narrow colour editor.
+- [Shutting down with unsaved work](../tests/shell/ask.py) opens real document windows with a stand-in for the power service. It checks Cancel, going ahead, Save first with the apps' own dialogs, and the countdown.
 - [Escape and close checks](../tests/vcomp-headless/escape.sh) cover both viewers and Snipping. An area capture started from the Snipping window returns there on Esc. A capture started directly by Super+Shift+S ends when cancelled.
 - On m61, Writer ignored a PNG offer. The source fix is covered by [the Snipping and Writer test](../tests/vcomp-headless/snip-writer.sh). Run it normally for redo and with `button` for the Paste button after undo. Both check the saved bytes. Reopening and physical laptop checks are separate.
 - Empty viewers explain which files to drop. A keyboard Open action in these windows is still missing.
