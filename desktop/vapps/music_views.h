@@ -480,7 +480,10 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	vui_begin(&ui,cv);
 	int width=w->w/ui.s,height=w->h/ui.s,bottom=height-120;
 	int mini=width<850 || height<500;
-	vk_fill(cv,C_BG);
+	if (page==NOW && !mini) {
+		glow_set(cv->w,SCL(height-96));
+		glow_box(cv,0,0,0,0,cv->w,cv->h);
+	} else vk_fill(cv,C_BG);
 	cover_picture++;
 	motion.radius=motion.beat=motion.wave_step=0;
 	motion.starting=rendering;
@@ -532,8 +535,8 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		} else panel(width,bottom);
 		if (drawer) {
 			int x=width-380;
-			vk_rrect(cv,SCL(x),SCL(48),SCL(380),SCL(bottom-48),0,C_PANEL);
-			vk_rrect(cv,SCL(x),SCL(48),ui.s,SCL(bottom-48),0,C_BORDER);
+			vk_rrect(cv,SCL(x),SCL(48),SCL(380),SCL(height-144),0,C_PANEL);
+			vk_rrect(cv,SCL(x),SCL(48),ui.s,SCL(height-144),0,C_BORDER);
 			if (drawer==QUEUE) queue_panel(x+16,348,bottom);
 			else drawer_tools(x+16,bottom);
 			if (button(width-58,55,42,"X",0)) open_drawer(drawer);
@@ -570,7 +573,7 @@ static int moving(struct vwin *w,struct vk_canvas *cv)
 	int same=1;
 	for (int i=0;i<24;i++) same&=motion.wave[i]==spectrum[i];
 	if (motion.wave_step && !same) {
-		vk_rrect(cv,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(24*motion.wave_step),SCL(48),0,C_BG);
+		glow_box(cv,0,0,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(motion.wave_x+24*motion.wave_step),SCL(motion.wave_y));
 		waves();
 		vwin_touched_box(w,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(24*motion.wave_step),SCL(48));
 	}

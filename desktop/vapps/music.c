@@ -560,6 +560,8 @@ static void panel(int width,int height)
 	vui_scroll_end(&ui);
 }
 
+#include "music_glow.h"
+
 /* A box of the window (pixels), and whether two of them meet. */
 struct spot { int x0,y0,x1,y1; };
 static struct spot around(double x,double y,double r)
@@ -605,21 +607,21 @@ static void label(struct vk_image *im,int cx,int cy,int d,double c,double s)
  * tonearm move with the transport: with `whole` 0 only they are drawn again. */
 static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 {
-	static int size,scale;
-	static uint32_t *pixels,background,accent,light;
+	static int size,scale,at_x,at_y;
+	static uint32_t *pixels,accent,light;
+	static struct glow behind;                   /* what the bare record lies on */
 	static struct spot marks[3],arm;             /* where the last picture has them */
 	static double played;                        /* the arm's place in it */
 	int r=SCL(radius),cx=SCL(x),cy=SCL(y),pad=SCL(8),d=2*(r+pad),left=cx-r-pad,top=cy-r-pad;
 	if (r<10 || left<0 || top<0 || cx+r+pad>ui.cv->w || cy+r+pad>ui.cv->h) return;
-	if (size!=r || scale!=ui.s || background!=C_BG || accent!=C_ACCENT || light!=C_LIGHT) {
+	if (size!=r || scale!=ui.s || accent!=C_ACCENT || light!=C_LIGHT) {
 		free(pixels);
 		pixels=malloc((size_t)d*d*sizeof *pixels);
 		if (!pixels) { size=0; return; }
-		size=r; scale=ui.s; background=C_BG; accent=C_ACCENT; light=C_LIGHT;
+		size=r; scale=ui.s; accent=C_ACCENT; light=C_LIGHT;
+		behind.w=-1;
 		struct vk_canvas platter={d,d,pixels};
 		int center=r+pad;
-		vk_fill(&platter,C_BG);
-		vk_circle(&platter,center,center+SCL(5),r+SCL(2),VK_RGB(0x101114));
 		for (int j=-r;j<r;j++) for (int i=-r;i<r;i++) {
 			double dist=hypot(i,j);
 			if (dist>=r || dist<.30*r) continue;
@@ -634,6 +636,20 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 		vk_circle(&platter,center,center,.319*r,C_ACCENT);
 		vk_circle(&platter,center,center,.294*r,C_LIGHT);
 		vk_circle(&platter,center,center,.288*r,C_ACCENT);
+	}
+	if (at_x!=left || at_y!=top || memcmp(&behind,&glow,sizeof glow)) {      /* another song: the grooves stay */
+		uint32_t *fresh=malloc((size_t)d*d*sizeof *fresh);
+		if (!fresh) return;
+		struct vk_canvas platter={d,d,fresh};
+		glow_box(&platter,left,top,left,top,left+d,top+d);
+		vk_circle(&platter,r+pad,r+pad+SCL(5),r+SCL(2),VK_RGB(0x101114));
+		for (int j=-r;j<r;j++) {
+			int n=0;
+			while (n<r && (n+1)*(n+1)+j*j<r*r) n++;
+			if (n || abs(j)<r) memcpy(vk_row(&platter,j+r+pad)+r+pad-n,pixels+(size_t)(j+r+pad)*d+r+pad-n,(size_t)(2*n+1)*sizeof *fresh);
+		}
+		free(pixels);
+		pixels=fresh; behind=glow; at_x=left; at_y=top;
 	}
 	struct spot was[3],middle=around(cx,cy,.288*r);
 	memcpy(was,marks,sizeof was);
@@ -685,7 +701,7 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 	}
 	if (lift) {
 		vk_circle(ui.cv,pivot,base_y,.115*r,C_BORDER);
-		vk_circle(ui.cv,pivot,base_y,.081*r,C_BG);
+		vk_circle(ui.cv,pivot,base_y,.081*r,pixels[(size_t)((int)base_y-top)*d+(int)pivot-left]);
 		vk_line(ui.cv,pivot,base_y,joint,base,r*.038,VK_RGB(0xa8afb9));
 		vk_line(ui.cv,joint,base,head_x,head_y,r*.048,VK_RGB(0xa8afb9));
 		vk_line(ui.cv,joint+.35f*(head_x-joint),base+.35f*(head_y-base),

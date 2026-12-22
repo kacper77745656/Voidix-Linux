@@ -225,7 +225,7 @@ vapps/stretch.o vapps/file_tags.o: vapps/%.o: vapps/%.cpp
 vapps/stretch.o: vapps/voidengine.h vapps/void_formants.h
 vapps/stretch.o vapps/music.o vapps/mediafx.o: vapps/stretch.h
 vapps/vmedia.o vapps/mediafx.o: vapps/mediafx.h
-vapps/music.o: vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
+vapps/music.o: vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
 vapps/mediafx.o: vapps/music_timing.h
 vapps/music_library.o: vapps/music_library.h
 vapps/music.o vapps/music_audio.o: CPPFLAGS += $(MUSIC_CFLAGS)
