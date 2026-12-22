@@ -54,17 +54,19 @@ static void inspect_tags(void *data,void *format,int stream)
 	}
 	struct song *s=info->song;
 	AVStream *track=ctx->streams[stream];
-	const char *keys[]={"title","artist","album","genre","replaygain_track_gain","date","track","year"};
+	const char *keys[]={"title","artist","album","genre","replaygain_track_gain","date","track","year","disc"};
 	char *fields[]={s->title,s->artist,s->album,s->genre};
 	size_t sizes[]={sizeof s->title,sizeof s->artist,sizeof s->album,sizeof s->genre};
-	for (int i=s->edited?3:0;i<8;i++) {
+	int disc=1;
+	for (int i=s->edited?3:0;i<9;i++) {
 		const AVDictionaryEntry *tag=av_dict_get(track->metadata,keys[i],NULL,0);
 		if (!tag) tag=av_dict_get(ctx->metadata,keys[i],NULL,0);
 		if (!tag || !*tag->value) continue;
 		if (i>=5) {
 			long number=strtol(tag->value,NULL,10);
 			if (number>0 && number<100000) {
-				if (i==6) s->track=number;
+				if (i==6) s->track=number%1000;
+				else if (i==8) disc=number;
 				else s->year=number;
 			}
 		} else if (i==4) {
@@ -75,6 +77,7 @@ static void inspect_tags(void *data,void *format,int stream)
 			for (char *p=fields[i];*p;p++) if (strchr("\r\n\t",*p)) *p=' ';
 		}
 	}
+	if (s->track && disc<100) s->track+=1000*(disc-1);          /* the second disc comes after the first */
 	const AVPacketSideData *side=av_packet_side_data_get(track->codecpar->coded_side_data,
 		track->codecpar->nb_coded_side_data,AV_PKT_DATA_REPLAYGAIN);
 	if (side && side->size>=sizeof(AVReplayGain)) {
@@ -84,33 +87,41 @@ static void inspect_tags(void *data,void *format,int stream)
 	}
 }
 
-/* Reads a song's tags, or with `art` its cover at that many pixels. */
-static struct vk_image *inspect_song(struct song *s,int art)
+/* Reads a song's tags when its file is not the one they were read from. 1: they are new. */
+static int read_tags(struct song *s)
 {
-	if (!art) {
-		struct stat st;
-		if (lstat(s->path,&st) || !S_ISREG(st.st_mode)) return NULL;
-		int64_t stamp=(int64_t)st.st_mtim.tv_sec*1000000000+st.st_mtim.tv_nsec;
-		if (s->tagged && s->modified==stamp) return NULL;
-		s->modified=stamp;
-		s->gain=0; s->year=s->track=0;
-		s->genre[0]=0;
-		if (!s->edited) {
-			s->artist[0]=s->album[0]=0;
-			const char *base=strrchr(s->path,'/');
-			snprintf(s->title,sizeof s->title,"%s",base?base+1:s->path);
-			char *ext=strrchr(s->title,'.');
-			if (ext && ext!=s->title) *ext=0;
-		}
+	struct stat st;
+	if (lstat(s->path,&st) || !S_ISREG(st.st_mode)) return 0;
+	int64_t stamp=(int64_t)st.st_mtim.tv_sec*1000000000+st.st_mtim.tv_nsec;
+	if (s->tagged && s->modified==stamp) return 0;
+	s->modified=stamp;
+	s->gain=0; s->year=s->track=0;
+	s->genre[0]=0;
+	if (!s->edited) {
+		s->artist[0]=s->album[0]=0;
+		const char *base=strrchr(s->path,'/');
+		snprintf(s->title,sizeof s->title,"%s",base?base+1:s->path);
+		char *ext=strrchr(s->title,'.');
+		if (ext && ext!=s->title) *ext=0;
 	}
-	if (art && s->cover) return file_cover(s->cover,art);
-	struct inspection info={.song=s,.art=art};
-	struct playback probe={.notify=-1,.probe=1,.inspect=inspect_tags,.context=&info};
-	snprintf(probe.path,sizeof probe.path,"%s",s->path);
-	music_play(&probe);
-	if (!art) { s->duration=probe.duration; s->tagged=!probe.error; }
+	struct inspection info={.song=s};
+	struct playback file={.notify=-1,.probe=1,.inspect=inspect_tags,.context=&info};
+	snprintf(file.path,sizeof file.path,"%s",s->path);
+	music_play(&file);
+	s->duration=file.duration; s->tagged=!file.error;
 	if (!s->artist[0]) strcpy(s->artist,"Unknown artist");
 	if (!s->album[0]) strcpy(s->album,"Unknown album");
+	return 1;
+}
+
+/* Its cover, `art` pixels wide. */
+static struct vk_image *read_cover(struct song *s,int art)
+{
+	if (s->cover) return file_cover(s->cover,art);
+	struct inspection info={.song=s,.art=art};
+	struct playback file={.notify=-1,.probe=1,.inspect=inspect_tags,.context=&info};
+	snprintf(file.path,sizeof file.path,"%s",s->path);
+	music_play(&file);
 	return info.image;
 }
 
@@ -120,6 +131,16 @@ static struct cover_slot { int id,side; unsigned shown; struct vk_image *image; 
 static int cover_count,cover_room;
 static size_t cover_bytes;
 static unsigned cover_picture;          /* counts the pictures drawn */
+static double cover_spent;              /* the seconds this picture has spent on reading covers */
+static int cover_waits;                 /* the cover asked for last comes in a later picture */
+enum { COVER_MS=15 };
+
+static double seconds(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC,&ts);
+	return ts.tv_sec+ts.tv_nsec*1e-9;
+}
 
 static void drop_cover(int i)
 {
@@ -135,9 +156,11 @@ static void reset_covers(void)
 	while (cover_count) drop_cover(cover_count-1);
 }
 
-/* NULL: the song has no cover (remembered too). */
+/* NULL: the song has no cover (remembered too), or cover_waits is set: a picture reads covers for COVER_MS and the next
+   one goes on, so a page of them does not hold up the window. The song that plays does not wait. */
 static struct vk_image *artwork(int id,int side)
 {
+	cover_waits=0;
 	if (id<0 || side<1) return NULL;
 	for (int i=0;i<cover_count;i++)
 		if (covers[i].id==id && (covers[i].side==side || !covers[i].image)) {
@@ -151,7 +174,10 @@ static struct vk_image *artwork(int id,int side)
 		if (old<0) break;
 		drop_cover(old);
 	}
-	struct vk_image *image=inspect_song(&lib.songs[id],side);
+	if (id!=current && cover_spent>COVER_MS*1e-3) { cover_waits=1; return NULL; }
+	double began=seconds();
+	struct vk_image *image=read_cover(&lib.songs[id],side);
+	cover_spent+=seconds()-began;
 	if (cover_count==cover_room) {
 		int room=cover_room?2*cover_room:32;
 		struct cover_slot *more=realloc(covers,room*sizeof *more);

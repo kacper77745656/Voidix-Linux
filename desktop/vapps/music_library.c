@@ -15,11 +15,31 @@ int music_file(const char *path)
 	               !strcasecmp(ext,".m4a") || !strcasecmp(ext,".aac") || !strcasecmp(ext,".alac"));
 }
 
+/* The table's place of a path, or the empty one where it belongs. */
+static int *place(struct library *lib,const char *path)
+{
+	unsigned at=2166136261u;
+	for (const char *p=path;*p;p++) at=(at^(unsigned char)*p)*16777619u;
+	for (at%=2*TRACKS;lib->table[at];at=(at+1)%(2*TRACKS))
+		if (!strcmp(lib->songs[lib->table[at]-1].path,path)) break;
+	return lib->table+at;
+}
+
+int library_find(struct library *lib,const char *path)
+{
+	if (!lib->indexed) {
+		memset(lib->table,0,sizeof lib->table);
+		for (int i=0;i<lib->count;i++) *place(lib,lib->songs[i].path)=i+1;
+		lib->indexed=1;
+	}
+	return *place(lib,path)-1;
+}
+
 int library_add(struct library *lib,const char *path)
 {
 	if (!music_file(path) || strlen(path)>=PATH_MAX || strpbrk(path,"\r\n\t")) return -1;
-	for (int i=0;i<lib->count;i++)
-		if (!strcmp(lib->songs[i].path,path)) return i;
+	int known=library_find(lib,path);
+	if (known>=0) return known;
 	if (lib->count>=TRACKS) return -1;
 	struct song *s=&lib->songs[lib->count];
 	*s=(struct song){.path=strdup(path),.added=time(NULL)};
@@ -28,14 +48,21 @@ int library_add(struct library *lib,const char *path)
 	snprintf(s->title,sizeof s->title,"%s",base?base+1:path);
 	char *ext=strrchr(s->title,'.');
 	if (ext && ext!=s->title) *ext=0;
-	return lib->count++;
+	*place(lib,path)=++lib->count;
+	return lib->count-1;
 }
 
-void library_remove(struct library *lib,int id)
+/* Takes out every song whose place in `gone` is set. The others move up. */
+void library_drop(struct library *lib,const char *gone)
 {
-	free(lib->songs[id].cover);
-	free(lib->songs[id].path);
-	memmove(lib->songs+id,lib->songs+id+1,(--lib->count-id)*sizeof *lib->songs);
+	int n=0;
+	for (int i=0;i<lib->count;i++) {
+		if (gone[i]) { free(lib->songs[i].cover); free(lib->songs[i].path); continue; }
+		if (n!=i) lib->songs[n]=lib->songs[i];
+		n++;
+	}
+	lib->count=n;
+	lib->indexed=0;
 }
 
 void playlist_remove(struct library *lib,int id)

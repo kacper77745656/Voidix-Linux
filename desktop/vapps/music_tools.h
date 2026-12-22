@@ -105,6 +105,39 @@ static int own_settings(int eq,int load)
 	return 0;
 }
 
+/* How the window was left: the volume, the order and the playback settings, and with `song` the song and its place. */
+static void own_state(int load,int song)
+{
+	char path[PATH_MAX+32],temp[PATH_MAX+48],line[PATH_MAX+2];
+	int *fields[]={&volume,&shuffle,&repeat,&crossfade,&knobs.normalize};
+	static const int most[]={100,1,2,12,1};
+	snprintf(path,sizeof path,"%s.state",lib.path);
+	if (!load) {
+		snprintf(temp,sizeof temp,"%s.XXXXXX",path);
+		int fd=writable?mkstemp(temp):-1;
+		if (fd<0) return;
+		int ok=1;
+		for (int i=0;i<5;i++) ok&=dprintf(fd,"%d\n",*fields[i])>0;
+		ok&=dprintf(fd,"%lld\n%s\n",current<0?0LL:(long long)position,current<0?"":lib.songs[current].path)>0;
+		if (close(fd) || !ok || rename(temp,path)) unlink(temp);
+		return;
+	}
+	FILE *f=fopen(path,"r");
+	if (!f) return;
+	int values[5],ok=1;
+	long long at;
+	for (int i=0;i<5 && ok;i++) ok=fscanf(f,"%d",values+i)==1 && values[i]>=0 && values[i]<=most[i];
+	ok=ok && fscanf(f,"%lld\n",&at)==1 && at>=0;
+	if (ok) for (int i=0;i<5;i++) *fields[i]=values[i];
+	if (ok && song && fgets(line,sizeof line,f)) {
+		line[strcspn(line,"\n")]=0;
+		int id=*line?library_find(&lib,line):-1;
+		if (id>=0) transport(id,at<lib.songs[id].duration?at:0,0);
+	}
+	fclose(f);
+	change_volume();
+}
+
 static void vertical(int x,int y,int *value,const char *name)
 {
 	int old=*value;
@@ -307,13 +340,33 @@ static void sleep_due(struct vwin *w)
 	say("Sleep timer finished");
 }
 
+static void drop_songs(const char *gone);
+
+/* A folder that cannot be read, or a disk that is not there, is an error of another kind or the whole folder gone: the
+   number is shown before anything is removed. */
+static void find_missing(int remove)
+{
+	static char gone[TRACKS];
+	struct stat st;
+	missing=0;
+	for (int i=0;i<lib.count;i++) missing+=gone[i]=lstat(lib.songs[i].path,&st) && (errno==ENOENT || errno==ENOTDIR);
+	if (remove && missing) {
+		char message[64];
+		snprintf(message,sizeof message,missing==1?"Removed 1 song.":"Removed %d songs.",missing);
+		drop_songs(gone);
+		missing=0;
+		say(message);
+	}
+	redraw();
+}
+
 static void tools_page(int x,int w,int bottom)
 {
 	static const char *const times[]={"Off","15 min","30 min","45 min","1 hour"};
 	static const int minutes[]={0,15,30,45,60};
 	static int timer;
 	int y=60;
-	vui_scroll_begin(&ui,rect(x-8,y,w+16,bottom-y),SCL(420),&tools_scroll);
+	vui_scroll_begin(&ui,rect(x-8,y,w+16,bottom-y),SCL(486),&tools_scroll);
 	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Playback");
 	y+=VUI_SECTION;
 	vui_card(&ui,rect(x,y,w,124));
@@ -337,10 +390,17 @@ static void tools_page(int x,int w,int bottom)
 	y+=90;
 	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Library");
 	y+=VUI_SECTION;
-	vui_card(&ui,rect(x,y,w,66));
+	vui_card(&ui,rect(x,y,w,132));
 	text(x+16,y,w-210,66,lib.folders?"New songs in watched folders are added by themselves.":"No watched folder",14,C_TEXT,0);
 	if (lib.folders && button(x+w-176,y+16,160,"Stop watching",0)) {
 		lib.folders=0; watch_folders(); save();
 	}
+	y+=66;
+	vui_divider(&ui,SCL(x+16),SCL(y),SCL(w-32));
+	char gone[96]="Songs whose files were moved or deleted";
+	if (missing==0) strcpy(gone,"No song has lost its file.");
+	else if (missing>0) snprintf(gone,sizeof gone,missing==1?"The file of 1 song is gone.":"The files of %d songs are gone.",missing);
+	text(x+16,y,w-210,66,gone,14,C_TEXT,0);
+	if (button(x+w-176,y+16,160,missing>0?"Remove from library":"Look for them",missing>0?2:0)) find_missing(missing>0);
 	vui_scroll_end(&ui);
 }

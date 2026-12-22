@@ -33,6 +33,7 @@ static void analyze(const double *samples,int frames,int channels,int rate)
 static int quality,formants;
 static int speed=100,pitch,tape,crossfade;
 static int64_t loop_a=-1,loop_b=-1;
+static const char no_output[]="Cannot start audio. Check the output device.";
 static long long deadline;
 
 static void change_volume(void)
@@ -186,7 +187,7 @@ static int write_pcm(void *ctx,const double *data,int n)
 		for (int i=0;i<frames*e->channels;i++) pcm[i]=clip_sample(data[i]*2147483648.);
 		int sent=snd_pcm_writei(e->pcm,pcm,frames);
 		if (sent<0 && !snd_pcm_recover(e->pcm,sent,1)) continue;
-		if (sent<=0) return 0;
+		if (sent<=0) { audio.error=no_output; return 0; }
 		data+=sent*e->channels;
 		n-=sent;
 	}
@@ -276,7 +277,7 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 		close_output(1);
 		e->rate=rate; e->channels=channels; sample_rate=rate;
 		if (snd_pcm_open(&e->pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
-		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,200000)<0) return 0;
+		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,200000)<0) { audio.error=no_output; return 0; }
 		e->room=calloc(rate*2,sizeof(float));
 		if (!e->room) return 0;
 	}
@@ -319,7 +320,9 @@ static void *run_player(void *data)
 	stretch_close(e->stretch); e->stretch=NULL;
 	av_frame_free(&e->frame);
 	avfilter_graph_free(&e->graph);
-	if (audio.stop || audio.error || !e->follow) close_output(!audio.stop && !audio.error);
+	/* A file that cannot be read leaves the end of the song before it alone: update() skips it or closes the output. */
+	if (!audio.stop && audio.error && audio.error!=no_output && !e->sent) ;
+	else if (audio.stop || audio.error || !e->follow) close_output(!audio.stop && !audio.error);
 	else {
 		free(e->incoming);
 		e->incoming=e->tail; e->overlap=e->stored; e->read=0;

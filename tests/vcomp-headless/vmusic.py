@@ -55,7 +55,9 @@ def fixtures(folder):
     return expected
 
 
-def run(root, script, *args):
+def run(root, script, *args, resume=False):
+    if not resume:
+        (root/".vmusic-library-v2.state").unlink(missing_ok=True)
     sock = root/"sock"
     sock.mkdir(exist_ok=True)
     config = root/"asound.conf"

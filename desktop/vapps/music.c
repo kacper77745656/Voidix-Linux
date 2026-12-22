@@ -21,33 +21,47 @@
 
 static struct vui ui;
 static struct library lib;
-#include "music_tags.h"
+#include "music_text.h"
 enum category { ALL, ALBUMS, ARTISTS, GENRES, ADDED, FAVOURITES, RECENT, RATED };
 static const char *categories[]={"Songs","Albums","Artists","Genres","Recently added","Favourites","Recently played","Top rated"};
-static int category, group=-1, sort_by, collapsed, side_scroll, repeat, shuffle, volume=100;
-static int play_order[TRACKS],order_count,cursor=-1,drawer;
+enum { BY_TITLE, BY_ARTIST, BY_ALBUM, BY_ADDED, BY_RATING, BY_PLAYS, BY_PLAYED, BY_TRACK, BY_LENGTH };
+static int category, group=-1, sort_by, backwards, collapsed, side_scroll, repeat, shuffle, volume=100;
+static int source[TRACKS],source_count;           /* what plays, in the order of its list */
+static int play_order[TRACKS],order_count,cursor=-1,drawer;     /* the same, shuffled when that is on */
+static int following;                             /* the song came by itself or by Next (1) or Previous (-1) */
 static char origin[300]="Songs";
 static int queue[TRACKS], queued, queue_scroll, queue_drag=-1;
 static char search[192], edit_title[256], edit_artist[192], edit_album[192], edit_cover[PATH_MAX];
 static int popup, menu_x, menu_y;
 static int tools_scroll, count_play;
 static int playlist=-1, rating, current=-1, selected=-1, offset, visible[TRACKS], nvisible;
+static int groups[TRACKS], ngroups, group_size[TRACKS];     /* the albums, artists or genres: a song of each, and by it how many */
+static int64_t visible_time;
+static int anchor=-1, picked[TRACKS], npicked;    /* where a range starts; the songs a menu or a drag is about */
+static int carry=-1, carrying, carry_x, carry_y;  /* songs taken to a playlist or the queue */
+static unsigned changes=1;                        /* counts changes to the library, for collect() */
+static int list_room;                             /* the height of the song list (px) */
+static int missing=-1;                            /* how many songs have no file, -1: not looked for */
 static enum page { SONGS, CREATE, RENAME, MEMBERSHIP, DELETE_LIST, IMPORT, CHOOSE, NOW, SETTINGS, INFO, QUEUE, EQUALIZER, SPEED } page;
 static char entry[80], notice[256];
-static int writable, dirty, add_after=-1;
+static int writable, dirty, unsaved, add_after=-1;
 static struct dirent **files;
 static int file_count,picking;
 static struct playback audio;
-static int events[2], active, playing, dragging, probe, capture_pause;
+static int events[2], work[2], active, playing, dragging, probe, capture_pause;
 static int64_t position, duration;
 static struct vinyl_clock vinyl_clock;
 static pthread_t thread;
 
+#include "music_tags.h"
+#define SCL(n) ((n)*ui.s)
 static void redraw(void) { vwin_redraw(ui.win); }
 static void say(const char *msg) { snprintf(notice,sizeof notice,"%s",msg); redraw(); }
 static void save(void)
 {
 	dirty=!writable || !library_save(&lib);
+	unsaved=0;
+	changes++;
 	redraw();
 }
 
@@ -67,30 +81,80 @@ static int matches(int i)
 	if (category==RECENT && !s->played) return 0;
 	if (group>=0 && strcasecmp(group_name(group),group_name(i))) return 0;
 	if (playlist>=0 && !(s->lists&(UINT64_C(1)<<playlist))) return 0;
-	return !*search || strcasestr(s->title,search) || strcasestr(s->artist,search) || strcasestr(s->album,search);
+	/* Every word, wherever it is. */
+	for (const char *p=search;;) {
+		char word[sizeof search];
+		p+=strspn(p," ");
+		int n=strcspn(p," ");
+		if (!n) return 1;
+		snprintf(word,sizeof word,"%.*s",n,p);
+		if (!like(s->title,word) && !like(s->artist,word) && !like(s->album,word) && !like(s->genre,word)) return 0;
+		p+=n;
+	}
 }
 
 static int compare(const void *left,const void *right)
 {
 	int a=*(const int *)left,b=*(const int *)right;
 	const struct song *x=&lib.songs[a],*y=&lib.songs[b];
-	int order=0;
+	int track=(x->track?x->track:INT_MAX)-(y->track?y->track:INT_MAX), order=0;
 	switch (sort_by) {
-	case 0: order=strcasecmp(x->title,y->title); break;
-	case 1: order=strcasecmp(x->artist,y->artist); break;
-	case 2: order=strcasecmp(x->album,y->album); break;
-	case 3: return b-a;
-	case 4: order=y->rating-x->rating; break;
-	case 5: order=(x->plays<y->plays)-(x->plays>y->plays); break;
-	case 6: order=(x->played<y->played)-(x->played>y->played); break;
+	case BY_TITLE: order=by_name(x->title,y->title); break;
+	case BY_ARTIST: order=by_name(x->artist,y->artist); break;
+	case BY_ALBUM: order=by_name(x->album,y->album); break;
+	case BY_ADDED: order=b-a; break;
+	case BY_RATING: order=y->rating-x->rating; break;
+	case BY_PLAYS: order=(x->plays<y->plays)-(x->plays>y->plays); break;
+	case BY_PLAYED: order=(x->played<y->played)-(x->played>y->played); break;
+	case BY_TRACK: order=track; break;
+	case BY_LENGTH: order=(x->duration>y->duration)-(x->duration<y->duration); break;
 	}
+	if (order) return backwards?-order:order;
+	if (sort_by==BY_ARTIST) order=by_name(x->album,y->album);
+	if (!order && (sort_by==BY_ARTIST || sort_by==BY_ALBUM)) order=track;
 	return order?order:a-b;
 }
 
+static int compare_group(const void *left,const void *right)
+{
+	const char *x=group_name(*(const int *)left),*y=group_name(*(const int *)right);
+	int order=by_name(x,y);
+	if (!order) order=strcasecmp(x,y);
+	return order?order:compare(left,right);
+}
+
+static int grid(void) { return category>=ALBUMS && category<=GENRES && group<0; }
+
+/* The songs of the view in their order, and in a grid its groups. Until 2026-12-22 every picture did this again. */
 static void collect(void)
 {
-	nvisible=0;
-	for (int i=0;i<lib.count;i++) if (matches(i)) visible[nvisible++]=i;
+	static struct view { unsigned changes; int category,group,playlist,rating,sort_by,backwards; char search[sizeof search]; } last;
+	struct view now;
+	memset(&now,0,sizeof now);
+	now.changes=changes; now.category=category; now.group=group; now.playlist=playlist; now.rating=rating;
+	now.sort_by=sort_by; now.backwards=backwards;
+	strcpy(now.search,search);
+	if (!memcmp(&now,&last,sizeof now)) return;
+	last=now;
+	nvisible=ngroups=0;
+	visible_time=0;
+	for (int i=0;i<lib.count;i++) if (matches(i)) { visible[nvisible++]=i; visible_time+=lib.songs[i].duration; }
+	if (grid()) {
+		memcpy(groups,visible,nvisible*sizeof *groups);
+		qsort(groups,nvisible,sizeof *groups,compare_group);
+		for (int i=0;i<nvisible;i++) {
+			if (!ngroups || strcasecmp(group_name(groups[ngroups-1]),group_name(groups[i]))) {
+				groups[ngroups]=groups[i];
+				group_size[groups[ngroups++]]=0;
+			}
+			group_size[groups[ngroups-1]]++;
+		}
+		if (sort_by>BY_ALBUM) qsort(groups,ngroups,sizeof *groups,compare);
+		else if (backwards) for (int i=0;i<ngroups/2;i++) {
+			int swap=groups[i];
+			groups[i]=groups[ngroups-1-i]; groups[ngroups-1-i]=swap;
+		}
+	}
 	qsort(visible,nvisible,sizeof *visible,compare);
 }
 
@@ -98,7 +162,7 @@ static void show(enum page next)
 {
 	if (next!=IMPORT) picking=0;
 	if (next!=SONGS || page!=SONGS) drawer=0;
-	page=next; popup=tools_scroll=0;
+	page=next; popup=tools_scroll=0; missing=-1;
 	offset=0;
 	notice[0]=0;
 	vui_focus(&ui,-1);
@@ -109,32 +173,57 @@ static void show(enum page next)
 	redraw();
 }
 
+/* Chooses this song alone (-1: none). */
+static void mark_only(int id)
+{
+	for (int i=0;i<lib.count;i++) lib.songs[i].marked=i==id;
+	selected=anchor=id;
+}
+
+/* The chosen songs of the view, in its order. */
+static void pick(void)
+{
+	collect();
+	npicked=0;
+	for (int i=0;i<nvisible;i++) if (lib.songs[visible[i]].marked) picked[npicked++]=visible[i];
+}
+
 static void view(int list)
 {
-	playlist=list; category=ALL; group=-1; sort_by=0; search[0]=0;
+	playlist=list; category=ALL; group=-1; sort_by=backwards=0; search[0]=0;
 	rating=0;
+	mark_only(-1);
 	show(SONGS);
 }
 
 #include "music_engine.h"
 static void load_lyrics(void);
 
-static void play_list(int id)
+/* Puts what plays in order again: `id` goes on, and with shuffle the others come after it by chance. */
+static void arrange(int id)
 {
-	collect();
-	snprintf(origin,sizeof origin,"%s",group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category]);
-	order_count=nvisible;
-	memcpy(play_order,visible,nvisible*sizeof *visible);
+	order_count=source_count;
+	memcpy(play_order,source,source_count*sizeof *source);
 	cursor=-1;
 	for (int i=0;i<order_count;i++) if (play_order[i]==id) cursor=i;
-	if (shuffle && cursor>=0) {
-		play_order[cursor]=play_order[0]; play_order[0]=id; cursor=0;
-		for (int i=order_count-1;i>1;i--) {
-			int j=1+rand()%i,swap=play_order[i];
+	if (shuffle) {
+		int first=cursor>=0;
+		if (first) { play_order[cursor]=play_order[0]; play_order[0]=id; cursor=0; }
+		for (int i=order_count-1;i>first;i--) {
+			int j=first+rand()%(i-first+1),swap=play_order[i];
 			play_order[i]=play_order[j]; play_order[j]=swap;
 		}
 	}
 	queue_scroll=0;
+}
+
+static void play_list(int id)
+{
+	collect();
+	snprintf(origin,sizeof origin,"%s",group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category]);
+	source_count=nvisible;
+	memcpy(source,visible,nvisible*sizeof *visible);
+	arrange(id);
 }
 
 static void launch(void)
@@ -171,7 +260,7 @@ static void launch(void)
 static void transport(int id,int64_t at,int play)
 {
 	vinyl_clock.ready=0;
-	capture_pause=0;
+	capture_pause=following=0;
 	if (active) audio.stop=1;
 	probe=id>=0 && !play && (current!=id || !duration);
 	if (current!=id) loop_a=loop_b=-1;
@@ -193,6 +282,7 @@ static void step(int direction,int wrap)
 		int id=queue[0];
 		memmove(queue,queue+1,--queued*sizeof *queue);
 		transport(id,0,1);
+		following=1;
 		return;
 	}
 	if (!order_count) play_list(current);
@@ -202,7 +292,15 @@ static void step(int direction,int wrap)
 	if (i>=0 && i<order_count) {
 		cursor=i;
 		transport(play_order[i],0,1);
+		following=direction;
 	}
+}
+
+/* The start of the song first, then the song before it. */
+static void previous(void)
+{
+	if (current>=0 && position>3000000) transport(current,0,playing);
+	else step(-1,1);
 }
 
 static void toggle(void)
@@ -231,6 +329,7 @@ static void note_play(void)
 
 static void update(struct vwin *w,int fd,void *ud)
 {
+	static int failed;                       /* songs in a row that did not play */
 	(void)ud;
 	char c;
 	if (read(fd,&c,1)!=1) return;
@@ -238,7 +337,7 @@ static void update(struct vwin *w,int fd,void *ud)
 		audio.pending=0;
 		if (!audio.stop) {
 			duration=audio.duration;
-			if (audio.position>audio.start) note_play();
+			if (audio.position>audio.start) { note_play(); failed=0; }
 			if (!dragging) position=audio.position;
 			/* An active record already has a compositor frame pending. */
 			if (page!=NOW || !vinyl_clock.ready) vwin_redraw_moving(w);
@@ -269,7 +368,16 @@ static void update(struct vwin *w,int fd,void *ud)
 	playing=0;
 	position=0;
 	dragging=0;
-	if (audio.error) say(audio.error);
+	if (audio.error) {
+		/* A song that is gone does not stop the ones after it. */
+		char lost[sizeof notice];
+		snprintf(lost,sizeof lost,"%s",audio.error);
+		if (following && audio.error!=no_output && repeat!=2 && failed++<50) {
+			snprintf(lost,sizeof lost,"Skipped %s. %s",lib.songs[current].title,audio.error);
+			step(following,0);
+		}
+		say(lost);
+	}
 	else if (audio.reached_end && loop_a>=0) transport(current,loop_a,1);
 	else if (repeat==2) transport(current,0,1);
 	else step(1,0);
@@ -284,27 +392,52 @@ static void rate(int id,int value)
 	save();
 }
 
+/* Tags are read a few at a time between two pictures: a big folder shows at once and fills in, and the window answers.
+ * A byte in a pipe of its own brings the next turn, and nothing runs when they are read. */
+static int reading=-1,read_count;            /* the next song to look at; -1: done */
+
+static void read_later(int id)
+{
+	if (reading<0) {
+		if (write(work[1],"",1)!=1) return;
+		reading=id; read_count=0;
+	} else if (id<reading) reading=id;
+}
+
+static void read_some(struct vwin *w,int fd,void *data)
+{
+	static long long shown;
+	(void)w; (void)data;
+	char c;
+	if (read(fd,&c,1)!=1 || reading<0) return;
+	long long now=vwin_now_ms(),end=now+10;
+	while (reading<lib.count && now<end) {
+		read_count+=read_tags(&lib.songs[reading++]);
+		now=vwin_now_ms();
+	}
+	if (reading<lib.count && write(work[1],"",1)==1) {
+		if (!read_count || now-shown<250) return;
+	} else {
+		reading=-1;
+		if (read_count || unsaved) save();
+	}
+	shown=now;
+	changes++;
+	redraw();
+}
+
 static int import_path(const char *path,int play)
 {
-	int id=library_add(&lib,path);
+	int before=lib.count,id=library_add(&lib,path);
 	if (id<0) { say("Cannot add file. Check the format or library size."); return 0; }
-	inspect_song(&lib.songs[id],0);
-	if (playlist>=0) lib.songs[id].lists|=UINT64_C(1)<<playlist;
+	if (lib.count!=before) unsaved=1;
+	changes++;
+	if (play) read_tags(&lib.songs[id]);
+	else read_later(id);
+	if (playlist>=0 && !(lib.songs[id].lists&(UINT64_C(1)<<playlist))) { lib.songs[id].lists|=UINT64_C(1)<<playlist; unsaved=1; }
 	if (play) { play_list(id); transport(id,0,1); }
 	else if (current<0) transport(id,0,0);
 	return 1;
-}
-
-static int drop(struct vwin *w,const char *path)
-{
-	(void)w;
-	if (!path) return page==SONGS;
-	if (page==SONGS && import_path(path,0)) {
-		rating=0;
-		save();
-		say("Added to library.");
-	}
-	return 0;
 }
 
 static int supported(const struct dirent *d)
@@ -318,6 +451,26 @@ static int supported(const struct dirent *d)
 }
 
 #include "music_folders.h"
+
+static int drop(struct vwin *w,const char *path)
+{
+	(void)w;
+	if (!path) return page==SONGS;
+	if (page!=SONGS) return 0;
+	struct stat st;
+	int before=lib.count;
+	if (stat(path,&st) || !S_ISDIR(st.st_mode)) {
+		if (import_path(path,0)) { rating=0; say("Added to library."); }
+	} else {
+		int ok=scan_folder(path,0,0);
+		rating=0;
+		char message[96];
+		int n=lib.count-before;
+		snprintf(message,sizeof message,"Added %d song%s.%s",n,n==1?"":"s",ok?"":" Some files could not be added.");
+		say(message);
+	}
+	return 0;
+}
 
 static void add_files(int which)
 {
@@ -351,7 +504,7 @@ static void commit_name(void)
 	int id=page==RENAME?playlist:lib.nlists++;
 	strcpy(lib.names[id],entry);
 	if (page==CREATE && add_after>=0) {
-		lib.songs[add_after].lists|=UINT64_C(1)<<id;
+		for (int i=0;i<npicked;i++) lib.songs[picked[i]].lists|=UINT64_C(1)<<id;
 		show(MEMBERSHIP);
 	} else view(id);
 	save();
@@ -363,12 +516,66 @@ static void cancel_page(void)
 	show(page==CREATE && add_after>=0?MEMBERSHIP:SONGS);
 }
 
+/* The song of row `to` is chosen and in sight. With `range` so are the ones from the last one chosen alone. */
+static void go_to(int to,int range)
+{
+	if (!nvisible) return;
+	to=to<0?0:to>=nvisible?nvisible-1:to;
+	int from=to,top=to*SCL(52);
+	if (range) for (int i=0;i<nvisible;i++) if (visible[i]==anchor) from=i;
+	int keep=visible[from];
+	mark_only(visible[to]);
+	for (int i=from<to?from:to;i<=(from>to?from:to);i++) lib.songs[visible[i]].marked=1;
+	anchor=keep;
+	if (offset>top) offset=top;
+	if (offset<top+SCL(52)-list_room) offset=top+SCL(52)-list_room;
+	redraw();
+}
+
+static int row_of(int id)
+{
+	collect();
+	for (int i=0;i<nvisible;i++) if (visible[i]==id) return i;
+	return -1;
+}
+
+/* Up, Down and the like in the song list. */
+static int list_key(unsigned k,int mods)
+{
+	if (page!=SONGS || grid()) return 0;
+	int at=row_of(selected),step=list_room/SCL(52)-1;
+	if (step<1) step=1;
+	if (k==KEY_ENTER || k==KEY_KPENTER) {
+		if (at>=0) { play_list(selected); transport(selected,0,1); }
+		return 1;
+	}
+	if (k==KEY_DELETE && playlist>=0) {
+		pick();
+		for (int i=0;i<npicked;i++) lib.songs[picked[i]].lists&=~(UINT64_C(1)<<playlist);
+		if (!npicked) return 1;
+		save();
+		collect();
+		if (nvisible) go_to(at,0);
+		say("Removed from the playlist.");
+		return 1;
+	}
+	if (k==KEY_UP) at=at<0?0:at-1;
+	else if (k==KEY_DOWN) at++;
+	else if (k==KEY_PAGEUP) at-=step;
+	else if (k==KEY_PAGEDOWN) at+=step;
+	else if (k==KEY_HOME) at=0;
+	else if (k==KEY_END) at=nvisible-1;
+	else return 0;
+	go_to(at,mods&VW_SHIFT);
+	return 1;
+}
+
 static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 {
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
 	if (k==KEY_STOP) { transport(current,0,0); return; }
 	if (k==KEY_PLAYPAUSE) { toggle(); return; }
-	if (k==KEY_NEXTSONG || k==KEY_PREVIOUSSONG) { step(k==KEY_NEXTSONG?1:-1,1); return; }
+	if (k==KEY_NEXTSONG || k==KEY_PREVIOUSSONG) { if (k==KEY_NEXTSONG) step(1,1); else previous(); return; }
 	if (k==KEY_ESC) {
 		if (popup) { popup=0; redraw(); }
 		else if (drawer) { drawer=0; redraw(); }
@@ -378,8 +585,10 @@ static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 	}
 	if ((mods&VW_CTRL) && k==KEY_F) { show(SONGS); vui_focus_next(&ui); return; }
 	if (page==INFO || (page==SONGS && ui.focus>=0)) {
-		if (k==KEY_ENTER) vui_focus(&ui,-1);
+		int found=page==SONGS && (k==KEY_ENTER || k==KEY_KPENTER || k==KEY_DOWN);
+		if (k==KEY_ENTER || found) vui_focus(&ui,-1);
 		else vui_key(&ui,k,ch,mods);
+		if (found && !grid()) go_to(row_of(selected),0);
 		return;
 	}
 	if (page==CREATE || page==RENAME) {
@@ -389,10 +598,17 @@ static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 	}
 	if (popup) return;
 	if (mods&VW_CTRL) {
-		if (k==KEY_LEFT || k==KEY_RIGHT) step(k==KEY_LEFT?-1:1,1);
+		if (k==KEY_LEFT) previous();
+		if (k==KEY_RIGHT) step(1,1);
+		if (k==KEY_A && page==SONGS && !grid()) {
+			collect();
+			for (int i=0;i<nvisible;i++) lib.songs[visible[i]].marked=1;
+			redraw();
+		}
 		if (k==KEY_O) browse();
 		if (k==KEY_N) { add_after=-1; show(CREATE); }
-	} else if (k==KEY_SPACE) toggle();
+	} else if (list_key(k,mods)) return;
+	else if (k==KEY_SPACE) toggle();
 	else if ((k==KEY_LEFT || k==KEY_RIGHT) && current>=0 && duration) {
 		int64_t at=position+(k==KEY_LEFT?-5000000:5000000);
 		transport(current,at<0?0:at>=duration?duration-1:at,playing);
@@ -408,7 +624,16 @@ static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 
 static void scroll(struct vwin *w,int x,int y,int dy)
 {
-	(void)w; (void)x; (void)y;
+	static int rest;
+	int s=ui.s;
+	if (w->w>=640*s && w->h>=340*s && x>=w->w-175*s && y>=w->h-50*s) {       /* over the volume: 5% a notch */
+		int turn=(rest+=dy)/(2*s),was=volume;
+		rest-=turn*2*s;
+		volume=volume-turn<0?0:volume-turn>100?100:volume-turn;
+		if (volume!=was) change_volume();
+		return;
+	}
+	rest=0;
 	if (drawer==EQUALIZER) { ui.scroll+=dy; redraw(); }       /* (the wheel also changes a band's width) */
 	else vui_scroll(&ui,dy);
 }
@@ -425,10 +650,16 @@ static void pointer(struct vwin *w,int what,int x,int y,int button)
 		redraw();
 		return;
 	}
+	if (carry>=0 && what==VW_PTR_MOVE && ui.down && !carrying && abs(x-carry_x)+abs(y-carry_y)>8*s) {
+		if (!lib.songs[carry].marked) mark_only(carry);
+		pick();
+		carrying=npicked>0;
+	}
 	vui_pointer(&ui,what,x,y,button);
+	if (what==VW_PTR_LEAVE || (what==VW_PTR_UP && !carrying)) carry=-1;
+	if (what==VW_PTR_LEAVE) carrying=0;
 }
 
-#define SCL(n) ((n)*ui.s)
 static struct vui_rect rect(int x,int y,int width,int h)
 {
 	return (struct vui_rect){SCL(x),SCL(y),SCL(width),SCL(h)};
@@ -532,18 +763,28 @@ static void panel(int x,int w,int bottom)
 		}
 		if (file_count<=0) text(x,top,w,44,picking?"No pictures here.":"No music in this folder.",14,C_TEXT2,0);
 	} else {
-		text(x,58,w,30,lib.songs[selected].title,15,C_TEXT,0);
-		if (button(x,96,130,"New playlist",1)) { add_after=selected; show(CREATE); return; }
+		char several[32];
+		snprintf(several,sizeof several,"%d songs",npicked);
+		text(x,58,w,30,npicked==1?lib.songs[picked[0]].title:several,15,C_TEXT,0);
+		if (button(x,96,130,"New playlist",1)) { add_after=picked[0]; show(CREATE); return; }
 	}
 	int total=importing?file_count:lib.nlists;
 	if (total<=0) return;
 	vui_scroll_begin(&ui,rect(x-8,top,w+16,bottom-top),SCL(total*46),&offset);
 	for (int i=offset/SCL(46);i<total && SCL(i*46)<offset+SCL(bottom-top);i++) {
 		int y=top+i*46,dir=importing && files[i]->d_type==DT_DIR;
-		int on=!importing && (lib.songs[selected].lists&(UINT64_C(1)<<i));
+		uint64_t bit=importing?0:UINT64_C(1)<<i;
+		int on=!importing;
+		for (int k=0;k<npicked && on;k++) on=!!(lib.songs[picked[k]].lists&bit);
 		if (row(x-8,y,w+16,42,on)) {
 			if (importing) add_files(i);
-			else { lib.songs[selected].lists^=UINT64_C(1)<<i; save(); }
+			else {
+				for (int k=0;k<npicked;k++) {
+					uint64_t *lists=&lib.songs[picked[k]].lists;
+					*lists=on?*lists&~bit:*lists|bit;
+				}
+				save();
+			}
 			break;
 		}
 		vk_icon(ui.cv,!importing?VK_ICON_LIST:dir?VK_ICON_FOLDER:picking?VK_ICON_IMAGE:VK_ICON_NOTE,
@@ -711,10 +952,7 @@ static void draw_vinyl(int x,int y,int radius,int whole)
 {
 	int running=playing && active && !audio.stop && !audio.probe && !dragging && audio.position>audio.start;
 	int64_t heard=running?audio.position:position;
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC,&ts);
-	double now=ts.tv_sec+ts.tv_nsec*1e-9;
-	double elapsed=vinyl_position(&vinyl_clock,now,heard,duration,speed*.01,running);
+	double elapsed=vinyl_position(&vinyl_clock,seconds(),heard,duration,speed*.01,running);
 	vinyl(x,y,radius,elapsed*VINYL_RADIANS_PER_US/(speed*.01),duration?elapsed/duration:0,whole);
 	if (running) vwin_next_frame(ui.win);
 }
@@ -769,23 +1007,25 @@ int main(int argc,char **argv)
 	if (!home || !*home) return 1;
 	umask(0077);
 	int fd=instance(home,argc>1?argv[1]:NULL);
-	if (fd<0 || pipe(events)) return 1;
+	if (fd<0 || pipe(events) || pipe(work)) return 1;
 	struct vwin *w=vwin_create("V-Music","vmusic",1100,680,410,148,&ops,NULL);
-	if (!w || vwin_watch_fd(w,events[0],update,NULL) || vwin_watch_fd(w,fd,incoming,NULL)) return 1;
+	if (!w || vwin_watch_fd(w,events[0],update,NULL) || vwin_watch_fd(w,work[0],read_some,NULL) || vwin_watch_fd(w,fd,incoming,NULL)) return 1;
 	vui_init(&ui,w);
 	ui.caret_still=1;
 	writable=library_open(&lib,home);
 	dirty=!writable;
 	srand(time(NULL));
-	for (int i=0;i<lib.count;i++) inspect_song(&lib.songs[i],0);
+	if (lib.count) read_later(0);
 	if (lib.folders) watch_folders();
+	own_state(1,argc<=1);
 	if (argc>1) { if (import_path(argv[1],1)) save(); }
-	else if (lib.count) transport(0,0,0);
+	else if (current<0 && lib.count) transport(0,0,0);
 	vwin_run(w);
+	own_state(0,1);
 	if (active) { audio.stop=1; pthread_join(thread,NULL); }
 	close_output(0);
 	reset_covers();
-	if (dirty && writable) library_save(&lib);
+	if ((dirty || unsaved) && writable) library_save(&lib);
 	vwin_destroy(w);
 	return 0;
 }
