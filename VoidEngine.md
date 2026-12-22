@@ -1,6 +1,6 @@
 # VoidEngine
 
-**V-Music and V-Media pitch and tempo blueprint · 2026-12-22 · local m92**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-22 · local m93**
 
 Both apps offer **Normal** and **VoidEngine** for independent timing.
 V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
@@ -252,7 +252,7 @@ choosing the algorithm.
   records the plan and clipping tests, `f02ccb5` adds the offline lab,
   and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
   to inspect the exact control. Keep a separate build of it before tuning.
-- **Delivery** — part of m92, installed locally for the next start. See the
+- **Delivery** — part of m93, installed locally for the next start. See the
   [OS blueprint](BLUEPRINT.md) for generation status. Further research
   carries no approval to install another kit, publish or reboot.
 - **Scope** — preserve the saved quality flag and defaults. Keep formants

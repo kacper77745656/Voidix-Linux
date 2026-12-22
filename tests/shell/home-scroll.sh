@@ -1,5 +1,5 @@
 #!/bin/sh
-# Real Home in hh. Five finger samples per gesture, one notch per wheel event.
+# Real Home in hh. Five finger samples per gesture, one notch per wheel event. The stretch shows 90 to 120 ms after a gesture starts.
 set -eu
 B=${B:-$HOME/vwork/plain}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -12,7 +12,7 @@ cat > "$T/script" <<SCRIPT
 1800 move 110 480
 1950 shot $T/start.ppm
 2000 finger -18
-2060 shot $T/stretch.ppm
+2160 shot $T/stretch.ppm
 2900 shot $T/back.ppm
 3000 finger 3
 3200 shot $T/partial.ppm
@@ -23,7 +23,7 @@ cat > "$T/script" <<SCRIPT
 3900 key 107
 4100 shot $T/end.ppm
 4200 finger 18
-4260 shot $T/bottom.ppm
+4360 shot $T/bottom.ppm
 5100 shot $T/rest.ppm
 5200 key 102
 5400 shot $T/top.ppm

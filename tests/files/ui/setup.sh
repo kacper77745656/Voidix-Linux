@@ -46,8 +46,8 @@ command = /usr/bin/notes
 APP
 echo "files writer" > $W/froot/usr/share/voidix/trusted.d/own
 echo "notes" > $W/froot/etc/voidix/trusted
-# For the progress window and Cancel: BIG=1 adds a 2 GB (sparse) file to Documents.
-[ -n "$BIG" ] && truncate -s 2G $W/fhome/Documents/big.bin
+# For the progress window and Cancel: BIG=1 adds a 16 GB (sparse) file to Documents. A fast disk copies 2 GB before the click on Cancel.
+[ -n "$BIG" ] && truncate -s 16G $W/fhome/Documents/big.bin
 # MANY=1 adds a folder with 20000 files.
 [ -n "$MANY" ] && (mkdir -p $W/fhome/Many && cd $W/fhome/Many && seq 1 20000 | sed 's/^/file-/' | xargs touch)
 true

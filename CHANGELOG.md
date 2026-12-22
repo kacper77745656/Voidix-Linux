@@ -2,6 +2,13 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m93 (2026-12-22, local update for m84 and later)
+- Files keeps to the folder it was asked to work in. An app that swaps a folder in Downloads for a link while Files copies, shares or deletes no longer reaches anything outside it.
+- Writer, Spreadsheet and Database ask before they replace a file that something else changed since it was opened. Files with very long names can be saved.
+- A program that asks for a name and leaves without the answer no longer stops name lookups for everyone. One that sends without pause no longer blocks lookups or sound for the others.
+- A long text in a field stays inside its box, and typing in one field no longer moves the text in another.
+- Dragging files onto a place in the side column of Files keeps its name visible.
+
 ## m92 (2026-12-22, local update for m84 and later)
 - Windows have a soft shadow and a thin light edge. The active window's is deeper. Maximised and snapped windows have none.
 - Shut down, Restart and the power button ask first while a Writer, Spreadsheet, Database or V-Media document has unsaved changes. Save first goes through them one by one. A second press of the power button shuts down without saving.

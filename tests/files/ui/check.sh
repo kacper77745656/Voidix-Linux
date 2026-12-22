@@ -40,7 +40,7 @@ wantnot fi7 "Trash/archive.bin" "the Trash is empty"
 want fi7 "Documents/notes.txt f" "other files are untouched"
 
 run fi8 7 BIG=1
-want fi8 "Documents/big.bin f root:root 644 2147483648" "the big file is untouched"
+want fi8 "Documents/big.bin f root:root 644 17179869184" "the big file is untouched"
 wantnot fi8 "big (2).bin" "a cancelled copy leaves nothing behind"
 rm -f $V/work/fhome/Documents/big.bin
 
