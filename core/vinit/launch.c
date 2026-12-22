@@ -31,7 +31,9 @@
 #include <unistd.h>
 
 #define MAX_PER_SECOND 20
+#ifndef VAPP                             /* (tests/vinit/launch-tests.py builds with its own) */
 #define VAPP "/usr/lib/voidix/vapp"
+#endif
 
 static const char *apps_dir = "/usr/share/apps";
 

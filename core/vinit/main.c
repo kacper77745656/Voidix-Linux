@@ -509,9 +509,11 @@ static void start_ready(void)
 
 static void forward_output(struct service *s, int final)
 {
-	for (;;) {
+	/* At most 128 KB at a time (a full pipe is 64, so nothing of a service that ended is missed): a service that never stops
+	   printing must not keep process 1 from the other services, from starting apps or from shutting down. */
+	for (size_t got = 0; got < 128 * 1024;) {
 		ssize_t r = read(s->out, s->buf + s->buflen, sizeof s->buf - 1 - s->buflen);
-		if (r > 0) s->buflen += r;
+		if (r > 0) { s->buflen += r; got += (size_t)r; }
 		char *nl;
 		while ((nl = memchr(s->buf, '\n', s->buflen)) || s->buflen == sizeof s->buf - 1 || (final && s->buflen && r <= 0)) {
 			size_t len = nl ? (size_t)(nl - s->buf) : s->buflen;

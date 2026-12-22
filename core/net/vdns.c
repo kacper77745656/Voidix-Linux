@@ -734,7 +734,8 @@ int main(int argc, char **argv)
 				struct sockaddr_storage from;
 				socklen_t fl = sizeof from;
 				ssize_t k;
-				while ((k = recvfrom(fds[i], buf, sizeof buf, 0, (struct sockaddr *)&from, &fl)) > 0) {
+				/* (at most 64 at a time: a program that never stops asking must not keep the answers from the others) */
+				for (int left = 64; left > 0 && (k = recvfrom(fds[i], buf, sizeof buf, 0, (struct sockaddr *)&from, &fl)) > 0; left--) {
 					question(buf, k, fds[i], &from, fl, -1);
 					fl = sizeof from;
 				}
@@ -771,6 +772,7 @@ int main(int argc, char **argv)
 			while (c->fd >= 0 && c->inlen >= 2 && c->inlen >= 2 + get16(c->in)) {
 				size_t len = get16(c->in);
 				question(c->in + 2, len, -1, NULL, 0, i);
+				if (c->fd < 0) break;                   /* (it left without its answer: closed, nothing of it is kept) */
 				memmove(c->in, c->in + 2 + len, c->inlen - 2 - len);
 				c->inlen -= 2 + len;
 			}

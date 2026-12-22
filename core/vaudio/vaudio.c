@@ -650,7 +650,7 @@ static void midi_input(struct client *c,const struct va_msg *m)
 /* Read what a client sent. Returns 0, or -1 if it has gone (the client is dropped). */
 static void client_messages(struct client *c)
 {
-	for (;;) {
+	for (int left = 32; left > 0; left--) {             /* what is still there comes next time: an app that never stops sending must not hold up the others */
 		struct va_msg m;
 		ssize_t r = recv(c->fd, &m, sizeof m, MSG_DONTWAIT);
 		if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) { drop_client(c); return; }

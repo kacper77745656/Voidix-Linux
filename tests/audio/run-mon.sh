@@ -12,6 +12,7 @@ ok()  { echo "ok   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fail=$((fail+1)); }
 cc -O1 -Wall -Wextra -std=gnu11 -o "$T/vaudio" "$REPO/core/vaudio/vaudio.c" -lasound || exit 1
 cc -O1 -Wall -std=gnu11 -o "$T/mon" "$REPO/tests/audio/mon.c" || exit 1
+cc -O2 -Wall -Wextra -std=gnu11 -o "$T/flood" "$REPO/tests/audio/flood-tests.c" || exit 1
 cc -O1 -Wall -Wextra -std=gnu11 -I"$REPO/core" -o "$T/wavrec" "$REPO/tests/audio/wavrec.c" "$REPO/desktop/vapps/rec_sound.c" || exit 1
 python3 - "$T/pat.raw" <<'PY'
 import struct, sys
@@ -74,6 +75,11 @@ sleep 0.6
 "$T/mon" "$T/sock" play "$T/pat.raw"
 wait $L; wait $SP
 r=$(python3 "$REPO/tests/audio/wavcheck.py" "$T/rec.wav" "$T/out.raw" 0.5 0.8 2.1 2.4 2>&1) && ok "$r" || bad "wav: $r $(cat "$T/wavrec.txt")"
+
+# one app floods the mixer with messages: another app is still answered (2026-12-22)
+server --app testapp
+r=$("$T/flood" "$T/sock" 2>&1) && ok "$r" || bad "flood: $r"
+kill $SP 2>/dev/null; wait $SP 2>/dev/null
 
 echo "$pass ok, $fail failed"
 [ $fail = 0 ]

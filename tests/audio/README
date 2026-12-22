@@ -13,10 +13,11 @@ run-rec.sh    (20 checks) recording (2026-11-09): the mixer reads a counting fil
               (terminal) may record and is listed as "-"; switching the microphone off ends every recording at once; the
               microphone is opened only while someone records and released at once; recording and playing at the same time;
               hostile recording clients. Does not rebuild run.sh's files: run it right before run-test10.sh (run.sh deletes the recorder).
-run-mon.sh    (8 checks, natively on Voidix: no dev root) listening to the mix (VA_HELLO_MONITOR, 2026-12-19) for the Screen
+run-mon.sh    (9 checks, natively on Voidix: no dev root) listening to the mix (VA_HELLO_MONITOR, 2026-12-19) for the Screen
               Recorder: a trusted listener gets exactly the frames the speakers got, stamps move forward, the recording list
               names it, an app that is not trusted is refused, nothing playing gives nothing, rec_sound.c's WAV holds the sound
-              bit for bit (wavrec.c, wavcheck.py).
+              bit for bit (wavrec.c, wavcheck.py), and one app that floods the mixer with messages does not keep the answers
+              from another (flood-tests.c).
 ../vinit/socket-test.sh   (14 checks) vinit as process 1 starting vaudio on demand (`socket =` in the service file): waits
               "on demand", first connection starts it, second connection reaches the same process, it ends when idle and
               starts again, a crashing service is backed off, `vinit stop` / `start`, and the whole path with the real plug-in.

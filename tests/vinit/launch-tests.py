@@ -1,9 +1,11 @@
 #!/usr/bin/python3 -I
 """Tests of vinit's launch socket (core/vinit/launch.c) on the workspace: launchd.c runs the socket alone, as root, with a
 folder of .app files made here; requests come from root and from the user "nobody" (uid 65534), because the kernel's idea
-of who is asking decides which rights the started program gets.
+of who is asking decides which rights the started program gets. Root's requests normally go through the app sandbox (vapp);
+here they must not reach the real one:
+  gcc -O2 -DVAPP='"/nonexistent"' -Icore/vinit -o launchd tests/vinit/launchd.c core/vinit/launch.c core/vinit/service.c
 Usage: launch-tests.py PATH-TO-launchd"""
-import os, shutil, subprocess, sys, tempfile, time
+import os, pwd, shutil, subprocess, sys, tempfile, time
 
 LAUNCHD = sys.argv[1]
 ROOT = tempfile.mkdtemp(prefix="lat", dir="/tmp")
@@ -103,8 +105,13 @@ ok("it runs as the asker (uid and gid 65534), without extra groups", "uid 65534"
 ok("its arguments are split like a service's, quotes keep spaces", "args 3:%s/probe-nobody two words three" % OUT in t, t)
 ok("no new privileges can be gained", "NoNewPrivs:\t1" in t, t)
 ok("it starts in the user's home when there is one (else /)", "cwd /\n" in t, t)
+try:
+    who = pwd.getpwuid(65534)
+    who = (f"HOME={who.pw_dir}", f"USER={who.pw_name}")
+except KeyError:                                        # Voidix has no such user
+    who = ("HOME=/", "USER='?'")
 ok("it gets a small environment (HOME, USER, PATH, LANG, TZ, the shell's runtime folder and display) and nothing else",
-   all(k in t for k in ("HOME=/nonexistent", "USER=nobody", "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=Europe/London", "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0"))
+   all(k in t for k in (*who, "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=Europe/London", "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0"))
    and "LEAK_CHECK" not in t, t)
 fds = [l for l in t.splitlines() if l.startswith("fds ")]
 ok("it has only the three standard files open (no leaked descriptors)", fds and set(fds[0].split()[1:]) <= {"0", "1", "2", "3"}, fds)

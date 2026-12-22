@@ -3,6 +3,8 @@
 # DNS-over-TLS test server, vtime against chrony. Needs root (port 53) and
 # chrony unpacked in $WORK/nettest/chrony-root. The QEMU version, with the
 # programs running as their own users: tests/net/bench/run.sh.
+# Natively on Voidix, without the workspace: dhcp-tests.py, and flood-tests.c (one badly behaved program does not take the
+# name lookups away from the others; in a network of its own): flood-tests VDNS CA-FILE, both described in the files.
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=${WORK:-/home/claude/build}

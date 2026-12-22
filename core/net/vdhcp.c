@@ -477,7 +477,7 @@ int main(int argc, char **argv)
 		}
 		if (p[1].revents & POLLIN) {
 			ssize_t k;
-			while ((k = recv(pfd, buf, sizeof buf, 0)) > 0)
+			for (int left = 64; left > 0 && (k = recv(pfd, buf, sizeof buf, 0)) > 0; left--)      /* (the timers run between floods) */
 				if (state != S_DOWN) got_packet(buf, k);
 		}
 		if (deadline && now_ms() >= deadline) timer();
