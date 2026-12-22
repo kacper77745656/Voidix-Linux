@@ -63,6 +63,8 @@ struct ghost {
 	unsigned tex;                           /* its picture in GPU memory, r.w x r.h, drawn by the GPU (premultiplied) */
 	struct anim an;
 	struct rect shown;                      /* where it was drawn last */
+	float shadow;                           /* its shadow's strength (0: none) */
+	int radius;                             /* its corners (physical) */
 };
 
 struct frame_cb { struct wl_resource *res; struct wl_list link; };
@@ -243,6 +245,7 @@ struct window {
 	int restore_w, restore_h;               /* content size and top-left corner before maximise, snap or full screen */
 	int rx, ry, restore_set;
 	struct rect shown;                      /* the frame as last drawn (physical), so a move or resize repaints the old place too */
+	int shown_shadow;                       /* it had a shadow there */
 	struct wl_resource *deco;               /* zxdg_toplevel_decoration_v1, if the app asked for one */
 	int deco_csd;                           /* it asked to draw its own frame (client side); granted only with own_top */
 	struct window *parent;
@@ -521,6 +524,7 @@ struct srv {
 uint32_t srv_next_serial(struct srv *s);
 struct rect surface_phys_rect(const struct srv *s, const struct surface *sf);
 void srv_damage_phys(struct srv *s, struct rect r);
+struct rect shadow_rect(const struct srv *s, struct rect r);      /* r (physical) with the shadow round it */
 void srv_damage_surface_all(struct srv *s, const struct surface *sf);
 void surface_origin(const struct srv *s, const struct surface *sf, int *ox, int *oy);
 int surface_visible(const struct surface *sf);
@@ -606,6 +610,7 @@ void panel_window_changed(struct srv *s, struct surface *sf);   /* a surface com
 void panel_render(struct srv *s);                                                     /* all visible panels, bottom first */
 void panel_thumb_make(struct srv *s, struct window *w);       /* w->thumb: the window's picture at the size of a preview card */
 int panel_hit(struct srv *s, double lx, double ly, struct hit *h);                    /* 1: a panel's visible pixel is under the point */
+void panel_damage(struct panel *p, struct rect r);          /* repaint r (physical) and the panel's shadow round it */
 void panel_postcommit(struct surface *sf);                                            /* a panel surface was committed: apply set_position */
 void panel_surface_gone(struct surface *sf);
 void panel_animate(struct srv *s, uint32_t now);
@@ -669,6 +674,9 @@ void wm_start_move(struct srv *s, struct window *w);
 void wm_start_resize(struct srv *s, struct window *w, uint32_t edges);
 int wm_key(struct srv *s, unsigned code, int pressed);
 void wm_render_window(struct srv *s, struct window *w);    /* the body behind the picture */
+float window_shadow(const struct window *w);                /* how deep its shadow is: 0 for one that does not stand free */
+/* The shadow of a window that is drawn at f (physical) with opacity alpha; drawn before the window itself. */
+void wm_render_shadow(struct srv *s, const struct window *w, struct rect f, float alpha);
 void wm_render_dots(struct srv *s, struct window *w);
 int wm_super_drag(struct srv *s, struct hit *h);            /* Windows key held over a window: the press moves it */      /* the window buttons over its top-left corner, after the picture */
 void wm_render_overlays(struct srv *s);

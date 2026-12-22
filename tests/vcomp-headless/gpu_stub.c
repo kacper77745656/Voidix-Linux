@@ -202,6 +202,12 @@ static void solid(struct rect r, uint32_t c, int tl, int tr, int br, int bl)
 	}
 }
 void gpu_fill(struct gpu *g, struct rect r, uint32_t c, float a) { (void)g; (void)a; solid(r, c, 0, 0, 0, 0); }
+struct gpu *hh_gpu(struct srv *s, int w, int h) { static struct gpu fake; (void)s; (void)w; (void)h; return &fake; }
+int hh_real_shot(const char *file) { (void)file; return 0; }
+void hh_real_damage(struct rect r) { (void)r; }
+void hh_real_frame(void) {}
+void gpu_shadow(struct gpu *g, struct rect w, int d, int r, int m, float a) { (void)g; (void)w; (void)d; (void)r; (void)m; (void)a; }
+void gpu_rim(struct gpu *g, struct rect w, int r, float a) { (void)g; (void)w; (void)r; (void)a; }
 void gpu_rrect(struct gpu *g, struct rect r, uint32_t c, float a, int t, int u, int b, int l) { (void)g; (void)a; solid(r, c, t, u, b, l); }
 
 /* The headless scene tests use a flat backdrop. The real filter is tested with EGL. */

@@ -227,7 +227,7 @@ static int style(const struct srv *s) { return s->look.anim; }
 static void start_live_an(struct window *w, struct anim an)
 {
 	struct srv *s = w->srv;
-	if (w->an.active) srv_damage_phys(s, w->an_shown);
+	if (w->an.active) srv_damage_phys(s, shadow_rect(s, w->an_shown));
 	an.active = 1;
 	an.t0 = seat_now();
 	an.dur = s->anim_ms;
@@ -235,7 +235,7 @@ static void start_live_an(struct window *w, struct anim an)
 	struct strip st[STRIPS_MAX];
 	int a, n;
 	place(s, &w->an, window_frame_phys(s, w), live_here(s, w), an.t0, &a, st, &n, &w->an_shown);
-	srv_damage_phys(s, w->an_shown);
+	srv_damage_phys(s, shadow_rect(s, w->an_shown));
 }
 
 /* Fading in and rising a little (the Fade style). */
@@ -299,8 +299,10 @@ static void ghost_add_an(struct window *w, struct anim an)
 	place(s, &g->an, f, f, an.t0, &a, st, &n, &g->shown);
 	if (rect_empty(g->shown)) g->shown = f;
 	g->active = 1;
-	srv_damage_phys(s, f);
-	srv_damage_phys(s, g->shown);
+	g->shadow = window_shadow(w);
+	g->radius = window_corner_phys(s, w);
+	srv_damage_phys(s, shadow_rect(s, f));
+	srv_damage_phys(s, shadow_rect(s, g->shown));
 }
 
 /* The Fade style's snapshot: fading out from `a0`, moved from (dx0, dy0) to (dx0, dy1). */
@@ -319,7 +321,7 @@ static void stop_live(struct window *w, int *alpha, int *dx, int *dy, struct rec
 	if (w->an.kind != ANIM_SHIFT) *dx = *dy = 0;
 	if (w->an.kind == ANIM_GENIE) *alpha = 256;
 	*shown = w->an_shown;
-	srv_damage_phys(w->srv, w->an_shown);
+	srv_damage_phys(w->srv, shadow_rect(w->srv, w->an_shown));
 	w->an.active = 0;
 	w->an_shown = (struct rect){ 0, 0, 0, 0 };
 }
@@ -411,7 +413,7 @@ void srv_tick(struct srv *s)
 		int a;
 		struct rect shown;
 		int done = place(s, &w->an, window_frame_phys(s, w), live_here(s, w), now, &a, st, &n, &shown);
-		srv_damage_phys(s, w->an_shown);
+		srv_damage_phys(s, shadow_rect(s, w->an_shown));
 		if (done) {
 			w->an.active = 0;
 			w->an_shown = (struct rect){ 0, 0, 0, 0 };
@@ -420,7 +422,7 @@ void srv_tick(struct srv *s)
 		}
 		fading = 1;
 		w->an_shown = shown;
-		srv_damage_phys(s, w->an_shown);
+		srv_damage_phys(s, shadow_rect(s, w->an_shown));
 	}
 	if (!fading && s->gpu && s->gpu->scratch) gpu_scratch_free(s->gpu);   /* no window fades now: its picture is not needed */
 	for (int i = 0; i < ANIM_GHOSTS; i++) {
@@ -429,10 +431,10 @@ void srv_tick(struct srv *s)
 		int a;
 		struct rect shown;
 		int done = place(s, &g->an, g->r, g->r, now, &a, st, &n, &shown);
-		srv_damage_phys(s, g->shown);
+		srv_damage_phys(s, shadow_rect(s, g->shown));
 		if (done) { ghost_free(g); continue; }
 		g->shown = shown;
-		srv_damage_phys(s, g->shown);
+		srv_damage_phys(s, shadow_rect(s, g->shown));
 	}
 	srv_covered_tick(s);                              /* (after the animations: a window that has just stopped moving counts) */
 }
@@ -483,6 +485,14 @@ static void draw_strips(struct gpu *g, unsigned tex, float umax, float vmax, con
 	}
 }
 
+/* The shadow fades with its window; poured into its button (Flow) the window has no box to throw one: it goes at once. */
+static float shadow_alpha(const struct anim *an, uint32_t now, int a)
+{
+	if (an->kind != ANIM_GENIE) return (float)a / 256.0f;
+	float p = smoothf(linear(an, now));
+	return 1 - clampf((an->rev ? 1 - p : p) * 8);
+}
+
 /* The window is drawn where the animation puts it: off-screen into the scratch picture, as one picture on a transparent
    background, and then that picture is put on the screen, faded by the current opacity (Fade: moved by whole logical
    pixels; Scale and Flow: stretched, or poured in strips). */
@@ -494,7 +504,9 @@ void anim_render_window(struct srv *s, struct window *w)
 		int a, n;
 		struct rect bb, f = window_frame_phys(s, w);
 		place(s, &w->an, f, live_here(s, w), s->anim_now, &a, st, &n, &bb);
-		if (a <= 0 || !n || rect_empty(rect_intersect(bb, gpu_draw_area(g)))) return;
+		if (a <= 0 || !n || rect_empty(rect_intersect(shadow_rect(s, bb), gpu_draw_area(g)))) return;
+		wm_render_shadow(s, w, bb, shadow_alpha(&w->an, s->anim_now, a));
+		if (rect_empty(rect_intersect(bb, gpu_draw_area(g)))) return;
 		unsigned tex = gpu_scratch(g, f.w, f.h);
 		if (tex && gpu_target_picture(g, tex, f) == 0) {
 			srv_render_window_plain(s, w);
@@ -514,6 +526,7 @@ void anim_render_window(struct srv *s, struct window *w)
 	struct rect f = window_frame_phys(s, w);
 	unsigned tex = 0;
 	/* (not where this part of the frame draws: nothing to make off the screen; desktop review item 8) */
+	wm_render_shadow(s, w, f, (float)a / 256.0f);
 	if (rect_empty(rect_intersect(f, gpu_draw_area(g)))) { w->x = ox; w->y = oy; return; }
 	if (a < 256 && !rect_empty(f)) tex = gpu_scratch(g, f.w, f.h);
 	if (tex && gpu_target_picture(g, tex, f) == 0) {
@@ -540,6 +553,7 @@ void anim_render_ghosts(struct srv *s)
 		struct rect bb;
 		place(s, &g->an, g->r, g->r, s->anim_now, &a, st, &n, &bb);
 		if (a <= 0 || !n) continue;
+		if (g->shadow > 0) gpu_shadow(s->gpu, bb, LOOK_SHADOW_DROP * s->out.scale, g->radius, LOOK_SHADOW * s->out.scale, g->shadow * shadow_alpha(&g->an, s->anim_now, a));
 		draw_strips(s->gpu, g->tex, 1, 1, st, n, a);
 	}
 }

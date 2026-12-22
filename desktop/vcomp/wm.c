@@ -86,13 +86,29 @@ struct rect window_frame_phys(const struct srv *s, const struct window *w)
 void srv_damage_window(struct srv *s, struct window *w)
 {
 	struct rect now = window_frame_phys(s, w);
-	srv_damage_phys(s, w->shown);
-	srv_damage_phys(s, now);
+	int shadow = window_shadow(w) > 0;
+	srv_damage_phys(s, w->shown_shadow ? shadow_rect(s, w->shown) : w->shown);
+	srv_damage_phys(s, shadow ? shadow_rect(s, now) : now);
 	w->shown = now;
+	w->shown_shadow = shadow;
 	if (w->xw) xwl_window_changed(w);              /* an X11 window: the X server learns where it is now */
 }
 
 int window_corner_phys(const struct srv *s, const struct window *w) { return window_radius(w) * s->out.scale; }
+
+/* Dark windows over each other had no visible edge (2026-12-22). The active window's shadow is deeper. */
+float window_shadow(const struct window *w)
+{
+	if (w->x11_or || w->fullscreen || w->maximized || w->snap != SNAP_NONE) return 0;
+	return w->srv->active == w ? 0.72f : 0.50f;
+}
+
+void wm_render_shadow(struct srv *s, const struct window *w, struct rect f, float alpha)
+{
+	int k = s->out.scale;
+	if (window_shadow(w) > 0 && !rect_empty(rect_intersect(shadow_rect(s, f), gpu_draw_area(s->gpu))))
+		gpu_shadow(s->gpu, f, LOOK_SHADOW_DROP * k, window_corner_phys(s, w), LOOK_SHADOW * k, alpha * window_shadow(w));
+}
 
 /* Drawing, hover damage and input must agree on the space reserved by the app. */
 static struct rect dots_rect(const struct window *w)
@@ -132,8 +148,9 @@ void window_title_changed(struct window *w) { srv_changed(w->srv); }        /* n
 /* The dots are the set's colours on the active window and grey on the others. */
 void window_focus_changed(struct window *w)
 {
-	if (w && w->mapped && !w->minimized && w->xs && w->surf && surface_has_picture(w->surf) && window_has_dots(w))
-		damage_logical(w->srv, dots_rect(w));
+	if (!w || !w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return;
+	if (window_shadow(w) > 0) srv_damage_phys(w->srv, shadow_rect(w->srv, window_frame_phys(w->srv, w)));   /* (its shadow and edge change too) */
+	else if (window_has_dots(w)) damage_logical(w->srv, dots_rect(w));
 }
 
 /* ---- painting -------------------------------------------------------------------- */
@@ -206,14 +223,10 @@ void wm_render_window(struct srv *s, struct window *w)
 void wm_render_dots(struct srv *s, struct window *w)
 {
 	if (!w->mapped || w->minimized || !w->xs || !w->surf || !surface_has_picture(w->surf)) return;
-	/* A single physical pixel of separation on free-standing windows.
-	   Keep the top edge inside the picture and clear of the rounded corners. */
-	if (!w->x11_or && !w->fullscreen && !w->maximized && w->snap == SNAP_NONE) {
+	/* A single physical pixel of light inside the edge of a window that stands free. */
+	if (window_shadow(w) > 0) {
 		struct rect f = window_frame_phys(s, w);
-		int r = window_corner_phys(s, w);
-		struct rect edge = { f.x + r, f.y, f.w - 2 * r, 1 };
-		if (!rect_empty(rect_intersect(edge, gpu_draw_area(s->gpu))))
-			gpu_fill(s->gpu, edge, 0xffffff, 0.08f);
+		if (!rect_empty(rect_intersect(f, gpu_draw_area(s->gpu)))) gpu_rim(s->gpu, f, window_corner_phys(s, w), s->active == w ? 0.26f : 0.15f);
 	}
 	if (!window_has_dots(w)) return;
 	struct rect D = phys(s, dots_rect(w));

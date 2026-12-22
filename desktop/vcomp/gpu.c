@@ -313,7 +313,8 @@ int gpu_open(struct gpu *g, struct kms *k, char *err, size_t errn)
 	gpu_log("gpu: version %s", g->version);
 
 	if (load_program(&g->p_tex, gpu_vs_src, gpu_fs_tex_src) || load_program(&g->p_rr, gpu_vs_src, gpu_fs_rrect_src) ||
-	    load_program(&g->p_line, gpu_vs_src, gpu_fs_line_src) || load_program(&g->p_text, gpu_vs_src, gpu_fs_text_src)) {
+	    load_program(&g->p_line, gpu_vs_src, gpu_fs_line_src) || load_program(&g->p_shadow, gpu_vs_src, gpu_fs_shadow_src) ||
+	    load_program(&g->p_rim, gpu_vs_src, gpu_fs_rim_src) || load_program(&g->p_text, gpu_vs_src, gpu_fs_text_src)) {
 		snprintf(err, errn, "the shaders did not compile (see /run/vcomp-gpu.log)");
 		goto fail;
 	}
@@ -361,7 +362,7 @@ void gpu_close(struct gpu *g, struct kms *k, int keep_image)
 		if (g->surf) eglMakeCurrent(EGLDPY(g), (EGLSurface)g->surf, (EGLSurface)g->surf, (EGLContext)g->ctx);
 		if (g->surf && g->ctx) {
 			gpu_atlas_close(g);
-			struct gprog *ps[] = { &g->p_tex, &g->p_rr, &g->p_line, &g->p_text, &g->p_wallpaper };
+			struct gprog *ps[] = { &g->p_tex, &g->p_rr, &g->p_line, &g->p_text, &g->p_wallpaper, &g->p_shadow, &g->p_rim };
 			for (size_t i = 0; i < sizeof ps / sizeof ps[0]; i++) if (ps[i]->id) { glDeleteProgram(ps[i]->id); ps[i]->id = 0; }
 			if (g->scratch) { GLuint t = g->scratch; glDeleteTextures(1, &t); g->scratch = 0; }
 			if (g->fbo) { GLuint f = g->fbo; glDeleteFramebuffers(1, &f); g->fbo = 0; }
@@ -761,6 +762,46 @@ void gpu_rrect(struct gpu *g, struct rect r, uint32_t rgb, float alpha, int tl, 
 	glUniform4f(p->rad, (float)tl, (float)tr, (float)br, (float)bl);
 	set_color(p, rgb, alpha);
 	draw_quad(v);
+}
+
+/* The part of `out` outside `in` as four strips: a window's shadow painted under the whole window too took 2.2 ms of a
+   full-screen frame of two windows, and 0.2 ms so (measured 2026-12-22). */
+static void around(struct gpu *g, const struct gprog *p, struct rect box, struct rect out, struct rect in, int radius, float h, uint32_t rgb, float alpha)
+{
+	struct rect s[4] = { { out.x, out.y, out.w, in.y - out.y }, { out.x, in.y + in.h, out.w, out.y + out.h - in.y - in.h },
+	                     { out.x, in.y, in.x - out.x, in.h }, { in.x + in.w, in.y, out.x + out.w - in.x - in.w, in.h } };
+	gpu_use(g, p);
+	glUniform4f(p->box, (float)box.x, (float)box.y, (float)box.w, (float)box.h);
+	glUniform4f(p->rad, (float)radius, (float)radius, (float)radius, (float)radius);
+	glUniform1f(p->h, h);
+	set_color(p, rgb, alpha);
+	for (int i = 0; i < 4; i++) {
+		if (rect_empty(rect_intersect(s[i], gpu_draw_area(g)))) continue;
+		float v[16];
+		quad((float)s[i].x, (float)s[i].y, (float)(s[i].x + s[i].w), (float)(s[i].y + s[i].h), 0, 0, 1, 1, v);
+		draw_quad(v);
+	}
+}
+
+/* The largest box inside w that its round corners do not cut. */
+static struct rect inside_corners(struct rect w, int radius, int more)
+{
+	int c = radius * 3 / 10 + 1 + more;
+	if (2 * c >= w.w || 2 * c >= w.h) return (struct rect){ w.x + w.w / 2, w.y + w.h / 2, 0, 0 };
+	return (struct rect){ w.x + c, w.y + c, w.w - 2 * c, w.h - 2 * c };
+}
+
+void gpu_shadow(struct gpu *g, struct rect w, int drop, int radius, int reach, float alpha)
+{
+	if (rect_empty(w) || alpha <= 0) return;
+	struct rect box = { w.x, w.y + drop, w.w, w.h };
+	struct rect out = { box.x - reach, w.y - reach, w.w + 2 * reach, w.h + drop + 2 * reach };
+	around(g, &g->p_shadow, box, out, inside_corners(w, radius, 0), radius, (float)reach, 0, alpha);
+}
+
+void gpu_rim(struct gpu *g, struct rect w, int radius, float alpha)
+{
+	if (!rect_empty(w)) around(g, &g->p_rim, w, w, inside_corners(w, radius, 1), radius, 1, 0xffffff, alpha);
 }
 
 void gpu_fill(struct gpu *g, struct rect r, uint32_t rgb, float alpha)

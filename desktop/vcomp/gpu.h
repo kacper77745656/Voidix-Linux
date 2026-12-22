@@ -32,7 +32,7 @@ struct gpu {
 	int w, h;
 	char vendor[64], renderer[96], version[64], egl_version[48];
 	struct gbm_bo *shown, *queued;   /* the buffer on screen, and the one a page flip is bringing */
-	struct gprog p_tex, p_rr, p_line, p_text, p_wallpaper;
+	struct gprog p_tex, p_rr, p_line, p_text, p_wallpaper, p_shadow, p_rim;
 	int wallpaper_sampler;
 	unsigned long frames;
 	int linear;                      /* buffers made with the linear layout (fallback when the first layout cannot be shown) */
@@ -151,6 +151,10 @@ void gpu_backdrop(struct gpu *g, struct rect panel, int radius, int scale, float
 void gpu_draw_texture(struct gpu *g, unsigned tex, struct rect dst, int mode, float alpha);
 /* A rectangle of one colour (0xRRGGBB) with `alpha` (0 to 1). */
 void gpu_fill(struct gpu *g, struct rect r, uint32_t rgb, float alpha);
+/* The black shadow round box w (round corners `radius`), `drop` lower and reaching `reach` further; the light line, one pixel
+   wide, inside its edge. Neither draws where the window itself covers it. */
+void gpu_shadow(struct gpu *g, struct rect w, int drop, int radius, int reach, float alpha);
+void gpu_rim(struct gpu *g, struct rect w, int radius, float alpha);
 /* The same with rounded corners (radii in pixels: top left, top right, bottom right, bottom left), smooth edges. */
 void gpu_rrect(struct gpu *g, struct rect r, uint32_t rgb, float alpha, int tl, int tr, int br, int bl);
 /* A smooth line of the given thickness (pixels). */

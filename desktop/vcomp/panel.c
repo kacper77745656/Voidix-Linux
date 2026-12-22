@@ -30,12 +30,15 @@ static struct rect panel_phys(const struct panel *p, int dx, int dy)
 	return r;
 }
 
+/* Menus and cards have a shadow; the bar has none. */
+void panel_damage(struct panel *p, struct rect r) { srv_damage_phys(p->srv, p->layer == VOIDIX_SHELL_LAYER_BAR ? r : shadow_rect(p->srv, r)); }
+
 /* Repaint where the panel is drawn (call BEFORE it is made invisible, or when it has just become visible). */
 static void panel_damage_now(struct panel *p)
 {
-	srv_damage_phys(p->srv, p->an_shown);
+	panel_damage(p, p->an_shown);
 	p->an_shown = (struct rect){ 0, 0, 0, 0 };
-	srv_damage_phys(p->srv, panel_phys(p, 0, 0));
+	panel_damage(p, panel_phys(p, 0, 0));
 }
 
 /* ---- starting animations ------------------------------------------------------------------------- */
@@ -57,10 +60,10 @@ static void current_offset(const struct panel *p, int *alpha, int *dx, int *dy)
 static void begin_anim(struct panel *p, int a0, int a1, int dx0, int dy0, int dx1, int dy1, int ease_in)
 {
 	struct srv *s = p->srv;
-	srv_damage_phys(s, p->an_shown);
+	panel_damage(p, p->an_shown);
 	p->an = (struct anim){ .active = 1, .t0 = seat_now(), .dur = s->anim_ms, .a0 = a0, .a1 = a1, .dx0 = dx0, .dx1 = dx1, .dy0 = dy0, .dy1 = dy1, .ease_in = ease_in };
 	p->an_shown = panel_phys(p, dx0, dy0);
-	srv_damage_phys(s, p->an_shown);
+	panel_damage(p, p->an_shown);
 }
 
 /* A panel that has gone from the screen keeps no picture (review 2026-11): the compositor's copy of it and the copy in GPU memory
@@ -196,8 +199,8 @@ static void panel_resource_destroy(struct wl_resource *res)
 	if (!p) return;
 	struct srv *s = p->srv;
 	if (s->shell.grab == p) ungrab(s, p);
-	srv_damage_phys(s, p->an_shown);
-	srv_damage_phys(s, panel_phys(p, 0, 0));
+	panel_damage(p, p->an_shown);
+	panel_damage(p, panel_phys(p, 0, 0));
 	wl_list_remove(&p->link);
 	if (p->surf) { p->surf->panel = NULL; p->surf->role = ROLE_NONE; }
 	p->visible = 0;
@@ -229,7 +232,7 @@ void panel_surface_gone(struct surface *sf)
 	if (!p) return;
 	struct srv *s = p->srv;
 	if (s->shell.grab == p) s->shell.grab = NULL;
-	srv_damage_phys(s, p->an_shown);
+	panel_damage(p, p->an_shown);
 	p->an_shown = (struct rect){ 0, 0, 0, 0 };
 	p->an.active = 0;
 	p->surf = NULL;
@@ -622,6 +625,8 @@ void panel_render(struct srv *s)
 		float alpha = a >= 256 ? 1.0f : (float)a / 256.0f;
 		struct rect box = surface_phys_rect(s, p->surf);
 		int radius = backdrop_radius(s, p, box);
+		if (p->layer != VOIDIX_SHELL_LAYER_BAR && !rect_empty(rect_intersect(shadow_rect(s, box), gpu_draw_area(s->gpu))))
+			gpu_shadow(s->gpu, box, LOOK_SHADOW_DROP * s->out.scale, radius, LOOK_SHADOW * s->out.scale, 0.65f * alpha);
 		if (radius >= 0) gpu_backdrop(s->gpu, box, radius, s->out.scale, alpha);
 		srv_render_surface(s, p->surf, box, 0, alpha);
 		for (int i = 0; i < 8; i++) if (p->win_slot[i].w) render_window_slot(s, p, i, alpha);
@@ -657,15 +662,15 @@ void panel_animate(struct srv *s, uint32_t now)
 		if (!p->an.active) continue;
 		int a, dx, dy;
 		int done = anim_eval(&p->an, now, &a, &dx, &dy);
-		srv_damage_phys(s, p->an_shown);
+		panel_damage(p, p->an_shown);
 		if (done) {
 			p->an.active = 0;
 			p->an_shown = (struct rect){ 0, 0, 0, 0 };
-			srv_damage_phys(s, panel_phys(p, 0, 0));
+			panel_damage(p, panel_phys(p, 0, 0));
 			if (p->hiding) { p->hiding = 0; p->visible = 0; panel_forget_picture(p); }
 			continue;
 		}
 		p->an_shown = panel_phys(p, dx, dy);
-		srv_damage_phys(s, p->an_shown);
+		panel_damage(p, p->an_shown);
 	}
 }

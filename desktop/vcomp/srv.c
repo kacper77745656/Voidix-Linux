@@ -39,6 +39,13 @@ void srv_damage_phys(struct srv *s, struct rect r)
 	if (!rect_empty(r) && s->hooks.damage) s->hooks.damage(s->hooks.ctx, r);
 }
 
+struct rect shadow_rect(const struct srv *s, struct rect r)
+{
+	if (rect_empty(r)) return r;
+	int k = s->out.scale, m = LOOK_SHADOW * k;
+	return (struct rect){ r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m + LOOK_SHADOW_DROP * k };
+}
+
 /* ---- where a surface is on the screen ---------------------------------- */
 
 int surface_visible(const struct surface *sf)
@@ -265,6 +272,13 @@ void srv_render_window_plain(struct srv *s, struct window *w)
 	wm_render_dots(s, w);                                  /* the window buttons over its corner (apps without a top row) */
 }
 
+/* The same with its shadow, as it stands on the screen. */
+static void render_window(struct srv *s, struct window *w)
+{
+	wm_render_shadow(s, w, window_frame_phys(s, w), 1.0f);
+	srv_render_window_plain(s, w);
+}
+
 /* Skipping what cannot be seen. The topmost window that hides everything
    under it inside `clip` (physical pixels, the part of the screen this frame draws): shown as it is (not minimised, no
    animation), its picture opaque (no alpha channel, or the app's opaque region covering the clip, 2026-11-22), the clip clear
@@ -484,7 +498,7 @@ void srv_render_below(struct srv *s, struct window *upto)
 		if (w == upto) break;
 		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
 		if (w->an.active) anim_render_window(s, w);
-		else srv_render_window_plain(s, w);
+		else render_window(s, w);
 	}
 }
 
@@ -519,7 +533,7 @@ void srv_render(struct srv *s, struct window *from)
 		skip = 0;
 		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
 		if (w->an.active) anim_render_window(s, w);
-		else srv_render_window_plain(s, w);
+		else render_window(s, w);
 	}
 	anim_render_ghosts(s);                                    /* windows that are going away, fading out on top */
 	struct popup *p;
@@ -539,7 +553,7 @@ void srv_render_capture(struct srv *s, struct wl_client *skip)
 	wl_list_for_each_reverse(w, &s->windows, link) {
 		if (!w->mapped || !w->surf || w->minimized || !surface_has_picture(w->surf)) continue;
 		if (skip && w->surf->client == skip) continue;
-		srv_render_window_plain(s, w);
+		render_window(s, w);
 	}
 	struct popup *p;
 	wl_list_for_each_reverse(p, &s->popups, link)
@@ -1353,8 +1367,8 @@ static void apply_state(struct surface *s, struct pstate *ps, int roles)
 
 	struct rect neu = surface_phys_rect(srv, s);
 	if (!rect_eq(old, neu)) {
-		srv_damage_phys(srv, old);
-		srv_damage_phys(srv, neu);
+		if (s->panel) { panel_damage(s->panel, old); panel_damage(s->panel, neu); }
+		else { srv_damage_phys(srv, old); srv_damage_phys(srv, neu); }
 	} else if (changed && !rect_empty(neu)) {
 		if (full) srv_damage_phys(srv, neu);
 		else for (int i = 0; i < ndmg; i++) srv_damage_phys(srv, buf_to_phys(srv, s, dmg[i], neu));

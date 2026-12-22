@@ -36,6 +36,11 @@ static long now_ms(void)
 static uint32_t *canvas;
 
 const uint32_t *hh_tex(unsigned t, int *w, int *h);   /* gpu_stub.c, HH_GPU_TEX */
+/* gpu_stub.c: a stand-in for the GPU, and nothing for the others. gpu_real.c (the program hg): the computer's own GPU. */
+struct gpu *hh_gpu(struct srv *s, int w, int h);
+int hh_real_shot(const char *file);                   /* 1: it took the picture */
+void hh_real_damage(struct rect r);
+void hh_real_frame(void);
 
 static void blit(const struct surface *sf, int ox, int oy)
 {
@@ -324,6 +329,7 @@ static void run_step(struct step *st)
 		        srv_frame_watch_next_ms(srv, seat_now()));
 	}
 	else if (!strcmp(st->cmd, "rshot")) {               /* the windows and panels as vcomp's drawing code puts them (gpu_stub.c), physical px */
+		if (hh_real_shot(st->arg)) return;                    /* (hg: gpu_real.c) */
 		extern uint32_t *hh_rcanvas;
 		extern int hh_rw, hh_rh;
 		hh_rw = W; hh_rh = H;                               /* (W x H is the screen in physical pixels) */
@@ -472,6 +478,7 @@ static void hh_damage(void *ctx, struct rect r)
 {
 	(void)ctx;
 	if (r.w <= 0 || r.h <= 0) return;
+	hh_real_damage(r);
 	if (!dmg_any) dmg_now = r;
 	else {
 		int x0 = r.x < dmg_now.x ? r.x : dmg_now.x, y0 = r.y < dmg_now.y ? r.y : dmg_now.y;
@@ -517,6 +524,7 @@ static int on_tick(void *data)
 	(void)data;
 	long t = now_ms() - t0;
 	srv_tick(srv);
+	hh_real_frame();
 	dmg_tick(t);
 	if (!noframes && !srv->screen_away) srv_frame_done(srv, (uint32_t)t);
 	if (!srv->screen_away) srv_frame_watch(srv, seat_now(), watch_state, NULL);
@@ -557,7 +565,7 @@ int main(int argc, char **argv)
 	srv_set_debug(!getenv("HH_NO_DEBUG"));      /* the debug log and the "wm" lines the benches read (off by default in the real compositor) */
 	srv = srv_create(&out, &hooks, argv[1], argv[2]);
 	if (!srv) { fprintf(stderr, "hh: cannot start the server\n"); return 1; }
-	if (getenv("HH_FAKE_DMABUF") || getenv("HH_GPU_TEX")) { static struct gpu fake; srv_set_gpu(srv, &fake); }   /* protocol checks of linux-dmabuf; GPU path for shm pictures */
+	if (getenv("HH_FAKE_DMABUF") || getenv("HH_GPU_TEX")) { srv_set_gpu(srv, hh_gpu(srv, W, H)); }   /* protocol checks of linux-dmabuf; GPU path for shm pictures */
 	if (getenv("HH_ANIM") || !getenv("HH_LOOK")) srv_set_animation_ms(srv, getenv("HH_ANIM") ? atoi(getenv("HH_ANIM")) : 0);   /* (HH_LOOK alone: the look's speed) */
 	{   /* a look file's folder (animation style...); the tests place floating windows, so new windows open maximised (the
 	       look's "openmax", 1 by default since 2026-12-15) only with HH_OPENMAX */

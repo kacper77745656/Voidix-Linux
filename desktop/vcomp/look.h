@@ -76,6 +76,10 @@ enum { LOOK_ANIM_FLOW, LOOK_ANIM_SCALE, LOOK_ANIM_FADE, LOOK_ANIM_OFF };
 #define LOOK_INSET 13
 #define LOOK_GROUP 21
 #define LOOK_MARGIN 34
+/* The soft shadow of a window that stands free, and of the shell's menus: how far it reaches, and how much lower it lies
+   (logical pixels). */
+#define LOOK_SHADOW 40
+#define LOOK_SHADOW_DROP 8
 
 /* Width of a new floating window for a given height. Maximise, snap and
    user resize still own the actual geometry. */

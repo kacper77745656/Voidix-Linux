@@ -98,6 +98,38 @@ static const char gpu_fs_rrect_src[] =
 	"	gl_FragColor = vec4(u_color.rgb * u_color.a, u_color.a) * c;\n"
 	"}\n";
 
+/* A soft shadow round the box: half of the colour at its edge, nothing u_h away from it. */
+static const char gpu_fs_shadow_src[] =
+	GPU_FS_COMMON
+	"uniform vec4 u_box;\n"
+	"uniform vec4 u_rad;\n"
+	"uniform vec4 u_color;\n"
+	"uniform float u_h;\n"
+	"void main() {\n"
+	"	vec2 hs = u_box.zw * 0.5;\n"
+	"	vec2 q = abs(v_pos - u_box.xy - hs) - hs + vec2(u_rad.x);\n"
+	"	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_rad.x;\n"
+	"	float t = clamp(0.5 - d / u_h * 0.5, 0.0, 1.0);\n"
+	"	t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);\n"
+	"	gl_FragColor = vec4(u_color.rgb * u_color.a, u_color.a) * t;\n"
+	"}\n";
+
+/* A line u_h wide just inside the box's edge, brightest at the top. */
+static const char gpu_fs_rim_src[] =
+	GPU_FS_COMMON
+	"uniform vec4 u_box;\n"
+	"uniform vec4 u_rad;\n"
+	"uniform vec4 u_color;\n"
+	"uniform float u_h;\n"
+	"void main() {\n"
+	"	vec2 hs = u_box.zw * 0.5;\n"
+	"	vec2 q = abs(v_pos - u_box.xy - hs) - hs + vec2(u_rad.x);\n"
+	"	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_rad.x;\n"
+	"	float c = clamp(0.5 - d, 0.0, 1.0) - clamp(0.5 - d - u_h, 0.0, 1.0);\n"
+	"	c *= 1.0 - 0.55 * clamp((v_pos.y - u_box.y) / u_box.w, 0.0, 1.0);\n"
+	"	gl_FragColor = vec4(u_color.rgb * u_color.a, u_color.a) * c;\n"
+	"}\n";
+
 /* A smooth line: u_seg is (x0, y0, x1, y1), u_h the half thickness plus a half pixel (draw.c's draw_line_aa). */
 static const char gpu_fs_line_src[] =
 	GPU_FS_COMMON

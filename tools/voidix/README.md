@@ -12,6 +12,13 @@ sh tools/voidix/bd.sh plain
 
 The headless compositor reuses desktop objects. Rebuild the desktop after testing. Some tests also accept `HH` and `VA` for custom binary paths.
 
+`hh` replaces the GPU with a stand-in, so it cannot show blur, shadows or transparency. `hg` is the same compositor with the real drawing code on the computer's GPU, still without a display. After a change to drawing or to what is repainted, run:
+
+```sh
+sh tools/voidix/bhg.sh plain
+B=$HOME/vwork/plain sh tests/vcomp-headless/real-gpu.sh
+```
+
 ## Release checks
 
 1. Update package versions and source archives together. Keep the core Makefile version aligned with its recipe. Record user-visible changes in [the changelog](../../CHANGELOG.md).
