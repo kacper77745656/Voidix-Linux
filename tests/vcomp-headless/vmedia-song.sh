@@ -32,7 +32,7 @@ cat >"$T/script" <<END
 1100 click 790 465
 1270 chord 29 48
 1450 click 445 241
-1610 click 820 430
+1610 click 504 473
 1800 click 334 706
 1980 click 770 700
 2170 click 492 480

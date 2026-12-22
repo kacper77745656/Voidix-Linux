@@ -31,7 +31,7 @@ with wave.open(sys.argv[1],'wb') as w:
 PY
 cat >"$T/script" <<END
 490 rclick 540 344
-700 click 908 638
+700 click 625 660
 1120 click 806 242
 1350 click 462 670
 1580 click 865 193

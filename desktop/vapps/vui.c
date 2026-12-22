@@ -393,7 +393,7 @@ int vui_slider(struct vui *ui, struct vui_rect r, int *value, int max)
 	int id = reg(ui, r), hover, held, clicked;
 	state(ui, id, r, &hover, &held, &clicked);
 	int changed = 0, pad = S(ui, 8), track = r.w - 2 * pad;
-	if (held && track > 0) {
+	if ((held || clicked) && track > 0) {           /* (clicked: a tap is over before a picture sees it held) */
 		struct vui_rect sr = screen_rect(ui, r);
 		int v = (int)(((long long)(ui->mx - sr.x - pad) * max + track / 2) / track);
 		v = v < 0 ? 0 : v > max ? max : v;

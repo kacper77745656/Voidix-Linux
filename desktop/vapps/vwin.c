@@ -476,8 +476,9 @@ static void p_axis(void *data, struct wl_pointer *ptr, uint32_t t, uint32_t axis
 	struct vwin *w = p->pub;
 	(void)ptr;
 	w->ev_time = t;
-	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !w->ops->scroll) return;
-	w->ops->scroll(w, w->px, w->py, (int)(wl_fixed_to_double(v) * w->scale));
+	int d = (int)(wl_fixed_to_double(v) * w->scale);
+	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && w->ops->scroll) w->ops->scroll(w, w->px, w->py, d);
+	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL && w->ops->scroll_x) w->ops->scroll_x(w, w->px, w->py, d);
 }
 static void p_frame(void *d, struct wl_pointer *ptr) { (void)d; (void)ptr; }
 static void p_axis_source(void *d, struct wl_pointer *ptr, uint32_t s) { struct priv *p = d; (void)ptr; p->pub->scroll_wheel = s == WL_POINTER_AXIS_SOURCE_WHEEL; }

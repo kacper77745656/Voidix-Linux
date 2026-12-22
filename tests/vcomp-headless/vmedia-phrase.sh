@@ -30,7 +30,7 @@ cat >"$T/script" <<END
 1020 click 540 342
 1230 click 490 608
 1440 rclick 540 342
-1620 click 908 638
+1620 click 625 660
 1900 click 806 242
 2130 click 462 670
 2400 click 865 193

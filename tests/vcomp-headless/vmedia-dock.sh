@@ -35,19 +35,19 @@ cat >"$T/script" <<END
 1850 click 420 285
 2010 click 420 285
 2210 rclick 545 343
-2410 click 372 640
+2410 click 625 531
 2600 type verse
 2800 click 387 381
 3010 key 28
 3210 rclick 356 334
-3410 click 365 682
+3410 click 436 417
 3630 rclick 356 334
-3830 click 544 682
+3830 click 436 585
 4010 chord 29 44
 4230 chord 29 42 44
 4430 chord 29 44
 4640 rclick 545 343
-4840 click 570 638
+4840 click 625 600
 5300 chord 29 31
 5500 key 28
 6020 chord 29 17

@@ -213,7 +213,7 @@ vapps/vmedia.o: ../audio/lame.h
 vapps/vmedia: ../audio/libmp3lame.a
 endif
 endif
-vapps/vmedia.o: vapps/guitar_pick.h vapps/guitar_live.h vapps/guitar_panel.h vapps/guitar.h vapps/studio_mp3.h vapps/studio_loops.h vapps/studio_bank.h
+vapps/vmedia.o: vapps/guitar_pick.h vapps/studio_wave.h vapps/guitar_live.h vapps/guitar_panel.h vapps/guitar.h vapps/studio_mp3.h vapps/studio_loops.h vapps/studio_bank.h
 vapps/snip.o: vapps/rec_sound.h vapps/rec_video.h vapps/rec_mp4.h vapps/rec_flac.h
 vapps/rec_sound.o: vapps/rec_sound.c vapps/rec_sound.h $(VAUDIODIR)/vaudio/proto.h
 	$(CC) $(CPPFLAGS) -I$(VAUDIODIR) $(CFLAGS) $(WARN) -c -o $@ $<
@@ -225,7 +225,7 @@ vapps/stretch.o vapps/file_tags.o: vapps/%.o: vapps/%.cpp
 vapps/stretch.o: vapps/voidengine.h vapps/void_formants.h
 vapps/stretch.o vapps/music.o vapps/mediafx.o: vapps/stretch.h
 vapps/vmedia.o vapps/mediafx.o: vapps/mediafx.h
-vapps/music.o: vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
+vapps/music.o: vapps/music_text.h vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
 vapps/mediafx.o: vapps/music_timing.h
 vapps/music_library.o: vapps/music_library.h
 vapps/music.o vapps/music_audio.o: CPPFLAGS += $(MUSIC_CFLAGS)

@@ -56,7 +56,6 @@ struct arrangement {
 	const struct session *session;
 	const struct song *song;
 	Frame a,b;
-	int lane; /* -1 renders the master. Other lanes feed the waveform scanner. */
 	void (*update)(struct song *);
 	void (*level)(int track,int peak);
 	int click;
@@ -74,7 +73,7 @@ double step_sound(const struct session *,const struct sequence *,int k,int lengt
 void merge_repeats(struct song *,int track,int rate);
 double click_sample(Frame frame,int rate,int bpm,int beats);
 int retime(struct song *,int bpm,int beats);
-enum operation { TRIM, REMOVE, SPLIT, DUPLICATE, CROSSFADE, MOVE };
+enum operation { TRIM, REMOVE, SPLIT, DUPLICATE, CROSSFADE, MOVE, CLEAR /* REMOVE that leaves the gap */ };
 int arrange(struct song *,int track,int op,Frame amount);
 int split_clip(struct song *,int clip,Frame at);
 int add_track(struct song *,Frame frames,Frame at);
@@ -83,5 +82,7 @@ int arrange_double(void *,wave_sink,void *);
 int arrange_stream(void *,wave_sink,void *);
 int project_save(const char *,const struct session *,const struct song *);
 int project_load(const char *,struct session *,struct song *);
+int edits_save(const char *,const struct session *,const struct song *,const int from[TRACKS]);
+int edits_load(const char *,const struct session *full,int tracks,struct session *,struct song *);
 void release_sources(struct session *,int first,int end);
 #endif

@@ -53,7 +53,8 @@ static void guitar_panel(int w,int h)
 	if (live && guitar_limiting) strcpy(reading,"Limiting");
 	else if (live && key && guitar_sampled) snprintf(reading,sizeof reading,"%s%d",roots[key%12],key/12-1);
 	label(x,y+248,76,reading,14,live && guitar_limiting?C_DANGER:C_TEXT);
-	level_meter(x+76,y+256,608,13,live?guitar_peak:0);
+	int peak=live?guitar_peak:0;
+	level_meter(x+76,y+256,608,13,&peak,C_PANEL);
 	if (button(x,y+294,200,live?"Stop input":"Monitor",live?0:1,1)) {
 		if (live) cancel=1; else guitar_begin(0);
 	}

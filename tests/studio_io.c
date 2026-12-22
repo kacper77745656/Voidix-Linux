@@ -37,7 +37,7 @@ int main(void)
 	assert(readback.steps[0]==keys->steps[0] && readback.velocity[0]==93 && bpm==120 && beats==3);
 	assert(!truncate("notes.mid",18) && !read_midi("notes.mid",&readback,&bpm,&beats));
 	assert(!unlink("notes.mid"));
-	struct arrangement a={&d,&song,0,song.length,-1,NULL};
+	struct arrangement a={&d,&song,0,song.length,NULL};
 	struct cut cut={.length=song.length};
 	struct render render={&fmt,&cut,0,song.length,DEFAULT_FX,NULL,arrange_stream,&a};
 	assert(write_flac("mix.flac",&render)==1 && write_flac("mix.flac",&render)==-1);

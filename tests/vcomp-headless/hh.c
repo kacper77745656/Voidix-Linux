@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <errno.h>
@@ -464,6 +464,8 @@ static void run_step(struct step *st)
 		if (sscanf(st->arg, "%lf", &y) == 1) { for (int i = 0; i < 5; i++) srv_pointer_axis(srv, 0, y, 0, 0, (uint32_t)t + i * 8); srv_pointer_axis(srv, 0, 0, 0, 1, (uint32_t)t + 50); }
 	} else if (!strcmp(st->cmd, "wheel")) {
 		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, 0, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "fingers")) {                 /* two fingers on the touchpad: x y pixels */
+		if (sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_axis(srv, x, y, 0, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "noframes")) {                 /* 1: no frame callbacks from here on, as if the screen were stuck */
 		noframes = atoi(st->arg);
 	} else if (!strcmp(st->cmd, "quit")) quit = 1;

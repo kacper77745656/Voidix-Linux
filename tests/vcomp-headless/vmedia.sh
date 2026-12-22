@@ -56,14 +56,14 @@ cat <<'CONTEXT'
 1190 keyup 42
 1300 key 57
 1490 rclick 730 367
-1590 click 380 641
+1590 click 790 420
 1750 chord 29 44
 1950 chord 29 21
 CONTEXT
 else
 cat <<'EDITS'
-950 down 510 367
-1050 move 930 367
+950 down 510 290
+1050 move 930 290
 1150 up
 1300 key 57
 1550 key 111

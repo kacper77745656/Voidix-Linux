@@ -109,7 +109,7 @@ int arrange(struct song *s,int track,int op,Frame amount)
 			if (op==MOVE && !part(&next,c,a,b,amount)) return 0;
 		}
 	}
-	if (!changed || !next.n) return 0;
+	if (!changed || (!next.n && op!=REMOVE && op!=CLEAR)) return 0;
 	if (op==DUPLICATE) { next.a=b; next.b=b+(b-a); }
 	else if (op==MOVE) { next.a+=amount; next.b+=amount; }
 	else next.b=next.a=op==TRIM && s->tracks==1?0:a;
@@ -395,17 +395,17 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 	/* Delay and short, diffused room returns. Only allocate for a send or live mixing. */
 	int need=!!a->update,size=1+rate/4,head=0;
 	for (int i=0;i<=TRACKS;i++) need|=s->mixer[i].send || s->mixer[i].room;
-	double *delay=need && a->lane<0?calloc(4*size,sizeof(double)):NULL;
-	if (need && a->lane<0 && !delay) return 0;
+	double *delay=need?calloc(4*size,sizeof(double)):NULL;
+	if (need && !delay) return 0;
 	struct processor processors[TRACKS][SLOTS]={0};
 	double filter[TRACKS][2]={0};
 	int lines=0;
 	for (int id=0;id<TRACKS;id++) for (int j=0;j<SLOTS;j++)
-		if (a->lane<0 && (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY)) lines++;
+		if (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY) lines++;
 	float *rings=lines?calloc((size_t)lines*2*size,sizeof(float)):NULL;
 	if (lines && !rings) { free(delay); return 0; }
 	for (int id=0;id<TRACKS;id++) for (int j=0;j<SLOTS;j++)
-		if (a->lane<0 && (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY))
+		if (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY)
 			processors[id][j].line=rings+2*size*(--lines);
 	for (Frame pos=a->a;pos<a->b;) {
 		int n=a->b-pos>1024?1024:(int)(a->b-pos);
@@ -418,22 +418,22 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 		unsigned char buf[8192];
 		for (int j=0;j<=s->n;j++) {
 			int seq=j==s->n;
-			if (seq && (!pattern || a->lane>=0)) break;
+			if (seq && !pattern) break;
 			struct clip c=seq?(struct clip){.track=TRACKS,.len=s->length}:s->clips[j];
 			const struct sequence *sequence=seq?NULL:&s->sequence[c.track];
 			int instrument=sequence?sequence->instrument:AUDIO_TRACK;
 			int generated=seq || instrument,lane_timing=0;
 			if (instrument==BEAT_TRACK) for (int pad=0;pad<PADS;pad++) lane_timing|=sequence->lane_swing[pad];
 			const struct strip *m=&s->mixer[c.track];
-			if (a->lane>=0 ? c.track!=a->lane : m->mute || (solo && !m->solo)) continue;
+			if (m->mute || (solo && !m->solo)) continue;
 			if (pos+n<=c.at || pos>=c.at+c.len) continue;
 			int first=c.at>pos?c.at-pos:0, last=c.at+c.len<pos+n?c.at+c.len-pos:n;
 			const struct source *src=sources+(seq?0:c.track);
 			int bytes=(last-first)*src->stride;
 			if (!generated && pread(src->fd,buf,bytes,src->offset+(c.start+pos+first-c.at)*src->stride)!=bytes) { free(rings); free(delay); return 0; }
-			double gain=db(c.gain+(a->lane>=0?0:m->gain));
+			double gain=db(c.gain+m->gain);
 			struct sequence modulated;
-			if (!seq && a->lane<0 && m->enabled) {
+			if (!seq && m->enabled) {
 				modulated=*sequence;
 				sequence=&modulated;
 				modulated.attack=automate(m,6,pos,s->length,sequence->attack);
@@ -451,13 +451,9 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 				double level=gain, note=0;
 				if (rel<c.fadein) level*=(rel+0.5)/c.fadein;
 				if (c.len-rel<=c.fadeout) level*=(c.len-rel-0.5)/c.fadeout;
-				if (a->lane<0) {
-					Frame unit=rate*15, ticks=(pos+i)*s->bpm;
-					int step=ticks/unit%STEPS;
-					double f=(double)(ticks%unit)/unit;
-					int v=m->automation[step],w=m->automation[(step+1)%STEPS];
-					if (v || w) level*=1+(v+(w-v)*f)/100;
-				}
+				Frame beat=rate*15, ticks=(pos+i)*s->bpm;
+				int slot=ticks/beat%STEPS, v=m->automation[slot], w=m->automation[(slot+1)%STEPS];
+				if (v || w) level*=1+(v+(w-v)*((double)(ticks%beat)/beat))/100;
 				if (generated) {
 					Frame frame=c.start+rel;
 					double f;
@@ -488,12 +484,12 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 					double x=generated?note:sample32(p,src->bits)/2147483648.;
 					if (!generated && nc==1 && src->channels==2)
 						x=0.5*(x+sample32(p+src->bits/8,src->bits)/2147483648.);
-					if (seq || a->lane>=0) mix[i][k]+=x*level;
+					if (seq) mix[i][k]+=x*level;
 					else tracks[c.track][i][k]+=x*level;
 				}
 			}
 		}
-		for (int id=0;a->lane<0 && id<s->tracks;id++) {
+		for (int id=0;id<s->tracks;id++) {
 			const struct strip *m=s->mixer+id;
 			if (m->mute || (solo && !m->solo)) continue;
 			for (int i=0;i<n;i++) {
@@ -525,7 +521,7 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 			}
 		}
 		if (a->level) for (int i=0;i<s->tracks;i++) a->level(i,(int)fmin(100,peaks[i]*100));
-		double master=a->lane<0?db(s->master):1, echo=db(s->returns[0]),reverb=db(s->returns[1]);
+		double master=db(s->master), echo=db(s->returns[0]),reverb=db(s->returns[1]);
 		for (int i=0;i<n;i++) for (int ch=0;ch<nc;ch++) {
 			if (delay) {
 				int p=2*((head+i)%size)+ch;

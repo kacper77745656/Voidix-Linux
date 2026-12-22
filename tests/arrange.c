@@ -25,7 +25,7 @@ static int sink(void *ctx,const unsigned char *buf,int n)
 static void render(struct session *d,struct song *s)
 {
 	count=0;
-	struct arrangement a={d,s,0,s->length,-1,NULL};
+	struct arrangement a={d,s,0,s->length,NULL};
 	assert(arrange_stream(&a,sink,NULL) && count==s->length);
 }
 int main(void)
@@ -65,6 +65,11 @@ int main(void)
 	assert(arrange(&s,0,DUPLICATE,0) && s.length==6144);
 	render(&d,&s);
 	assert(!memcmp(got,got+4096,8192));
+	struct song hole=s;
+	hole.a=1024; hole.b=2048;
+	assert(arrange(&hole,0,CLEAR,0) && hole.length==6144 && hole.a==1024 && hole.b==1024);
+	render(&d,&hole);
+	assert(!got[2048] && !got[4095] && got[4096]==pcm[0]);
 	assert(arrange(&s,0,REMOVE,0) && s.length==4096);
 	s.a=2048;s.b=4096;
 	assert(arrange(&s,0,MOVE,512) && s.length==4608);
@@ -154,8 +159,31 @@ int main(void)
 	render(&d,&restored);
 	assert(!memcmp(before,got,count*4));
 	release_sources(&d,0,3);
+	/* Autosave: the edits alone, on top of a full copy whose recordings they share. Rows may be empty. */
+	struct session full,joined;
+	struct song edits,back;
+	assert(project_load("mixed.vmedia",&full,&edits) && edits.tracks==3);
+	int from[TRACKS]={-1,-1,2};
+	assert(edits_save("edits.vmedia",&full,&edits,from));
+	struct stat small,large;
+	assert(!stat("edits.vmedia",&small) && !stat("mixed.vmedia",&large) && small.st_size+16000<large.st_size);
+	assert(edits_load("edits.vmedia",&full,3,&joined,&back));
+	render(&joined,&back);
+	assert(!memcmp(before,got,count*4));
+	release_sources(&joined,0,3);
+	assert(!edits_load("edits.vmedia",&full,2,&joined,&back) && !edits_load("mixed.vmedia",&full,3,&joined,&back));
+	assert(!project_load("edits.vmedia",&joined,&back));
+	edits.a=0; edits.b=edits.length;
+	int clips=edits.n;
+	assert(arrange(&edits,2,CLEAR,0) && edits.n==clips-1);
+	for (int i=0;i<2;i++) { edits.a=0; edits.b=edits.length; assert(arrange(&edits,i,REMOVE,0)); }
+	assert(!edits.n && !edits.length && edits.tracks==3);
+	assert(project_save("empty.vmedia",&full,&edits)==1 && project_load("empty.vmedia",&joined,&back));
+	assert(!back.n && back.tracks==3 && !back.length);
+	release_sources(&joined,0,3); release_sources(&full,0,3);
+	assert(!unlink("edits.vmedia") && !unlink("empty.vmedia"));
 	assert(!unlink("mixed.vmedia"));
 	assert(!unlink("instruments.vmedia"));
 	assert(!unlink("test.vmedia") && !chdir("/") && !rmdir(dir));
-	puts("Arrangement, independent instruments, pointer split, mixer, automation and portable projects passed");
+	puts("Arrangement, independent instruments, pointer split, mixer, automation, autosaved edits and portable projects passed");
 }
