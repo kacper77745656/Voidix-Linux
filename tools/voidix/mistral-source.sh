@@ -1,12 +1,16 @@
 #!/bin/sh
 # Export only build inputs from the separate browser checkout. Run at the Voidix repo root.
+# Kits can be public, so the owner's name in comments and notes is left out.
 set -eu
 rev=8d43435d69ccbbe977127641526984cdb0301dfc
 dir=recipes/mistral
 file=$(sed -n 's/^source *= *//p' "$dir/info")
-tmp=$(mktemp "$dir/.source.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
-git -C "${MISTRAL_REPO:-$HOME/browser}" archive --prefix="${file%.tar.gz}/" "$rev" Makefile src NOT-OURS.md > "$tmp"
-gzip -n -c "$tmp" > "$dir/$file"
+name=${file%.tar.gz}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/mistral-source.XXXXXX")
+trap 'rm -rf "${tmp:?}"' EXIT
+repo=${MISTRAL_REPO:-$HOME/browser}
+git -C "$repo" archive --prefix="$name/" "$rev" Makefile src NOT-OURS.md | tar -xf - -C "$tmp"
+grep -rIl 'Kacper' "$tmp" | while read -r f; do sed -i "s/Kacper/the owner/g" "$f"; done
+tar -C "$tmp" --sort=name --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime="@$(git -C "$repo" log -1 --format=%ct "$rev")" -cf - "$name" | gzip -n -c > "$dir/$file"
 sum=$(sha256sum "$dir/$file" | cut -d' ' -f1)
 sed -i "s/^sha256 *=.*/sha256      = $sum/" "$dir/info"
