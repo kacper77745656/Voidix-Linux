@@ -20,6 +20,10 @@ struct input_handlers {
 	void (*button)(void *ctx, unsigned code, int pressed);    /* Linux BTN_* code */
 	void (*scroll)(void *ctx, double h, double v, int wheel, int stop); /* wheel: clicks (v120 / 120); else pixels.
 	                                                                     stop: fingers lifted, 1 = vertical, 2 = horizontal scrolling ended */
+	/* Two or more fingers move apart or together. begin, any number of moves, end. scale: compared to the begin. */
+	void (*pinch_begin)(void *ctx, int fingers);
+	void (*pinch)(void *ctx, double dx, double dy, double scale, double rotation);
+	void (*pinch_end)(void *ctx, int cancelled);
 	void (*key)(void *ctx, unsigned code, int pressed);       /* Linux KEY_* code */
 	void (*devices_changed)(void *ctx);
 };

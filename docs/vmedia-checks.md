@@ -22,6 +22,10 @@ Right-click the clip and lower its volume. Delete everything, then press
 Ctrl+Z until it is back. Repeat a move and a cut during playback and listen
 for the change on the spot.
 
+Pinch two fingers apart over a word in the song. It should stay under the pointer
+while the view gets closer, two or three times for one word. Pinch back until the
+whole song shows. Do the same with Ctrl and two fingers up and down.
+
 Drop a second song in. Drag it up onto the row of the first, half over it. Both
 waveforms should show and both songs play. Lower the volume of that row and
 listen for both getting quieter. Drag a row by its name above the other. Give the

@@ -4,7 +4,8 @@ Settings → About displays the kit name. Package versions track individual comp
 
 ## Next kit
 - V-Media: drag a clip from anywhere inside it, trim it at both ends and remove it, even the last one. Dragging with Ctrl makes a copy. Right-click a clip, a track or an empty row for a menu, which also sets the clip's volume.
-- V-Media zooms with −, +, Ctrl+scroll or the keys, down to single samples, and keeps your place while you edit. Close up, a cut lands exactly where you point.
+- Pinching with two fingers on the touchpad works. V-Media zooms around the pointer, and Chromium zooms the page.
+- V-Media also zooms with −, +, Ctrl+scroll or the keys, down to single samples, and keeps your place while you edit. Close up, a cut lands exactly where you point.
 - V-Media moves recordings from row to row by dragging, and puts rows in the order you want when you drag them by their names. Overlapping clips both show and both play. Projects with clips on other rows cannot be opened by m93 or older. All other projects still can.
 - Most V-Media edits work during playback, and undo and redo do too. Redo after deleting a track brings back the right recording.
 - V-Media uses about 2% of the CPU while playing. Its waveforms appear at once at any zoom.

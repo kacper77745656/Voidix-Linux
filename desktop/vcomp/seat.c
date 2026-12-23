@@ -778,6 +778,7 @@ void seat_finish(struct srv *s)
 void seat_surface_gone(struct srv *s, struct surface *sf)
 {
 	struct seat *st = &s->seat;
+	if (st->pinch == sf) srv_pinch_end(s, 1, seat_now());
 	if (st->ptr_focus == sf) { drop_cancel(s); st->ptr_focus = NULL; st->buttons_down = 0; }
 	if (st->kb_focus == sf) st->kb_focus = NULL;
 }

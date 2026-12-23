@@ -210,7 +210,19 @@ void input_dispatch(struct input *in)
 				          libinput_event_keyboard_get_key_state(k) == LIBINPUT_KEY_STATE_PRESSED);
 			break;
 		}
-		default:                       /* touch, gestures, tablets: not used yet */
+		case LIBINPUT_EVENT_GESTURE_PINCH_BEGIN:
+			if (in->h.pinch_begin) in->h.pinch_begin(in->ctx, libinput_event_gesture_get_finger_count(libinput_event_get_gesture_event(ev)));
+			break;
+		case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE: {
+			struct libinput_event_gesture *g = libinput_event_get_gesture_event(ev);
+			if (in->h.pinch) in->h.pinch(in->ctx, libinput_event_gesture_get_dx(g), libinput_event_gesture_get_dy(g),
+			                             libinput_event_gesture_get_scale(g), libinput_event_gesture_get_angle_delta(g));
+			break;
+		}
+		case LIBINPUT_EVENT_GESTURE_PINCH_END:
+			if (in->h.pinch_end) in->h.pinch_end(in->ctx, libinput_event_gesture_get_cancelled(libinput_event_get_gesture_event(ev)));
+			break;
+		default:                       /* touch, other gestures, tablets: not used yet */
 			break;
 		}
 		libinput_event_destroy(ev);

@@ -155,8 +155,9 @@ or MIDI file from Files. Open a .vmedia project in an empty window.
   plays on from that place. Left and Right move the playhead by one pixel, or one frame
   close up. Shift+Left and Shift+Right adjust the selection end. Home and End go to
   either end of the song. Esc clears the range.
-- Zoom with **−** and **+**, the same keys or Ctrl+scroll, which keeps the place under the
-  pointer. With a range selected, + shows it first. The closest view shows single samples.
+- Zoom by pinching on the touchpad, with **−** and **+**, the same keys or Ctrl+scroll.
+  Pinching and Ctrl+scroll keep the place under the pointer. With two fingers, up is
+  closer. One pinch out stops at the whole song. Pinching needs a kit after m93. With a range selected, + shows it first. The closest view shows single samples.
   Scroll sideways, Shift+scroll or drag the bar above the ruler to move along the song.
   F or **Fit** shows all of it. Close up, cuts and the playhead land where you point and
   hold to a grid line only when next to it.

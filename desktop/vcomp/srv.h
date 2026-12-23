@@ -133,6 +133,10 @@ long srv_frame_watch_next_ms(struct srv *s, uint32_t now);
    srv_key returns 1 if an app has the keyboard focus (the key went to it). */
 void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms);
 void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
+/* A pinch on the touchpad (gesture.c): scale is how far the fingers are apart compared to its begin. */
+void srv_pinch_begin(struct srv *s, int fingers, uint32_t time_ms);
+void srv_pinch_update(struct srv *s, double dx, double dy, double scale, double rotation, uint32_t time_ms);
+void srv_pinch_end(struct srv *s, int cancelled, uint32_t time_ms);
 void srv_pointer_axis(struct srv *s, double h, double v, int wheel, int stop, uint32_t time_ms);   /* stop: 1 vertical, 2 horizontal scrolling ended */
 int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
 int srv_has_keyboard_focus(const struct srv *s);

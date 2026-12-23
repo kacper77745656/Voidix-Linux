@@ -4,12 +4,13 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS pinch SCALE" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -466,7 +467,16 @@ static void run_step(struct step *st)
 		if (sscanf(st->arg, "%lf", &y) == 1) srv_pointer_axis(srv, 0, y, 1, 0, (uint32_t)t);
 	} else if (!strcmp(st->cmd, "fingers")) {                 /* two fingers on the touchpad: x y pixels */
 		if (sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_axis(srv, x, y, 0, 0, (uint32_t)t);
-	} else if (!strcmp(st->cmd, "noframes")) {                 /* 1: no frame callbacks from here on, as if the screen were stuck */
+	} else if (!strcmp(st->cmd, "pinch")) {                   /* two fingers move apart (SCALE > 1) or together in ten steps, then lift */
+		if (sscanf(st->arg, "%lf", &y) == 1) {
+			srv_pinch_begin(srv, 2, (uint32_t)t);
+			for (int i = 1; i <= 10; i++) srv_pinch_update(srv, 0, 0, pow(y, i / 10.0), 0, (uint32_t)t + i * 8);
+			srv_pinch_end(srv, 0, (uint32_t)t + 90);
+		}
+	} else if (!strcmp(st->cmd, "pinchbegin")) srv_pinch_begin(srv, 2, (uint32_t)t);   /* ... or step by step */
+	else if (!strcmp(st->cmd, "pinchto")) { if (sscanf(st->arg, "%lf", &y) == 1) srv_pinch_update(srv, 0, 0, y, 0, (uint32_t)t); }
+	else if (!strcmp(st->cmd, "pinchend")) srv_pinch_end(srv, 0, (uint32_t)t);
+	else if (!strcmp(st->cmd, "noframes")) {                 /* 1: no frame callbacks from here on, as if the screen were stuck */
 		noframes = atoi(st->arg);
 	} else if (!strcmp(st->cmd, "quit")) quit = 1;
 	else fprintf(stderr, "hh: bad script line: %s %s\n", st->cmd, st->arg);

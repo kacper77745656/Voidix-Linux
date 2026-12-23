@@ -23,7 +23,7 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 | What | Where | Used for | Licence | Replace? |
 |---|---|---|---|---|
 | Spleen 16x32 bitmap font (Frederic Cambus) | `core/lib/font_spleen16x32.c`, `LICENSE.spleen` | Text of the password screen, the rescue terminal (vterm) and the bitmap text the compositor draws itself (vcomp/draw.c, also linked into vshell) | BSD-2-Clause | small: draw our own 16x32 font (ASCII + the UK symbols) |
-| xdg-shell, xdg-decoration, linux-dmabuf, viewporter protocol files (wayland-protocols 1.49, copied unchanged) | `desktop/protocol/*.xml` with their licence files | The way every normal app talks to vcomp (windows, title bars, GPU buffers, scaled pictures) | MIT | keep: apps (GTK, Firefox, Mesa) speak exactly these; changing them breaks the apps |
+| xdg-shell, xdg-decoration, linux-dmabuf, viewporter, pointer-gestures protocol files (wayland-protocols 1.49, copied unchanged) | `desktop/protocol/*.xml` with their licence files | The way every normal app talks to vcomp (windows, title bars, GPU buffers, scaled pictures, pinching) | MIT | keep: apps (GTK, Firefox, Mesa) speak exactly these; changing them breaks the apps |
 | xwayland-shell-v1 protocol file (wayland-protocols 1.49, staging, copied unchanged; added 2026-11-12) | `desktop/protocol/xwayland-shell-v1.xml` + licence file | How Xwayland tells vcomp which of its Wayland surfaces shows which X11 window | MIT | keep: Xwayland speaks exactly this |
 | UK keyboard map text (made by xkbcommon from xkeyboard-config) | `desktop/vcomp/keymap_gb.c` | The keyboard map vcomp sends to every app | MIT (xkeyboard-config data) | small: write a shorter UK keymap by hand (it is a text format) |
 | MAX98390 speaker amplifier driver parts and speaker tuning tables (Kevin Cuperus' thesofproject/linux pull request #5616 and samsung-galaxy-book-linux-fixes) | `kernel/patches/0002-...patch` | All four speakers play (Linux 7.2 has no driver for them) | GPL-2.0 | the driver code: medium (already partly rewritten); the tuning tables: keep (speaker calibration data from the vendor) |
@@ -133,7 +133,7 @@ None of these run on a finished Voidix unless someone builds packages there (the
 Written by us, so not in the lists above, but the rules come from elsewhere. Changing these would break compatibility,
 so they stay as they are:
 - **LUKS2** disk format (vunlock, vterm, vdiskpw, luks-tool), Argon2id, AES-XTS.
-- **Wayland** wire protocol and xdg-shell / xdg-decoration / linux-dmabuf / viewporter / xwayland-shell (vcomp).
+- **Wayland** wire protocol and xdg-shell / xdg-decoration / linux-dmabuf / viewporter / pointer-gestures / xwayland-shell (vcomp).
 - **X11** window-manager conventions (ICCCM, EWMH: titles, closing, focus, states, moving) and the X clipboard (selections,
   TARGETS, INCR), in vcomp's X window manager.
 - **WPA2/WPA3 (SAE)**, the 4-way handshake and nl80211 (vwifi); **DHCP** with the anonymity profile (vdhcp; IPv6 addresses are made by the kernel); **DNS over TLS** (vdns);

@@ -16,6 +16,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "voidix-scroll-v1-client-protocol.h"
+#include "pointer-gestures-unstable-v1-client-protocol.h"
 #include "voidix-drop-v1-client-protocol.h"
 #include "look.h"
 #include <sys/inotify.h>
@@ -81,6 +82,9 @@ struct priv {
 	int broken;                       /* the connection to the compositor is gone */
 	int draw_tried;                   /* the picture asked for was tried in this turn (see vwin_loop_dispatch) */
 	struct voidix_scroll_v1 *scroll;  /* scrolling on the GPU (vwin_moved); NULL: the compositor has none */
+	struct zwp_pointer_gestures_v1 *gestures;  /* pinching (ops->pinch); NULL: the compositor has none, or the app does not care */
+	struct zwp_pointer_gesture_pinch_v1 *pinch;
+	double pinch_scale;               /* how far the fingers were apart at the last event, 1 = as at the begin */
 	int suspended;                    /* the compositor says the window cannot be seen (minimised; xdg-shell 6): no picture is
 	                                     kept or made until it can (review 2026-12-06: 19 MB for a hidden full-screen one) */
 	int touch[16][2], ntouch;         /* rows the app says it changed in this draw call (vwin_touched); ntouch < 0: any */
@@ -487,6 +491,40 @@ static void p_axis_discrete(void *d, struct wl_pointer *ptr, uint32_t a, int32_t
 static const struct wl_pointer_listener ptr_listener = { p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source,
 	p_axis_stop, p_axis_discrete };
 
+static void z_begin(void *data, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t t, struct wl_surface *s, uint32_t fingers)
+{
+	struct priv *p = data;
+	(void)g; (void)serial; (void)s; (void)fingers;
+	p->pub->ev_time = t;
+	p->pinch_scale = 1;
+}
+static void z_update(void *data, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t t, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t scale, wl_fixed_t rot)
+{
+	struct priv *p = data;
+	struct vwin *w = p->pub;
+	double now = wl_fixed_to_double(scale);
+	(void)g; (void)dx; (void)dy; (void)rot;
+	w->ev_time = t;
+	if (now <= 0 || p->pinch_scale <= 0 || now == p->pinch_scale) return;
+	double f = now / p->pinch_scale;
+	p->pinch_scale = now;
+	w->ops->pinch(w, w->px, w->py, f);
+}
+static void z_end(void *data, struct zwp_pointer_gesture_pinch_v1 *g, uint32_t serial, uint32_t t, int32_t cancelled)
+{
+	struct priv *p = data;
+	(void)g; (void)serial; (void)t; (void)cancelled;
+	p->pinch_scale = 0;
+}
+static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = { z_begin, z_update, z_end };
+
+static void pinch_start(struct priv *p)               /* (the pointer and the gestures come in any order) */
+{
+	if (!p->ptr || !p->gestures || p->pinch) return;
+	p->pinch = zwp_pointer_gestures_v1_get_pinch_gesture(p->gestures, p->ptr);
+	zwp_pointer_gesture_pinch_v1_add_listener(p->pinch, &pinch_listener, p);
+}
+
 /* ---- the keyboard ------------------------------------------------------------------------------------------------------ */
 
 static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size)
@@ -569,6 +607,7 @@ static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !p->ptr) {
 		p->ptr = wl_seat_get_pointer(seat);
 		wl_pointer_add_listener(p->ptr, &ptr_listener, p);
+		pinch_start(p);
 	}
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !p->kb) {
 		p->kb = wl_seat_get_keyboard(seat);
@@ -809,6 +848,10 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 	else if (!strcmp(iface, "voidix_drop_v1") && (p->pub->ops->drop || p->pub->ops->fallback)) {
 		p->drop = wl_registry_bind(reg, name, &voidix_drop_v1_interface, 1);
 		voidix_drop_v1_add_listener(p->drop, &drop_listener, p);
+	}
+	else if (!strcmp(iface, "zwp_pointer_gestures_v1") && p->pub->ops->pinch) {
+		p->gestures = wl_registry_bind(reg, name, &zwp_pointer_gestures_v1_interface, 1);
+		pinch_start(p);
 	}
 	else if (!strcmp(iface, "voidix_scroll_v1")) p->scroll = wl_registry_bind(reg, name, &voidix_scroll_v1_interface, 1);
 }
@@ -1090,7 +1133,7 @@ void vwin_destroy(struct vwin *w)
 	wl_surface_destroy(p->surf);
 	/* Our side of the other objects (the connection is closed next, so nothing needs to be sent for them): without this
 	   the memory checker reported ten of them at every exit of every app, and a real leak would have been lost among them. */
-	struct wl_proxy *rest[] = { (struct wl_proxy *)p->offer, (struct wl_proxy *)p->src, (struct wl_proxy *)p->dd, (struct wl_proxy *)p->kb,
+	struct wl_proxy *rest[] = { (struct wl_proxy *)p->pinch, (struct wl_proxy *)p->gestures, (struct wl_proxy *)p->offer, (struct wl_proxy *)p->src, (struct wl_proxy *)p->dd, (struct wl_proxy *)p->kb,
 		(struct wl_proxy *)p->ptr, (struct wl_proxy *)p->dm, (struct wl_proxy *)p->ddm, (struct wl_proxy *)p->seat, (struct wl_proxy *)p->wm,
 		(struct wl_proxy *)p->shm, (struct wl_proxy *)p->comp, (struct wl_proxy *)p->reg };
 	for (size_t i = 0; i < sizeof rest / sizeof rest[0]; i++) if (rest[i]) wl_proxy_destroy(rest[i]);

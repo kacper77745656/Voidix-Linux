@@ -22,6 +22,7 @@ struct vwin_ops {
 	void (*pointer)(struct vwin *w, int what, int x, int y, int button);     /* button: BTN_LEFT, BTN_RIGHT ... */
 	void (*scroll)(struct vwin *w, int x, int y, int dy);                    /* dy > 0: the content moves up (wheel down) */
 	void (*scroll_x)(struct vwin *w, int x, int y, int dx);                  /* sideways, dx > 0: the content moves left */
+	void (*pinch)(struct vwin *w, int x, int y, double factor);              /* two fingers on the touchpad; > 1: apart (closer), since the last call */
 	void (*key)(struct vwin *w, unsigned code, uint32_t ch, int mods);       /* a key press or repeat; ch: what it types, or 0 */
 	void (*timer)(struct vwin *w);                                           /* the time given to vwin_wake_at has come */
 	void (*resized)(struct vwin *w);                                         /* w->w, w->h changed (a draw follows) */

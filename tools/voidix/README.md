@@ -112,6 +112,10 @@ sh tests/vcomp-headless/vmedia-clips.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-clips.sh
 sh tests/vcomp-headless/vmedia-rows.sh
 HH_SCALE=2 sh tests/vcomp-headless/vmedia-rows.sh
+sh tests/vcomp-headless/vmedia-pinch.sh
+HH_SCALE=2 sh tests/vcomp-headless/vmedia-pinch.sh
+cc -Idesktop/vcomp tests/vcomp-headless/pinch-input.c -linput -o "$T/pinch-input"
+"$T/pinch-input"
 sh tests/vcomp-headless/vmedia-record.sh
 OVERDUB=1 sh tests/vcomp-headless/vmedia-record.sh
 ```

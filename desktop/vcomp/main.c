@@ -287,6 +287,30 @@ static void on_scroll(void *ctx, double h, double vv, int wheel, int stop)
 	srv_pointer_axis(v->srv, h, vv, wheel, stop, (uint32_t)mono_ms());
 }
 
+static void on_pinch_begin(void *ctx, int fingers)
+{
+	struct vcomp *v = ctx;
+	if (!v->active) return;
+	v->events++;
+	user_input(v);
+	srv_pinch_begin(v->srv, fingers, (uint32_t)mono_ms());
+}
+
+static void on_pinch(void *ctx, double dx, double dy, double scale, double rotation)
+{
+	struct vcomp *v = ctx;
+	if (!v->active) return;
+	v->events++;
+	user_input(v);
+	srv_pinch_update(v->srv, dx, dy, scale, rotation, (uint32_t)mono_ms());
+}
+
+static void on_pinch_end(void *ctx, int cancelled)
+{
+	struct vcomp *v = ctx;
+	srv_pinch_end(v->srv, cancelled, (uint32_t)mono_ms());   /* (also while another console is shown: the app must not wait for it) */
+}
+
 static void on_key(void *ctx, unsigned code, int pressed)
 {
 	struct vcomp *v = ctx;
@@ -850,7 +874,7 @@ int main(int argc, char **argv)
 	if (v->uev_fd < 0) fprintf(stderr, "vcomp: no device messages (%s): a TV plugged in later is not noticed\n", strerror(errno));
 	ext_check(v);
 
-	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_key, on_devices };
+	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_pinch_begin, on_pinch, on_pinch_end, on_key, on_devices };
 	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; srv_destroy(v->srv); gpu_close(&v->gpu, &v->kms, 1); kms_close(&v->kms); return 1; }
 	fprintf(stderr, "vcomp: input ready, %d devices\n", v->input.ndev);
 	v->changed = 1;

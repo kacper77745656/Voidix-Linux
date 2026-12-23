@@ -395,6 +395,8 @@ struct seat {
 	struct wl_list pointers, keyboards, data_devices;   /* the apps' resources */
 	double px, py;                          /* pointer, logical */
 	struct surface *ptr_focus;
+	struct wl_list pinches;                 /* the apps' pinch objects (gesture.c) */
+	struct surface *pinch;                  /* where the pinch going on began, NULL: none */
 	int buttons_down;
 	int suppress_release;                   /* a click that only closed popups: the release is not sent */
 	unsigned wm_grab;                       /* the compositor has the pointer: the button that began it (moving, resizing, a title-bar button) */
@@ -547,6 +549,7 @@ int viewport_init(struct srv *s);
 /* capture.c, seat.c, anim.c: screen pictures for the Snipping app */
 int capture_init(struct srv *s);
 int scroll_init(struct srv *s);                                                       /* scroll.c */
+int gesture_init(struct srv *s);                                                      /* gesture.c */
 int surface_tex_row(const struct surface *s, int y);
 int surface_tex_runs(const struct surface *s, int y0, int y1, int out[][3]);
 void capture_finish(struct srv *s);

@@ -28,6 +28,8 @@ desktop/vcomp/vcomp
 __pycache__/
 desktop/vcomp/xdg-shell-*
 desktop/vcomp/xdg-decoration-*
+desktop/vcomp/pointer-gestures-*
+desktop/vapps/pointer-gestures-*
 desktop/vcomp/voidix-shell-v1-*
 tests/wl/build/
 tests/vkit/build/

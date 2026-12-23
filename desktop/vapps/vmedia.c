@@ -2127,13 +2127,46 @@ static void scroll_x(struct vwin *w,int x,int y,int dx)
 	if (page==MAIN && DOC.tracks && right>left && !panning) pan(dx);
 }
 
+static int can_zoom(void) { return page==MAIN && DOC.tracks && right>left && stretching<0 && !panning; }
+
+static Frame frame_under(struct vwin *w,int x)
+{
+	return left+(Frame)((right-left)*fmax(0,fmin(1,(x-TRACK_X*w->scale)/(double)view_width())));
+}
+
+/* Fingers on the touchpad, pinching or scrolling with Ctrl. They move by less than a frame at a time when close: that adds
+   up. On the way out they stop at the whole song. Beyond it lies only empty room, for those who start again from there. */
+static void finger_zoom(struct vwin *w,int x,double factor)
+{
+	static double rest=1;
+	static uint32_t last;
+	static int stop;
+	if (w->ev_time-last>200) { rest=1; stop=0; }
+	last=w->ev_time;
+	if (factor<1) stop=0;
+	if (stop) return;
+	rest*=factor;
+	if (llround((right-left)*rest)==right-left) return;
+	int was=zoomed;
+	zoom(rest,frame_under(w,x)); rest=1;
+	stop=was && !zoomed;
+}
+
+static void pinch(struct vwin *w,int x,int y,double factor)
+{
+	(void)y;
+	if (can_zoom()) finger_zoom(w,x,1/(factor*factor));      /* a song is long: two or three pinches reach one word */
+}
+
 static struct sequence *track_sequence(void);
 static void scroll(struct vwin *w, int x, int y, int dy)
 {
-	if ((w->mods&(VW_CTRL|VW_SHIFT)) && page==MAIN && DOC.tracks && right>left && stretching<0 && !panning) {
+	if ((w->mods&(VW_CTRL|VW_SHIFT)) && can_zoom()) {
 		if (!(w->mods&VW_CTRL)) { pan(dy*(w->scroll_wheel?6:1)); return; }
-		double u=fmax(0,fmin(1,(x-TRACK_X*w->scale)/(double)view_width()));
-		zoom(pow(1.25,dy/(10.*w->scale)),left+(Frame)((right-left)*u)); return;
+		/* A wheel moves by 10 for each notch, a swipe by a few hundred. */
+		if (w->scroll_wheel) zoom(pow(1.25,dy/(10.*w->scale)),frame_under(w,x));
+		else finger_zoom(w,x,exp(dy/(100.*w->scale)));
+		return;
 	}
 	if (stretching>=0 || loop_drag>=0) return;
 	if (page==MAIN && panel==ROLL && track_sequence() && !collapsed && y>=(w->h/w->scale-footer(w->h/w->scale))*w->scale) {
@@ -4271,7 +4304,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 
 int main(int argc,char **argv)
 {
-	static const struct vwin_ops ops={.timer=recovery_timer,.draw=draw,.pointer=pointer,.scroll=scroll,.scroll_x=scroll_x,.key=key,.drop=drop,.close=closing,.moving=moving_parts};
+	static const struct vwin_ops ops={.timer=recovery_timer,.draw=draw,.pointer=pointer,.scroll=scroll,.scroll_x=scroll_x,.pinch=pinch,.key=key,.drop=drop,.close=closing,.moving=moving_parts};
 	struct vwin *w=vwin_create("V-Media","vmedia",LOOK_WIDTH(560),560,880,540,&ops,NULL);
 	if (!w || pipe(done) || vwin_watch_fd(w,done[0],finished,NULL)) return 1;
 	vui_init(&ui,w);
