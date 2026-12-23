@@ -1,5 +1,7 @@
 make -j"$JOBS" CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" build/plain/mistral
 install -Dm755 build/plain/mistral "$DEST/usr/bin/mistral"
+install -Dm644 src/paint/fonts/OFL.txt "$DEST/usr/share/licenses/mistral/OFL.txt"
+install -Dm644 NOT-OURS.md "$DEST/usr/share/licenses/mistral/NOT-OURS.md"
 mkdir -p "$DEST/usr/share/apps"
 cat > "$DEST/usr/share/apps/mistral.app" <<'APP'
 name     = Mistral

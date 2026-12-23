@@ -2,7 +2,7 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Next kit
+## m94 (2026-12-23, local update for m84 and later)
 - V-Media: drag a clip from anywhere inside it, trim it at both ends and remove it, even the last one. Dragging with Ctrl makes a copy. Right-click a clip, a track or an empty row for a menu, which also sets the clip's volume.
 - Pinching with two fingers on the touchpad works. V-Media zooms around the pointer, and Chromium zooms the page.
 - V-Media also zooms with −, +, Ctrl+scroll or the keys, down to single samples, and keeps your place while you edit. Close up, a cut lands exactly where you point.
@@ -12,6 +12,10 @@ Settings → About displays the kit name. Package versions track individual comp
 - V-Music: choose several songs with Shift or Ctrl and drag them onto a playlist or the queue. Click a column to sort. Albums play in track order. The arrow keys and Enter work in the list.
 - V-Music remembers the song, its place, the volume, shuffle and repeat. It skips a song whose file is gone, and Settings can find and remove such songs.
 - V-Music opens at once with many new songs and reads their tags while you use it. The search ignores accents.
+- Mistral 0.8 draws far more of real pages: gradients, rounded corners, shadows, transforms, sticky headers, flexible and grid layouts, and PNG, JPEG, GIF, WebP and SVG pictures.
+- Mistral runs the scripts of sites you allow on the real page, so buttons, menus and web apps on many sites respond. JavaScript stays off until you allow a site. An allowed site may also load scripts from other addresses, without cookies and with known trackers blocked.
+- Mistral loads faster by keeping connections open, stays logged in on more sites, reads pages in older text encodings and lines up code with its own code font.
+- Sites built from JavaScript modules (GitHub, MDN), and scripts that load data or store something, do not fully work in Mistral yet.
 
 ## m93 (2026-12-22, local update for m84 and later)
 - Files keeps to the folder it was asked to work in. An app that swaps a folder in Downloads for a link while Files copies, shares or deletes no longer reaches anything outside it.

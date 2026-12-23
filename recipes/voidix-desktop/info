@@ -1,9 +1,9 @@
 name        = voidix-desktop
-version     = 0.117
+version     = 0.118
 release     = 1
 description = Wayland compositor, shell, UI toolkit and desktop applications
 license     = TBD (Voidix); Spleen font BSD-2-Clause; protocol files MIT
-source      = voidix-desktop-0.117.tar.gz
-sha256      = 7b5cca4ddf2efbb011fc0ebf9a3129b356c806ea003a8ab1844a377bdf80434f
+source      = voidix-desktop-0.118.tar.gz
+sha256      = 5c1769c9350246cccea81a2cf6135d8249b607337aea6a6016444e9f59f68fd3
 needs       = inter-font mesa xwayland libxcb poppler libjpeg-turbo libva intel-media-driver util-linux-libs alsa-lib ffmpeg taglib gcc-libs
 build-needs = util-linux util-linux-libs libva libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2 alsa-lib ffmpeg lame taglib signalsmith-linear gcc-libs
