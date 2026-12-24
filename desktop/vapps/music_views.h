@@ -582,12 +582,13 @@ static void player(int w,int h,int small)
 	int bands=0;
 	for (int i=0;i<3;i++) bands+=knobs.tone[i]!=0;
 	for (int i=0;i<10;i++) bands+=knobs.gain[i]!=0;
+	for (int i=0;i<THIRDS;i++) bands+=knobs.fine[i]!=0;
 	for (int i=0;i<knobs.count;i++) bands+=knobs.peaks[i].gain!=0;
 	int eq=bands || knobs.preamp;
 	int fx=speed!=100 || (!tape && pitch) || knobs.wet || knobs.bass || knobs.width!=100 || knobs.mono;
 	char response[96]="Equalizer",effects[196]="Speed, pitch & effects",shift[40];
-	if (eq || knobs.bypass) snprintf(response,sizeof response,"EQ%s • preamp %+d dB • %d adjusted bands",
-		knobs.bypass?" bypassed":"",knobs.preamp,bands);
+	if (eq || knobs.bypass) snprintf(response,sizeof response,"EQ%s • preamp %+g dB • %d adjusted bands",
+		knobs.bypass?" bypassed":"",knobs.preamp*.1,bands);
 	snprintf(shift,sizeof shift,"%+d st",pitch);
 	if (fx) snprintf(effects,sizeof effects,"%.2fx, %s%s%s%s%s%s%s",speed*.01,tape?"Vinyl":shift,
 		quality && !tape?", VoidEngine":!tape?", Normal":"",quality && formants && pitch && !tape?", formants":"",

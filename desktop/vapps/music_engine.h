@@ -4,10 +4,15 @@
 #include "vaudio/limit.h"               /* core/vaudio/limit.h */
 
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
+/* Thirds of an octave, the usual centres. */
+static const int thirds[]={20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,
+	4000,5000,6300,8000,10000,12500,16000,20000};
+enum { THIRDS=31, PEAKS=20 };
+/* Levels of the equalizer are tenths of a dB, and Q is in tenths. */
 struct peak { int hz,gain,q; };
 struct controls {
-	int tone[3],gain[10],preamp,bypass,count;
-	struct peak peaks[8];
+	int tone[3],gain[10],fine[THIRDS],preamp,bypass,count;
+	struct peak peaks[PEAKS];
 	int bass,width,mono,room,wet,volume,normalize;
 };
 static struct controls knobs={.width=100,.volume=100,.room=45},live;
@@ -46,19 +51,19 @@ static void change_volume(void)
 	redraw();
 }
 
-struct biquad { double b0,b1,b2,a1,a2,z1[2],z2[2]; };
-static struct biquad coefficients(int hz,int db,int q,int rate)
+struct biquad { double b0,b1,b2,a1,a2,z1[2],z2[2]; int on; };
+static struct biquad coefficients(int hz,double db,double q,int rate)
 {
 	if (!db || hz*2>=rate) return (struct biquad){.b0=1};
 	double w=2*M_PI*hz/rate,a=pow(10,db/40.),alpha=sin(w)*5/q;
 	double scale=1/(1+alpha/a);
 	return (struct biquad){.b0=(1+alpha*a)*scale,.b1=-2*cos(w)*scale,.a1=-2*cos(w)*scale,
-	                        .b2=(1-alpha*a)*scale,.a2=(1-alpha/a)*scale};
+	                        .b2=(1-alpha*a)*scale,.a2=(1-alpha/a)*scale,.on=1};
 }
 
 /* Butterworth shelves. The low and high bands keep their requested
    gain all the way to the ends of the spectrum. */
-static struct biquad shelf(int hz,int db,int high,int rate)
+static struct biquad shelf(int hz,double db,int high,int rate)
 {
 	double w=2*M_PI*fmin(hz,.4*rate)/rate;
 	double a=pow(10,db/40.),c=cos(w),beta=sqrt(2*a)*sin(w);
@@ -71,27 +76,83 @@ static struct biquad shelf(int hz,int db,int high,int rate)
 		.b1=-2*a*(sign*(a-1)+(a+1)*c)*scale,
 		.b2=a*(numerator-beta)*scale,
 		.a1=2*(sign*(a-1)-(a+1)*c)*scale,
-		.a2=(denominator-beta)*scale
+		.a2=(denominator-beta)*scale,.on=1
 	};
 }
 
-enum { MAX_FILTERS=3+10+8+1 };
-
-static int filters(struct biquad *out,const struct controls *c,int rate)
+/* How much power a filter passes at a frequency given as cos and sin. */
+static double passed(const struct biquad *b,double c,double s)
 {
-	int n=0;
-	if (!c->bypass) {
-		if (c->tone[0]) out[n++]=shelf(200,c->tone[0],0,rate);
-		if (c->tone[1]) out[n++]=coefficients(1000,c->tone[1],7,rate);
-		if (c->tone[2]) out[n++]=shelf(5000,c->tone[2],1,rate);
-		for (int i=0;i<10;i++) if (c->gain[i]) out[n++]=coefficients(frequencies[i],c->gain[i],14,rate);
-		for (int i=0;i<c->count;i++) {
-			struct peak p=c->peaks[i];
-			out[n++]=coefficients(p.hz,p.gain,p.q,rate);
+	double x=(b->b0+b->b2)*c+b->b1,y=(b->b0-b->b2)*s,u=(1+b->a2)*c+b->a1,v=(1-b->a2)*s;
+	return (x*x+y*y)/(u*u+v*v);
+}
+
+/* One of the 31. A digital filter is squeezed towards half the sample rate; without a width that makes up for it the curve
+   would sag 4 dB between the top bands. */
+static struct biquad third(int hz,double db,int rate)
+{
+	double w=2*M_PI*hz/rate,half=asinh(.5/2.5);
+	return coefficients(hz,db,5/sinh(fmin(3,half*w/sin(w))),rate);
+}
+
+/* Bands a third of an octave apart spill into each other: ten sliders at +3 dB would add up to well over that. So the
+   filters are solved for, and the sound at each centre has the level its slider shows. */
+static void solve_thirds(struct biquad *out,const int *want,int rate)
+{
+	enum { N=THIRDS };
+	double c[N],s[N],level[N]={0},spill[N][N];
+	int any=0,n=0;
+	for (int i=0;i<N;i++) {
+		any|=want[i];
+		out[i]=(struct biquad){.b0=1};
+		if (thirds[i]*2<rate) n=i+1;
+		c[i]=cos(2*M_PI*thirds[i]/rate); s[i]=sin(2*M_PI*thirds[i]/rate);
+	}
+	if (!any) return;
+	for (int k=0;k<n;k++) {
+		struct biquad b=third(thirds[k],6,rate);
+		for (int i=0;i<n;i++) spill[i][k]=10*log10(passed(&b,c[i],s[i]))/6;
+	}
+	/* The spill grows almost evenly with the level, so a few corrections are enough. */
+	for (int round=0;round<4;round++) {
+		double m[N][N+1];
+		for (int i=0;i<n;i++) {
+			double now=0;
+			for (int k=0;k<n;k++) if (out[k].on) now+=10*log10(passed(out+k,c[i],s[i]));
+			memcpy(m[i],spill[i],n*sizeof(double));
+			m[i][n]=want[i]*.1-now;
+		}
+		for (int k=0;k<n;k++) for (int i=k+1;i<n;i++) {      /* every band is strongest at its own centre */
+			double f=m[i][k]/m[k][k];
+			for (int j=k;j<=n;j++) m[i][j]-=f*m[k][j];
+		}
+		for (int i=n-1;i>=0;i--) {
+			for (int j=i+1;j<n;j++) m[i][n]-=m[i][j]*m[j][n];
+			m[i][n]/=m[i][i];
+			level[i]=fmax(-24,fmin(24,level[i]+m[i][n]));
+			out[i]=third(thirds[i],level[i],rate);
 		}
 	}
-	if (c->bass) out[n++]=coefficients(90,c->bass,7,rate);
-	return n;
+}
+
+enum { MAX_FILTERS=3+10+THIRDS+PEAKS+1, GLIDE=1024 };
+
+/* Every band has a place of its own, so that turning one on or off leaves the memory of the others alone. */
+static int filters(struct biquad *out,const struct controls *c,int rate)
+{
+	int count=0;
+	for (int i=0;i<MAX_FILTERS;i++) out[i]=(struct biquad){.b0=1};
+	if (!c->bypass) {
+		if (c->tone[0]) out[0]=shelf(200,c->tone[0]*.1,0,rate);
+		if (c->tone[1]) out[1]=coefficients(1000,c->tone[1]*.1,7,rate);
+		if (c->tone[2]) out[2]=shelf(5000,c->tone[2]*.1,1,rate);
+		for (int i=0;i<10;i++) out[3+i]=coefficients(frequencies[i],c->gain[i]*.1,14,rate);
+		solve_thirds(out+13,c->fine,rate);
+		for (int i=0;i<c->count;i++) out[13+THIRDS+i]=coefficients(c->peaks[i].hz,c->peaks[i].gain*.1,c->peaks[i].q,rate);
+	}
+	out[MAX_FILTERS-1]=coefficients(90,c->bass,7,rate);
+	for (int i=0;i<MAX_FILTERS;i++) count+=out[i].on;
+	return count;
 }
 
 /* The audio worker owns the device, the outgoing overlap and all filter history. */
@@ -105,9 +166,9 @@ static struct engine {
 	struct stretch *stretch;
 	double gain,tempo,ratio;
 	struct controls applied;
-	struct biquad eq[MAX_FILTERS];
-	int bands,initialized;
-	double factor;
+	struct biquad eq[MAX_FILTERS],old[MAX_FILTERS];
+	int bands,initialized,glide;
+	double factor,from;
 	struct limit limit;
 	int lead;                            /* frames of the limiter's delay that are still empty */
 	float *room;
@@ -122,34 +183,48 @@ static int32_t clip_sample(double x)
 	return x>=INT32_MAX?INT32_MAX:x<=INT32_MIN?INT32_MIN:(int32_t)lrint(x);
 }
 
+static double through(struct biquad *b,double x,int ch)
+{
+	for (struct biquad *end=b+MAX_FILTERS;b<end;b++) {
+		if (!b->on) continue;
+		double y=b->b0*x+b->z1[ch];
+		b->z1[ch]=b->b1*x-b->a1*y+b->z2[ch];
+		b->z2[ch]=b->b2*x-b->a2*y;
+		x=y;
+	}
+	return x;
+}
+
 static void process_block(double *samples,int n)
 {
 	struct engine *e=&engine;
 	pthread_mutex_lock(&control_lock);
 	struct controls c=live;
 	pthread_mutex_unlock(&control_lock);
-	double from=e->factor,step=0;
 	int fresh=!e->initialized;
-	if (fresh || memcmp(&c,&e->applied,sizeof c)) {
+	if (fresh || (!e->glide && memcmp(&c,&e->applied,sizeof c))) {
+		/* Filters and level go over from the old ones to the new ones: a sudden change clicks. Each filter goes on
+		   with its own memory, also from one song to the next. */
+		memcpy(e->old,e->eq,sizeof e->old);
+		e->from=e->factor;
 		e->bands=filters(e->eq,&c,e->rate);
-		e->factor=c.volume*.01*pow(10,((c.normalize?e->gain:0)+(c.bypass?0:c.preamp))/20.);
+		for (int k=0;k<MAX_FILTERS;k++) if (e->eq[k].on) {
+			memcpy(e->eq[k].z1,e->old[k].z1,sizeof e->eq[k].z1);
+			memcpy(e->eq[k].z2,e->old[k].z2,sizeof e->eq[k].z2);
+		}
+		e->factor=c.volume*.01*pow(10,((c.normalize?e->gain:0)+(c.bypass?0:c.preamp*.1))/20.);
+		e->glide=fresh?0:GLIDE;
 		e->applied=c;
 		e->initialized=1;
-		if (!fresh) step=(e->factor-from)/n;    /* a new level glides over the block: a jump clicks */
 	}
-	if (!step) from=e->factor;
-	if (!e->bands && from==1 && !step && !c.wet && c.width==100 && !c.mono) return;
+	if (!e->bands && !e->glide && e->factor==1 && !c.wet && c.width==100 && !c.mono) return;
 	for (int i=0;i<n;i++) {
-		double v[2],factor=step?from+step*(i+1):from;
+		double v[2],left=e->glide?--e->glide/(double)GLIDE:0;
+		left*=left*(3-2*left);                      /* how much of the old settings is still there, without a corner */
 		for (int ch=0;ch<e->channels;ch++) {
-			double x=samples[i*e->channels+ch]*factor;
-			for (int k=0;k<e->bands;k++) {
-				struct biquad *b=e->eq+k;
-				double y=b->b0*x+b->z1[ch];
-				b->z1[ch]=b->b1*x-b->a1*y+b->z2[ch];
-				b->z2[ch]=b->b2*x-b->a2*y;
-				x=y;
-			}
+			double in=samples[i*e->channels+ch],x=in*e->factor;
+			if (e->bands) x=through(e->eq,x,ch);
+			if (left) x+=(through(e->old,in*e->from,ch)-x)*left;
 			if (c.wet && e->room) {
 				double echo=0;
 				for (int j=0;j<4;j++) {
@@ -183,6 +258,8 @@ static void close_output(int drain)
 	e->incoming=NULL; e->overlap=0;
 	e->pcm=NULL; e->tail=NULL; e->room=NULL;
 	e->stored=e->read=e->cursor=0;
+	memset(e->eq,0,sizeof e->eq);
+	e->bands=e->initialized=e->glide=0;
 	e->lead=LIMIT_AHEAD;
 	limit_reset(&e->limit,e->channels,e->rate?e->rate:48000);
 }
