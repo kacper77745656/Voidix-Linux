@@ -1,6 +1,7 @@
 #include <alsa/asoundlib.h>
 #include "stretch.h"
 #include "music_timing.h"
+#include "vaudio/limit.h"               /* core/vaudio/limit.h */
 
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
 struct peak { int hz,gain,q; };
@@ -107,6 +108,8 @@ static struct engine {
 	struct biquad eq[MAX_FILTERS];
 	int bands,initialized;
 	double factor;
+	struct limit limit;
+	int lead;                            /* frames of the limiter's delay that are still empty */
 	float *room;
 	int cursor;
 	AVFilterGraph *graph;
@@ -125,17 +128,21 @@ static void process_block(double *samples,int n)
 	pthread_mutex_lock(&control_lock);
 	struct controls c=live;
 	pthread_mutex_unlock(&control_lock);
-	if (!e->initialized || memcmp(&c,&e->applied,sizeof c)) {
+	double from=e->factor,step=0;
+	int fresh=!e->initialized;
+	if (fresh || memcmp(&c,&e->applied,sizeof c)) {
 		e->bands=filters(e->eq,&c,e->rate);
 		e->factor=c.volume*.01*pow(10,((c.normalize?e->gain:0)+(c.bypass?0:c.preamp))/20.);
 		e->applied=c;
 		e->initialized=1;
+		if (!fresh) step=(e->factor-from)/n;    /* a new level glides over the block: a jump clicks */
 	}
-	if (!e->bands && e->factor==1 && !c.wet && c.width==100 && !c.mono) return;
+	if (!step) from=e->factor;
+	if (!e->bands && from==1 && !step && !c.wet && c.width==100 && !c.mono) return;
 	for (int i=0;i<n;i++) {
-		double v[2];
+		double v[2],factor=step?from+step*(i+1):from;
 		for (int ch=0;ch<e->channels;ch++) {
-			double x=samples[i*e->channels+ch]*e->factor;
+			double x=samples[i*e->channels+ch]*factor;
 			for (int k=0;k<e->bands;k++) {
 				struct biquad *b=e->eq+k;
 				double y=b->b0*x+b->z1[ch];
@@ -176,6 +183,8 @@ static void close_output(int drain)
 	e->incoming=NULL; e->overlap=0;
 	e->pcm=NULL; e->tail=NULL; e->room=NULL;
 	e->stored=e->read=e->cursor=0;
+	e->lead=LIMIT_AHEAD;
+	limit_reset(&e->limit,e->channels,e->rate?e->rate:48000);
 }
 
 static int write_pcm(void *ctx,const double *data,int n)
@@ -198,7 +207,32 @@ static int write_audio(const double *data,int n)
 {
 	if (!n) return 1;
 	if (engine.stretch) return stretch_output(engine.stretch,data,n,write_pcm,&engine);
-	return write_pcm(&engine,data,n);
+	struct engine *e=&engine;
+	double block[2048];
+	while (n>0) {
+		int count=n>1024?1024:n;
+		memcpy(block,data,count*e->channels*sizeof *block);
+		limit_run(&e->limit,block,count);
+		int skip=e->lead<count?e->lead:count;
+		e->lead-=skip;
+		if (skip<count && !write_pcm(e,block+skip*e->channels,count-skip)) return 0;
+		data+=count*e->channels;
+		n-=count;
+	}
+	return 1;
+}
+
+/* What the limiter still holds, at the end of a song. */
+static int finish_limit(void)
+{
+	struct engine *e=&engine;
+	if (e->lead==LIMIT_AHEAD) return 1;
+	double rest[LIMIT_AHEAD*2]={0};
+	limit_run(&e->limit,rest,LIMIT_AHEAD);
+	int skip=e->lead;
+	e->lead=LIMIT_AHEAD;
+	limit_reset(&e->limit,e->channels,e->rate);
+	return write_pcm(e,rest+skip*e->channels,LIMIT_AHEAD-skip);
 }
 
 static int output_block(double *samples,int n)
@@ -244,7 +278,7 @@ static int output_block(double *samples,int n)
 	e->sent+=n;
 	snd_pcm_sframes_t delay=0;
 	if (snd_pcm_delay(e->pcm,&delay)<0 || delay<0 || delay>e->sent) delay=0;
-	delay+=stretch_pending(e->stretch);
+	delay+=e->stretch?stretch_pending(e->stretch):LIMIT_AHEAD-e->lead;
 	int64_t pos=audio.start+(e->sent-delay)*1e6*e->tempo/e->rate;
 	audio.position=pos;
 	if (pos-e->last>=80000) {
@@ -274,8 +308,10 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 	struct engine *e=ctx;
 	if (!e->pcm || e->rate!=rate || e->channels!=channels) {
 		if (e->overlap && !write_audio(e->incoming,e->overlap)) return 0;
+		if (e->pcm && !finish_limit()) return 0;
 		close_output(1);
 		e->rate=rate; e->channels=channels; sample_rate=rate;
+		limit_reset(&e->limit,channels,rate);
 		if (snd_pcm_open(&e->pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
 		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,200000)<0) { audio.error=no_output; return 0; }
 		e->room=calloc(rate*2,sizeof(float));
@@ -314,7 +350,7 @@ static void *run_player(void *data)
 	music_play(data);
 	if (!audio.stop && !audio.error &&
 	    (!audio_output(e,NULL,0,e->rate,e->channels) ||
-	     (e->stretch && !stretch_output(e->stretch,NULL,0,write_pcm,e))))
+	     !(e->stretch?stretch_output(e->stretch,NULL,0,write_pcm,e):!e->pcm || finish_limit())))
 		audio.error="Cannot finish audio processing.";
 	rendering=0;
 	stretch_close(e->stretch); e->stretch=NULL;

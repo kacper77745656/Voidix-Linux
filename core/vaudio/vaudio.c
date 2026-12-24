@@ -106,6 +106,7 @@ static int sink_fd = -1, sink32;
 static unsigned sink_chunk; /* test: simulate short hardware writes */
 static snd_pcm_format_t hw_format = SND_PCM_FORMAT_S16_LE;
 static int external_output, output_volume = 40, output_muted;
+static int64_t output_gain = -1;             /* software volume in millionths as the last frame had it; -1 = start at the right one */
 static int volume_fd = -1, hotplug_fd = -1;
 static unsigned pending_frames, pending_offset;
 static int pending_playing;
@@ -344,6 +345,7 @@ static int hw_open_name(const char *name)
 	    (e = snd_pcm_sw_params(p, sw)) < 0 ||
 	    (e = snd_pcm_prepare(p)) < 0) { snd_pcm_close(p); return e; }
 	pcm = p;
+	output_gain = -1;
 	hw_period = (unsigned)ps;
 	say("vaudio: output opened (%s, %s, %d significant bits, period %lu frames, buffer %lu)\n",
 	    name, snd_pcm_format_name(hw_format), snd_pcm_hw_params_get_sbits(hw), (unsigned long)ps, (unsigned long)bs);
@@ -415,7 +417,18 @@ static int32_t sample24(int32_t v)
 static int16_t sample16(int32_t v)
 {
 	int64_t rounded = ((int64_t)v + 32768) >> 16;
-	return rounded > 32767 ? 32767 : (int16_t)rounded;
+	return rounded > 32767 ? 32767 : rounded < -32768 ? -32768 : (int16_t)rounded;
+}
+
+/* For a 16-bit device: what does not fit in 16 bits turns into faint even noise (triangular dither) instead of
+   distortion that follows the music. Samples that fit, silence included, stay as they are. */
+static int16_t dither16(int32_t v)
+{
+	static uint32_t seed = 0x9e3779b9;
+	if (!(v & 0xffff)) return sample16(v);
+	seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+	int64_t w = (int64_t)v + (int32_t)(seed & 0xffff) - (int32_t)(seed >> 16);
+	return sample16(w > INT32_MAX ? INT32_MAX : w < INT32_MIN ? INT32_MIN : (int32_t)w);
 }
 
 /* Write only what the device accepted. The caller retains the rest of the
@@ -443,16 +456,20 @@ static int be_write(const int32_t *buf, unsigned frames)
 		return (int)frames;
 	}
 	/* The onboard codec implements Master volume in hardware. USB and HDMI
-	   may have no such control. Apply the system volume before conversion. */
+	   may have no such control. Apply the system volume before conversion, and
+	   glide to a new one (10 ms from end to end): a jump clicks. */
 	int64_t gain = external_output ? (output_muted ? 0 : output_volume * output_volume * output_volume) : 1000000;
+	enum { GLIDE = 1000000 / 480 };
+	int64_t from = output_gain < 0 ? gain : output_gain, now = from;
 	for (unsigned i = 0; i < frames * 2; i++) {
-		int32_t sample = (int32_t)((int64_t)buf[i] * gain / 1000000);
+		if (!(i & 1) && now != gain) now = now < gain ? (gain - now > GLIDE ? now + GLIDE : gain) : now - gain > GLIDE ? now - GLIDE : gain;
+		int32_t sample = (int32_t)((int64_t)buf[i] * now / 1000000);
 		if (hw_format == SND_PCM_FORMAT_S32_LE) out.i32[i] = sample;
 		else if (hw_format == SND_PCM_FORMAT_S24_LE) out.i32[i] = sample24(sample);
 		else if (hw_format == SND_PCM_FORMAT_S24_3LE) {
 			uint32_t v = (uint32_t)sample24(sample);
 			out.packed[3 * i] = v; out.packed[3 * i + 1] = v >> 8; out.packed[3 * i + 2] = v >> 16;
-		} else out.i16[i] = sample16(sample);
+		} else out.i16[i] = dither16(sample);
 	}
 	snd_pcm_sframes_t n = snd_pcm_writei(pcm, &out, frames);
 	if (n == -EPIPE) {
@@ -461,7 +478,10 @@ static int be_write(const int32_t *buf, unsigned frames)
 		n = snd_pcm_writei(pcm, &out, frames);
 	}
 	if (n == -EAGAIN || n == -EINTR) return 0;
-	return n < 0 ? -1 : (int)n;
+	if (n < 0) return -1;
+	int64_t moved = n * GLIDE;                                      /* only as far as the frames the device took */
+	output_gain = from < gain ? (gain - from > moved ? from + moved : gain) : from - gain > moved ? from - moved : gain;
+	return (int)n;
 }
 
 static unsigned be_latency(void)

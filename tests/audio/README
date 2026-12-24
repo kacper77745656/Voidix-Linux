@@ -18,6 +18,11 @@ run-mon.sh    (9 checks, natively on Voidix: no dev root) listening to the mix (
               names it, an app that is not trusted is refused, nothing playing gives nothing, rec_sound.c's WAV holds the sound
               bit for bit (wavrec.c, wavcheck.py), and one app that floods the mixer with messages does not keep the answers
               from another (flood-tests.c).
+rate.sh       (13 checks, natively on Voidix) sound quality of the rate conversion: tones at 22.05 to 96 kHz through the real
+              plug-ins and mixer keep their level, false tones stay below -110 dBFS, sound above the new range is filtered
+              out and 48 kHz passes untouched (rate.c). PLUGINS=DIR and CONFIG=FILE test packaged files.
+limit.c       the peak limiter: bit for bit up to full scale, never above it, both channels together. output.c: packing, volume
+              glide and dither for USB and HDMI. The compile lines are at the top of each file.
 ../vinit/socket-test.sh   (14 checks) vinit as process 1 starting vaudio on demand (`socket =` in the service file): waits
               "on demand", first connection starts it, second connection reaches the same process, it ends when idle and
               starts again, a crashing service is backed off, `vinit stop` / `start`, and the whole path with the real plug-in.

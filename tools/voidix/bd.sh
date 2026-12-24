@@ -19,7 +19,7 @@ cp_tree() { # SRC DST: copy the tree, keep modification times (so make rebuilds 
 cp_tree "$R/desktop" "$W/desktop" || exit 1
 tar -C "$R/core/lib" -cf - . | tar -C "$W/core/lib" -xf -
 cp "$R/core/vterm/term.c" "$R/core/vterm/term.h" "$W/core/vterm/"
-cp -p "$R/core/vaudio/proto.h" "$W/core/vaudio/"
+cp -p "$R/core/vaudio/proto.h" "$R/core/vaudio/limit.h" "$W/core/vaudio/"
 tar -C "$R/tests" -cf - . | tar -C "$W/tests" -xf -
 case $MODE in
 asan) CF="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"; LF="-fsanitize=address,undefined" ;;

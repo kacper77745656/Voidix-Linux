@@ -65,6 +65,8 @@ HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
 python3 tests/vcomp-headless/vmusic-library.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic-library.py
 sh tests/vcomp-headless/vmusic-mixer.sh
+sh tests/vcomp-headless/vmusic-level.sh
+sh tests/audio/rate.sh
 cc -O2 -Idesktop/vapps tests/music-vinyl.c -lm -o /tmp/music-vinyl-check
 /tmp/music-vinyl-check
 python3 tests/vcomp-headless/vmusic-vinyl.py

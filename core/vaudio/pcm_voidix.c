@@ -127,20 +127,11 @@ static snd_pcm_sframes_t vp_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel
 	uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
 	if (w + size - p > vp->frames) return -EAGAIN;                  /* cannot happen (the buffer is never larger than the ring) */
 	const char *src = (const char *)areas->addr + ((uint64_t)areas->first + (uint64_t)areas->step * offset) / 8;
-	int32_t *dst = (int32_t *)((char *)r + VA_HDR);
+	char *dst = (char *)r + VA_HDR;
 	uint32_t pos = (uint32_t)(w % vp->frames);
 	size_t first = vp->frames - pos < size ? vp->frames - pos : size;
-	if (io->format == SND_PCM_FORMAT_S32_LE) {
-		memcpy(dst + 2 * (size_t)pos, src, first * VA_FRAME32);
-		if (size > first) memcpy(dst, src + first * VA_FRAME32, (size - first) * VA_FRAME32);
-	} else {
-		const int16_t *in = (const int16_t *)src;
-		for (snd_pcm_uframes_t i = 0; i < size; i++) {
-			size_t index = 2 * ((pos + i) % vp->frames);
-			dst[index] = (int32_t)in[2 * i] * 65536;
-			dst[index + 1] = (int32_t)in[2 * i + 1] * 65536;
-		}
-	}
+	memcpy(dst + (size_t)pos * VA_FRAME32, src, first * VA_FRAME32);
+	if (size > first) memcpy(dst, src + first * VA_FRAME32, (size - first) * VA_FRAME32);
 	atomic_store(&r->written, w + size);
 	return (snd_pcm_sframes_t)size;
 }
@@ -384,13 +375,14 @@ SND_PCM_PLUGIN_DEFINE_FUNC(voidix)
 	}
 	static const unsigned access_list[] = { SND_PCM_ACCESS_MMAP_INTERLEAVED, SND_PCM_ACCESS_RW_INTERLEAVED };
 	static const unsigned access_rec[] = { SND_PCM_ACCESS_RW_INTERLEAVED };
-	static const unsigned format_list[] = { SND_PCM_FORMAT_S16_LE, SND_PCM_FORMAT_S32_LE };
+	/* Playing is always 32 bits: with 16 on offer, "plug" would cut a converted 16-bit stream back to 16 without dither. */
+	static const unsigned format_list[] = { SND_PCM_FORMAT_S32_LE }, format_rec[] = { SND_PCM_FORMAT_S16_LE };
 	if ((err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_ACCESS, capture ? 1 : 2, capture ? access_rec : access_list)) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_FORMAT, capture ? 1 : 2, format_list)) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_list(&vp->io, SND_PCM_IOPLUG_HW_FORMAT, 1, capture ? format_rec : format_list)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_CHANNELS, VA_CHANNELS, VA_CHANNELS)) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_RATE, VA_RATE, VA_RATE)) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 128 * VA_FRAME, 8192 * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
-	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 512 * VA_FRAME, vp->frames * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 128 * (capture ? VA_FRAME : VA_FRAME32), 8192 * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
+	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 512 * (capture ? VA_FRAME : VA_FRAME32), vp->frames * (capture ? VA_FRAME : VA_FRAME32))) < 0 ||
 	    (err = snd_pcm_ioplug_set_param_minmax(&vp->io, SND_PCM_IOPLUG_HW_PERIODS, 2, 64)) < 0) {
 		snd_pcm_ioplug_delete(&vp->io);                             /* closes everything through vp_close */
 		return err;

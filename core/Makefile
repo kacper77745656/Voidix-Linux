@@ -20,7 +20,7 @@ NET      = net/netlink.o net/rtnl.o
 WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
-PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw vaudio/vaudio vaudio/libasound_module_pcm_voidix.so
+PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw vaudio/vaudio vaudio/libasound_module_pcm_voidix.so vaudio/libasound_module_rate_voidix.so
 
 all: $(PROGS)
 
@@ -71,6 +71,10 @@ vaudio/vaudio: vaudio/vaudio.o
 vaudio/libasound_module_pcm_voidix.so: vaudio/pcm_voidix.c vaudio/proto.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< -lasound
 
+# The sample-rate converter apps load for music that is not 48000 Hz.
+vaudio/libasound_module_rate_voidix.so: vaudio/rate_voidix.c vaudio/limit.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -fPIC -DPIC -shared $(LDFLAGS) -o $@ $< -lasound -lm
+
 # Changes the disk password (runs as root, from the Settings app).
 vdiskpw/vdiskpw: vdiskpw/main.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(CRYPTO)
@@ -115,6 +119,7 @@ install: all
 	install -Dm755 vdiskpw/vdiskpw $(DESTDIR)/usr/bin/vdiskpw
 	install -Dm755 vaudio/vaudio $(DESTDIR)/usr/bin/vaudio
 	install -Dm755 vaudio/libasound_module_pcm_voidix.so $(DESTDIR)/usr/lib/alsa-lib/libasound_module_pcm_voidix.so
+	install -Dm755 vaudio/libasound_module_rate_voidix.so $(DESTDIR)/usr/lib/alsa-lib/libasound_module_rate_voidix.so
 	install -Dm644 vaudio/asound.conf $(DESTDIR)/usr/etc/asound.conf
 	install -Dm644 services/vaudio $(DESTDIR)/usr/lib/voidix/services/vaudio
 	mkdir -p $(DESTDIR)/usr/share/terminfo

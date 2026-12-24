@@ -15,7 +15,7 @@ DEPS    ?= /usr
 CORELIB := $(firstword $(wildcard ../core/lib lib))
 # The Terminal app uses the rescue terminal's screen model (core/vterm/term.c; in the source archive: ./lib/term.c).
 TERMDIR := $(firstword $(patsubst %/term.c,%,$(wildcard ../core/vterm/term.c lib/term.c)))
-# The recorders speak vaudio's protocol (core/vaudio/proto.h; in the source archive: ./lib/vaudio/proto.h).
+# The recorders speak vaudio's protocol (core/vaudio/proto.h) and V-Music shares its peak limiter (limit.h; in the source archive: ./lib/vaudio).
 VAUDIODIR := $(firstword $(patsubst %/vaudio/proto.h,%,$(wildcard ../core/vaudio/proto.h lib/vaudio/proto.h)))
 SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
@@ -243,6 +243,8 @@ vapps/music.o: vapps/music_text.h vapps/music_vinyl.h vapps/music_views.h vapps/
 vapps/mediafx.o: vapps/music_timing.h
 vapps/music_library.o: vapps/music_library.h
 vapps/music.o vapps/music_audio.o: CPPFLAGS += $(MUSIC_CFLAGS)
+vapps/music.o: CPPFLAGS += -I$(VAUDIODIR)
+vapps/music.o: $(VAUDIODIR)/vaudio/limit.h
 vapps/vmusic: vapps/file_tags.o vapps/stretch.o vapps/music.o vapps/music_audio.o vapps/music_library.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib $(MUSIC_LDFLAGS) -L$(AUDIO_DEPS)/lib -ltag -lwayland-client -lasound -lavfilter -lavformat -lavcodec -lswresample -lavutil -pthread -lstdc++ -lm
 vapps/studio_io.o: $(VAUDIODIR)/vaudio/proto.h
@@ -329,7 +331,7 @@ dist:
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/pointer-gestures-*' --exclude='vapps/pointer-gestures-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \
 		--exclude=vapps/vimage --exclude=vapps/vpdf --exclude=vapps/vmedia --exclude=vapps/vmusic \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^core/vaudio,lib/vaudio,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h core/vaudio/proto.h \
+		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h core/vaudio/proto.h core/vaudio/limit.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all test-progs install clean dist
