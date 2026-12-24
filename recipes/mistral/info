@@ -1,9 +1,9 @@
 name        = mistral
-version     = 0.8
-release     = 2
+version     = 0.9
+release     = 1
 description = Mistral browser preview for Voidix, with tabs and a sandboxed content process. JavaScript is off by default and can be allowed per site.
 license     = TBD (Mistral and Voidix), MIT (protocols), CC BY 4.0 (HTML entities), SIL OFL 1.1 (JetBrains Mono NL font), others in NOT-OURS.md
-source      = mistral-0.8.tar.gz
-sha256      = e5e53d68c09b58475419173e7cd6bb291c94e5d438431ad7f3c1fc9a1079d180
+source      = mistral-0.9.tar.gz
+sha256      = 542cc81bd92d08b6b0625e643d3fff5a547e8eae3ef31f3e0009ba99729e053d
 needs       = inter-font libwayland mbedtls ca-certificates
 build-needs = libwayland libffi expat mbedtls

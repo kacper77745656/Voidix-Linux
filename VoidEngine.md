@@ -1,6 +1,6 @@
 # VoidEngine
 
-**V-Music and V-Media pitch and tempo blueprint · 2026-12-24 · installed: m94 · this file: main, not in a kit yet**
+**V-Music and V-Media pitch and tempo blueprint · 2026-12-24 · in kit m95**
 
 Both apps offer **Normal** and **VoidEngine** for independent timing.
 V-Music’s saved quality flag still uses 0 and 1. High Quality presets now
@@ -66,7 +66,7 @@ preceding samples remains open. Use Normal if playback cannot keep up.
 
 ## Less loss at attacks and joins
 
-On main since 2026-12-24, not in a kit and not listened to yet. The reference is
+In kit m95 (2026-12-24), not listened to yet. The reference is
 a plain resample, which keeps every waveform intact.
 
 - **Low rate below the treble.** The rebuilt band ends near 1.2 kHz, so its
@@ -345,7 +345,7 @@ choosing the algorithm.
   records the plan and clipping tests, `f02ccb5` adds the offline lab,
   and `a81148e` records the selection. Use `git show f02ccb5:tools/voidix/voidengine/pitch.cpp`
   to inspect the exact control. Keep a separate build of it before tuning.
-- **Delivery** — m94 has the m91 engine. The version on main is not in a kit. See the
+- **Delivery** — m95 has the engine described here. m91 to m94 have the one before. See the
   [OS blueprint](BLUEPRINT.md) for generation status. Further research
   carries no approval to install another kit, publish or reboot.
 - **Scope** — preserve the saved quality flag and defaults. Keep formants

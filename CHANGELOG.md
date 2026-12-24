@@ -2,6 +2,17 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m95 (2026-12-24, local update for m84 and later)
+- Music that is not 48 kHz, which includes CDs and most downloads, keeps its treble and fine detail in every app. A gentle limiter holds the loudest peaks that used to be cut off.
+- Volume changes glide in V-Music and on USB and HDMI devices instead of stepping.
+- V-Music's equalizer has a page with 16 bands from 20 Hz to 20 kHz, 20 parametric bands instead of 8, and steps of 0.1 dB. Changes no longer click. Saved settings still load.
+- VoidEngine stays closer to the original when the pitch changes, most of all on drum hits, note starts and voices. It needs about a third of the CPU, so songs at 88.2 and 96 kHz no longer risk dropping out. Pitching up by 2 to 4 leaves slightly more slow flutter than before.
+- Mistral 0.9 runs far more sites where you allow JavaScript: scripts can load data, use cookies of their own site and keep settings until Mistral closes, and modules, web components and text formatting for languages work.
+- Requests by scripts to other sites carry no cookies, need HTTPS, never reach your own network and skip known trackers. Pictures and style sheets from known trackers and from your own network are blocked on every page.
+- Menus and links in Mistral react to the pointer, also without JavaScript.
+- Mistral fixes a memory error on allowed sites when the pointer was over text added by a style sheet. Other programs can no longer read the browser's memory.
+- Canvas drawings, WebAssembly, workers and video do not work in Mistral yet, so YouTube does not either.
+
 ## m94 (2026-12-23, local update for m84 and later)
 - V-Media: drag a clip from anywhere inside it, trim it at both ends and remove it, even the last one. Dragging with Ctrl makes a copy. Right-click a clip, a track or an empty row for a menu, which also sets the clip's volume.
 - Pinching with two fingers on the touchpad works. V-Media zooms around the pointer, and Chromium zooms the page.
