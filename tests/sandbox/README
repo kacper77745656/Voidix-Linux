@@ -42,3 +42,5 @@ LibreWolf's user namespaces (the test root is itself a chroot, where the kernel 
 run-test14.sh  (2026-11-21) an app's own /etc files (voidix-core 0.26, for Chromium's locked settings): the folder
                /usr/share/voidix/app-etc/ID is copied into the sandbox's /etc, read-only, folders and plain files only (a link is
                neither copied nor followed); another app does not get it; control: the old vapp.
+pid-file.sh    (2026-12-24, runs on Voidix itself) vapp's note of a sandbox's first process (/run/vapp/ID.pid) is always there, with and
+               without the internet, and a second start of a `join = yes` app joins the running one. Control: VAPP=an old vapp.

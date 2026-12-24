@@ -1231,14 +1231,16 @@ int main(int argc, char **argv)
 	if (unshare(flags)) fail("cannot make the sandbox: %s", strerror(errno));
 	if (!net) loopback_up();
 	(void)!sethostname("voidix", 6);
-	int go[2] = { -1, -1 }, up[2] = { -1, -1 };        /* up: the first process says its network exists; go: vapp says the card is there */
-	if (private_net && (pipe2(go, O_CLOEXEC) || pipe2(up, O_CLOEXEC))) fail("cannot make the sandbox: %s", strerror(errno));
+	/* up: the first process says its network exists. go: vapp says it is done with the outside (the network card is there and the first
+	   process is noted), so the new root may be made. */
+	int go[2] = { -1, -1 }, up[2] = { -1, -1 };
+	if (pipe2(go, O_CLOEXEC) || (private_net && pipe2(up, O_CLOEXEC))) fail("cannot make the sandbox: %s", strerror(errno));
 	pid_t init = fork();
 	if (init < 0) fail("cannot make the sandbox: %s", strerror(errno));
 	if (init == 0) {
 		char R[300];
 		snprintf(R, sizeof R, "/run/vapp/%s.root", id);
-		if (go[1] >= 0) close(go[1]);
+		close(go[1]);
 		if (up[0] >= 0) close(up[0]);
 		if (up[1] >= 0) {                              /* its own network: empty but for lo; vapp (still on the host's network) fills it */
 			if (unshare(CLONE_NEWNET)) _exit(125);
@@ -1246,16 +1248,17 @@ int main(int argc, char **argv)
 			if (write(up[1], "U", 1) != 1) _exit(125);
 			close(up[1]);
 		}
-		if (go[0] >= 0) {                              /* before the new root: pivot_root moves the root of every process in this */
-			char b = 0;                                /* mount namespace, the parent's too, and it still has to start pasta */
-			if (read(go[0], &b, 1) != 1 || b != 'Y') _exit(125);
-			close(go[0]);
-		}
+		/* Before the new root: pivot_root moves the root of every process in this mount namespace, the parent's too, and it still has
+		   to start pasta and to note this process in /run/vapp. (Until 2026-12-24 the note came after the go-ahead, and none waited
+		   without a private network: now and then it landed inside the sandbox, and the next start ended the app instead of joining it.) */
+		char b = 0;
+		if (read(go[0], &b, 1) != 1 || b != 'Y') _exit(125);
+		close(go[0]);
 		make_root(R, id, uid, &w, d.x11, !net || private_net);
 		sandbox_init(uid, id, &d);
 	}
+	close(go[0]);
 	if (private_net) {
-		close(go[0]);
 		close(up[1]);
 		char b = 0;
 		int bad = read(up[0], &b, 1) != 1 || b != 'U';
@@ -1267,15 +1270,15 @@ int main(int argc, char **argv)
 			waitpid(init, NULL, 0);
 			fail("cannot make %s's own network (pasta did not start: see /run/vapp/%s.log)", id, id);
 		}
-		(void)!write(go[1], "Y", 1);
-		close(go[1]);
 	}
-	/* Outside: remember who holds the sandbox (for joining later). */
+	/* Outside: remember who holds the sandbox (for joining later, and for the compositor). */
 	mkdir("/run/vapp", 0700);
 	char pf[300], num[24];
 	snprintf(pf, sizeof pf, "/run/vapp/%s.pid", id);
 	snprintf(num, sizeof num, "%d\n", (int)init);
-	put_file(pf, num, 0600);
+	if (put_file(pf, num, 0600)) fprintf(stderr, "vapp: %s: cannot note its first process in %s: %s\n", id, pf, strerror(errno));
+	(void)!write(go[1], "Y", 1);                       /* from here on this process's root may be the sandbox's: no more paths */
+	close(go[1]);
 	fprintf(stderr, "vapp: %s: started in a new sandbox (internet %s)\n", id, net ? (local_only ? "local only, on its own network" : private_net ? "allowed, on its own network" : "allowed, on the host's network") : "not allowed");
 	_exit(0);
 }
