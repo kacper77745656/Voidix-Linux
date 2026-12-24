@@ -74,7 +74,7 @@ a plain resample, which keeps every waveform intact.
   phase, 100 dB). The result measures the same and costs a quarter.
 - **Closing corrections.** Two projections follow the treble stage and correct what
   its joins leave. Their windows are 21 and 43 ms, or 85 and 43 ms when the sound is
-  stretched by more than 10% (from about +2). Their .3 bass nudge undoes the
+  stretched by more than 15% (from +3). Their .3 bass nudge undoes the
   widening they cause.
 - **Attacks.** `Onset` compares critical bands and also finds soft starts. Within
   20 ms of an attack, every band that rises keeps the phase of the source, below
@@ -90,8 +90,10 @@ a plain resample, which keeps every waveform intact.
 Errors against the resample, means over critical bands from 60 Hz to 16 kHz.
 *Level* is the loudness of each band in 20 ms steps, *slow* and *fast* the ripple at
 20–70 and 70–400 Hz. *Hits* is the waveform match of the strongest attacks (1 is
-perfect). None of this material was used for tuning: second sections of eight
-songs, twelve MUSDB18 clips and their vocal stems.
+perfect). The parameters were tuned on first sections of eight songs. The material here,
+their second sections, twelve MUSDB18 clips and their vocal stems, confirmed the choices
+and settled a few. The last rows are 24 other clips, measured only after the code was
+finished (except +2, see below).
 
 | Material, shift | Level: Normal / m94 / now | Slow | Fast | Hits |
 | --- | --- | --- | --- | --- |
@@ -104,6 +106,14 @@ songs, twelve MUSDB18 clips and their vocal stems.
 | MUSDB18 +3 | 1.23 / 0.57 / **0.50** dB | 2.54 / **1.81** / 1.93 | 1.52 / 1.41 / **1.32** | .94 / .71 / .84 |
 | Vocals −3 | 1.18 / 0.50 / **0.42** dB | 2.53 / 1.87 / **1.80** | 1.50 / 1.28 / **1.15** | .95 / .82 / .93 |
 | Vocals +3 | 1.57 / 0.59 / **0.52** dB | 2.83 / **1.77** / 1.87 | 2.03 / 1.50 / **1.32** | .89 / .80 / .90 |
+| Fresh −4 | 1.10 / 0.60 / **0.48** dB | 2.48 / 2.05 / **2.01** | 1.52 / 1.35 / **1.31** | .95 / .73 / .84 |
+| Fresh −2 | 1.13 / 0.43 / **0.31** dB | 2.24 / 1.56 / **1.48** | 1.45 / 1.16 / **1.12** | .97 / .72 / .86 |
+| Fresh −1 | 1.14 / 0.36 / **0.23** dB | 2.09 / 1.21 / **1.15** | 1.40 / 0.98 / **0.91** | |
+| Fresh +2 | 1.15 / 0.46 / **0.39** dB | 2.29 / **1.36** / 1.46 | 1.45 / 1.16 / **1.09** | .97 / .71 / .88 |
+| Fresh +4 | 1.21 / 0.65 / **0.58** dB | 2.64 / **1.95** / 2.10 | 1.61 / 1.58 / **1.47** | .93 / .70 / .84 |
+
+At +2 these clips showed 12% more slow ripple than m94 with the longer window, so it now
+starts at +3. That row was measured again.
 
 On synthetic voices with vibrato, the harmonics from 0.7 to 2.5 kHz stay within
 0.08 rad at ±3 (m94 0.8–1.5). Buffers eight times larger and other block sizes
@@ -121,7 +131,7 @@ across the crossover, which m94 fails.
 Open points:
 
 - No listening test yet.
-- Slow ripple at +3 is 4–7% worse than in m94. At +7 Normal has less fast ripple.
+- Slow ripple from +2 to +4 is 4–8% worse than in m94. At +7 Normal has less fast ripple.
 - The rare crossing that still fails, in these tests always at −1, can cancel one voice for a moment.
 - Hits still overshoot by 1.4–2.7 dB on average, which is what the guard turns down.
 

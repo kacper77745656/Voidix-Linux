@@ -1149,7 +1149,7 @@ struct Pipeline {
 		// The joins leave some error of their own. Correct the mix once more
 		// with two short windows. The nudge undoes their widening. Larger
 		// upward shifts bend low notes more, so start longer there.
-		for (int part:{scale>1.1?1:4,2}) closing.emplace_back(ch,r,n/part,capacity,Refinement{1.,.3},shared(n/part,1));
+		for (int part:{scale>1.15?1:4,2}) closing.emplace_back(ch,r,n/part,capacity,Refinement{1.,.3},shared(n/part,1));
 		if (voice && pitch!=1) envelope.reset(new Envelope(ch,r,n/2,pitch));
 	}
 
