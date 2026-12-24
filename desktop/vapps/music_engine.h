@@ -4,14 +4,13 @@
 #include "vaudio/limit.h"               /* core/vaudio/limit.h */
 
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
-/* Thirds of an octave, the usual centres. */
-static const int thirds[]={20,25,31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,
-	4000,5000,6300,8000,10000,12500,16000,20000};
-enum { THIRDS=31, PEAKS=20 };
+/* Two centres of an octave apart: 16 bands from one end of hearing to the other. */
+static const int centres[]={20,31,50,80,125,200,315,500,800,1250,2000,3150,5000,8000,12500,20000};
+enum { FINE=16, PEAKS=20 };
 /* Levels of the equalizer are tenths of a dB, and Q is in tenths. */
 struct peak { int hz,gain,q; };
 struct controls {
-	int tone[3],gain[10],fine[THIRDS],preamp,bypass,count;
+	int tone[3],gain[10],fine[FINE],preamp,bypass,count;
 	struct peak peaks[PEAKS];
 	int bass,width,mono,room,wet,volume,normalize;
 };
@@ -87,30 +86,30 @@ static double passed(const struct biquad *b,double c,double s)
 	return (x*x+y*y)/(u*u+v*v);
 }
 
-/* One of the 31. A digital filter is squeezed towards half the sample rate; without a width that makes up for it the curve
+/* One of the 16. A digital filter is squeezed towards half the sample rate; without a width that makes up for it the curve
    would sag 4 dB between the top bands. */
-static struct biquad third(int hz,double db,int rate)
+static struct biquad fine_band(int hz,double db,int rate)
 {
-	double w=2*M_PI*hz/rate,half=asinh(.5/2.5);
+	double w=2*M_PI*hz/rate,half=asinh(.5/1.25);
 	return coefficients(hz,db,5/sinh(fmin(3,half*w/sin(w))),rate);
 }
 
-/* Bands a third of an octave apart spill into each other: ten sliders at +3 dB would add up to well over that. So the
+/* Bands this close spill into each other: ten sliders at +3 dB would add up to well over that. So the
    filters are solved for, and the sound at each centre has the level its slider shows. */
-static void solve_thirds(struct biquad *out,const int *want,int rate)
+static void solve_fine(struct biquad *out,const int *want,int rate)
 {
-	enum { N=THIRDS };
+	enum { N=FINE };
 	double c[N],s[N],level[N]={0},spill[N][N];
 	int any=0,n=0;
 	for (int i=0;i<N;i++) {
 		any|=want[i];
 		out[i]=(struct biquad){.b0=1};
-		if (thirds[i]*2<rate) n=i+1;
-		c[i]=cos(2*M_PI*thirds[i]/rate); s[i]=sin(2*M_PI*thirds[i]/rate);
+		if (centres[i]*2<rate) n=i+1;
+		c[i]=cos(2*M_PI*centres[i]/rate); s[i]=sin(2*M_PI*centres[i]/rate);
 	}
 	if (!any) return;
 	for (int k=0;k<n;k++) {
-		struct biquad b=third(thirds[k],6,rate);
+		struct biquad b=fine_band(centres[k],6,rate);
 		for (int i=0;i<n;i++) spill[i][k]=10*log10(passed(&b,c[i],s[i]))/6;
 	}
 	/* The spill grows almost evenly with the level, so a few corrections are enough. */
@@ -130,12 +129,12 @@ static void solve_thirds(struct biquad *out,const int *want,int rate)
 			for (int j=i+1;j<n;j++) m[i][n]-=m[i][j]*m[j][n];
 			m[i][n]/=m[i][i];
 			level[i]=fmax(-24,fmin(24,level[i]+m[i][n]));
-			out[i]=third(thirds[i],level[i],rate);
+			out[i]=fine_band(centres[i],level[i],rate);
 		}
 	}
 }
 
-enum { MAX_FILTERS=3+10+THIRDS+PEAKS+1, GLIDE=1024 };
+enum { MAX_FILTERS=3+10+FINE+PEAKS+1, GLIDE=1024 };
 
 /* Every band has a place of its own, so that turning one on or off leaves the memory of the others alone. */
 static int filters(struct biquad *out,const struct controls *c,int rate)
@@ -147,8 +146,8 @@ static int filters(struct biquad *out,const struct controls *c,int rate)
 		if (c->tone[1]) out[1]=coefficients(1000,c->tone[1]*.1,7,rate);
 		if (c->tone[2]) out[2]=shelf(5000,c->tone[2]*.1,1,rate);
 		for (int i=0;i<10;i++) out[3+i]=coefficients(frequencies[i],c->gain[i]*.1,14,rate);
-		solve_thirds(out+13,c->fine,rate);
-		for (int i=0;i<c->count;i++) out[13+THIRDS+i]=coefficients(c->peaks[i].hz,c->peaks[i].gain*.1,c->peaks[i].q,rate);
+		solve_fine(out+13,c->fine,rate);
+		for (int i=0;i<c->count;i++) out[13+FINE+i]=coefficients(c->peaks[i].hz,c->peaks[i].gain*.1,c->peaks[i].q,rate);
 	}
 	out[MAX_FILTERS-1]=coefficients(90,c->bass,7,rate);
 	for (int i=0;i<MAX_FILTERS;i++) count+=out[i].on;

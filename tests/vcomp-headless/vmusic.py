@@ -181,13 +181,13 @@ with tempfile.TemporaryDirectory() as temp:
 1800 chord 29 17
 2000 quit
 """)
-    def saved():       # preamp, bypass, Simple, ten bands, 31 bands and parametric (Hz, level, Q); levels in tenths of a dB
+    def saved():       # preamp, bypass, Simple, ten bands, 16 bands and parametric (Hz, level, Q); levels in tenths of a dB
         head, *numbers = Path(str(library)+".eq").read_text().splitlines()
         v = list(map(int, numbers))
-        assert head == "V-Music EQ 2" and len(v) == 47+3*v[46], (head, v)
-        return v[0], v[1], v[2:5], v[5:15], v[15:46], [v[i:i+3] for i in range(47, len(v), 3)]
+        assert head == "V-Music EQ 2" and len(v) == 32+3*v[31], (head, v)
+        return v[0], v[1], v[2:5], v[5:15], v[15:31], [v[i:i+3] for i in range(32, len(v), 3)]
     levels = saved()
-    assert levels == (0, 0, [60,-60,30], [0]*10, [0]*31, []), levels
+    assert levels == (0, 0, [60,-60,30], [0]*10, [0]*16, []), levels
     print("Simple EQ bass, mid, treble and preset round trip passed")
     run(root, """400 click 1327 834
 480 click 1206 117
@@ -207,21 +207,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert levels[3] == [60]+[0]*9 and len(levels[5]) == 1, levels
     assert 420<levels[5][0][0]<570 and levels[5][0][1:] == [60,11], levels
     print("Graphic EQ, parametric drag and wheel Q passed")
-    # 31 bands: drag 1 kHz up, a step more, two notches of the wheel; 20 Hz down and a step less.
+    # 16 bands: drag 2 kHz up, a step more, two notches of the wheel; 20 Hz down and a step less.
     # Parametric: three bands, delete the first, move the second of the rest by a step in all three values.
     run(root, """400 click 1327 834
 500 click 1292 117
-600 down 1288 424
-700 move 1288 394
+600 down 1316 424
+700 move 1316 394
 800 up
-900 click 1396 517
-1000 move 1339 517
+900 click 1396 539
+1000 move 1339 539
 1100 wheel -1
 1150 wheel -1
 1250 down 1131 424
 1350 move 1131 454
 1450 up
-1550 click 1282 517
+1550 click 1282 539
 1650 click 1379 117
 1750 click 1190 370
 1850 down 1288 253
@@ -242,14 +242,14 @@ with tempfile.TemporaryDirectory() as temp:
 3550 quit
 """)
     levels = saved()
-    assert levels[4] == [-61]+[0]*16+[63]+[0]*13, levels
+    assert levels[4] == [-61]+[0]*9+[63]+[0]*5, levels
     assert levels[5] == [[1000,0,10],[1010,-1,11]], levels
-    # A preset from before the 31 bands, in whole dB, is saved in the new form.
+    # A preset from before the 16 bands, in whole dB, is saved in the new form.
     Path(str(library)+".eq").write_text("0 0 0 0 0 0 0 0 0 4 -6 0 2 35 6 8 4284 2 25 1 0 -2".replace(" ", "\n")+"\n")
     run(root, "400 click 1327 834\n550 click 1319 72\n700 click 1215 72\n900 chord 29 17\n1100 quit\n")
     levels = saved()
-    assert levels == (-60, 0, [10,0,-20], [0]*9+[40], [0]*31, [[35,60,8],[4284,20,25]]), levels
-    print("31 bands, exact steps, choosing and deleting bands and an older preset passed")
+    assert levels == (-60, 0, [10,0,-20], [0]*9+[40], [0]*16, [[35,60,8],[4284,20,25]]), levels
+    print("16 bands, exact steps, choosing and deleting bands and an older preset passed")
 
     def chunk(name,data):
         return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))

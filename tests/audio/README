@@ -23,8 +23,8 @@ rate.sh       (13 checks, natively on Voidix) sound quality of the rate conversi
               out and 48 kHz passes untouched (rate.c). PLUGINS=DIR and CONFIG=FILE test packaged files.
 limit.c       the peak limiter: bit for bit up to full scale, never above it, both channels together. output.c: packing, volume
               glide and dither for USB and HDMI. The compile lines are at the top of each file.
-eq.sh         (17 checks) the equalizer of V-Music in the app's own code (eq.c): each of the 31 sliders gives the level it shows at
-              7 sample rates, tones through all 64 bands match the graph, changes during a tone do not click, old and new
+eq.sh         (17 checks) the equalizer of V-Music in the app's own code (eq.c): each of the 16 sliders gives the level it shows at
+              7 sample rates, tones through all 49 bands match the graph, changes during a tone do not click, old and new
               settings files load, broken ones are refused, and the cost. Needs the app's objects from tools/voidix/bd.sh.
 ../vinit/socket-test.sh   (14 checks) vinit as process 1 starting vaudio on demand (`socket =` in the service file): waits
               "on demand", first connection starts it, second connection reaches the same process, it ends when idle and

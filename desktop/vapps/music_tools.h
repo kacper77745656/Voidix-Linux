@@ -1,4 +1,4 @@
-enum { SIMPLE_EQ, TEN_EQ, THIRDS_EQ, PARAMETRIC_EQ };
+enum { SIMPLE_EQ, TEN_EQ, FINE_EQ, PARAMETRIC_EQ };
 static int eq_view;
 static int *held,*last_control;
 static uint32_t last_press;
@@ -74,9 +74,9 @@ static int numbers(FILE *f,int *values,int most)
 }
 
 static const char eq_head[]="V-Music EQ 2\n";
-enum { EQ_FIXED=6+10+THIRDS };                    /* the numbers before the parametric bands */
+enum { EQ_FIXED=6+10+FINE };                    /* the numbers before the parametric bands */
 
-/* Tenths of a dB since the 31 bands (2026-12-24). Files without the first line are older: whole dB, up to eight parametric
+/* Tenths of a dB since the 16 bands (2026-12-24). Files without the first line are older: whole dB, up to eight parametric
    bands, perhaps no Simple levels at the end, and the oldest hold just ten bands and the preamp. */
 static int load_eq(const char *path)
 {
@@ -111,11 +111,11 @@ static int load_eq(const char *path)
 		c.peaks[i]=(struct peak){peak[3*i],peak[3*i+1],peak[3*i+2]};
 		if (c.peaks[i].hz<20 || c.peaks[i].hz>20000 || c.peaks[i].q<1 || c.peaks[i].q>120) return 0;
 	}
-	int *levels[14+THIRDS+PEAKS],k=0;
+	int *levels[14+FINE+PEAKS],k=0;
 	levels[k++]=&c.preamp;
 	for (int i=0;i<3;i++) levels[k++]=c.tone+i;
 	for (int i=0;i<10;i++) levels[k++]=c.gain+i;
-	for (int i=0;i<THIRDS;i++) levels[k++]=c.fine+i;
+	for (int i=0;i<FINE;i++) levels[k++]=c.fine+i;
 	for (int i=0;i<c.count;i++) levels[k++]=&c.peaks[i].gain;
 	while (k--) {
 		if (*levels[k]<-120/scale || *levels[k]>120/scale) return 0;
@@ -200,19 +200,22 @@ static void own_state(int load,int song)
 	change_volume();
 }
 
-/* An upright slider for a level. Among the 31 bands it is narrow, without words, and `chosen` when the row below names it. */
+/* An upright slider for a level. Among the 16 bands it is narrower and shows no level; the row below has it for the `chosen` one. */
 static int vertical(int x,int y,int *value,const char *name,int narrow,int chosen)
 {
 	int old=*value;
-	int state=grab(value,narrow?rect(x-4,y-8,9,136):rect(x-13,y-8,26,136),0);
+	int state=grab(value,narrow?rect(x-9,y-8,18,136):rect(x-13,y-8,26,136),0);
 	if (state>0) *value=5*lround(2*fmax(-12,fmin(12,12-(ui.my-ui.shy-SCL(y))/(5.*ui.s))));
 	if (old!=*value) change_volume();
-	int cx=VX(&ui,SCL(x)),cy=VY(&ui,SCL(y+60)),half=narrow?1:2,level=cy-lround(*value*.5*ui.s);
+	int cx=VX(&ui,SCL(x)),cy=VY(&ui,SCL(y+60)),half=2,level=cy-lround(*value*.5*ui.s);
 	vk_rrect(ui.cv,cx-SCL(half),cy-SCL(60),SCL(2*half),SCL(120),SCL(half),chosen?C_BORDER:C_TILE);
 	vk_line(ui.cv,cx-SCL(3*half),cy,cx+SCL(3*half),cy,ui.s,C_BORDER);
 	if (*value) vk_line(ui.cv,cx,cy,cx,level,SCL(2*half),C_LIGHT);
-	vk_circle(ui.cv,cx,level,SCL(narrow?4:7),state || chosen?C_LIGHT:C_TEXT);
-	if (narrow) return state;
+	vk_circle(ui.cv,cx,level,SCL(narrow?6:7),state || chosen?C_LIGHT:C_TEXT);
+	if (narrow) {
+		if (*name) text(x-18,y+130,36,18,name,11,C_TEXT2,1);
+		return state;
+	}
 	char db[16];
 	snprintf(db,sizeof db,"%g",*value*.1);
 	text(x-15,y+130,30,18,db,strlen(db)>4?10:12,C_TEXT,1);
@@ -252,7 +255,7 @@ static void hz_text(char *out,size_t size,int hz)
 	else snprintf(out,size,"%g kHz",hz*.001);
 }
 
-static int chosen_ten=5,chosen_third=17,chosen_peak;       /* the band the buttons change; -1 is the preamp */
+static int chosen_ten=5,chosen_fine=8,chosen_peak;       /* the band the buttons change; -1 is the preamp */
 
 /* The graph of everything together, over the frequencies its sliders stand under. */
 static void response(int x,int start,int mid)
@@ -289,17 +292,18 @@ static void response(int x,int start,int mid)
 	}
 }
 
-/* Ten or 31 sliders, and below them the exact level of the one used last. */
+/* Ten or 16 sliders, and below them the exact level of the one used last. */
 static void graphic(int x,int start,int fine)
 {
 	static const char *const labels[]={"31","63","125","250","500","1k","2k","4k","8k","16k"};
-	int *chosen=fine?&chosen_third:&chosen_ten,*levels=fine?knobs.fine:knobs.gain;
+	static const char *const every_other[]={"20","","50","","125","","315","","800","","2k","","5k","","12.5k",""};
+	int *chosen=fine?&chosen_fine:&chosen_ten,*levels=fine?knobs.fine:knobs.gain;
 	if (vertical(x+18,364,&knobs.preamp,"Pre",0,*chosen<0)) *chosen=-1;
-	for (int i=0;i<(fine?THIRDS:10);i++)
-		if (vertical(start+frequency_x(fine?thirds[i]:frequencies[i]),364,levels+i,fine?"":labels[i],fine,i==*chosen)) *chosen=i;
-	int y=fine?502:544,*level=*chosen<0?&knobs.preamp:levels+*chosen;
+	for (int i=0;i<(fine?FINE:10);i++)
+		if (vertical(start+frequency_x(fine?centres[i]:frequencies[i]),364,levels+i,fine?every_other[i]:labels[i],fine,i==*chosen)) *chosen=i;
+	int y=fine?524:544,*level=*chosen<0?&knobs.preamp:levels+*chosen;
 	char name[24]="Preamp",db[24];
-	if (*chosen>=0) hz_text(name,sizeof name,fine?thirds[*chosen]:frequencies[*chosen]);
+	if (*chosen>=0) hz_text(name,sizeof name,fine?centres[*chosen]:frequencies[*chosen]);
 	snprintf(db,sizeof db,"%+g dB",*level*.1);
 	text(start,y,100,30,name,14,C_TEXT,0);
 	step_level(level,stepper(0,start+138,y,140,db));
@@ -376,7 +380,7 @@ static void parametric(int x,int start,int mid)
 
 static void equalizer(int x)
 {
-	static const char *views[]={"Simple","10 bands","31 bands","Parametric"};
+	static const char *views[]={"Simple","10 bands","16 bands","Parametric"};
 	int view=vui_choice(&ui,rect(x,100,346,34),views,4,eq_view,1,C_TILE);
 	if (view>=0) { eq_view=view; tools_scroll=0; memset(steppers,0,sizeof steppers); redraw(); }
 	if (switch_control(x,140,"Bypass EQ",&knobs.bypass,1)) change_volume();
@@ -393,7 +397,7 @@ static void equalizer(int x)
 	int start=x+55,mid=253;
 	response(x,start,mid);
 	if (eq_view==PARAMETRIC_EQ) parametric(x,start,mid);
-	else graphic(x,start,eq_view==THIRDS_EQ);
+	else graphic(x,start,eq_view==FINE_EQ);
 }
 
 /* The wheel over a dot changes how wide it is, over a stepper its value, and anywhere else it scrolls. */
@@ -500,7 +504,7 @@ static void drawer_tools(int x,int bottom)
 	if (button(x+194,55,100,"Load mine",0) && own_settings(eq,1)) { changed=1; change_volume(); }
 	int height=600;
 	if (eq) {
-		height=eq_view==SIMPLE_EQ?270:eq_view==TEN_EQ?490:eq_view==THIRDS_EQ?448:360+knobs.count*34;
+		height=eq_view==SIMPLE_EQ?270:eq_view==TEN_EQ?490:eq_view==FINE_EQ?470:360+knobs.count*34;
 	}
 	vui_scroll_begin(&ui,rect(x-8,96,362,bottom-96),SCL(height),&tools_scroll);
 	if (eq) equalizer(x);

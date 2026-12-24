@@ -1,4 +1,4 @@
-/* The equalizer of V-Music, tested in the app's own code: every one of the 31 sliders gives the level it shows, changes while
+/* The equalizer of V-Music, tested in the app's own code: every one of the 16 sliders gives the level it shows, changes while
    a song plays do not click, settings files of every form load or are refused, and what it all costs. Under 10 s.
    Build the app first (tools/voidix/bd.sh plain vapps/vmusic), then run tests/audio/eq.sh. */
 #define main vmusic_main
@@ -32,7 +32,7 @@ static double worst(const struct controls *c,int rate)
 	struct biquad b[MAX_FILTERS];
 	double most=0;
 	filters(b,c,rate);
-	for (int i=0;i<THIRDS;i++) if (thirds[i]*2<rate) most=fmax(most,fabs(level_at(b,thirds[i],rate)-c->fine[i]*.1));
+	for (int i=0;i<FINE;i++) if (centres[i]*2<rate) most=fmax(most,fabs(level_at(b,centres[i],rate)-c->fine[i]*.1));
 	return most;
 }
 
@@ -42,20 +42,20 @@ static void sliders(void)
 	double one=0,all=0,random=0,ripple=0,slope=0;
 	for (int r=0;r<7;r++) {
 		struct controls c={0};
-		for (int i=0;i<THIRDS;i++) for (int s=-120;s<=120;s+=240) { c.fine[i]=s; one=fmax(one,worst(&c,rates[r])); c.fine[i]=0; }
+		for (int i=0;i<FINE;i++) for (int s=-120;s<=120;s+=240) { c.fine[i]=s; one=fmax(one,worst(&c,rates[r])); c.fine[i]=0; }
 		for (int s=-120;s<=120;s+=60) {
-			for (int i=0;i<THIRDS;i++) c.fine[i]=s;
+			for (int i=0;i<FINE;i++) c.fine[i]=s;
 			all=fmax(all,worst(&c,rates[r]));
 			struct biquad b[MAX_FILTERS];
 			filters(b,&c,rates[r]);
 			double last=0;
-			for (int i=0;i<THIRDS;i++) if (thirds[i]*2<rates[r]) last=thirds[i];
+			for (int i=0;i<FINE;i++) if (centres[i]*2<rates[r]) last=centres[i];
 			for (double hz=25;hz<16000 && hz<last;hz*=1.01) ripple=fmax(ripple,fabs(level_at(b,hz,rates[r])-s*.1)*(abs(s)==60));
 		}
-		for (int i=0;i<THIRDS;i++) c.fine[i]=120-8*i;
+		for (int i=0;i<FINE;i++) c.fine[i]=120-16*i;
 		slope=fmax(slope,worst(&c,rates[r]));
 		for (int n=0;n<200;n++) {
-			for (int i=0;i<THIRDS;i++) c.fine[i]=rand()%121-60;
+			for (int i=0;i<FINE;i++) c.fine[i]=rand()%121-60;
 			random=fmax(random,worst(&c,rates[r]));
 		}
 	}
@@ -71,22 +71,22 @@ static void tones(void)
 {
 	double most=0;
 	knobs=(struct controls){.width=100,.volume=100,.preamp=-73,.count=PEAKS,.tone={25,-10,30}};
-	for (int i=0;i<THIRDS;i++) knobs.fine[i]=rand()%121-60;
+	for (int i=0;i<FINE;i++) knobs.fine[i]=rand()%121-60;
 	for (int i=0;i<10;i++) knobs.gain[i]=rand()%41-20;
 	for (int i=0;i<PEAKS;i++) knobs.peaks[i]=(struct peak){30+i*i*40,rand()%61-30,5+i*3};
 	live=knobs;
-	for (int i=0;i<THIRDS;i++) {
+	for (int i=0;i<FINE;i++) {
 		static double x[96000*2];
 		engine=(struct engine){.rate=48000,.channels=2};
-		double w=2*M_PI*thirds[i]/48000,re=0,im=0;
+		double w=2*M_PI*centres[i]/48000,re=0,im=0;
 		for (int j=0;j<96000;j++) x[2*j]=x[2*j+1]=.05*sin(w*j);
 		for (int j=0;j<96000;j+=960) process_block(x+2*j,960);
 		for (int j=48000;j<96000;j++) { re+=x[2*j]*cos(w*j); im+=x[2*j]*sin(w*j); }       /* whole periods in a second */
 		struct biquad b[MAX_FILTERS];
 		filters(b,&knobs,48000);
-		most=fmax(most,fabs(20*log10(hypot(re,im)/24000/.05)-level_at(b,thirds[i],48000)+7.3));
+		most=fmax(most,fabs(20*log10(hypot(re,im)/24000/.05)-level_at(b,centres[i],48000)+7.3));
 	}
-	check(most<.02,"31 tones through all 64 bands and the preamp: largest error, dB",most);
+	check(most<.02,"a tone at every centre through all 49 bands and the preamp: largest error, dB",most);
 }
 
 /* A deep tone has nothing sharp in it, so the fourth difference shows a click. `sudden` switches without the glide. */
@@ -101,12 +101,12 @@ static double sharpest(int sudden)
 		static const int sizes[]={1024,480,37,960,1};
 		int n=sizes[block%5];
 		if (block%7==3) {
-			int i=rand()%(THIRDS+10+4);
-			if (i<THIRDS) knobs.fine[i]=rand()%241-120;
-			else if (i<THIRDS+10) knobs.gain[i-THIRDS]=rand()%121-60;
-			else if (i==THIRDS+10) knobs.bypass^=1;
-			else if (i==THIRDS+11) knobs.preamp=rand()%121-120;
-			else if (i==THIRDS+12) { knobs.count=1+rand()%PEAKS; knobs.peaks[knobs.count-1]=(struct peak){60,rand()%121-60,10}; }
+			int i=rand()%(FINE+10+4);
+			if (i<FINE) knobs.fine[i]=rand()%241-120;
+			else if (i<FINE+10) knobs.gain[i-FINE]=rand()%121-60;
+			else if (i==FINE+10) knobs.bypass^=1;
+			else if (i==FINE+11) knobs.preamp=rand()%121-120;
+			else if (i==FINE+12) { knobs.count=1+rand()%PEAKS; knobs.peaks[knobs.count-1]=(struct peak){60,rand()%121-60,10}; }
 			else knobs.tone[0]=rand()%121-60;
 			live=knobs;
 		}
@@ -143,7 +143,7 @@ static void settings(const char *dir)
 	ok=load_text(path,"0 0 0 0 0 0 0 0 0 0 -6 1 1 35 6 8 3 -4 5") && knobs.tone[1]==-40 && knobs.bypass==1 && knobs.peaks[0].hz==35;
 	check(ok,"the last older file, with the Simple levels",ok);
 
-	for (int i=0;i<THIRDS;i++) knobs.fine[i]=i*7-105;
+	for (int i=0;i<FINE;i++) knobs.fine[i]=i*15-113;
 	for (int i=0;i<10;i++) knobs.gain[i]=11*i-50;
 	knobs.preamp=-33; knobs.tone[2]=-119; knobs.count=PEAKS;
 	for (int i=0;i<PEAKS;i++) knobs.peaks[i]=(struct peak){20+i*1000,i*6-57,1+i*6};
@@ -152,7 +152,7 @@ static void settings(const char *dir)
 	memset(&knobs,0,sizeof knobs);
 	knobs.width=80; knobs.volume=70;
 	ok=load_eq(path) && !memcmp(&all,&knobs,sizeof all);
-	check(ok,"every value of all 64 bands comes back",ok);
+	check(ok,"every value of all 49 bands comes back",ok);
 
 	static const char *const bad[]={"","V-Music EQ 2\n","V-Music EQ 3\n0\n","1 2 3","0 0 0 0 0 0 0 0 0 0 0 0","0 0 0 0 0 0 0 0 0 13 0",
 		"0 0 0 0 0 0 0 0 0 0 0 0 9","0 0 0 0 0 0 0 0 0 0 0 0 1 5 0 10","0 0 0 0 0 0 0 0 0 0 0 0 1 50 0 0","0 0 0 0 0 0 0 0 0 0 0 2 0",
@@ -178,14 +178,14 @@ static void cost(void)
 	knobs=(struct controls){.width=100,.volume=100,.count=PEAKS,.tone={10,10,10}};
 	for (int i=0;i<PEAKS;i++) knobs.peaks[i]=(struct peak){100+i*100,10,10};
 	for (int i=0;i<10;i++) knobs.gain[i]=10;
-	for (int i=0;i<THIRDS;i++) knobs.fine[i]=i-15?i-15:1;
+	for (int i=0;i<FINE;i++) knobs.fine[i]=i-8?i-8:1;
 	live=knobs;
 	for (int i=0;i<200;i++) filters(b,&knobs,48000);
 	check((now()-start)/200<.002,"one change of a slider, ms",(now()-start)/200*1e3);
 	engine=(struct engine){.rate=48000,.channels=2};
 	start=now();
 	for (int i=0;i<48000*5/1024;i++) { for (int j=0;j<2048;j++) x[j]=.01*(j%7); process_block(x,1024); }
-	check((now()-start)/5<.05,"all 64 bands at 48 kHz, % of a core",(now()-start)/5*100);
+	check((now()-start)/5<.05,"all 49 bands at 48 kHz, % of a core",(now()-start)/5*100);
 	knobs=(struct controls){.width=100,.volume=100}; live=knobs;
 	engine=(struct engine){.rate=48000,.channels=2};
 	double y[4]={.1,-.2,.3,-.4},z[4]={.1,-.2,.3,-.4};

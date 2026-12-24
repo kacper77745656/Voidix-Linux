@@ -582,7 +582,7 @@ static void player(int w,int h,int small)
 	int bands=0;
 	for (int i=0;i<3;i++) bands+=knobs.tone[i]!=0;
 	for (int i=0;i<10;i++) bands+=knobs.gain[i]!=0;
-	for (int i=0;i<THIRDS;i++) bands+=knobs.fine[i]!=0;
+	for (int i=0;i<FINE;i++) bands+=knobs.fine[i]!=0;
 	for (int i=0;i<knobs.count;i++) bands+=knobs.peaks[i].gain!=0;
 	int eq=bands || knobs.preamp;
 	int fx=speed!=100 || (!tape && pitch) || knobs.wet || knobs.bass || knobs.width!=100 || knobs.mono;
