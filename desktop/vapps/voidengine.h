@@ -78,6 +78,66 @@ struct Detector {
 	}
 };
 
+// The rebuilt band ends near 1.2 kHz, so it runs at a fraction of the rate.
+// Both directions share one linear-phase filter with no delay. Aliases stay
+// above the band that is used.
+struct Rate {
+	static constexpr double edge=1500;
+	int channels,factor,reach;
+	vector<double> taps;
+
+	// The lowest rate from 11 kHz up. It keeps the FFT sizes powers of two.
+	static int slower(int rate) {
+		int f=1;
+		while (rate/(2*f)>=5500) f*=2;
+		return f;
+	}
+
+	Rate(int ch,int rate) : channels(ch),factor(slower(rate)),reach(0),taps(1,1.) {
+		int f=factor;
+		if (f==1) return;
+		double low=double(rate)/f, width=low-2*edge;
+		reach=int(ceil(3.2*rate/width));
+		taps.assign(2*reach+1,0.);
+		double sum=0;
+		for (int k=-reach;k<=reach;k++) {
+			double t=double(k)/f, u=double(k)/(reach+1);
+			// Kaiser window, 100 dB.
+			auto bessel=[](double x) {
+				double v=1, sum=1;
+				for (int i=1;i<40;i++) sum+=v*=x*x/(4.*i*i);
+				return sum;
+			};
+			sum+=taps[k+reach]=(k?sin(tau/2*t)/(tau/2*t):1)*bessel(10*sqrt(1-u*u))/bessel(10);
+		}
+		for (double &v:taps) v/=sum;
+	}
+
+	void down(const Samples &in,Time ready,Samples &out,Time length,bool finish) const {
+		while (out.end<length && (finish || out.end*factor+reach<ready)) {
+			for (int c=0;c<channels;c++) {
+				double v=0;
+				Time t=out.end*factor;
+				for (Time i=std::max<Time>(0,t-reach);i<=std::min(ready-1,t+reach);i++) v+=taps[i-t+reach]*in[i*channels+c];
+				out[out.end*channels+c]=v;
+			}
+			out.end++;
+		}
+	}
+
+	void up(const Samples &in,Samples &out,Time length,bool finish) const {
+		while (out.end<length && (finish || (out.end+reach)/factor+1<in.end)) {
+			Time t=out.end, first=std::max<Time>(0,(t-reach+factor-1)/factor), last=std::min(in.end-1,(t+reach)/factor);
+			for (int c=0;c<channels;c++) {
+				double v=0;
+				for (Time i=first;i<=last;i++) v+=taps[i*factor-t+reach]*in[i*channels+c];
+				out[t*channels+c]=v*factor;
+			}
+			out.end++;
+		}
+	}
+};
+
 struct Window {
 	int channels, size, bins, hop;
 	signalsmith::linear::RealFFT<double> fft;
@@ -113,16 +173,136 @@ struct Window {
 	}
 };
 
+// How much of each critical band is new at an attack. There the source keeps
+// its phase, so the hit and the sound that starts with it add up unchanged.
+struct Attack {
+	Time mark;
+	vector<double> fresh; // by bin of the detector below
+	bool silent;          // nothing played before
+};
+
+// The sample detector of Split finds clicks. This one compares the energy in
+// critical bands and also finds the soft starts of notes. Both make one list.
+struct Onset : Window {
+	static constexpr int memory=32;
+	vector<double> before,after;
+	double hz;
+	int rate,step,count;
+	Time frames=0,cursor=0;            // the list is final before cursor
+	vector<int> edges;
+	vector<vector<double>> levels;     // by frame, then band
+	vector<double> salience;           // by frame
+	std::deque<Time> sharp,soft;
+	std::deque<Attack> list;
+
+	Onset(int ch,int r) : Window(ch,windowSize(r,.02),1),before(bins),after(bins),
+	    hz(double(r)/size),rate(r),step(size/4),levels(memory),salience(memory) {
+		for (double f=60;f<std::min(16000.,.45*r);) {
+			edges.push_back(std::max(int(f/hz),edges.empty()?1:edges.back()+1));
+			f=std::max(f+.108*f+24.7,(edges.back()+1)*hz);
+		}
+		count=edges.size()-1;
+		for (auto &v:levels) v.resize(count);
+	}
+
+	void add(const Samples &x,Time mark) {
+		analyse(x,mark-bins,spectrum,before);
+		analyse(x,mark+bins/2,spectrum,after);
+		before[0]=after[0]=0;
+		for (int k=1;k<bins;k++) { before[k]+=before[k-1]; after[k]+=after[k-1]; }
+		Attack a{mark,vector<double>(bins),before[bins-1]<1e-6*after[bins-1]};
+		for (int k=1;k<bins;k++) {
+			int w=std::max(1,int(llround(.5*(.108*k*hz+24.7)/hz)));
+			int left=std::max(0,k-w-1), right=std::min(bins-1,k+w);
+			double rise=10*log10((after[right]-after[left]+1e-12)/(before[right]-before[left]+1e-12));
+			double v=std::clamp(rise/2,0.,1.);
+			a.fresh[k]=v*v*(3-2*v);
+		}
+		list.push_back(std::move(a));
+	}
+
+	// Frame m is an attack if the bands rise more there than nearby.
+	void pick(const Samples &x,Time m) {
+		double value=salience[m%memory];
+		if (value<=.4) return;
+		for (int d=1;d<=4;d++)
+			if (salience[(m-d)%memory]>=value || salience[(m+d)%memory]>value) return;
+		// Mark the steepest millisecond.
+		int block=std::max(1,rate/1000);
+		Time at=m*step, mark=0;
+		double best=0;
+		for (Time t=std::max<Time>(1,at-2*step);t+block<=std::min(x.end,at+2*step);t+=block) {
+			double energy=0;
+			for (Time i=t*channels;i<(t+block)*channels;i++) {
+				double d=x[i]-x[i-channels];
+				energy+=d*d;
+			}
+			energy*=1-std::abs(double(t-at))/(4*step);
+			if (energy>best) { best=energy; mark=t; }
+		}
+		if (best>0) soft.push_back(mark);
+	}
+
+	void run(const Samples &x,Time ready,bool finish) {
+		while (frames*step+bins<=(finish?x.end+8*step:x.end)) {
+			analyse(x,frames*step,spectrum,after);
+			auto &now=levels[frames%memory];
+			for (int b=0;b<count;b++) {
+				now[b]=1e-9*size;
+				for (int k=edges[b];k<edges[b+1];k++) now[b]+=after[k];
+			}
+			if (frames>=4) {
+				auto &old=levels[(frames-4)%memory];
+				double sum=0, rise=0;
+				for (int b=0;b<count;b++) {
+					double weight=pow(now[b],.3);
+					sum+=weight;
+					rise+=weight*std::clamp((10*log10(now[b]/old[b])-3)/9,0.,1.);
+				}
+				salience[(frames-2)%memory]=rise/sum;
+			}
+			if (frames>=10) pick(x,frames-6);
+			frames++;
+		}
+		// Keep one mark per 20 ms. The sharp ones are more precise, so wait
+		// until those near a soft one are known.
+		int gap=rate/50;
+		Time limit=finish?x.end:std::min(ready-gap,(frames-10)*step-size);
+		while (true) {
+			while (!soft.empty() && soft.front()<limit) {
+				Time mark=soft.front();
+				bool near=!list.empty() && mark-list.back().mark<gap;
+				for (Time t:sharp) near|=std::abs(t-mark)<gap;
+				if (!near) break;
+				soft.pop_front();
+			}
+			Time a=sharp.empty()?limit:sharp.front(), b=soft.empty()?limit:soft.front();
+			if (std::min(a,b)>=limit) break;
+			auto &from=a<=b?sharp:soft;
+			add(x,from.front());
+			from.pop_front();
+		}
+		cursor=std::max(cursor,limit);
+	}
+
+	double share(const Attack &a,double f) const {
+		double k=f/hz;
+		int i=std::min(int(k),bins-2);
+		return a.fresh[i]+(k-i)*(a.fresh[i+1]-a.fresh[i]);
+	}
+	void drop(Time before) { while (!list.empty() && list.front().mark<before) list.pop_front(); }
+};
+
 // Use short windows to isolate new energy at an onset. Subtract exactly
 // the component we move so a second copy cannot survive in the sustain.
 struct Split : Window {
 	Detector detector;
 	vector<double> background;
-	Time previous=-1;
+	Time previous=-1,ready=0; // hits before ready are final
 
 	Split(int ch,int n) : Window(ch,n,n/8),background(bins) {}
 
-	void run(const Samples &original,Samples &bed,Samples &hits,int rate,double scale,bool finish) {
+	void run(const Samples &original,Samples &bed,Samples &hits,Onset &onset,int rate,double scale,bool finish) {
 		detector.scan(original,channels,rate,true,finish);
 		auto &marks=detector.marks;
 		Time n=original.end;
@@ -139,6 +319,7 @@ struct Split : Window {
 		size_t i=0;
 		while (i<marks.size() && marks[i]<limit) {
 			Time mark=marks[i],target=llround(mark*scale);
+			onset.sharp.push_back(mark);
 			std::fill(background.begin(),background.end(),0.);
 			for (int j=0;j<4;j++) {
 				analyse(original,mark-bins-j*hop,spectrum,power);
@@ -171,6 +352,7 @@ struct Split : Window {
 		}
 		marks.erase(marks.begin(),marks.begin()+i);
 		bed.end=finish?n:std::max<Time>(0,limit-size);
+		ready=finish?hits.end:std::max<Time>(0,Time(limit*scale)-2*size);
 	}
 };
 
@@ -207,7 +389,7 @@ struct Synthesis : Window {
 };
 
 struct Spectral : Synthesis {
-	int rate,low;
+	int rate,low,factor;
 	Time last=0;
 	double scale,stability=0;
 	Detector detector;
@@ -218,12 +400,13 @@ struct Spectral : Synthesis {
 	// Note changes: fourth roots of the energies, and their 20 ms average.
 	vector<double> level,settled,match;
 	vector<Complex> delays;
-	double change=0,highest=0;
+	double change=0,highest=0,held=0;
 	Time changed=-1;
 	bool locking=false;
 
-	Spectral(int ch,int r,double ratio,int n,int step,int capacity)
-	    : Synthesis(ch,n,step,capacity),rate(r),low(std::min(bins,int(850.*n/r))),
+	// The attack detector listens to the full band, factor times faster.
+	Spectral(int ch,int r,int f,double ratio,int n,int step,int capacity)
+	    : Synthesis(ch,n,step,capacity),rate(r),low(std::min(bins,int(850.*n/r))),factor(f),
 	      scale(ratio),energy(bins),longer(n),past(low),current(ch*bins),previous(ch*bins),
 	      shifted(bins),rotation(bins,1.),next(bins),bass(ch*bins),owner(bins),nextOwner(bins),
 	      stabilityByHop(capacity/step+2),level(bins),settled(bins),match(size),delays(bins) {
@@ -242,6 +425,12 @@ struct Spectral : Synthesis {
 			overlap+=window[j]*longer[j];
 		}
 		for (double &v:longer) v*=norm/overlap;
+	}
+
+	// Where a peak lies between bins, from a parabola through its log energy.
+	double vertex(int k) const {
+		double a=log(energy[k-1]+1e-30), b=log(energy[k]+1e-30), c=log(energy[k+1]+1e-30);
+		return std::clamp(.5*(a-c)/(a-2*b+c-1e-9),-.5,.5);
 	}
 
 	// Harmonics that start over other sound inherit unrelated phases from
@@ -286,16 +475,50 @@ struct Spectral : Synthesis {
 			int k=peaks[i], end=i+1<peaks.size()?(k+peaks[i+1])/2+1:bins;
 			bool steady=level[k]<1.1*settled[k] && settled[k]<1.1*level[k];
 			if (k>=bottom && !steady) {
-				double a=log(energy[k-1]+1e-30), b=log(energy[k]+1e-30), c=log(energy[k+1]+1e-30);
-				double offset=std::clamp(.5*(a-c)/(a-2*b+c-1e-9),-.5,.5);
-				std::fill(next.begin()+first,next.begin()+end,std::polar(1.,-tau*(k+offset)*delay/size));
+				std::fill(next.begin()+first,next.begin()+end,std::polar(1.,-tau*(k+vertex(k))*delay/size));
 			}
 			first=end;
 		}
 	}
 
-	void run(const Samples &x,Time length,bool finish) {
-		detector.scan(x,channels,rate,false,finish);
+	// Harmonics slide apart over time, which blunts the pulse of a voice and
+	// raises peaks. Pull each one toward the shared delay that fits best, by
+	// four cents at most.
+	void gather() {
+		int bottom=std::max(2,90*size/rate), reach=rate/100;
+		double all=0;
+		std::fill(delays.begin(),delays.end(),Complex(0));
+		for (int k=bottom;k<bins;k++) {
+			double weight=sqrt(energy[k]);
+			delays[k]=weight*next[k];
+			all+=weight;
+		}
+		fft.ifft(delays.data(),match.data());
+		auto at=[&](int d) { return match[(d+size)%size]; };
+		int best=0;
+		double top=-1e30;
+		for (int d=-reach;d<=reach;d++) {
+			// Prefer the last delay, or the choice would flicker.
+			double v=at(d)-.1*all*std::min(1.,std::abs(d-held)/(rate*.002));
+			if (v>top) { top=v; best=d; }
+		}
+		double left=at(best-1), right=at(best+1), bend=left-2*at(best)+right;
+		held=best+(bend<0?std::clamp(.5*(left-right)/bend,-.5,.5):0);
+		int first=1;
+		for (size_t i=0;i<peaks.size();i++) {
+			int k=peaks[i], end=i+1<peaks.size()?(k+peaks[i+1])/2+1:bins;
+			if (k>=bottom) {
+				double angle=tau*(k+vertex(k))/size;
+				double apart=std::imag(next[k]*std::polar(1.,angle*held));
+				Complex pull=std::polar(1.,-apart*std::min(.2,angle*hop*4/1731));
+				for (int j=first;j<end;j++) next[j]*=pull;
+			}
+			first=end;
+		}
+	}
+
+	void run(const Samples &full,const Samples &x,const Onset &onset,Time length,bool finish) {
+		detector.scan(full,channels,rate*factor,false,finish);
 		auto &marks=detector.marks;
 		Time n=x.end;
 		// During drain, retire a fraction of a window at a time so the
@@ -303,7 +526,7 @@ struct Spectral : Synthesis {
 		Time limit=finish?std::min(length,out.end+size/4):length;
 		while (out.end<limit) {
 			Time center=llround(y/scale);
-			if (!finish && center+bins>detector.cursor) break;
+			if (!finish && (center+bins>x.end || (center+bins)*factor>detector.cursor || (center+bins/2)*factor>onset.cursor)) break;
 			int delta=int(center-last);
 			std::fill(energy.begin(),energy.end(),0.);
 			for (int c=0;c<channels;c++) {
@@ -390,18 +613,22 @@ struct Spectral : Synthesis {
 				}
 				first=end;
 			}
-			if (delta) relock(center,delta);
+			if (delta) {
+				relock(center,delta);
+				gather();
+			}
 			// A sharp attack is spread across many bins with a common group
 			// delay. Reposition just those bins together on the output clock.
 			// Leave narrow harmonics on the phase trajectory above.
-			auto mark=std::lower_bound(marks.begin(),marks.end(),center-bins);
-			int delay=0;
-			if (mark!=marks.end() && *mark<center+bins) {
-				delay=int(llround(*mark*scale)-y-(*mark-center));
-				Complex slope=std::polar(1.,-tau*(*mark-center+bins)/size);
+			auto mark=std::lower_bound(marks.begin(),marks.end(),(center-bins)*factor);
+			double delay=0;
+			if (mark!=marks.end() && *mark<(center+bins)*factor) {
+				double from=double(*mark)/factor, to=double(llround(*mark*scale))/factor;
+				delay=to-y-(from-center);
+				Complex slope=std::polar(1.,-tau*(from-center+bins)/size);
 				// The FFT shifts circularly. Discard coherent hits that belong
 				// entirely outside this synthesis window instead of wrapping.
-				bool inside=std::abs(llround(*mark*scale)-y)<bins;
+				bool inside=std::abs(to-y)<bins;
 				Complex step=std::polar(1.,-tau*delay/size), turn=inside?1.:0.;
 				for (int k=1;k<bins;k++) {
 					turn*=step;
@@ -417,10 +644,23 @@ struct Spectral : Synthesis {
 					if (aligned>.87*power && power>1e-20) next[k]=turn;
 				}
 			}
+			// Within 20 ms of an attack, place the new sound like the source.
+			// After silence the phases above are already right.
+			for (auto &a:onset.list) {
+				double from=double(a.mark)/factor-center;
+				if (a.silent || std::abs(from)>.02*rate) continue;
+				double shift=double(llround(a.mark*scale))/factor-y-from;
+				for (int k=1;k<bins;k++) {
+					double share=onset.share(a,double(k)*rate/size);
+					if (share<=0) continue;
+					Complex mix=(1-share)*next[k]+share*std::polar(1.,-tau*k*shift/size);
+					if (std::norm(mix)>1e-6) next[k]=mix/std::abs(mix);
+				}
+			}
 			for (int c=0;c<channels;c++) {
 				// RealFFT packs DC and Nyquist together in the first bin.
 				shifted[0]=current[c*bins];
-				if (delay%2) shifted[0]=std::conj(shifted[0]);
+				if (llround(delay)%2) shifted[0]=std::conj(shifted[0]);
 				for (int k=1;k<bins;k++) shifted[k]=current[c*bins+k]*next[k];
 				fft.ifft(shifted.data(),block.data());
 				add(c);
@@ -431,7 +671,7 @@ struct Spectral : Synthesis {
 			rotation.swap(next);
 			owner.swap(nextOwner);
 		}
-		auto first=std::lower_bound(marks.begin(),marks.end(),last-bins);
+		auto first=std::lower_bound(marks.begin(),marks.end(),(last-bins)*factor);
 		marks.erase(marks.begin(),first);
 	}
 };
@@ -476,7 +716,7 @@ struct Projection : Synthesis {
 	}
 
 	void run(const Samples &in,const Samples &signal,const Spectral &phase,
-	         Mix mix,const Samples *other,Time length,bool finish) {
+	         Mix mix,const Samples *other,Time length,bool finish,int factor=1) {
 		while (out.end<length) {
 			Time center=llround(y/phase.scale);
 			if (y+bins>signal.end && !(finish && signal.end==length)) break;
@@ -485,7 +725,7 @@ struct Projection : Synthesis {
 			analyse(signal,y,spectrum,power,mix,other);
 			// Do not force the original interference pattern onto transposed
 			// stationary partials. Their relative phase must be free to drift.
-			double steady=phase.stabilityByHop[y/phase.hop];
+			double steady=phase.stabilityByHop[y/factor/phase.hop];
 			for (int k=0;k<bins;k++) {
 				double gain=std::clamp(sqrt((target[k]+1e-16)/(power[k]+1e-16)),.6,1.5);
 				double amount=strength.magnitude*(1-steady);
@@ -538,15 +778,16 @@ struct Projection : Synthesis {
 // airy. Here the source plays untouched at a constant delay and jumps
 // between matching moments to follow the output clock.
 struct Treble : Synthesis {
-	static constexpr double crossover=1000;
+	static constexpr double crossover=1100,top=13000;
 	int rate,reach,span,split=1;
 	double scale,fill=1;
-	Time offset=0;
-	Detector detector;
+	Time offset=0,landed=-1;
+	double fine=0; // extra delay in samples that keeps in step with the band below
 	signalsmith::linear::RealFFT<double> wide;
 	vector<double> high,shared,playing,nearby,score,here,there;
-	vector<Complex> bed,source,target,turn,fresh,cross,a,b,match;
+	vector<Complex> bed,source,target,turn,fresh,cross,a,b,below,match;
 	vector<int> bands;
+	size_t lows; // bands compared with the sound below the crossover
 
 	Treble(int ch,int r,double ratio,int n,int capacity)
 	    : Synthesis(ch,n,n/4,capacity),rate(r),
@@ -560,9 +801,11 @@ struct Treble : Synthesis {
 		}
 		int length=wide.size();
 		for (auto v:{&playing,&nearby,&score}) v->resize(length);
-		for (auto v:{&a,&b,&match}) v->resize(length/2);
+		for (auto v:{&a,&b,&below,&match}) v->resize(length/2);
 		double third=std::exp2(1/3.);
-		for (double hz=1.1*crossover;hz<std::min(13000.,.45*r);hz*=third) bands.push_back(int(hz*length/r));
+		for (double hz=100;hz<.9*crossover;hz*=third) bands.push_back(int(hz*length/r));
+		lows=bands.size();
+		for (double hz=1.1*crossover;hz<std::min(top,.45*r);hz*=third) bands.push_back(int(hz*length/r));
 		here.resize(bands.size());
 		there.resize(bands.size());
 	}
@@ -597,16 +840,58 @@ struct Treble : Synthesis {
 		std::copy(fresh.begin()+1,fresh.begin()+last,turn.begin()+1);
 	}
 
+	// Between joins the voice may glide, and the treble plays slightly early
+	// or late. Find the small delay that matches the band below and slew
+	// toward it, by one cent in a mix and up to seven in a lone voice.
+	void follow() {
+		int first=std::max(1,250*size/rate);
+		auto &shape=fresh; // free until the next align
+		double all=0, squares=1e-30;
+		for (int k=first;k<split;k++) {
+			Complex sum=0;
+			double level=0;
+			for (int c=0;c<channels;c++) {
+				int i=c*bins+k;
+				sum+=bed[i]*std::conj(source[i]);
+				level+=std::abs(bed[i])*std::abs(source[i]);
+			}
+			double weight=1/sqrt(level+1e-20);
+			shape[k]=weight*sum;
+			all+=weight*level;
+			squares+=weight*level*weight*level;
+		}
+		double limit=.0006*rate, best=0, top=-1e30;
+		for (int i=-30;i<=30;i++) {
+			double d=limit*i/30, v=-.05*all*std::abs(d-fine)/limit;
+			Complex step=std::polar(1.,tau*d/size), at=std::polar(1.,tau*first*d/size);
+			for (int k=first;k<split;k++) { v+=std::real(shape[k]*at); at*=step; }
+			if (v>top) { top=v; best=d; }
+		}
+		double agree=top/(all+1e-30);
+		// Any delay fits a single tone. A voice shows several harmonics.
+		double several=std::clamp((all*all/squares-7)/4,0.,1.);
+		double cents=std::clamp(2*agree-.6,0.,1.)+6*several*std::clamp(40*agree-38,0.,1.);
+		double slew=cents*hop/1731;
+		fine+=std::clamp(best-fine,-slew,slew);
+		Complex step=std::polar(1.,-tau*fine/size), at=1;
+		for (int k=1;k<bins;k++) {
+			at*=step;
+			for (int c=0;c<channels;c++) source[c*bins+k]*=at;
+		}
+	}
+
 	void jump(const Samples &input,Time next) {
 		analyse(input,y+next,target,power);
 		align(target,bins);
 		source.swap(target);
 		offset=next;
+		fine=0;
 	}
 
-	// Correlate the moment playing now with every reachable one. Weigh
+	// Correlate the moment playing now with every reachable one. Below the
+	// crossover that is the rebuilt band, so a voice keeps its pulse. Weigh
 	// thirds of an octave evenly, or the lowest would decide alone.
-	double search(const Samples &input,Time first,Time lowest,Time highest,Time &best) {
+	double search(const Samples &input,const Samples &signal,Time first,Time lowest,Time highest,Time &best) {
 		int length=wide.size();
 		std::fill(match.begin(),match.end(),Complex(0));
 		std::fill(here.begin(),here.end(),1e-15);
@@ -619,9 +904,16 @@ struct Treble : Synthesis {
 			for (int j=0;j<span+size-1;j++) nearby[j]=at(y+first+j-bins);
 			wide.fft(playing.data(),a.data());
 			wide.fft(nearby.data(),b.data());
+			std::fill(playing.begin(),playing.end(),0.);
+			for (int j=0;j<size;j++) {
+				Time t=y+j-bins;
+				if (t>=0 && t<signal.end) playing[j]=window[j]*signal[t*channels+c];
+			}
+			wide.fft(playing.data(),below.data());
 			for (size_t i=0;i+1<bands.size();i++) for (int k=bands[i];k<bands[i+1];k++) {
-				match[k]+=b[k]*std::conj(a[k]*turn[int64_t(k)*size/length]);
-				here[i]+=std::norm(a[k]);
+				Complex now=i<lows?below[k]:a[k]*turn[int64_t(k)*size/length]*std::polar(1.,-tau*k*fine/length);
+				match[k]+=b[k]*std::conj(now);
+				here[i]+=std::norm(now);
 				there[i]+=std::norm(b[k]);
 			}
 		}
@@ -629,7 +921,7 @@ struct Treble : Synthesis {
 		for (size_t i=0;i+1<bands.size();i++) {
 			// Only the shorter block is windowed. Scale a perfect match to one.
 			double norm=2*sqrt(here[i]*there[i]*2/3*size/(span+size-1));
-			double weight=pow(here[i]/length,.3);
+			double weight=pow(here[i]/length,.3)*(i<lows?.7:1);
 			total+=weight;
 			for (int k=bands[i];k<bands[i+1];k++) match[k]*=weight/norm;
 		}
@@ -645,16 +937,25 @@ struct Treble : Synthesis {
 		return top;
 	}
 
-	void decide(const Samples &input) {
+	// An attack starts from the phase of the source.
+	void settle(const Attack &a,const Onset &onset) {
+		for (int k=1;k<bins;k++) {
+			double share=onset.share(a,double(k)*rate/size);
+			Complex next=(1-share)*turn[k]+share;
+			turn[k]=std::norm(next)>1e-6?next/std::abs(next):Complex(1);
+		}
+	}
+
+	void decide(const Samples &input,const Samples &signal,const Onset &onset) {
 		// How much of the reach has the drift used up?
 		double used=(scale<1?-1:1)*(double(y+offset)-y/scale)/reach;
 		// Land each attack exactly on the output clock. Every window that
 		// holds it, before or after the jump, must use the same delay.
-		auto &marks=detector.marks;
+		auto &marks=onset.list;
 		Time lowest=-y-size, highest=input.end;
 		for (size_t i=0;i<marks.size();i++) {
-			Time mark=marks[i], at=llround(mark*scale);
-			if (at+bins<=y || (i+1<marks.size() && 2*y>at+llround(marks[i+1]*scale))) {
+			Time mark=marks[i].mark, at=llround(mark*scale);
+			if (at+bins<=y || (i+1<marks.size() && 2*y>at+llround(marks[i+1].mark*scale))) {
 				lowest=mark+bins-y;
 				continue;
 			}
@@ -664,26 +965,32 @@ struct Treble : Synthesis {
 			if (heard>bins && used<1) return;
 			if (heard<=bins) {
 				if (mark-at!=offset) jump(input,mark-at);
+				if (mark!=landed) { landed=mark; settle(marks[i],onset); }
 				return;
 			}
 		}
 		// Take an excellent match early. Accept less as the drift grows.
 		if (used<.3) return;
 		Time best=offset;
-		double match=search(input,llround(y/scale)-y-reach,lowest,highest,best);
+		double match=search(input,signal,llround(y/scale)-y-reach,lowest,highest,best);
 		if (best!=offset && (used>=1 || match>=.95-.75*(used-.3)/.7)) jump(input,best);
 	}
 
-	void run(const Samples &input,const Samples &signal,Time length,bool finish) {
-		detector.scan(input,channels,rate,true,finish);
-		auto &marks=detector.marks;
+	void run(const Samples &input,const Samples &signal,const Onset &onset,Time length,bool finish) {
 		while (out.end<length) {
 			if (y+bins>signal.end && !(finish && signal.end==length)) break;
 			Time ahead=llround((y+bins+4*hop+reach)/scale)+reach+size;
-			if (!finish && ahead>std::min(input.end,detector.cursor)) break;
+			if (!finish && ahead>std::min(input.end,onset.cursor)) break;
 			analyse(signal,y,bed,power);
 			analyse(input,y+offset,source,power);
-			decide(input);
+			follow();
+			decide(input,signal,onset);
+			// Let every band drift back to the phase of the source, too slowly
+			// to hear as a change of pitch.
+			for (int k=split;k<bins;k++) {
+				double most=std::min(.2,tau*k*hop/size*6/1731), angle=std::arg(turn[k]);
+				turn[k]*=std::polar(1.,-std::clamp(angle,-most,most));
+			}
 			align(source,split);
 			double wanted=1e-16, got=1e-16;
 			for (int c=0;c<channels;c++) {
@@ -707,7 +1014,6 @@ struct Treble : Synthesis {
 				add(c);
 			}
 			advance(length);
-			marks.erase(marks.begin(),std::lower_bound(marks.begin(),marks.end(),llround(y/scale)-rate/10));
 		}
 	}
 };
@@ -721,13 +1027,13 @@ struct Envelope : Window {
 
 	Envelope(int ch,int r,int n,double pitch) : Window(ch,n,n/8),voice(r,n,pitch),delta(n*ch) {}
 
-	void run(const Samples &bed,Samples &out,const Samples &hits,const Spectral &phase,Time length,bool finish) {
+	void run(const Samples &bed,Samples &out,const Samples &hits,double scale,int rate,Time length,bool finish) {
 		while (ready<length) {
-			Time center=llround(y/phase.scale);
+			Time center=llround(y/scale);
 			if (y+bins>out.end && !(finish && out.end==length)) break;
 			if (!finish && center+bins>bed.end) break;
 			analyse(bed,center,spectrum,power);
-			if (voice.update(power,hop/(phase.scale*phase.rate))) {
+			if (voice.update(power,hop/(scale*rate))) {
 				analyse(out,y,spectrum,power,residual,&hits);
 				for (int k=0;k<bins;k++) {
 					double diff=voice.gain(k)-1;
@@ -797,60 +1103,83 @@ struct Resampler {
 	}
 };
 
+// Sound below the crossover is rebuilt at a low rate. The treble and the
+// closing corrections run at the full rate.
 struct Pipeline {
 	int channels,rate,size;
 	double scale;
+	Rate change;
+	int factor;
 	Samples bed,hits;
 	Split split;
+	Onset onset;
+	Samples lowInput,lowBed,lowHits,wide;
 	Spectral phase;
-	std::deque<Projection> stages;
-	Treble treble;
+	std::deque<Projection> stages,closing;
+	std::unique_ptr<Treble> treble;
 	std::unique_ptr<Envelope> envelope;
 
 	Pipeline(int ch,int r,double pitch,double ratio,int n,int inputCount,bool voice)
-	    : channels(ch),rate(r),size(n),scale(ratio),bed(inputCount*ch),
-	      hits(int(n*(12+4*scale))*ch),split(ch,windowSize(r,.008)),
-	      phase(ch,r,scale,n,std::max(1,int(n/32*std::min(1.,scale))),int(n*(12+4*scale))),
-	      treble(ch,r,scale,windowSize(r,.02),int(size*(4+scale))) {
+	    : channels(ch),rate(r),size(n),scale(ratio),change(ch,r),factor(change.factor),
+	      bed(inputCount*ch),hits(int(n*(12+4*scale))*ch),split(ch,windowSize(r,.008)),onset(ch,r),
+	      lowInput(inputCount/factor*ch),lowBed(inputCount/factor*ch),
+	      lowHits(int(n*(12+4*scale))/factor*ch),wide(int(n*(4+scale))*ch),
+	      phase(ch,r/factor,factor,scale,n/factor,std::max(1,int(n/factor/32*std::min(1.,scale))),
+	            int(n*(12+4*scale))/factor) {
 		// Retain the entire drain horizon. All thirteen projections
 		// together span under eight large windows, plus the input lookahead.
 		// Adjacent stages only need their last few windows and one
 		// decoder chunk. The longer histories above keep the original
 		// and separated samples available for the final corrections.
 		int capacity=int(size*(4+scale));
+		int m=n/factor, lr=r/factor, lc=capacity/factor;
 		// The bed serves the first eleven stages, the input the last two.
 		// Later stages lag by several large windows, so keep that many hops.
 		auto shared=[&](int size,int count) { return std::make_shared<Reference>(ch,size,count); };
-		auto large=shared(n,32), half=shared(n/2,16), quarter=shared(n/4,128);
+		auto large=shared(m,32), half=shared(m/2,16), quarter=shared(m/4,128);
 		for (int pass=0;pass<6;pass++) {
 			Refinement strength{1.,.32*(1-.1*pass)};
-			stages.emplace_back(ch,r,pass<2?n/2:n,capacity,strength,pass<2?half:large);
-			stages.emplace_back(ch,r,n/4,capacity,strength,pass<5?quarter:shared(n/4,1));
+			stages.emplace_back(ch,lr,pass<2?m/2:m,lc,strength,pass<2?half:large);
+			stages.emplace_back(ch,lr,m/4,lc,strength,pass<5?quarter:shared(m/4,1));
 		}
 		// Taper the last long-window correction to half by three semitones.
 		// Its bass nudge undoes most of the widening of the earlier stages.
 		double amount=std::max(.5,1-2*std::abs(std::log2(scale)));
-		stages.emplace_back(ch,r,n,capacity,Refinement{amount,.48},shared(n,1));
+		stages.emplace_back(ch,lr,m,lc,Refinement{amount,.48},shared(m,1));
+		treble.reset(new Treble(ch,r,scale,windowSize(r,.02),capacity));
+		// The joins leave some error of their own. Correct the mix once more
+		// with two short windows. The nudge undoes their widening.
+		for (int part:{4,2}) closing.emplace_back(ch,r,n/part,capacity,Refinement{1.,.3},shared(n/part,1));
 		if (voice && pitch!=1) envelope.reset(new Envelope(ch,r,n/2,pitch));
 	}
 
 	Time run(const Samples &input,Time length,bool finish) {
-		split.run(input,bed,hits,rate,scale,finish);
-		phase.run(bed,length,finish);
+		split.run(input,bed,hits,onset,rate,scale,finish);
+		onset.run(input,finish?input.end:split.detector.cursor-11*split.bins,finish);
+		int margin=change.reach/factor+1;
+		Time sources=(input.end+factor-1)/factor, frames=(length+factor-1)/factor+margin;
+		change.down(input,input.end,lowInput,sources,finish);
+		change.down(bed,bed.end,lowBed,sources,finish);
+		change.down(hits,split.ready,lowHits,frames,finish);
+		phase.run(bed,lowBed,onset,frames,finish);
 		for (size_t i=0;i<stages.size();i++) {
 			auto &signal=i?stages[i-1].out:phase.out;
 			// Extrapolate between pairs. Recombine hits only before
 			// the last short and long corrections, against the full mix.
 			bool join=i==stages.size()-2;
 			bool predict=i>=2 && !(i%2) && i<stages.size()-1;
-			const Samples *other=join?&hits:predict?(i==2?&phase.out:&stages[i-3].out):nullptr;
-			stages[i].run(i>=stages.size()-2?input:bed,signal,phase,
-			              join?Window::join:predict?Window::predict:Window::plain,other,length,finish);
+			const Samples *other=join?&lowHits:predict?(i==2?&phase.out:&stages[i-3].out):nullptr;
+			stages[i].run(i>=stages.size()-2?lowInput:lowBed,signal,phase,
+			              join?Window::join:predict?Window::predict:Window::plain,other,frames,finish);
 		}
-		treble.run(input,stages.back().out,length,finish);
-		auto &out=treble.out;
+		change.up(stages.back().out,wide,length,finish && stages.back().out.end==frames);
+		treble->run(input,wide,onset,length,finish);
+		onset.drop(llround(treble->y/scale)-rate/5);
+		closing[0].run(input,treble->out,phase,Window::plain,nullptr,length,finish,factor);
+		closing[1].run(input,closing[0].out,phase,Window::plain,nullptr,length,finish,factor);
+		auto &out=closing[1].out;
 		if (!envelope) return out.end;
-		envelope->run(bed,out,hits,phase,length,finish);
+		envelope->run(bed,out,hits,scale,rate,length,finish);
 		return envelope->ready;
 	}
 };
@@ -868,7 +1197,7 @@ class Stream {
 		Time frames=llround(input.end/speed);
 		Time length=std::max<Time>(1,llround(input.end*scale));
 		Time ready=pipeline?pipeline->run(input,length,finish):input.end;
-		const Samples &signal=pipeline?pipeline->treble.out:input;
+		const Samples &signal=pipeline?pipeline->closing[1].out:input;
 		float block[2048];
 		int n=0;
 		while (emitted<frames) {

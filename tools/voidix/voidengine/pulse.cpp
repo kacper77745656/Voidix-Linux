@@ -153,8 +153,8 @@ static void sustained(double level)
 }
 
 // A bright voice with vibrato. After the best common delay in each frame,
-// compare the harmonics from 3 to 8 kHz with the exact shift.
-static double vibrato(double hz,double cents,int semitones)
+// compare the harmonics in one range with the exact shift.
+static double vibrato(double hz,double cents,int semitones,double from,double to)
 {
 	double p=exp2(semitones/12.), depth=exp2(cents/1200)-1;
 	auto cycles=[&](double t) { return hz*(t-depth/(tau*5.5)*cos(tau*5.5*t)); };
@@ -166,7 +166,7 @@ static double vibrato(double hz,double cents,int semitones)
 		x[2*i]=x[2*i+1]=.12*sum;
 	}
 	auto y=shift(x,p,1);
-	int window=lround(4*rate/(hz*p)), first=ceil(3000/(hz*p)), last=8000/(hz*p);
+	int window=lround(4*rate/(hz*p)), first=ceil(from/(hz*p)), last=to/(hz*p);
 	double error=0, total=0;
 	for (int t=rate/2;t+window<n-rate/2;t+=rate/50) {
 		vector<Complex> z;
@@ -188,7 +188,7 @@ static double vibrato(double hz,double cents,int semitones)
 		}
 	}
 	error=sqrt(error/total);
-	printf("Vibrato %.0f Hz %+d, harmonics apart by %.3f rad\n",hz,semitones,error);
+	printf("Vibrato %.0f Hz %+d, harmonics from %.0f Hz apart by %.3f rad\n",hz,semitones,from,error);
 	return error;
 }
 
@@ -246,8 +246,11 @@ int main()
 	for (int st:{-3,3}) {
 		chord(st);
 		ringing(st);
-		assert(vibrato(250,60,st)<.3);
-		assert(vibrato(125,35,st)<.3);
+		// Inside the treble, then across the join with the rebuilt band.
+		assert(vibrato(250,60,st,3000,8000)<.3);
+		assert(vibrato(125,35,st,3000,8000)<.3);
+		assert(vibrato(250,60,st,700,2500)<.15);
+		assert(vibrato(125,35,st,700,2500)<.15);
 		width(st);
 	}
 	puts("Connected notes, chords, ringing tones, held notes, vibrato and stereo width passed");

@@ -8,7 +8,7 @@ deps=${AUDIO_DEPS:-/usr}
 apps=../../../desktop/vapps
 compile_voidengine() {
     c++ -D__STDC_CONSTANT_MACROS -std=c++17 -O3 -Wall -Wextra -D_GLIBCXX_ASSERTIONS \
-        -I"$apps" -isystem "$deps/include" "$@"
+        -I"$apps" -idirafter "$deps/include" "$@"
 }
 compile_voidengine -c pitch.cpp -o "$out/pitch.o"
 compile_voidengine test.cpp "$out/pitch.o" -o "$out/test"

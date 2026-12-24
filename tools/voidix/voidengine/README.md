@@ -31,13 +31,13 @@ python3 "$lab/listen.py" "$out/sets"
 ```
 
 The build runs the DSP checks, including `quality` for vibrato, six chord
-fundamentals, 12 stereo crossings, rapid clicks, noise bursts and
+fundamentals, eight chords, 96 stereo crossings, rapid clicks, noise bursts and
 percussion over a chord in both channels. `pulse` checks notes that
 follow without a gap, the texture of chords, ringing tones, held notes under
 a melody, vibrato and stereo width against a plain resample. The build also
 runs six vowel cases and checks for spillover, bypass and stereo routing.
-Run `"$out/quality" --full` for 36 additional crossings with different
-relative phases, pan positions and glide speeds. For a blind comparison
+Run `"$out/quality" --full` for 432 crossings. Their number of dips is judged,
+since any single one depends on chance phases. For a blind comparison
 with the previous refinement, build it separately and substitute its
 `compare` for the waveform control. Use `f02ccb5` instead of `9427bc3`
 for the original spectral implementation.

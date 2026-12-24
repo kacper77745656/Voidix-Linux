@@ -5,15 +5,17 @@
 
 namespace {
 // Keep one block ahead to ramp down before a peak. Measure across block
-// boundaries, including the FIR history, and release slowly on both channels.
+// boundaries, including the FIR history. A single peak recovers in 20 ms, but
+// only up to a slower level, so steady loud bass keeps one gain.
 struct Guard {
 	static constexpr int block=256, radius=32, capacity=2*block+radius;
 	double samples[(capacity+radius)*2]={}, taps[3][2*radius];
-	double gain=1,limit=1,release;
+	double gain=1,slow=1,limit=1,release,down,up;
 	int channels,pending=0;
 	bool primed=false,done=false;
 
-	Guard(int ch,int rate) : release(1-std::exp(-block/(rate*.08))),channels(ch) {
+	Guard(int ch,int rate) : release(1-std::exp(-block/(rate*.02))),
+	    down(1-std::exp(-block/(rate*.2))),up(1-std::exp(-block/(rate*.6))),channels(ch) {
 		for (int p=0;p<3;p++) {
 			double sum=0;
 			for (int k=0;k<2*radius;k++) {
@@ -61,7 +63,9 @@ struct Guard {
 			}
 			if (!primed) { limit=gain=ceiling(0); primed=true; }
 			double ahead=ceiling(block);
-			double target=std::min({limit,ahead,gain+(1-gain)*release});
+			double need=std::min(limit,ahead);
+			slow+=need<slow?down*(need-slow):up*(1-slow);
+			double target=std::min(need,gain+(slow-gain)*release);
 			double pcm[2*block];
 			int n=std::min(pending,block);
 			for (int j=0;j<n;j++) {
