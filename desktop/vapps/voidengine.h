@@ -1123,15 +1123,14 @@ struct Pipeline {
 	    : channels(ch),rate(r),size(n),scale(ratio),change(ch,r),factor(change.factor),
 	      bed(inputCount*ch),hits(int(n*(12+4*scale))*ch),split(ch,windowSize(r,.008)),onset(ch,r),
 	      lowInput(inputCount/factor*ch),lowBed(inputCount/factor*ch),
-	      lowHits(int(n*(12+4*scale))/factor*ch),wide(int(n*(4+scale))*ch),
+	      lowHits(int(n*(12+4*scale))/factor*ch),wide(int(n*(8+6*scale))*ch),
 	      phase(ch,r/factor,factor,scale,n/factor,std::max(1,int(n/factor/32*std::min(1.,scale))),
 	            int(n*(12+4*scale))/factor) {
-		// Retain the entire drain horizon. All thirteen projections
-		// together span under eight large windows, plus the input lookahead.
-		// Adjacent stages only need their last few windows and one
-		// decoder chunk. The longer histories above keep the original
-		// and separated samples available for the final corrections.
-		int capacity=int(size*(4+scale));
+		// Retain the entire drain horizon. At the end every stage runs to
+		// completion before the next one reads, so each output holds the
+		// whole delay of the chain, about ten large windows at +3. Test
+		// changes against a build with much larger rings.
+		int capacity=int(size*(8+6*scale));
 		int m=n/factor, lr=r/factor, lc=capacity/factor;
 		// The bed serves the first eleven stages, the input the last two.
 		// Later stages lag by several large windows, so keep that many hops.
@@ -1148,8 +1147,9 @@ struct Pipeline {
 		stages.emplace_back(ch,lr,m,lc,Refinement{amount,.48},shared(m,1));
 		treble.reset(new Treble(ch,r,scale,windowSize(r,.02),capacity));
 		// The joins leave some error of their own. Correct the mix once more
-		// with two short windows. The nudge undoes their widening.
-		for (int part:{4,2}) closing.emplace_back(ch,r,n/part,capacity,Refinement{1.,.3},shared(n/part,1));
+		// with two short windows. The nudge undoes their widening. Larger
+		// upward shifts bend low notes more, so start longer there.
+		for (int part:{scale>1.1?1:4,2}) closing.emplace_back(ch,r,n/part,capacity,Refinement{1.,.3},shared(n/part,1));
 		if (voice && pitch!=1) envelope.reset(new Envelope(ch,r,n/2,pitch));
 	}
 
@@ -1215,7 +1215,7 @@ class Stream {
 public:
 	Stream(int ch,int rate,double tempo,double pitch,bool voice)
 	    : channels(ch),chunk(std::min(1024,windowSize(rate,.08)/4)),speed(tempo),
-	      scale(pitch/tempo),sinc(pitch),input(ch*int(windowSize(rate,.08)*(6+12/scale))) {
+	      scale(pitch/tempo),sinc(pitch),input(ch*int(windowSize(rate,.08)*(12+12/scale))) {
 		if (scale!=1) pipeline.reset(new Pipeline(ch,rate,pitch,scale,windowSize(rate,.08),
 		                                        input.data.size()/ch,voice));
 	}

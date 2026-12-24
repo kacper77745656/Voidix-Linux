@@ -51,15 +51,15 @@ audio hardware, scheduling delays and app effects.
 
 | Rate | Shift | Source read to first output | CPU to first output | CPU seconds per second |
 | --- | --- | --- | --- | --- |
-| 44.1 kHz | +3 / −3 | 766 / 1022 ms | 66 / 64 ms | 0.19 / 0.16 |
-| 48 kHz | +3 / −3 | 704 / 939 ms | 62 / 63 ms | 0.21 / 0.17 |
-| 96 kHz | +3 / −3 | 693 / 928 ms | 76 / 80 ms | 0.37 / 0.30 |
-| 192 kHz | +3 / −3 | 688 / 928 ms | 122 / 127 ms | 0.75 / 0.69 |
+| 44.1 kHz | +3 / −3 | 789 / 1022 ms | 66 / 59 ms | 0.17 / 0.14 |
+| 48 kHz | +3 / −3 | 725 / 939 ms | 61 / 60 ms | 0.20 / 0.16 |
+| 96 kHz | +3 / −3 | 725 / 928 ms | 86 / 65 ms | 0.35 / 0.26 |
+| 192 kHz | +3 / −3 | 725 / 928 ms | 112 / 112 ms | 0.65 / 0.51 |
 
 The installed m94 needs 0.52, 1.16 and 2.49 CPU seconds per second at 48, 96 and
-192 kHz (+3) in the same run, so 96 kHz songs could drop out.
+192 kHz (+3) on the same machine, so 96 kHz songs could drop out.
 
-The source look-ahead exceeds the original 250 ms goal and is about 65 ms
+The source look-ahead exceeds the original 250 ms goal and is 65 to 90 ms
 longer than in m94. The wait to first sound is shorter. Check seeks, A–B loops, gain
 pumping, high-rate playback and latency on hardware. Seek priming from
 preceding samples remains open. Use Normal if playback cannot keep up.
@@ -72,8 +72,9 @@ a plain resample, which keeps every waveform intact.
 - **Low rate below the treble.** The rebuilt band ends near 1.2 kHz, so its
   spectral stage and thirteen projections now run at 11–22 kHz (`Rate`, linear
   phase, 100 dB). The result measures the same and costs a quarter.
-- **Closing corrections.** Two projections with 43 and 21 ms windows follow the
-  treble stage and correct what its joins leave. Their .3 bass nudge undoes the
+- **Closing corrections.** Two projections follow the treble stage and correct what
+  its joins leave. Their windows are 21 and 43 ms, or 85 and 43 ms when the sound is
+  stretched by more than 10% (from about +2). Their .3 bass nudge undoes the
   widening they cause.
 - **Attacks.** `Onset` compares critical bands and also finds soft starts. Within
   20 ms of an attack, every band that rises keeps the phase of the source, below
@@ -96,23 +97,23 @@ songs, twelve MUSDB18 clips and their vocal stems.
 | --- | --- | --- | --- | --- |
 | Songs −3 | 1.38 / 0.59 / **0.47** dB | 2.88 / 2.03 / **1.97** | 1.68 / 1.33 / **1.24** | .96 / .76 / .86 |
 | Songs −1 | 1.42 / 0.38 / **0.26** dB | 2.41 / 1.31 / **1.29** | 1.46 / 1.07 / **0.91** | |
-| Songs +3 | 1.53 / 0.64 / **0.56** dB | 2.94 / **1.94** / 2.05 | 1.71 / 1.51 / **1.39** | .96 / .74 / .86 |
+| Songs +3 | 1.53 / 0.64 / **0.55** dB | 2.94 / **1.94** / 2.03 | 1.71 / 1.51 / **1.34** | .96 / .74 / .86 |
 | Songs −7 | 1.50 / 1.10 / **0.90** dB | 3.55 / **2.89** / 2.92 | 1.85 / 1.64 / **1.55** | |
-| Songs +7 | 1.73 / 1.18 / 1.18 dB | 3.99 / **3.72** / 3.74 | **2.06** / 2.42 / 2.39 | |
+| Songs +7 | 1.73 / 1.18 / **1.11** dB | 3.99 / 3.72 / **3.64** | **2.06** / 2.42 / 2.20 | |
 | MUSDB18 −3 | 1.19 / 0.53 / **0.42** dB | 2.38 / 1.88 / **1.80** | 1.49 / 1.30 / **1.25** | .95 / .68 / .80 |
-| MUSDB18 +3 | 1.23 / 0.57 / **0.51** dB | 2.54 / **1.81** / 1.96 | 1.52 / 1.41 / **1.34** | .94 / .71 / .84 |
+| MUSDB18 +3 | 1.23 / 0.57 / **0.50** dB | 2.54 / **1.81** / 1.93 | 1.52 / 1.41 / **1.32** | .94 / .71 / .84 |
 | Vocals −3 | 1.18 / 0.50 / **0.42** dB | 2.53 / 1.87 / **1.80** | 1.50 / 1.28 / **1.15** | .95 / .82 / .93 |
-| Vocals +3 | 1.57 / 0.59 / **0.54** dB | 2.83 / **1.77** / 1.86 | 2.03 / 1.50 / **1.36** | .89 / .80 / .90 |
+| Vocals +3 | 1.57 / 0.59 / **0.52** dB | 2.83 / **1.77** / 1.87 | 2.03 / 1.50 / **1.32** | .89 / .80 / .90 |
 
 On synthetic voices with vibrato, the harmonics from 0.7 to 2.5 kHz stay within
-0.08 rad at ±3 (m94 0.8–1.5). Buffers eight times larger, other block sizes and
-eight rates from 8 to 192 kHz gave identical output in 88 settings.
+0.08 rad at ±3 (m94 0.8–1.5). Buffers eight times larger and other block sizes
+gave identical output in 170 settings at ten rates from 8 to 192 kHz.
 
 **Changed gates.** Whether one crossing dips, or how clean one chord is, turned out
 to depend on chance phases: m94 passed its 48 fixed crossings but failed 11 of
 864 others. `quality` now judges populations. At most 3% of the crossings may dip by
 more than 2.5 dB (now 4 of 432, m94 7 of 432), and eight chords may average 1.9%
-stray energy (now 1.70%, m94 1.68%). The single old chord is worse at ±3, 2.5% against
+stray energy (now 1.69%, m94 1.68%). The single old chord is worse at ±3, 2.5% against
 1.6%, and is only printed. A single vowel may lose 15% to formant correction, which
 happens at +1. The band "below the treble" ends at 600 Hz. `pulse` gained the voice check
 across the crossover, which m94 fails.
@@ -120,8 +121,7 @@ across the crossover, which m94 fails.
 Open points:
 
 - No listening test yet.
-- Slow ripple at +3 is 5–8% worse than in m94. +7 gains little, and Normal has less
-  fast ripple there.
+- Slow ripple at +3 is 4–7% worse than in m94. At +7 Normal has less fast ripple.
 - The rare crossing that still fails, in these tests always at −1, can cancel one voice for a moment.
 - Hits still overshoot by 1.4–2.7 dB on average, which is what the guard turns down.
 
@@ -318,7 +318,7 @@ Use the following prompt to resume in a fresh session.
 > Read VoidEngine.md and the repository instructions. Reproduce the existing
 > tests, then compare any changes against m94 (`5a53359`), m90 (`aa579b1`) and Normal. Check formant
 > spillover on tests 25 and 40, weak correction on test 36, stacked voices,
-> slow ripple at +3, everything at +7 and crossings at −1.
+> slow ripple at +3, fast ripple at +7 and crossings at −1.
 > Retain the mixed-attack and crossing tests. Compare with the frozen
 > baseline, report failures and make the engineering decision using measurements
 > and blind checks. Keep the player choices Normal and VoidEngine. Use only
