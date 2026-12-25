@@ -6,11 +6,11 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-Local m100 (desktop 0.123, core 0.55) makes games start: 32-bit libraries and drivers for Steam, mouse capture in vcomp and higher limits. Steam's own part is version 2 of its recipe in the catalogue.
+Local m100 (desktop 0.123, core 0.55) makes games start: 32-bit libraries and drivers for Steam, mouse capture in vcomp and higher limits. Steam's own part is version 2 of its recipe in the catalogue. It is installed as generation 131 for the next start, including the owner's local packages.
 
-Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It is installed as generation 130 for the next start, including the owner's local packages. m98 was never installed by itself.
+Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It runs as generation 130 and becomes the fallback. m98 was never installed by itself.
 
-Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. It runs as generation 129 and becomes the fallback.
+Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. Its boot file is still the one in use.
 
 Local m96 (desktop 0.120, core 0.54, Mistral 0.10) adds the Apps app with Steam, the Minecraft launcher and CurseForge, moves Voidix's own apps, Mistral, Chromium, Spotify, Unity and Blender into `/var/apps`, and brings canvas, workers and databases to Mistral.
 
@@ -136,7 +136,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
-- 2026-12-25 · Built local m100 after Terraria did not start. Steam's `reaper`, which starts every game, is a 32-bit program and ended with code 255 without `/lib/ld-linux.so.2`. With the 32-bit libraries Terraria reaches its main menu through Steam's whole chain. In the new sandbox Steam's own check finds Vulkan, OpenGL and EGL on the Intel GPU for 64-bit and 32-bit programs, and a small Direct3D 11 program runs through GE-Proton 11 in 64-bit and 32-bit, with its mouse captured; the 32-bit one uses the new 32-bit drivers. `PROTON_USE_WOW64` is no longer set: that Proton does not know it, and it is not needed with 32-bit drivers. New tests: `tests/vcomp-headless/mouse-hold.sh` (12 checks) and `tests/sandbox/lib32.sh` (4). Not checked: playing, sound in games, Valve's own Proton, controllers.
+- 2026-12-25 · Built and installed local m100 for the next start after Terraria did not start. Steam's `reaper`, which starts every game, is a 32-bit program and ended with code 255 without `/lib/ld-linux.so.2`. With the 32-bit libraries Terraria reaches its main menu through Steam's whole chain. In the new sandbox Steam's own check finds Vulkan, OpenGL and EGL on the Intel GPU for 64-bit and 32-bit programs, and a small Direct3D 11 program runs through GE-Proton 11 in 64-bit and 32-bit, with its mouse captured; the 32-bit one uses the new 32-bit drivers. `PROTON_USE_WOW64` is no longer set: that Proton does not know it, and it is not needed with 32-bit drivers. New tests: `tests/vcomp-headless/mouse-hold.sh` (12 checks) and `tests/sandbox/lib32.sh` (4). Not checked: playing, sound in games, Valve's own Proton, controllers.
 - 2026-12-25 · Built local m99. Files copied a recording from another folder into Downloads each time it was opened in V-Media, and it stayed there. V-Media reads it once, and projects have their recordings in them, so its description now says `keeps-file = no`: Files makes a hidden copy (`VWIN_HANDED`) and V-Media removes it after reading. Files removes such copies after ten minutes if no app did. V-Music, Image Viewer and PDF Viewer still get a copy that stays. `tests/vcomp-headless/file-once.py` (new) covers opening, dropping, saving, a broken file and files that must stay. It fails on the programs of m97. The Files, Apps and V-Media tests pass on the packaged programs.
 - 2026-12-25 · Built local m98: a bin on the card of every installed app in Apps, with the question that Remove on the app's page asks. Parts of Voidix have none. `tests/store/window.sh` (new, 9 checks) and `tests/store/check.sh` (34) pass on the packaged program. Apart from version numbers only `vstore` differs from m97. `kit/apps-step.sh` updated the eight own apps to 0.121 in a separate root.
 - 2026-12-25 · m97 started on the laptop with its boot file, and a small 32-bit program runs. Not checked: games.
