@@ -227,7 +227,7 @@ from `store/`, and `kit/apps-step.sh` puts them into `/var/apps` when the kit is
   `unity-launcher` from the new generation. Other local packages (`siups`, `homelab-launcher`, `vmedia-local`) stay packages.
 - `stage-kit.sh` unpacks the apps into `apps/` of its folder. An app that looks for files next to itself has to find them from
   `/var/apps/ID` too: `sh tests/store/moved-vmedia.sh STAGING-FOLDER` checks it for V-Media's sound bank and Print FX.
-- 32-bit games need a boot file made from the current `kernel/base.config`.
+- 32-bit games need a boot file made from the current `kernel/base.config`, as in m97 and later.
 - After the kit is approved and published: `sh kit/publish-apps.sh /usr/share/voidix/store "MESSAGE"`. Until then Apps installs
   Voidix's own apps from the kit's copies and finds no newer catalogue.
 

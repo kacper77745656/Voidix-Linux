@@ -2,12 +2,17 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m97 (2026-12-25, local update for m84 and later; new boot file)
+- 32-bit programs can run, which most older games need [EFI].
+- Older Windows games in Steam use Voidix's own graphics drivers through Proton's newer 32-bit mode. Older Linux games that are 32-bit have no graphics drivers: choose a Proton version for them in Steam, under Properties, Compatibility [voidix-apps].
+- The password screen at startup is the darker one of m55 and m56 again. The boot file of m73 had brought the old one back by mistake [EFI].
+
 ## m96 (2026-12-25, local update for m84 and later)
 - New app: Apps. It installs, updates and deletes apps, without a restart. Column on the left, cards with one button, and a page for each app with its size, notes and Remove.
 - New to install: Steam, the Minecraft launcher and CurseForge. Unity and Blender can be installed from Apps too.
 - Voidix's own apps, Mistral, Chromium and Spotify are ordinary apps now: Remove deletes them and Install downloads them again. Files, Settings, Terminal, Activity and Apps are part of the system and stay. Voidix's own apps install without the internet.
 - Your settings, documents and sign-ins stay when an app is removed, unless you switch on "Also delete".
-- Older 32-bit games in Steam do not start yet. They need a new boot file, which this update does not contain.
+- Older 32-bit games in Steam do not start yet. They need the boot file of m97.
 - Starting an app a second time while the computer is busy joins the running copy. Before, it could end that copy, and unsaved work with it.
 - Mistral 0.10 offers JavaScript with a small bar when a page looks empty or broken without it. It stays off until you allow the site.
 - On sites you allow, Mistral has canvas drawings, workers, databases that last until Mistral closes, pop-ups, dialogs and XML. Layouts that adapt to the size of their box work everywhere.
