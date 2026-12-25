@@ -238,13 +238,14 @@ static void user_input(struct vcomp *v)
 	}
 }
 
-static void on_motion(void *ctx, double dx, double dy)
+static void on_motion(void *ctx, double dx, double dy, double ux, double uy, uint64_t us)
 {
 	struct vcomp *v = ctx;
 	if (!v->active) return;
 	v->events++;
 	user_input(v);
-	move_to(v, v->px + dx, v->py + dy);
+	double x = v->px + dx, y = v->py + dy;
+	if (!srv_pointer_delta(v->srv, dx, dy, ux, uy, us, &x, &y)) move_to(v, x, y);   /* (a game may have locked the pointer) */
 	srv_pointer_motion(v->srv, v->px, v->py, (uint32_t)mono_ms());
 	sync_cursor(v);
 }
@@ -753,8 +754,10 @@ static void srv_damaged(void *ctx, struct rect phys)
 static void srv_changed_hook(void *ctx)
 {
 	struct vcomp *v = ctx;
+	double x, y;
 	v->dirty_box = v->test;
 	v->changed = 1;
+	if (srv_pointer_warped(v->srv, &x, &y)) move_to(v, x, y);
 	sync_cursor(v);
 }
 

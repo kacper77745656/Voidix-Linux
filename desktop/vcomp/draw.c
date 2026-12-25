@@ -265,6 +265,11 @@ void sprite_cursor(struct sprite *s, int scale, int kind)
 {
 	float pts[10][2];
 	struct shape sh = { pts, 0 };
+	if (kind == CUR_NONE) {                                    /* one clear pixel */
+		memset(s, 0, sizeof *s);
+		if ((s->argb = calloc(1, 4))) s->w = s->h = 1;
+		return;
+	}
 	if (kind == CUR_ARROW) {
 		sh.n = 7;
 		memcpy(pts, arrow, sizeof arrow);

@@ -15,7 +15,8 @@ struct input_device_info {
 };
 
 struct input_handlers {
-	void (*motion)(void *ctx, double dx, double dy);          /* relative move, already accelerated */
+	/* relative move, already accelerated; ux, uy: the same without acceleration (games), us: when, in microseconds */
+	void (*motion)(void *ctx, double dx, double dy, double ux, double uy, uint64_t us);
 	void (*motion_abs)(void *ctx, double fx, double fy);      /* absolute pointer, 0..1 of the screen */
 	void (*button)(void *ctx, unsigned code, int pressed);    /* Linux BTN_* code */
 	void (*scroll)(void *ctx, double h, double v, int wheel, int stop); /* wheel: clicks (v120 / 120); else pixels.

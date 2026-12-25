@@ -6,6 +6,9 @@ An app that Apps installs is a folder `/var/apps/ID` with its description file `
 without a restart, and vapp shows it to the app read-only. The packages' apps in `/usr/share/apps` come first. What the user makes
 stays in `~/.apps/ID`, or in the folder named by `place`, and is deleted only when the user asks for it.
 
+Folders with a meaning of their own in `/var/apps/ID`: `etc/` is copied into the app's `/etc`, and `lib32/` is its `/usr/lib32`, which lets
+it start 32-bit programs.
+
 ## Files of an app
 
 | File | What it is |
@@ -22,7 +25,7 @@ stays in `~/.apps/ID`, or in the folder named by `place`, and is deleted only wh
 ## Keys of `info`
 
 - `name`, `about` (one line), `text` and `note` (each line is a paragraph), `from`, `icon`, `group` (`games create internet voidix`)
-- `version`, `download` and `size` in bytes, `check = URL`, `updates = itself` for an app that updates itself
+- `version`, `download` and `size` in bytes, `check = URL`, `updates = itself` for an app that updates itself (its `version` then counts what Voidix adds: raise it when the recipe changes, and Apps offers an update)
 - `source = URL CHECKSUM [FILE [BYTES]]`. The checksum is a SHA-256, `sha512:...`, `md5:...`, or `-`: no checksum, only HTTPS. That is for
   lists that `list` reads and for files that their maker replaces without a new name. `voidix:PATH` is Voidix's own download: from `/usr/share/voidix/store` when it is the right version, else from the
   `artifacts` branch

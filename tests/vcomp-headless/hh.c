@@ -436,6 +436,15 @@ static void run_step(struct step *st)
 	}
 	else if (!strcmp(st->cmd, "panelgrid")) panelgrid(st->arg);
 	else if (!strcmp(st->cmd, "move") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) srv_pointer_motion(srv, x, y, (uint32_t)t);
+	else if (!strcmp(st->cmd, "rel") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {   /* the mouse moves by X Y, as in main.c (half of it without acceleration) */
+		int lw = W / srv->out.scale, lh = H / srv->out.scale;
+		double nx = srv->seat.px + x, ny = srv->seat.py + y;
+		if (srv_pointer_delta(srv, x, y, x / 2, y / 2, (uint64_t)t * 1000, &nx, &ny)) { nx = srv->seat.px; ny = srv->seat.py; }
+		srv_pointer_motion(srv, nx < 0 ? 0 : nx > lw - 1 ? lw - 1 : nx, ny < 0 ? 0 : ny > lh - 1 ? lh - 1 : ny, (uint32_t)t);
+	} else if (!strcmp(st->cmd, "pointer")) {             /* "pointer LABEL": where it is, and whether it is shown */
+		srv_pointer_warped(srv, &x, &y);
+		printf("hh: pointer %s %.1f,%.1f %s%s\n", st->arg, srv->seat.px, srv->seat.py, srv_cursor_kind(srv) == CUR_NONE ? "hidden" : "shown", hold_locked(srv) ? " locked" : "");
+	}
 	else if (!strcmp(st->cmd, "click") && sscanf(st->arg, "%lf %lf", &x, &y) == 2) {
 		srv_pointer_motion(srv, x, y, (uint32_t)t);
 		srv_pointer_button(srv, BTN_LEFT, 1, (uint32_t)t);

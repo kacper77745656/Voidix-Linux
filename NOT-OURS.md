@@ -28,6 +28,7 @@ Nothing here is part of a kit. Apps downloads it from its maker when the user in
 | Blender | Blender Foundation | GPL-3.0-or-later |
 | Chromium, Spotify | as in their recipes | BSD-3-Clause and others, proprietary |
 | D-Bus, PulseAudio and the libraries they need (with Steam), a few libraries for Unity and Blender | Arch Linux's package archive, pinned | LGPL, MIT, BSD and others, in the packages |
+| 32-bit libraries and graphics drivers for Steam's games: glibc, GCC's libraries, Mesa, LLVM, the X11, Wayland and Vulkan libraries and what they need | Arch Linux's package archive, pinned | LGPL, GPL with the runtime exception, MIT, Apache 2.0 with the LLVM exception and others, in the packages |
 
 ## Optional local browser components
 
@@ -39,6 +40,7 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 |---|---|---|---|---|
 | Spleen 16x32 bitmap font (Frederic Cambus) | `core/lib/font_spleen16x32.c`, `LICENSE.spleen` | Text of the password screen, the rescue terminal (vterm) and the bitmap text the compositor draws itself (vcomp/draw.c, also linked into vshell) | BSD-2-Clause | small: draw our own 16x32 font (ASCII + the UK symbols) |
 | xdg-shell, xdg-decoration, linux-dmabuf, viewporter, pointer-gestures protocol files (wayland-protocols 1.49, copied unchanged) | `desktop/protocol/*.xml` with their licence files | The way every normal app talks to vcomp (windows, title bars, GPU buffers, scaled pictures, pinching) | MIT | keep: apps (GTK, Firefox, Mesa) speak exactly these; changing them breaks the apps |
+| relative-pointer and pointer-constraints protocol files (wayland-protocols 1.49, copied unchanged; added 2026-12-25) | `desktop/protocol/*.xml` + licence files | How games take the mouse, also through Xwayland | MIT | keep: Xwayland and SDL speak exactly these |
 | xwayland-shell-v1 protocol file (wayland-protocols 1.49, staging, copied unchanged; added 2026-11-12) | `desktop/protocol/xwayland-shell-v1.xml` + licence file | How Xwayland tells vcomp which of its Wayland surfaces shows which X11 window | MIT | keep: Xwayland speaks exactly this |
 | UK keyboard map text (made by xkbcommon from xkeyboard-config) | `desktop/vcomp/keymap_gb.c` | The keyboard map vcomp sends to every app | MIT (xkeyboard-config data) | small: write a shorter UK keymap by hand (it is a text format) |
 | MAX98390 speaker amplifier driver parts and speaker tuning tables (Kevin Cuperus' thesofproject/linux pull request #5616 and samsung-galaxy-book-linux-fixes) | `kernel/patches/0002-...patch` | All four speakers play (Linux 7.2 has no driver for them) | GPL-2.0 | the driver code: medium (already partly rewritten); the tuning tables: keep (speaker calibration data from the vendor) |

@@ -159,7 +159,9 @@ void input_dispatch(struct input *in)
 			break;
 		case LIBINPUT_EVENT_POINTER_MOTION: {
 			struct libinput_event_pointer *p = libinput_event_get_pointer_event(ev);
-			if (in->h.motion) in->h.motion(in->ctx, libinput_event_pointer_get_dx(p), libinput_event_pointer_get_dy(p));
+			if (in->h.motion) in->h.motion(in->ctx, libinput_event_pointer_get_dx(p), libinput_event_pointer_get_dy(p),
+			                               libinput_event_pointer_get_dx_unaccelerated(p), libinput_event_pointer_get_dy_unaccelerated(p),
+			                               libinput_event_pointer_get_time_usec(p));
 			break;
 		}
 		case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE: {

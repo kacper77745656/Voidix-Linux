@@ -132,6 +132,11 @@ long srv_frame_watch_next_ms(struct srv *s, uint32_t now);
 /* Input, as libinput reports it. The pointer position is in logical pixels.
    srv_key returns 1 if an app has the keyboard focus (the key went to it). */
 void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms);
+/* Before srv_pointer_motion, for a mouse that says how far it moved (hold.c): dx, dy in logical pixels, ux, uy without
+   acceleration, us the time. The pointer would go to x, y. 1: a game has locked it and it stays; 0: it goes to x, y, which are
+   changed if it has to stay inside a window. */
+int srv_pointer_delta(struct srv *s, double dx, double dy, double ux, double uy, uint64_t us, double *x, double *y);
+int srv_pointer_warped(struct srv *s, double *x, double *y);   /* a lock ended and the pointer goes on from here: 1 once */
 void srv_pointer_button(struct srv *s, unsigned code, int pressed, uint32_t time_ms);
 /* A pinch on the touchpad (gesture.c): scale is how far the fingers are apart compared to its begin. */
 void srv_pinch_begin(struct srv *s, int fingers, uint32_t time_ms);
@@ -145,7 +150,7 @@ int srv_has_keyboard_focus(const struct srv *s);
    Coming back: the window that was active gets the keyboard again and the pointer is looked up afresh. While away
    the caller must not pass on any input. */
 void srv_set_active(struct srv *s, int active);
-/* Which pointer shape to show now: CUR_ARROW, or a double arrow over a window edge (draw.h). */
+/* Which pointer shape to show now: CUR_ARROW, a double arrow over a window edge, or CUR_NONE in a game (draw.h). */
 int srv_cursor_kind(const struct srv *s);
 
 /* The debug log (dbg.c) and the "vcomp: wm ..." lines: normally switched by the file /etc/voidix/vcomp-debug; a test program

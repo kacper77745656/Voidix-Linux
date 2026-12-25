@@ -6,6 +6,8 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
+Local m100 (desktop 0.123, core 0.55) makes games start: 32-bit libraries and drivers for Steam, mouse capture in vcomp and higher limits. Steam's own part is version 2 of its recipe in the catalogue.
+
 Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It is installed as generation 130 for the next start, including the owner's local packages. m98 was never installed by itself.
 
 Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. It runs as generation 129 and becomes the fallback.
@@ -40,6 +42,9 @@ Local m85 (desktop 0.109) adds guitar input gain, limiting, body modelling and s
 - Apps are separate from the system. The Apps app (`vstore`, `desktop/vapps/store*.c`) installs each one as a folder `/var/apps/ID` with its description file beside it, from the catalogue in [store/](store/README.md). vinit, vcomp, the shell, Files, Settings and Activity read `/usr/share/apps` first and `/var/apps` second. vapp shows an app its own folder read-only, plus the one named by `uses`. Downloads and build scripts run as their own user in namespaces of their own, only curl has the internet, and root moves the checked folder into place with a rename. Updates are looked for only on request, and nothing stays running. Personal data stays in `~/.apps/ID`.
 - Packages use SHA-256 checksums. Updates switch generations at restart and retain a fallback.
 - Sandboxed apps receive explicit file grants and per-app network permissions. Network modes are On, Local and Off. CPU budgets fall from four cores to two in Power Saver. Terminal is exempt.
+- 32-bit programs start only in the sandbox of an app that brings `lib32/` in its folder. voidix-core has an empty `/usr/lib32` and the link `/usr/lib/ld-linux.so.2` into it, and vapp shows the app's folder there, read-only. Steam's recipe takes its libraries and Mesa drivers from Arch Linux's packages; `lib32.list` names the files.
+- Every app may raise its limit of open files to 524288 (it starts at 1024), and vinit sets `vm.max_map_count` to 1048576.
+- vcomp lets the active app under the pointer lock or confine the mouse (`hold.c`, the standard relative-pointer and pointer-constraints protocols, which Xwayland uses for X11 games). Switching windows, moving a window or the lock screen ends it. An app may hide the pointer over its own window.
 - vcomp passes touchpad pinches to the app under the pointer (`gesture.c`, the standard pointer-gestures protocol). Apps on `vwin` get them through `pinch`, which V-Media uses. Swipes with three or more fingers are not used.
 - vcomp translates surface damage through the pending viewport before copying shared-memory pixels. Buffer damage is already in pixels.
 - Spotify runs under its own app ID on Wayland. Its launcher uses software rendering because GPU startup was unreliable in the headless compositor. The client uses its bundled Chromium Embedded Framework. A private GTK browser association opens Spotify login links in Chromium inside the same sandbox. Voidix draws the window buttons. The optional app entry `buttons = X,Y` positions the first button in logical coordinates. Spotify requests 160,32. Its private libpulse.so.0 implements the playback calls used by the pinned client. The queue accepts a whole block across its target length and reports zero writable bytes until it drops below target. Storage is capped at twice the target. A per-stream writer sleeps when idle and uses a 200 ms ALSA buffer. It converts non-48 kHz input with a 96-tap windowed-sinc filter, preserving 32-bit PCM at 48 kHz. No system tray or background service is added.
@@ -90,6 +95,9 @@ Listen to the [VoidEngine](VoidEngine.md) version in m95 and reduce its startup 
 
 ## 5. Verification backlog
 
+- After m100 starts, check on the laptop: Terraria from Steam's own window with sound, a first-person game, a game through Valve's Proton, Minecraft's mouse, and that Alt+Tab gives the mouse back.
+- Game controllers: the kernel has no drivers for them and sandboxes have no `/dev/input`. Needs a boot file and a decision on access.
+- Games get four of eight cores, like every app. Decide whether games should get all of them.
 - After m99 starts, check on the laptop that opening a recording from another folder in V-Media leaves nothing in Downloads.
 - Check Apps on the laptop: the move of the installed apps, signing in to Steam, Minecraft and CurseForge, a native game, a Windows game through Proton, a 32-bit game with the new boot file, sound, controllers and Unity with links opening in Chromium.
 - Check Mistral 0.10 on the laptop: the bar that offers JavaScript, and big sites with it allowed.
@@ -128,6 +136,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-25 · Built local m100 after Terraria did not start. Steam's `reaper`, which starts every game, is a 32-bit program and ended with code 255 without `/lib/ld-linux.so.2`. With the 32-bit libraries Terraria reaches its main menu through Steam's whole chain. In the new sandbox Steam's own check finds Vulkan, OpenGL and EGL on the Intel GPU for 64-bit and 32-bit programs, and a small Direct3D 11 program runs through GE-Proton 11 in 64-bit and 32-bit, with its mouse captured; the 32-bit one uses the new 32-bit drivers. `PROTON_USE_WOW64` is no longer set: that Proton does not know it, and it is not needed with 32-bit drivers. New tests: `tests/vcomp-headless/mouse-hold.sh` (12 checks) and `tests/sandbox/lib32.sh` (4). Not checked: playing, sound in games, Valve's own Proton, controllers.
 - 2026-12-25 · Built local m99. Files copied a recording from another folder into Downloads each time it was opened in V-Media, and it stayed there. V-Media reads it once, and projects have their recordings in them, so its description now says `keeps-file = no`: Files makes a hidden copy (`VWIN_HANDED`) and V-Media removes it after reading. Files removes such copies after ten minutes if no app did. V-Music, Image Viewer and PDF Viewer still get a copy that stays. `tests/vcomp-headless/file-once.py` (new) covers opening, dropping, saving, a broken file and files that must stay. It fails on the programs of m97. The Files, Apps and V-Media tests pass on the packaged programs.
 - 2026-12-25 · Built local m98: a bin on the card of every installed app in Apps, with the question that Remove on the app's page asks. Parts of Voidix have none. `tests/store/window.sh` (new, 9 checks) and `tests/store/check.sh` (34) pass on the packaged program. Apart from version numbers only `vstore` differs from m97. `kit/apps-step.sh` updated the eight own apps to 0.121 in a separate root.
 - 2026-12-25 · m97 started on the laptop with its boot file, and a small 32-bit program runs. Not checked: games.

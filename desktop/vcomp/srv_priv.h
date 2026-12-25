@@ -397,6 +397,11 @@ struct seat {
 	struct surface *ptr_focus;
 	struct wl_list pinches;                 /* the apps' pinch objects (gesture.c) */
 	struct surface *pinch;                  /* where the pinch going on began, NULL: none */
+	struct wl_list relatives, holds;        /* the apps' relative pointers, and their locks and confinements (hold.c) */
+	struct hold *hold;                      /* the one in force, NULL: none */
+	struct { int on; double dx, dy, ux, uy; uint64_t us; } delta;   /* the mouse movement being handled */
+	int warped;                             /* a lock ended and the pointer goes on from somewhere else: vcomp moves it */
+	int cursor_off;                         /* the app under the pointer asked for no pointer (games draw their own) */
 	int buttons_down;
 	int suppress_release;                   /* a click that only closed popups: the release is not sent */
 	unsigned wm_grab;                       /* the compositor has the pointer: the button that began it (moving, resizing, a title-bar button) */
@@ -550,6 +555,13 @@ int viewport_init(struct srv *s);
 int capture_init(struct srv *s);
 int scroll_init(struct srv *s);                                                       /* scroll.c */
 int gesture_init(struct srv *s);                                                      /* gesture.c */
+/* hold.c: games that take the mouse */
+int hold_init(struct srv *s);
+void hold_check(struct srv *s);                                                       /* the focus changed: who holds the pointer now? */
+int hold_locked(const struct srv *s);
+int hold_send_delta(struct srv *s, struct surface *sf);
+void hold_commit(struct surface *sf);
+void hold_surface_gone(struct srv *s, struct surface *sf);
 int surface_tex_row(const struct surface *s, int y);
 int surface_tex_runs(const struct surface *s, int y0, int y1, int out[][3]);
 void capture_finish(struct srv *s);

@@ -2,6 +2,12 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m100 (2026-12-25, local update for m84 and later)
+- Games in Steam start. Steam starts every game through a small 32-bit program, and Voidix had no 32-bit libraries, so each game ended at once. Steam brings them now, with 32-bit graphics drivers for older games. Only Steam sees them [voidix-core, voidix-apps].
+- Games can take the mouse: turning around in a first-person game no longer stops at the edge of the screen. A game's own pointer replaces Voidix's arrow [voidix-desktop].
+- Large games and Proton may open more files and use more pieces of memory [voidix-core].
+- Apps offers an update when Voidix's part of an app that updates itself has changed. Steam needs this one: Apps, Updates [voidix-desktop].
+
 ## m99 (2026-12-25, local update for m84 and later)
 - Opening a recording or project from another folder in V-Media no longer leaves a copy of it in Downloads, whether you save or not. Saved projects have their recordings in them as before [voidix-desktop, voidix-apps].
 

@@ -33,3 +33,8 @@ LICENSE.xwayland-shell). vcomp offers version 1, and only to Xwayland (recognise
 pointer-gestures-unstable-v1.xml: tells an app that two fingers move apart or together on the touchpad (pinch to zoom). Copied
 unchanged from wayland-protocols 1.49 (unstable/pointer-gestures/, the same tarball as above; SHA-256 in SHA256SUM, licence
 notice in LICENSE.pointer-gestures). vcomp offers version 2 and sends pinches only: a swipe object can be made and stays silent.
+
+relative-pointer-unstable-v1.xml and pointer-constraints-unstable-v1.xml: how far the mouse moved, and a pointer that stays in
+its place or inside a window. Games need both to look around (vcomp/hold.c); Xwayland uses them for X11 games. Copied unchanged
+from wayland-protocols 1.49 (unstable/relative-pointer/ and unstable/pointer-constraints/, the same tarball as above; SHA-256 in
+SHA256SUM, licence notices in LICENSE.relative-pointer and LICENSE.pointer-constraints). vcomp offers version 1 of both.

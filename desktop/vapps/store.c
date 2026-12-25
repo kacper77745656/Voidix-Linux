@@ -214,6 +214,7 @@ static void state_words(const struct sc_app *a, char *b, size_t cap)
 		else snprintf(b, cap, "%s", a->doing);
 	} else if (a->error[0]) snprintf(b, cap, "%s", a->error);
 	else if (a->gone) snprintf(b, cap, "Removed, gone after the next restart");
+	else if (a->update && a->itself) snprintf(b, cap, "New parts for Voidix");
 	else if (a->update) snprintf(b, cap, "Update to %s", a->newest);
 	else if (a->system) snprintf(b, cap, "Part of Voidix");
 	else if (a->where != SC_NONE) snprintf(b, cap, "Installed");

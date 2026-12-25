@@ -50,8 +50,8 @@ int draw_text16(struct canvas *c, int x, int y, const char *utf8, uint32_t fg, u
 /* The mouse pointer: an arrow, white with a dark outline, drawn at
    `scale` times its logical size (tip at the hot spot). */
 void sprite_arrow(struct sprite *s, int scale);
-/* Pointer shapes: the arrow, and the double arrows shown over a window's edges (hot spot in the middle). */
-enum { CUR_ARROW, CUR_EW, CUR_NS, CUR_NWSE, CUR_NESW, CUR_COUNT };
+/* Pointer shapes: the arrow, the double arrows shown over a window's edges (hot spot in the middle), and nothing at all. */
+enum { CUR_ARROW, CUR_EW, CUR_NS, CUR_NWSE, CUR_NESW, CUR_NONE, CUR_COUNT };
 void sprite_cursor(struct sprite *s, int scale, int kind);
 void sprite_free(struct sprite *s);
 

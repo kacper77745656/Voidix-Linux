@@ -234,7 +234,8 @@ static void installed(struct sc_app *a)
 			if (sscanf(l, "%63s %63s", id, v) == 2 && !strcmp(id, a->id)) snprintf(a->newest, sizeof a->newest, "%s", v);
 		free(n);
 	}
-	a->update = a->where == SC_ADDON && !a->itself && a->have[0] && a->newest[0] && sc_vercmp(a->have, a->newest) < 0;
+	/* (an app that updates itself: `version` counts what Voidix adds to it, and an update is only that) */
+	a->update = a->where == SC_ADDON && a->have[0] && a->newest[0] && sc_vercmp(a->have, a->newest) < 0;
 	a->running = group_running(a->id);
 }
 

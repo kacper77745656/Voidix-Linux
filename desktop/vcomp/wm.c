@@ -765,7 +765,12 @@ static int cursor_for_edges(uint32_t e)
 	return CUR_ARROW;
 }
 
-int srv_cursor_kind(const struct srv *s) { return s->wm.cursor; }
+int srv_cursor_kind(const struct srv *s)
+{
+	if (hold_locked(s)) return CUR_NONE;
+	if (s->seat.cursor_off && s->seat.ptr_focus && !s->seat.wm_grab && s->wm.cursor == CUR_ARROW) return CUR_NONE;
+	return s->wm.cursor;
+}
 
 void wm_hover(struct srv *s, const struct hit *h)
 {

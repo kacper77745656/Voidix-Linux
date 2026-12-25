@@ -56,6 +56,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -867,6 +868,23 @@ static void host_link(const char *R, const char *name)
 	(void)!symlink(l, d);
 }
 
+/* 32-bit programs (Steam's own starter of games is one, and many older games): Voidix itself has none, so /usr/lib32 is an empty folder
+   and /usr/lib/ld-linux.so.2, which every 32-bit program names, leads into it. An app that brings lib32/ has it there, in its own
+   sandbox only: nowhere else can a 32-bit program start. */
+static void lib32_folder(const char *R, const char *id)
+{
+	char from[400], to[700];
+	struct stat st;
+	snprintf(from, sizeof from, "%s/%s/lib32", addons_dir, id);
+	if (lstat(from, &st) || !S_ISDIR(st.st_mode)) return;
+	snprintf(to, sizeof to, "%s/usr/lib32", R);
+	if (lstat(to, &st) || !S_ISDIR(st.st_mode)) {
+		fprintf(stderr, "vapp: %s: this Voidix has no place for its 32-bit libraries: 32-bit programs do not start\n", id);
+		return;
+	}
+	bind_ro(from, to, MS_NOSUID | MS_NODEV);
+}
+
 /* Build the new root at R (a fresh tmpfs) and switch into it. Runs as process 1 of the new process namespace. */
 static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, const struct desc *a, int own_net)
 {
@@ -914,6 +932,7 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	mkd(d, 0755, uid);
 	if (a->addon) addon_folder(R, id, 1);
 	if (a->uses[0] && strcmp(a->uses, id)) addon_folder(R, a->uses, 0);
+	if (a->addon) lib32_folder(R, id);
 	snprintf(d, sizeof d, "%s/run", R);
 	must_mount("run", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=16m");
 	snprintf(d, sizeof d, "%s/run/vcomp", R);
@@ -1056,6 +1075,10 @@ static int home_view(const char *home, const char *priv, uid_t uid, char *why, s
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d) __attribute__((noreturn));
 static void become_app(uid_t uid, const char *home, const char *id, const struct desc *d)
 {
+	/* The kernel's own ceiling is 4096 open files. Games and Proton raise their limit themselves and need far more; a program that does
+	   not ask keeps the usual 1024. */
+	struct rlimit nf = { 1024, 524288 };
+	if (setrlimit(RLIMIT_NOFILE, &nf)) fprintf(stderr, "vapp: %s: cannot raise its limit of open files: %s\n", id, strerror(errno));
 	if (uid) {
 		gid_t groups[3] = { APPS_GID, GPU_GID, X11_GID };
 		if (setgroups(d->x11 ? 3 : 2, groups) || setgid(uid) || setuid(uid)) fail("cannot switch to the app's user: %s", strerror(errno));

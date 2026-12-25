@@ -14,7 +14,7 @@ if [ ! -x "$H/steam.sh" ] || [ ! -x "$H/steamrt64/steam" ]; then
 	mkdir -p "$H"; cp -a "$HOME/Steam.new/." "$H/" && rm -rf "$HOME/Steam.new"
 fi
 # Steam's runtime asks for the list of the system's libraries where ldconfig keeps it
-mkdir -p /var/cache/ldconfig; ldconfig -X -C /var/cache/ldconfig/ld.so.cache /usr/lib 2>/dev/null
+mkdir -p /var/cache/ldconfig; ldconfig -X -C /var/cache/ldconfig/ld.so.cache /usr/lib /usr/lib32 2>/dev/null
 mkdir -p "$HOME/.steam" $R; chmod 700 $R
 ln -sfn "$H" "$HOME/.steam/root"; ln -sfn "$H" "$HOME/.steam/steam"
 rm -f "$HOME/.steam/steam.pid" "$HOME/.steam/steam.pipe"            # left over when it was ended: it would think it still runs
@@ -30,9 +30,6 @@ LD_LIBRARY_PATH=$L pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-fi
 	-p $S/lib/pulseaudio/modules -L "module-native-protocol-unix auth-anonymous=1 socket=$R/pulse/native" \
 	-L "module-alsa-sink device=default sink_name=voidix mmap=0 tsched=0" &
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/bus" ] && [ -S "$R/pulse/native" ] && break; sleep 0.1; done
-# Voidix has graphics drivers for 64-bit programs only. In this mode Proton runs 32-bit Windows games with those; its old mode wants
-# 32-bit drivers. For one game: PROTON_USE_WOW64=0 %command% in its launch options.
-export PROTON_USE_WOW64=${PROTON_USE_WOW64:-1}
 export SDL_VIDEO_X11_SCALING_FACTOR=2                # Voidix's screen has two pixels for one (its first window; xdpi: all others)
 "$A/bin/xdpi" 192 &
 cd "$H" && exec bash ./steam.sh "$@"

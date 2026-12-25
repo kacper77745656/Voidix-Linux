@@ -60,6 +60,7 @@ static void set_ptr_focus(struct srv *s, struct surface *sf, double sx, double s
 		}
 	}
 	st->ptr_focus = sf;
+	st->cursor_off = 0;                                     /* the app says it again when the pointer comes back */
 	if (sf) {
 		uint32_t serial = srv_next_serial(s);
 		FOR_CLIENT(r, &st->pointers, sf->client) {
@@ -67,6 +68,7 @@ static void set_ptr_focus(struct srv *s, struct surface *sf, double sx, double s
 			ptr_frame(r);
 		}
 	}
+	hold_check(s);
 	srv_changed(s);
 }
 
@@ -123,6 +125,7 @@ void seat_set_kb_focus(struct srv *s, struct surface *sf)
 		FOR_CLIENT(d, &st->data_devices, old->client) wl_data_device_send_selection(d, NULL);
 	}
 	if (sf && (!old || sf->client != old->client)) send_selection_to(s, sf->client);
+	hold_check(s);
 	srv_flush(s);
 	srv_changed(s);
 }
@@ -192,9 +195,18 @@ static void to_surface(struct srv *s, struct surface *sf, double lx, double ly, 
 void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 {
 	struct seat *st = &s->seat;
+	struct wl_resource *r;
+	if (st->delta.on && hold_locked(s)) {                   /* a game has the mouse: only how far it moved */
+		struct surface *f = st->ptr_focus;
+		if (hold_send_delta(s, f)) FOR_CLIENT(r, &st->pointers, f->client) ptr_frame(r);
+		st->delta.on = 0;
+		srv_flush(s);
+		return;
+	}
 	st->px = lx; st->py = ly;
 	shell_pointer_at(s, lx, ly);
 	if (st->wm_grab) {                                      /* moving, resizing or pressing a title-bar button */
+		st->delta.on = 0;
 		wm_pointer_motion(s, lx, ly);
 		srv_flush(s);
 		return;
@@ -212,8 +224,10 @@ void srv_pointer_motion(struct srv *s, double lx, double ly, uint32_t time_ms)
 		if (under) { sx = h.sx; sy = h.sy; }
 		set_ptr_focus(s, under, sx, sy);
 	}
+	hold_send_delta(s, under);
+	st->delta.on = 0;
+	hold_check(s);                                          /* (into the part of the window that a hold asked for) */
 	if (under) {
-		struct wl_resource *r;
 		FOR_CLIENT(r, &st->pointers, under->client) {
 			wl_pointer_send_motion(r, time_ms, wl_fixed_from_double(sx * surface_units(under)), wl_fixed_from_double(sy * surface_units(under)));
 			ptr_frame(r);
@@ -420,7 +434,16 @@ int srv_key(struct srv *s, unsigned code, int pressed, uint32_t time_ms)
 /* ---- wl_pointer, wl_keyboard, wl_seat ------------------------------------------------------------ */
 
 static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint32_t serial, struct wl_resource *surf, int32_t x, int32_t y)
-{ (void)c; (void)r; (void)serial; (void)surf; (void)x; (void)y; /* the compositor's own arrow is always used for now */ }
+{
+	/* The compositor's own arrow is always used, except that an app may ask for none over its own window: games draw their own
+	   pointer, and there would be two. */
+	(void)serial; (void)x; (void)y;
+	struct srv *s = wl_resource_get_user_data(r);
+	struct seat *st = &s->seat;
+	if (!st->ptr_focus || st->ptr_focus->client != c || st->cursor_off == !surf) return;
+	st->cursor_off = !surf;
+	srv_changed(s);
+}
 
 static void release_req(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
 
@@ -778,6 +801,7 @@ void seat_finish(struct srv *s)
 void seat_surface_gone(struct srv *s, struct surface *sf)
 {
 	struct seat *st = &s->seat;
+	hold_surface_gone(s, sf);
 	if (st->pinch == sf) srv_pinch_end(s, 1, seat_now());
 	if (st->ptr_focus == sf) { drop_cancel(s); st->ptr_focus = NULL; st->buttons_down = 0; }
 	if (st->kb_focus == sf) st->kb_focus = NULL;

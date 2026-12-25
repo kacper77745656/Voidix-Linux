@@ -15,3 +15,16 @@ mkdir /tmp/deb; cd /tmp/deb
 ar x "$SRC/steam.deb"
 tar -xf data.tar.*
 cp usr/share/icons/hicolor/256x256/apps/steam.png "$DEST/icon.png"
+# 32-bit programs: the libraries in lib32.list, each under the one name that programs ask for, and what tells the loaders of Vulkan and
+# OpenGL that Mesa's drivers are there (etc/ is copied into Steam's own /etc; the 64-bit ones are Voidix's, in /usr/share)
+mkdir "$DEST/x32" "$DEST/lib32"
+arch "$DEST/x32" usr/lib32
+cd "$DEST/x32/usr/lib32"
+while read -r n; do cp -L "$n" "$DEST/lib32/$n"; done < "$HERE/lib32.list"
+mkdir "$DEST/lib32/dri" "$DEST/lib32/gbm"
+cp -L dri/iris_dri.so "$DEST/lib32/dri/"; cp -L gbm/dri_gbm.so "$DEST/lib32/gbm/"
+cp -a gconv "$DEST/lib32/"
+cd /; rm -rf "$DEST/x32"
+mkdir -p "$DEST/etc/vulkan/icd.d" "$DEST/etc/glvnd/egl_vendor.d"
+echo '{ "file_format_version": "1.0.1", "ICD": { "library_path": "/usr/lib32/libvulkan_intel.so", "library_arch": "32", "api_version": "1.4.0" } }' > "$DEST/etc/vulkan/icd.d/intel_icd.i686.json"
+echo '{ "file_format_version": "1.0.0", "ICD": { "library_path": "libEGL_mesa.so.0" } }' > "$DEST/etc/glvnd/egl_vendor.d/50_mesa.json"

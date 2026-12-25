@@ -193,6 +193,7 @@ static void kernel_settings(void)
 		{ "/proc/sys/fs/protected_hardlinks", "1" },
 		{ "/proc/sys/fs/protected_fifos", "1" },
 		{ "/proc/sys/fs/protected_regular", "1" },
+		{ "/proc/sys/vm/max_map_count", "1048576" },       /* large games and Proton need more than 65530 pieces of memory */
 	};
 	for (size_t i = 0; i < sizeof set / sizeof set[0]; i++)
 		if (write_text(set[i][0], set[i][1])) logmsg("%s: %s\n", set[i][0], strerror(errno));
