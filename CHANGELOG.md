@@ -2,12 +2,16 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Next kit (not built yet)
+## m96 (2026-12-25, local update for m84 and later)
 - New app: Apps. It installs, updates and deletes apps, without a restart. Column on the left, cards with one button, and a page for each app with its size, notes and Remove.
 - New to install: Steam, the Minecraft launcher and CurseForge. Unity and Blender can be installed from Apps too.
 - Voidix's own apps, Mistral, Chromium and Spotify are ordinary apps now: Remove deletes them and Install downloads them again. Files, Settings, Terminal, Activity and Apps are part of the system and stay. Voidix's own apps install without the internet.
 - Your settings, documents and sign-ins stay when an app is removed, unless you switch on "Also delete".
-- The kernel can run 32-bit programs, which older games in Steam need. This needs a new boot file.
+- Older 32-bit games in Steam do not start yet. They need a new boot file, which this update does not contain.
+- Starting an app a second time while the computer is busy joins the running copy. Before, it could end that copy, and unsaved work with it.
+- Mistral 0.10 offers JavaScript with a small bar when a page looks empty or broken without it. It stays off until you allow the site.
+- On sites you allow, Mistral has canvas drawings, workers, databases that last until Mistral closes, pop-ups, dialogs and XML. Layouts that adapt to the size of their box work everywhere.
+- Video, WebAssembly, WebSockets, moving animations and the contents of frames do not work in Mistral yet.
 
 ## m95 (2026-12-24, local update for m84 and later)
 - Music that is not 48 kHz, which includes CDs and most downloads, keeps its treble and fine detail in every app. A gentle limiter holds the loudest peaks that used to be cut off.

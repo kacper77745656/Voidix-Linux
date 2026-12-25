@@ -6,6 +6,7 @@
 # TOOLS: compiler and headers for the build (default kit-out/m55-work/tools). JOBS: 7.
 # Raise the versions first (desktop/Makefile with recipes/voidix-desktop/info, core/Makefile). Prints the new folder last:
 #   kit/out     the packages      stage       a root with them installed, for tests      bin-layout  the same programs where the
+#   apps        the apps for /var/apps
 #   *.log       what happened                                                            tests look for them (B=.../bin-layout)
 set -eu
 NAME=$1 ROUND=$2 NOTE=$3
@@ -36,6 +37,12 @@ vx --root "$W/stage" verify > "$W/verify.log" 2>&1 || fail "vx verify failed" "$
 tail -1 "$W/verify.log"
 mkdir -p "$W/bin-layout/desktop/vapps" "$W/bin-layout/desktop/vshell"
 for f in "$W"/stage/usr/bin/*; do ln -s "$f" "$W/bin-layout/desktop/vapps/"; done
+for f in "$W"/stage/usr/share/voidix/store/*.tzst; do     # the apps that Apps installs, unpacked as in /var/apps
+	[ -f "$f" ] || continue
+	n=${f##*/} n=${n%-*}
+	mkdir -p "$W/apps/$n"; tar --zstd -xf "$f" -C "$W/apps/$n"
+	ln -sf "$W/apps/$n"/bin/* "$W/bin-layout/desktop/vapps/"
+done
 [ ! -f "$W/stage/usr/bin/vshell" ] || ln -s "$W/stage/usr/bin/vshell" "$W/bin-layout/desktop/vshell/"
 mkdir -p "$W/bin-layout/desktop/vtestwin"        # the tests' own programs, from the last plain build
 for f in hh desktop/vtestwin/vtestwin; do [ ! -f "$PLAIN/$f" ] || ln -s "$PLAIN/$f" "$W/bin-layout/$f"; done

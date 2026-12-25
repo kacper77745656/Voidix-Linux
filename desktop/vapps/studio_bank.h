@@ -22,7 +22,8 @@ static struct patch *lookup(int id)
 static int percussion(struct patch *p) { return !strcmp(p->category,"Drums"); }
 
 #ifdef VMEDIA_SYSTEM
-/* Locate the read-only add-on under the same prefix as the running app. */
+/* Locate the read-only add-on under the same prefix as the running app. It stays a system package when Apps has the app itself in
+   /var/apps/vmedia, so it is in /usr then. */
 static char print_path[4096];
 static void system_audio(void)
 {
@@ -32,6 +33,7 @@ static void system_audio(void)
 	exe[len]=0;
 	char *base=strrchr(exe,'/');
 	if (!base) return;
+	if (!strncmp(exe,"/var/apps/",10)) base=stpcpy(exe,"/usr/bin");
 	strcpy(base,"/../share/vmedia-sounds");
 	strcpy(bank_path,exe);
 	strcpy(base,"/../lib/vmedia/vmedia-print");
