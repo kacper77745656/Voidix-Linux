@@ -4,3 +4,4 @@ icon = vk:wave
 windows = many
 join = yes
 titlebar = app
+keeps-file = no

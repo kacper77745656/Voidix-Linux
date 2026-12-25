@@ -30,6 +30,9 @@ struct vwin_ops {
 	int (*close)(struct vwin *w);                                            /* the window was asked to close: 1 = quit now */
 	/* NULL asks whether this window can be reused. A path is a completed Files drop. */
 	int (*drop)(struct vwin *w, const char *path);
+/* How the name of a copy starts that Files put into Downloads for one opening only (`keeps-file = no` in the app's description).
+   The app removes it once it has read it. Files removes those that nobody read. */
+#define VWIN_HANDED ".opened-"
 	void (*fallback)(const char *app, const char *path); /* Files launches a new window */
 	int (*moving)(struct vwin *w, struct vk_canvas *c);  /* draws only what moves by itself (vwin_redraw_moving, below) */
 };

@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-Local m98 (desktop 0.121) adds a bin to the cards of installed apps in Apps. It is built and tested, not installed.
+Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It is built and tested, not installed. m98 was never installed.
 
 Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. It runs as generation 129, including the owner's local packages. The fallback is generation 126 (m95).
 
@@ -127,6 +127,7 @@ Mistral is maintained separately. The pinned revision in `tools/voidix/mistral-s
 
 ## 8. Maintenance notes
 
+- 2026-12-25 · Built local m99. Files copied a recording from another folder into Downloads each time it was opened in V-Media, and it stayed there. V-Media reads it once, and projects have their recordings in them, so its description now says `keeps-file = no`: Files makes a hidden copy (`VWIN_HANDED`) and V-Media removes it after reading. Files removes such copies after ten minutes if no app did. V-Music, Image Viewer and PDF Viewer still get a copy that stays. `tests/vcomp-headless/file-once.py` (new) covers opening, dropping, saving, a broken file and files that must stay. It fails on the programs of m97. The Files, Apps and V-Media tests pass on the packaged programs.
 - 2026-12-25 · Built local m98: a bin on the card of every installed app in Apps, with the question that Remove on the app's page asks. Parts of Voidix have none. `tests/store/window.sh` (new, 9 checks) and `tests/store/check.sh` (34) pass on the packaged program. Apart from version numbers only `vstore` differs from m97. `kit/apps-step.sh` updated the eight own apps to 0.121 in a separate root.
 - 2026-12-25 · m97 started on the laptop with its boot file, and a small 32-bit program runs. Not checked: games.
 - 2026-12-25 · Built and installed local m97 for the next start: a boot file with `CONFIG_IA32_EMULATION` and `CONFIG_COMPAT_32BIT_TIME`, and `PROTON_USE_WOW64=1` for Steam. Voidix has 64-bit graphics drivers only. In that mode Wine uses them for 32-bit Windows games, but still makes 32-bit system calls (`alloc_fs_sel` in its `signal_x86_64.c`), so it needs the kernel option too. 32-bit Linux games stay without drivers: Proton is the way for them. `boot-file.sh` took its unlock program from an old copy in the build folder, which had put the look from before m55 into the boot file of m73; it takes the system's now. Checked: all 296 requested options, only options for 32-bit programs differ from the configuration of m73, same command line as the running one, same firmware, and the unlock program that m57 to m72 started with. Mistral's system call filter refuses 32-bit calls. Kit dry run with the boot file swap, staged package verification, and the installed boot file and its backup read back from the disk. Room on the boot partition came from removing the m54 kit there, of which an identical copy is in `kit-out`. Not checked: starting with it, 32-bit programs and games.

@@ -346,6 +346,23 @@ static int capture(void)
 	return 0;
 }
 
+/* Files puts a copy into Downloads for us, because this sandbox does not see the other folders (vwin.h). The recordings are read
+   from the open file or from our own, and a saved project has them in it: nobody needs the copy after that. */
+static int handed(const char *path)
+{
+	size_t n=strlen(folder);
+	return !strncmp(path,folder,n) && path[n]=='/' && !strncmp(path+n+1,VWIN_HANDED,sizeof VWIN_HANDED-1) && !strchr(path+n+1,'/');
+}
+
+static void forget_copy(const char *path) { if (handed(path)) unlink(path); }
+
+static const char *file_title(const char *path)
+{
+	const char *base=strrchr(path,'/');
+	if (base && handed(path)) base+=sizeof VWIN_HANDED-1;
+	return base?base+1:path;
+}
+
 static void fit(void);
 static const char *track_name(int id);
 static void insert(struct source t,const char *title,Frame at,int instrument)
@@ -737,12 +754,12 @@ static void finished(struct vwin *w, int fd, void *ud)
 			take.stride=take.channels*4;
 			take.rate=decoder.output_rate;
 			take.frames=decoder.frames;
-			const char *base=strrchr(decoder.path,'/');
-			insert(take,base?base+1:decoder.path,from,AUDIO_TRACK);
+			insert(take,file_title(decoder.path),from,AUDIO_TRACK);
 		} else {
 			close(take.fd);
 			strcpy(message,"Could not decode the recording.");
 		}
+		forget_copy(decoder.path);
 	} else if (job==BOUNCE) {
 		if (result) {
 			int original=selected;
@@ -1065,9 +1082,9 @@ static void expand_patterns(void)
 	for (int i=0;i<DOC.tracks;i++) if (migrated[i]) merge_repeats(&DOC,i,src.rate);
 }
 
-static void open_wave(const char *path)
+static void read_file(const char *path)
 {
-	const char *base=strrchr(path,'/'), *ext=strrchr(path,'.');
+	const char *ext=strrchr(path,'.');
 	if (ext && !strcasecmp(ext,".vmedia")) {
 		static struct session opened;
 		static struct song song;
@@ -1116,13 +1133,19 @@ static void open_wave(const char *path)
 		if (job!=IMPORT) close(take.fd);
 		return;
 	}
-	insert(t,base?base+1:path,DOC.a,AUDIO_TRACK);
+	insert(t,file_title(path),DOC.a,AUDIO_TRACK);
+}
+
+static void open_wave(const char *path)
+{
+	read_file(path);
+	if (job!=IMPORT) forget_copy(path);             /* (that one goes when it is decoded) */
 }
 
 static int drop(struct vwin *w,const char *path)
 {
 	(void)w;
-	if (saving || page!=MAIN || job!=IDLE || DOC.tracks>=TRACKS || DOC.n>=CLIPS) return 0;
+	if (saving || page!=MAIN || job!=IDLE || DOC.tracks>=TRACKS || DOC.n>=CLIPS) { if (path) forget_copy(path); return 0; }
 	if (!path) return 1;
 	open_wave(path);
 	return 0;
@@ -4366,7 +4389,7 @@ int main(int argc,char **argv)
 		unlinkat(recovery_lock,"edits.vmedia",0);
 		rmdir(recovery_dir); close(recovery_lock);
 	}
-	if (job!=IDLE) { decoder.stop=1; cancel=1; pthread_join(worker,NULL); }
+	if (job!=IDLE) { decoder.stop=1; cancel=1; pthread_join(worker,NULL); if (job==IMPORT) forget_copy(decoder.path); }
 	if (saving) pthread_join(save_thread,NULL);
 	stop_preview();
 	free_waves();

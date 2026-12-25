@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m99 (2026-12-25, local update for m84 and later)
+- Opening a recording or project from another folder in V-Media no longer leaves a copy of it in Downloads, whether you save or not. Saved projects have their recordings in them as before [voidix-desktop, voidix-apps].
+
 ## m98 (2026-12-25, local update for m84 and later)
 - Apps has a bin on the card of every installed app. It asks before it deletes the app, like Remove on the app's page [voidix-desktop].
 

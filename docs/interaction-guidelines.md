@@ -101,7 +101,7 @@ Drag one file by its name or icon from Files over a visible app window. Compatib
 | V-Media | WAV on the timeline, WAV or .vmedia in an empty window |
 | PDF Viewer | PDF |
 
-Files uses its normal Open with rules for access, including the Downloads copy for sandboxed readers. Browser file types go through the Chromium launcher when dropped on Chromium. Dropping a picture on Writer does not insert it. Use Paste or Insert > Picture for that.
+Files uses its normal Open with rules for access, including the Downloads copy for sandboxed readers. An app that needs a file only while it reads it has `keeps-file = no` in its description. It gets a hidden copy and removes it after reading, as V-Media does (`VWIN_HANDED` in `vwin.h`). Browser file types go through the Chromium launcher when dropped on Chromium. Dropping a picture on Writer does not insert it. Use Paste or Insert > Picture for that.
 
 ## Make recovery part of the task
 

@@ -8,7 +8,8 @@
  *   Opening   a built-in table decides the app by the file's ending (.txt, .vxd: word processor; pictures, PDF, web files:
  *             Chromium); anything else asks which app. A trusted app opens the file where it is. A sandboxed app cannot see the
  *             home folder, so the file is copied into ~/Downloads first and the app opens that copy; the apps asked for through
- *             /run/vinit/apps ("launch ID FILE").
+ *             /run/vinit/apps ("launch ID FILE"). An app that needs a file only while it reads it (`keeps-file = no` in its
+ *             description: V-Media) gets a hidden copy, VWIN_HANDED and the name, and removes it itself.
  *
  * The file work itself is in fops.c. Copying, moving and deleting run in a child process that reports over a pipe, so the
  * window stays alive and the work can be cancelled. For tests, VFILES_HOME names the home folder and VFILES_ROOT puts the app
@@ -142,7 +143,7 @@ static void rel_parent(const char *p, char *o, size_t n)
 
 /* ---- the apps (for "open with") ---------------------------------------------------------------------------------------- */
 
-struct app { char id[64], name[64]; int pkg, utrusted, root; };
+struct app { char id[64], name[64]; int pkg, utrusted, root, reads_once; };
 static struct app *apps;                  /* by name (grows as needed; before 2026-12-06 64, the rest could not be chosen) */
 static int napps, apps_cap;
 
@@ -220,6 +221,7 @@ static void load_apps_in(const char *dir)
 			if (!strcmp(line, "name")) snprintf(a->name, sizeof a->name, "%s", eq + 1);
 			else if (!strcmp(line, "command")) have_cmd = 1;
 			else if (!strcmp(line, "user")) a->root = !strcmp(eq + 1, "root");
+			else if (!strcmp(line, "keeps-file")) a->reads_once = !strcmp(eq + 1, "no");
 		}
 		fclose(f);
 		if (!have_cmd || !strcmp(a->id, "files")) continue;
@@ -625,7 +627,7 @@ static int in_clip_cut(const char *p)
 
 enum { J_COPY, J_MOVE, J_TRASH, J_REMOVE, J_RESTORE, J_EMPTY, J_OPENCOPY };
 
-struct jobspec { int kind, n, share; char **p; char dst[PATH_MAX]; };
+struct jobspec { int kind, n, share, handed; char **p; char dst[PATH_MAX]; };
 
 static struct {
 	int active;
@@ -685,6 +687,21 @@ static void child_error(const char *name, int err)
 	say_parent("E %s: %s\n", n, err == ECANCELED ? "cancelled" : fops_why(err));
 }
 
+/* Copies for one opening that no app has read (it did not start, or ended first). An app reads its copy within seconds. */
+static void drop_handed(const char *dir)
+{
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	DIR *d = fd < 0 ? NULL : fdopendir(fd);
+	if (!d) { if (fd >= 0) close(fd); return; }
+	struct dirent *e;
+	struct stat st;
+	time_t now = time(NULL);
+	while ((e = readdir(d)))
+		if (!strncmp(e->d_name, VWIN_HANDED, sizeof VWIN_HANDED - 1) && !fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) &&
+		    S_ISREG(st.st_mode) && now - st.st_ctime > 600) unlinkat(fd, e->d_name, 0);
+	closedir(d);
+}
+
 static void child_run(const struct jobspec *js, int out)
 {
 	signal(SIGTERM, on_term);
@@ -731,7 +748,8 @@ static void child_run(const struct jobspec *js, int out)
 		uint64_t item_bytes = 0, items = 0;
 		switch (js->kind) {
 		case J_COPY: case J_MOVE: case J_OPENCOPY: {
-			char u[300], dst[PATH_MAX];
+			char u[300], dst[PATH_MAX], hidden[300];
+			const char *as = nm;                                    /* its name there */
 			if (item_sizes) item_bytes = item_sizes[i];
 			else if (!rename_only) fops_measure(src, &item_bytes, &items);
 			struct stat st;
@@ -743,7 +761,11 @@ static void child_run(const struct jobspec *js, int out)
 				if (!strcmp(sp, js->dst)) continue;                 /* moved into the folder it is in: nothing to do */
 			}
 			if (!lstat(src, &st) && S_ISDIR(st.st_mode) && fops_inside(src, js->dst)) { r = -1; e = EINVAL; break; }
-			if (fops_unique(js->dst, nm, u, sizeof u) || pj(dst, sizeof dst, js->dst, u)) { r = -1; e = ENAMETOOLONG; break; }
+			if (js->handed) {
+				drop_handed(js->dst);
+				if (strlen(nm) < 230) { snprintf(hidden, sizeof hidden, VWIN_HANDED "%s", nm); as = hidden; }     /* (255 is the most) */
+			}
+			if (fops_unique(js->dst, as, u, sizeof u) || pj(dst, sizeof dst, js->dst, u)) { r = -1; e = ENAMETOOLONG; break; }
 			struct media *from = media_for(src), *to = media_for(dst);
 			if ((from || to) && !(js->kind == J_MOVE && from == to)) {
 				r = fops_import(src, dst, child_progress, NULL);
@@ -982,7 +1004,7 @@ static void open_target(const char *file, const char *id, uint32_t token)
 		vwin_drag_deliver(win, token, id, t);
 		return;
 	}
-	struct jobspec js = { .kind = J_OPENCOPY, .n = 1, .share = 1 };
+	struct jobspec js = { .kind = J_OPENCOPY, .n = 1, .share = 1, .handed = apps[ai].reads_once };
 	js.p = calloc(1, sizeof *js.p);
 	if (!js.p) return;
 	js.p[0] = strdup(file);
@@ -990,7 +1012,7 @@ static void open_target(const char *file, const char *id, uint32_t token)
 	if (job_start(&js, id, cls)) { free(js.p[0]); free(js.p); }
 	else {
 		job.drop_token = token;
-		say("Copying the file to Downloads for the app...");
+		say(js.handed ? "Getting the file ready for the app..." : "Copying the file to Downloads for the app...");
 	}
 }
 

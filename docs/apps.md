@@ -135,6 +135,8 @@ The first loop sets the initial tempo. Subsequent previews and additions follow 
 project tempo. Press **Loops** again or Esc to close the library.
 **Open file** (Ctrl+O) browses Downloads and its subfolders. You can also drop a recording
 or MIDI file from Files. Open a .vmedia project in an empty window.
+A file from another folder leaves no copy in Downloads. A saved project has its recordings in it, so it does not need the
+original files.
 
 ### Arrangement and recording
 
