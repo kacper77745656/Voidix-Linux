@@ -1,0 +1,8 @@
+# The app is called blender because that is the name Blender gives its window. The sandbox itself is called blender-window: a name
+# on the list of trusted apps gets no sandbox. buttons: Voidix's three dots in the middle of Blender's own top bar.
+name = Blender
+command = @HOME@/Blender/start
+user = root
+icon = @ICON@
+windows = one
+buttons = 18,13

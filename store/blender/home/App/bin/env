@@ -1,0 +1,7 @@
+# Settings for both ways of starting Blender (sourced by run and job)
+export PATH=/home/app/bin:/usr/bin
+export XDG_DATA_HOME=/home/app/.local/share XDG_CONFIG_HOME=/home/app/.config XDG_CACHE_HOME=/home/app/.cache
+# Python prints at once and leaves no __pycache__ folders in the projects
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# libSM and libICE, which Voidix does not have (built from X.org's source)
+export LD_LIBRARY_PATH=/home/app/Libraries

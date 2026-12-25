@@ -3,7 +3,7 @@
 folder of .app files made here; requests come from root and from the user "nobody" (uid 65534), because the kernel's idea
 of who is asking decides which rights the started program gets. Root's requests normally go through the app sandbox (vapp);
 here they must not reach the real one:
-  gcc -O2 -DVAPP='"/nonexistent"' -Icore/vinit -o launchd tests/vinit/launchd.c core/vinit/launch.c core/vinit/service.c
+  gcc -O2 -DVAPP='"/nonexistent"' -DADDONS_DIR='"/tmp/launch-addons"' -Icore/vinit -o launchd tests/vinit/launchd.c core/vinit/launch.c core/vinit/service.c
 Usage: launch-tests.py PATH-TO-launchd"""
 import os, pwd, shutil, subprocess, sys, tempfile, time
 
@@ -131,6 +131,21 @@ app("rootprobe", f"command = {script} {OUT}/probe-root\n")
 ans, _ = ask("launch rootprobe\n")
 t = got("probe-root") or ""
 ok("a request from root runs as root (no more and no less than the asker)", ans == "ok" and "uid 0" in t and "gid 0" in t, (ans, t))
+
+# ---- what the Apps app installed: a second folder (/var/apps; here ADDONS), the packages' apps come first ------------------------
+ADDONS = "/tmp/launch-addons"
+shutil.rmtree(ADDONS, ignore_errors=True)
+os.makedirs(ADDONS)
+for name, out in (("addon", "addon"), ("probe", "wrong-probe")):
+    with open(f"{ADDONS}/{name}.app", "w") as f:
+        f.write(f"command = {script} {OUT}/probe-{out}\n")
+    os.chmod(f"{ADDONS}/{name}.app", 0o644)
+ans, _ = ask("launch addon\n", "nobody")
+ok("an app of the second folder is started", ans == "ok" and got("probe-addon") is not None, ans)
+ans, _ = ask("launch probe\n", "nobody")
+time.sleep(0.3)
+ok("an app that is in both folders comes from the packages", ans == "ok" and not os.path.exists(f"{OUT}/probe-wrong-probe.txt"), ans)
+shutil.rmtree(ADDONS)
 
 # ---- refusals ---------------------------------------------------------------------------------------------------------------
 ans, _ = ask("launch nosuch\n", "nobody")

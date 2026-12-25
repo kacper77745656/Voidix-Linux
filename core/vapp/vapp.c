@@ -34,7 +34,7 @@
    While Power Saver is on (the flag file /run/vpower/saver, made by vpower) an app's processor budget is 2 cores' worth, not 4.
 
    For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_SAVER (the flag file), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
-   root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps). */
+   root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps), VAPP_ADDONS (default /var/apps). */
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -82,6 +82,7 @@ static const char *cg_root = "/sys/fs/cgroup/apps";
 static const char *saver_flag = "/run/vpower/saver";   /* exists while Power Saver is on (vpower) */
 static const char *state_dir = "/var/lib/voidix/apps";
 static const char *apps_dir = "/usr/share/apps";
+static const char *addons_dir = "/var/apps";   /* what the Apps app installed: ID.app and the folder ID (2026-12-24) */
 static int errfd = 3;
 static int logfd = -1;                  /* /run/vapp/ID.log, opened outside the sandbox */
 static int outfd = -1;                  /* where the app's output goes: the log itself, or (in a sandbox) a pipe to the sandbox's
@@ -474,17 +475,23 @@ static uid_t app_uid(const char *id)
 
 /* ---- the app's description file ------------------------------------------------------------------------------------- */
 
-struct desc { char command[512]; char name[96]; int join; int root; int x11; int cpu_all; };
+struct desc { char command[512]; char name[96]; char uses[64]; int join; int root; int x11; int cpu_all; int addon; };
 
 static void read_desc(const char *id, struct desc *d)
 {
 	char path[300];
 	snprintf(path, sizeof path, "%s/%s.app", apps_dir, id);
 	FILE *f = fopen(path, "re");
+	d->addon = 0;
+	if (!f) {                                          /* not one of the system's: one that the Apps app installed? */
+		snprintf(path, sizeof path, "%s/%s.app", addons_dir, id);
+		f = fopen(path, "re");
+		d->addon = 1;
+	}
 	if (!f) fail("no app %s", id);
 	char line[600];
 	int lines = 0;
-	d->command[0] = d->name[0] = 0;
+	d->command[0] = d->name[0] = d->uses[0] = 0;
 	d->join = 0;
 	d->root = 0;
 	d->x11 = 0;
@@ -504,6 +511,7 @@ static void read_desc(const char *id, struct desc *d)
 		else if (!strcmp(key, "user")) d->root = !strcmp(val, "root");
 		else if (!strcmp(key, "x11")) d->x11 = !strcmp(val, "yes");
 		else if (!strcmp(key, "cpu")) d->cpu_all = !strcmp(val, "all");
+		else if (!strcmp(key, "uses") && valid_id(val)) snprintf(d->uses, sizeof d->uses, "%s", val);
 	}
 	fclose(f);
 	if (!d->root) d->cpu_all = 0;                      /* only Voidix's own root apps (the Terminal) may have the whole processor */
@@ -771,11 +779,11 @@ static void copy_tree(const char *src, const char *dst, int depth)
 	closedir(dir);
 }
 
-static void make_etc(const char *R, const char *id, uid_t uid, int x11)
+static void make_etc(const char *R, const char *id, uid_t uid, int x11, int addon)
 {
 	char d[600], t[600];
 	snprintf(d, sizeof d, "%s/etc", R);
-	must_mount("tmpfs", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=256k");
+	must_mount("tmpfs", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=1m");
 	snprintf(d, sizeof d, "%s/etc/passwd", R);
 	snprintf(t, sizeof t, "root:x:0:0:root:/:/usr/bin/false\n%s:x:%u:%u:%s:/home/app:/usr/bin/false\n", id, (unsigned)uid, (unsigned)uid, id);
 	put_file(d, t, 0644);
@@ -817,10 +825,35 @@ static void make_etc(const char *R, const char *id, uid_t uid, int x11)
 	   /etc/chromium/policies/managed, and packages never write /etc): the package puts them in
 	   /usr/share/voidix/app-etc/ID, and they are copied into this /etc (folders and plain files only). */
 	char s[600];
-	snprintf(s, sizeof s, "/usr/share/voidix/app-etc/%s", id);
+	if (addon) snprintf(s, sizeof s, "%s/%s/etc", addons_dir, id);      /* an installed app brings them in its own folder */
+	else snprintf(s, sizeof s, "/usr/share/voidix/app-etc/%s", id);
 	snprintf(d, sizeof d, "%s/etc", R);
 	copy_tree(s, d, 0);
+	if (addon) {                                       /* programs made for other systems look for the certificates here (Steam) */
+		static const char *const dirs[] = { "ssl", "ssl/certs" };
+		for (int i = 0; i < 2; i++) { snprintf(t, sizeof t, "%s/etc/%s", R, dirs[i]); mkd(t, 0755, 0); }
+		snprintf(t, sizeof t, "%s/etc/ssl/certs/ca-certificates.crt", R);
+		if (access(t, F_OK)) copy_file("/usr/lib/ssl/cert.pem", t);
+	}
 	must_mount(NULL, d, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+}
+
+/* The folder of an app that the Apps app installed, read-only, at the same place inside the sandbox (2026-12-24). The app sees
+   its own and the one it says it uses (Spotify: Chromium, for signing in), none of the others. */
+static void addon_folder(const char *R, const char *id, int must)
+{
+	char from[400], to[700];
+	struct stat st;
+	snprintf(from, sizeof from, "%s/%s", addons_dir, id);
+	if (lstat(from, &st) || !S_ISDIR(st.st_mode)) {
+		if (must) fail("the folder of %s is missing (%s): install it again in Apps", id, from);
+		return;
+	}
+	snprintf(to, sizeof to, "%s/var/apps", R);
+	mkd(to, 0755, 0);
+	snprintf(to, sizeof to, "%s/var/apps/%s", R, id);
+	mkd(to, 0755, 0);
+	bind_ro(from, to, MS_NOSUID | MS_NODEV);
 }
 
 static void host_link(const char *R, const char *name)
@@ -835,9 +868,10 @@ static void host_link(const char *R, const char *name)
 }
 
 /* Build the new root at R (a fresh tmpfs) and switch into it. Runs as process 1 of the new process namespace. */
-static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, int x11, int own_net)
+static void make_root(const char *R, const char *id, uid_t uid, const struct where *w, const struct desc *a, int own_net)
 {
 	char d[600];
+	int x11 = a->x11;
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) fail("cannot make mounts private: %s", strerror(errno));
 	mkd("/run/vapp", 0700, 0);
 	mkd(R, 0700, 0);
@@ -851,7 +885,7 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	bind_ro("/usr", d, MS_NOSUID | MS_NODEV);
 	static const char *links[] = { "bin", "sbin", "lib", "lib64" };
 	for (size_t i = 0; i < 4; i++) host_link(R, links[i]);
-	make_etc(R, id, uid, x11);
+	make_etc(R, id, uid, x11, a->addon);
 	make_dev(R);
 	snprintf(d, sizeof d, "%s/sys", R);
 	if (own_net) {
@@ -878,6 +912,8 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	mkd(d, 01777, 0);
 	snprintf(d, sizeof d, "%s/var/cache", R);
 	mkd(d, 0755, uid);
+	if (a->addon) addon_folder(R, id, 1);
+	if (a->uses[0] && strcmp(a->uses, id)) addon_folder(R, a->uses, 0);
 	snprintf(d, sizeof d, "%s/run", R);
 	must_mount("run", d, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=16m");
 	snprintf(d, sizeof d, "%s/run/vcomp", R);
@@ -1159,6 +1195,7 @@ int main(int argc, char **argv)
 	if (getenv("VAPP_SAVER")) saver_flag = getenv("VAPP_SAVER");
 	if (getenv("VAPP_STATE")) state_dir = getenv("VAPP_STATE");
 	if (getenv("VAPP_APPS")) apps_dir = getenv("VAPP_APPS");
+	if (getenv("VAPP_ADDONS")) addons_dir = getenv("VAPP_ADDONS");
 	if (getenv("VAPP_NET_ETC")) net_etc = getenv("VAPP_NET_ETC");
 	if (getenv("VAPP_PASTA")) pasta_path = getenv("VAPP_PASTA");
 	if (getenv("VAPP_TUN")) tun_path = getenv("VAPP_TUN");
@@ -1254,7 +1291,7 @@ int main(int argc, char **argv)
 		char b = 0;
 		if (read(go[0], &b, 1) != 1 || b != 'Y') _exit(125);
 		close(go[0]);
-		make_root(R, id, uid, &w, d.x11, !net || private_net);
+		make_root(R, id, uid, &w, &d, !net || private_net);
 		sandbox_init(uid, id, &d);
 	}
 	close(go[0]);

@@ -1,0 +1,13 @@
+name = Chromium
+about = The web browser that opens every site
+text = Chromium with Voidix's settings: no history on the disk, no Google sign-in or usage reports, and uBlock Origin Lite against advertising.
+text = Spotify and Unity open it for signing in.
+from = The Chromium project; packaged by Arch Linux
+group = internet
+icon = vk:browser
+# version and sources: from recipes/chromium (store/pack.sh)
+package = chromium
+internet = yes
+download = 163000000
+size = 480000000
+data = Its cookies, saved passwords, extensions and settings

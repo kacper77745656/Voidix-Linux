@@ -1,0 +1,9 @@
+# The four parts of the client that a first start needs (the rest it fetches itself), from Valve's list
+awk '
+/^\t"[^"]*"$/ { gsub(/[\t"]/, ""); part = $0; next }
+/^\t\t"file"/ { file = $2 } /^\t\t"size"/ { size = $2 } /^\t\t"sha2"/ { sum = $2 }
+/^\t}/ && part ~ /^(steam_steamrt64|steam_steamrt_steamrt64|runtime_scout_steamrt64|runtime_steamrt_steamrt64)$/ {
+	gsub(/"/, "", file); gsub(/"/, "", size); gsub(/"/, "", sum)
+	print "https://client-update.steamstatic.com/" file, sum, part ".zip", size; n++
+}
+END { exit n == 4 ? 0 : 1 }' "$SRC/parts"

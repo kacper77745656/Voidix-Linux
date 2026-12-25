@@ -1,0 +1,7 @@
+name = Settings
+about = Wi-Fi, sound, look, apps and the rest
+text = A part of Voidix. It comes and is updated with the system.
+from = Voidix
+group = voidix
+icon = vk:settings
+system = yes

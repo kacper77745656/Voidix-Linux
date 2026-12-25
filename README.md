@@ -8,7 +8,7 @@ Voidix is a Linux distribution built around a small, event-driven desktop. The p
 
 - [vx](vx/) builds packages from [recipes](recipes/) and assembles whole-system generations. An unconfirmed boot rolls back to the previous generation.
 - [Core](core/) handles encrypted startup, service supervision, application isolation, networking, audio and power management.
-- [Desktop](desktop/) includes the compositor, shell, drawing toolkit and ten native apps. Writer, Spreadsheet and Database share a compact ribbon. Files can open documents by dropping them on compatible windows.
+- [Desktop](desktop/) includes the compositor, shell, drawing toolkit and the native apps, which the Apps app installs, updates and removes together with Steam, Minecraft, Unity and others from its [catalogue](store/). Writer, Spreadsheet and Database share a compact ribbon. Files can open documents by dropping them on compatible windows.
 - [Hardware profiles](devices/) supply device-specific kernel and firmware settings. The reference build combines the kernel, initramfs and firmware in one EFI file.
 
 ## Development

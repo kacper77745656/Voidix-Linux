@@ -699,6 +699,7 @@ void xwl_end_app(struct window *w);                          /* end the app that
 void xwl_focus(struct srv *s, struct window *w);             /* the active window changed (any window, or NULL) */
 void xwl_window_changed(struct window *w);                   /* moved, resized, minimised or raised: tell the X server */
 void xwl_restack(struct srv *s);                             /* keep X11 menus above everything after a raise */
+void app_file_settings(const char *id, int *own_top, double *scroll, int *dot_x, int *dot_y);   /* xdg.c: what its ID.app says about windows */
 int xwl_app_id(const struct window *w, char *out, size_t n);  /* the app an X11 window belongs to (0 and the id, or -1) */
 int xwl_ping_unanswered(const struct window *w);             /* asked to close: did the app fail to answer the X11 ping? */
 

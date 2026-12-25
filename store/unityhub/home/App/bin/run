@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs inside the sandbox. What to start is in ~/bin/what (written by ~/Unity/start).
+export LD_LIBRARY_PATH=/home/app/Libraries PATH=/home/app/bin:/usr/bin
+export XDG_DATA_HOME=/home/app/.local/share XDG_CONFIG_HOME=/home/app/.config XDG_CACHE_HOME=/home/app/.cache
+export GLIBC_TUNABLES=glibc.rtld.execstack=2
+export SSL_CERT_FILE=/usr/lib/ssl/cert.pem
+export UNITY_CLI_INTERNAL_LICENSING_CLIENT_PATH=/home/app/Hub/UnityLicensingClient_V1/Unity.Licensing.Client
+cd /home/app
+[ -f bin/env ] && . ./bin/env
+case "$(cat bin/what 2>/dev/null)" in
+hub)    exec Hub/unityhub ;;
+link)   exec Hub/unityhub "$(cat bin/link)" ;;
+shell)  exec sh bin/test ;;
+code)   exec Code/bin/code /home/app/Projects ;;
+login)  exec sh bin/login ;;
+*)      (bin/maximise &)
+        IFS="|"; exec Editor/6000.3.31f1/Editor/Unity -logFile /home/app/editor.log $(cat bin/args 2>/dev/null) ;;
+esac

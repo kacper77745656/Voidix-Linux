@@ -2,6 +2,13 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Next kit (not built yet)
+- New app: Apps. It installs, updates and deletes apps, without a restart. Column on the left, cards with one button, and a page for each app with its size, notes and Remove.
+- New to install: Steam, the Minecraft launcher and CurseForge. Unity and Blender can be installed from Apps too.
+- Voidix's own apps, Mistral, Chromium and Spotify are ordinary apps now: Remove deletes them and Install downloads them again. Files, Settings, Terminal, Activity and Apps are part of the system and stay. Voidix's own apps install without the internet.
+- Your settings, documents and sign-ins stay when an app is removed, unless you switch on "Also delete".
+- The kernel can run 32-bit programs, which older games in Steam need. This needs a new boot file.
+
 ## m95 (2026-12-24, local update for m84 and later)
 - Music that is not 48 kHz, which includes CDs and most downloads, keeps its treble and fine detail in every app. A gentle limiter holds the loudest peaks that used to be cut off.
 - Volume changes glide in V-Music and on USB and HDMI devices instead of stepping.

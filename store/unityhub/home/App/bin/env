@@ -1,0 +1,4 @@
+# Unity draws at the size Voidix uses (2 = double)
+export GDK_SCALE=2
+# Unity finds the code editor here (applications/code.desktop)
+export XDG_DATA_DIRS=/home/app/.local/share:/usr/share

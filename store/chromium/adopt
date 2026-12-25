@@ -1,0 +1,3 @@
+. /recipe/common.sh
+cp -a "$SRC/usr" "$DEST/usr"
+relocate chromium

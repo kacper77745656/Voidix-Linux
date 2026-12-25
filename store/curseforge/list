@@ -1,0 +1,6 @@
+f=$(sed -n 's/^ *- url: *\(CurseForge_[A-Za-z0-9._-]*_amd64\.deb\)$/\1/p' "$SRC/latest.yml" | head -1)
+[ -n "$f" ]
+s=$(sed -n "/url: $f/,/size:/s/^ *sha512: *//p" "$SRC/latest.yml" | head -1 | base64 -d | od -An -v -tx1 | tr -d ' \n')
+[ ${#s} = 128 ]
+n=$(sed -n "/url: $f/,/size:/s/^ *size: *//p" "$SRC/latest.yml" | head -1)
+echo "https://curseforge.overwolf.com/electron/linux/$f sha512:$s curseforge.deb $n"

@@ -1,0 +1,6 @@
+name = Minecraft
+command = /var/apps/minecraft/bin/run
+icon = vk:cube
+windows = many
+x11 = yes
+buttons = 330,20

@@ -206,12 +206,12 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
 	window_title_changed(w);
 }
 
-/* What the app's description file (/usr/share/apps/ID.app, written by its package) says that the compositor needs:
+/* What the app's description file (/usr/share/apps/ID.app, written by its package, or /var/apps/ID.app, by Apps) says that the compositor needs:
    - "titlebar = app": the app draws its own top row with the window buttons. Then vcomp draws no buttons over it.
    - "buttons = X,Y": centre of the first compositor button, for apps with navigation in the corner.
    - "scroll = F" (0.1 to 1): two-finger touchpad scrolling is F times as much for this app. Anything else (missing, not a number, out of range) is 1.
    The app id is untrusted text: only a plain file name is looked up. */
-static void app_file_settings(const char *id, int *own_top, double *scroll, int *dot_x, int *dot_y)
+void app_file_settings(const char *id, int *own_top, double *scroll, int *dot_x, int *dot_y)
 {
 	*own_top = 0;
 	*dot_x = *dot_y = 0;
@@ -226,6 +226,10 @@ static void app_file_settings(const char *id, int *own_top, double *scroll, int 
 	const char *dir = getenv("VCOMP_APPS_DIR");                 /* the tests' own app files (tests/vcomp-headless) */
 	snprintf(path, sizeof path, "%s/%s.app", dir && dir[0] && strlen(dir) < 256 ? dir : "/usr/share/apps", id);
 	FILE *f = fopen(path, "r");
+	if (!f) {                                                    /* one that the Apps app installed */
+		snprintf(path, sizeof path, "/var/apps/%s.app", id);
+		f = fopen(path, "r");
+	}
 	if (!f) return;
 	char line[256];
 	while (fgets(line, sizeof line, f)) {

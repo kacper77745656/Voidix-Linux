@@ -1,0 +1,15 @@
+. /recipe/common.sh
+cd "$DEST"
+cp -r "$HERE/home" home
+A=home/App
+mkdir -p $A/Blender $A/Libraries $A/Projects $A/Downloads $A/.config $A/.cache home/Setup/box home/Setup/state home/Setup/app-etc/blender-window home/Setup/app-etc/blender-run
+tar -xJf "$SRC/blender.tar.xz" -C $A/Blender --strip-components=1 --no-same-owner
+[ -x $A/Blender/blender ] || { echo "Blender is not in the download"; exit 1; }
+mkdir /tmp/a; arch /tmp/a usr/lib/libSM.so.* usr/lib/libICE.so.*
+cp -a /tmp/a/usr/lib/. $A/Libraries/
+# ("blender-run" and "blender-window" as their user 29900: not a number the system gives out)
+printf 'blender-window 29900\nblender-run 29900\n' > home/Setup/state/uids
+ln -s App/Projects home/Projects
+# Its picture, when there is one
+i=vk:shapes; if [ -f icon.png ]; then i=/var/apps/blender/icon.png; fi
+sed "s,@ICON@,$i," "$HERE/app" > blender.app

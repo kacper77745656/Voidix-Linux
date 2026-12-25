@@ -1,0 +1,14 @@
+name = CurseForge
+about = Mods and modpacks for Minecraft and other games
+text = Find, install and update mods and modpacks. It has a Minecraft of its own inside; sign in there with your Microsoft account.
+note = CurseForge is made by Overwolf and shows advertising. Voidix keeps it from sending usage data to Overwolf's two addresses for that.
+from = Overwolf, curseforge.com
+group = games
+icon = vk:flame
+internet = yes
+download = 118732164
+size = 420000000
+data = Your modpacks, worlds and sign-in
+# The page that names the newest version, its file and its checksum; `list` reads it, and so does `newest` when updates are looked for.
+source = https://curseforge.overwolf.com/electron/linux/latest-linux.yml - latest.yml
+check = https://curseforge.overwolf.com/electron/linux/latest-linux.yml

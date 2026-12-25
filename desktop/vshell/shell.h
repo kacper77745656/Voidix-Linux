@@ -259,7 +259,7 @@ struct shell {
 	int running, test;
 
 	/* configuration (command line) */
-	const char *font_dir, *apps_dir, *state_dir, *run_dir, *sys_dir, *power_path, *launch_path;
+	const char *font_dir, *apps_dir, *addons_dir, *state_dir, *run_dir, *sys_dir, *power_path, *launch_path;
 
 	/* input */
 	int scroll_wheel;

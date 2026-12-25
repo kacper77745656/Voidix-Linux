@@ -1,0 +1,17 @@
+. /recipe/common.sh
+mkdir -p "$DEST/start" "$DEST/bin" "$DEST/sys"
+python3 -I "$HERE/unzip.py" "$DEST/start" "$SRC"/*.zip
+[ -x "$DEST/start/steam.sh" ] && [ -x "$DEST/start/steamrt64/steam" ] || { echo "Steam's parts are not complete"; exit 1; }
+install -m755 "$HERE/run" "$DEST/bin/run"
+$CC $CFLAGS -o "$DEST/bin/xdpi" "$HERE/xdpi.c" -lX11
+mkdir /tmp/arch
+arch /tmp/arch usr/bin/dbus-daemon usr/bin/pulseaudio usr/bin/lsof 'usr/lib/*.so.*' usr/lib/pulseaudio
+cd /tmp/arch/usr
+mkdir "$DEST/sys/bin" "$DEST/sys/lib"
+cp bin/dbus-daemon bin/pulseaudio bin/lsof "$DEST/sys/bin/"
+rm -f lib/libfftw3.so* lib/libfftw3_* lib/libfftw3l* lib/libfftw3q* lib/libfftw3f_* lib/libudev* lib/libpsx* lib/libauparse* lib/libauplugin* lib/libdrop*
+cp -a lib/*.so.* lib/pulseaudio "$DEST/sys/lib/"
+mkdir /tmp/deb; cd /tmp/deb
+ar x "$SRC/steam.deb"
+tar -xf data.tar.*
+cp usr/share/icons/hicolor/256x256/apps/steam.png "$DEST/icon.png"

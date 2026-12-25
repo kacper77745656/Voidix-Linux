@@ -1,0 +1,4 @@
+#!/bin/sh
+# CurseForge in Voidix's sandbox (store/curseforge): Chromium's own second sandbox needs a setuid program, which no app here has.
+export SSL_CERT_FILE=/usr/lib/ssl/cert.pem
+cd "$HOME" && exec /var/apps/curseforge/CurseForge/curseforge --ozone-platform=wayland --no-sandbox-and-elevated

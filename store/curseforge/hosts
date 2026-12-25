@@ -1,0 +1,4 @@
+127.0.0.1 localhost voidix
+::1 localhost voidix
+# Overwolf's collectors of usage data lead nowhere
+0.0.0.0 tracking.overwolf.com analyticsnew.overwolf.com

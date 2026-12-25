@@ -1,0 +1,41 @@
+. /recipe/common.sh
+cd "$DEST"
+cp -r "$HERE/home" home
+A=home/App V=$(sed -n 's/^version = //p' "$HERE/info")
+mkdir -p $A/Editor/$V $A/Projects $A/Downloads $A/Libraries $A/DotNet $A/.cache $A/.local/share/applications $A/.vscode-oss/extensions \
+	$A/.config/gtk-3.0 $A/.config/VSCodium/User $A/.config/code-fonts $A/.config/unityhub home/Setup/box home/Setup/state
+# The editor and the Hub
+tar -xJf "$SRC/unity.tar.xz" -C $A/Editor/$V --no-same-owner
+[ -x $A/Editor/$V/Editor/Unity ] || { echo "the editor is not in the download"; exit 1; }
+ar p "$SRC/unityhub.deb" data.tar.zst | tar --zstd -xf - --no-same-owner ./usr/lib/unityhub ./usr/share/icons
+mv usr/lib/unityhub $A/Hub
+cp "$(ls usr/share/icons/hicolor/*/apps/unityhub.png | sort -V | tail -1)" $A/Hub/unityhub.png       # the biggest
+rm -rf usr
+cp $A/Hub/unityhub.png icon.png
+echo "{\"schema_version\":\"2\",\"data\":[{\"version\":\"$V\",\"location\":[\"/home/app/Editor/$V/Editor/Unity\"],\"manual\":true,\"architecture\":\"x86_64\",\"productName\":\"Unity 6\",\"folderPath\":\"/home/app/Editor/$V\",\"modules\":[]}]}" > $A/.config/unityhub/editors-v2.json
+$CC $CFLAGS -o $A/bin/maximise home/Setup/src/maximise.c -lX11 -lxcb
+# The code editor with C# help
+mkdir $A/Code; tar -xzf "$SRC/vscodium.tar.gz" -C $A/Code --no-same-owner
+install -m755 "$HERE/config/code-bin" $A/Code/bin/code
+tar -xzf "$SRC/dotnet.tar.gz" -C $A/DotNet --no-same-owner
+python3 -I "$HERE/extensions.py" $A/.vscode-oss/extensions muhammad-sammy.csharp="$SRC/csharp.vsix" ms-dotnettools.vscode-dotnet-runtime="$SRC/dotnet-runtime.vsix"
+printf '{\n\t"password-store": "basic",\n\t"enable-crash-reporter": false\n}\n' > $A/.vscode-oss/argv.json
+cp "$HERE/config/gtk.css" $A/.config/gtk-3.0/
+cp "$HERE/config/settings.json" $A/.config/VSCodium/User/
+cp "$HERE/config/fonts.conf" $A/.config/code-fonts/
+cp $A/Editor/$V/Editor/Data/Resources/Fonts/RobotoMono-*.ttf $A/.config/code-fonts/
+printf '[Desktop Entry]\nType=Application\nName=VSCodium\nExec=/home/app/Code/bin/code %%F\n' > $A/.local/share/applications/code.desktop
+# Libraries
+mkdir /tmp/a; arch /tmp/a 'usr/lib/libicu*.so.*' 'usr/lib/libxkbcommon-x11.so.*'
+cp -a /tmp/a/usr/lib/. $A/Libraries/
+# What Unity looks for in /etc of its sandbox: certificates and a number for this computer (a random one)
+for i in unity unity-run; do
+	mkdir -p home/Setup/app-etc/$i/ssl/certs
+	cp -L /usr/lib/ssl/cert.pem home/Setup/app-etc/$i/ssl/certs/ca-certificates.crt
+done
+od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > home/Setup/app-etc/unity/machine-id; echo >> home/Setup/app-etc/unity/machine-id
+cp home/Setup/app-etc/unity/machine-id home/Setup/app-etc/unity-run/
+printf 'unity 29000\nunity-run 29000\nunity-game 29000\n' > home/Setup/state/uids
+ln -s App/Projects home/Projects
+# Its picture
+sed "s,@ICON@,/var/apps/unityhub/icon.png," "$HERE/app" > unityhub.app

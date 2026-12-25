@@ -1,0 +1,9 @@
+name = Mistral
+about = Voidix's own browser, written from nothing
+text = Small, private and fast. Sites get JavaScript only when you allow it. It is young: many big sites do not work in it yet.
+from = Voidix
+group = internet voidix
+icon = vk:wind
+package = mistral
+internet = yes
+data = Its bookmarks, sign-ins and settings

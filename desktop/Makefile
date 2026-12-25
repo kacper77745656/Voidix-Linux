@@ -21,10 +21,16 @@ SCANNER ?= $(DEPS)/bin/wayland-scanner
 CPPFLAGS += -I$(DEPS)/include -I$(CORELIB) -Ivcomp -Ivkit -Ivshell
 WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std=gnu11
 
-PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vwriter vapps/vsnip vapps/vactivity vapps/vterminal vapps/vspreadsheet vapps/vdatabase vapps/vimage vapps/vpdf vapps/vmedia vapps/vmusic
+# SYS_PROGS are the package voidix-desktop. The others are apps like any other since 2026-12-24: Apps installs and removes them, and
+# recipes/voidix-apps packs them as its downloads.
+SYS_PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vactivity vapps/vterminal vapps/vstore
+APP_PROGS = vapps/vwriter vapps/vsnip vapps/vspreadsheet vapps/vdatabase vapps/vimage vapps/vpdf vapps/vmedia vapps/vmusic
+PROGS = $(SYS_PROGS) $(APP_PROGS)
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
 all: $(PROGS)
+system-progs: $(SYS_PROGS)
+app-progs: $(APP_PROGS)
 test-progs: $(TEST_PROGS)
 
 %.o: %.c $(wildcard vcomp/*.h vkit/*.h vshell/*.h)
@@ -253,6 +259,9 @@ vapps/vmedia.o vapps/arrange.o vapps/project.o vapps/studio_io.o: vapps/arrange.
 vapps/music.o vapps/music_audio.o vapps/vmedia.o: vapps/music_audio.h
 vapps/vmedia: vapps/stretch.o vapps/vmedia.o vapps/studio_io.o vapps/music_audio.o vapps/rec_flac.o vapps/mediafx.o vapps/arrange.o vapps/project.o vapps/editwav.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lasound -lavfilter -lavformat -lavcodec -lswresample -lavutil -pthread -lstdc++ -lm
+vapps/store.o vapps/store_core.o vapps/store_job.o: vapps/store_core.h vkit/vk_grow.h
+vapps/vstore: vapps/store.o vapps/store_core.o vapps/store_job.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
@@ -282,7 +291,7 @@ vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
 pack-wallpapers: wallpapers/pack.o vcomp/look.o vkit/vk_png.o vkit/vk_z.o vkit/vk_gfx.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
 
-install: all pack-wallpapers
+install: system-progs pack-wallpapers
 	install -d $(DESTDIR)/usr/share/voidix/wallpapers
 	./pack-wallpapers $(DESTDIR)/usr/share/voidix/wallpapers
 	install -Dm755 vshell/vshell $(DESTDIR)/usr/bin/vshell
@@ -291,26 +300,12 @@ install: all pack-wallpapers
 	install -Dm644 apps/settings.app $(DESTDIR)/usr/share/apps/settings.app
 	install -Dm755 vapps/vfiles $(DESTDIR)/usr/bin/vfiles
 	install -Dm644 apps/files.app $(DESTDIR)/usr/share/apps/files.app
-	install -Dm755 vapps/vwriter $(DESTDIR)/usr/bin/vwriter
-	install -Dm644 apps/writer.app $(DESTDIR)/usr/share/apps/writer.app
-	install -Dm755 vapps/vspreadsheet $(DESTDIR)/usr/bin/vspreadsheet
-	install -Dm644 apps/spreadsheet.app $(DESTDIR)/usr/share/apps/spreadsheet.app
-	install -Dm755 vapps/vdatabase $(DESTDIR)/usr/bin/vdatabase
-	install -Dm644 apps/database.app $(DESTDIR)/usr/share/apps/database.app
-	install -Dm755 vapps/vsnip $(DESTDIR)/usr/bin/vsnip
-	install -Dm644 apps/snipping.app $(DESTDIR)/usr/share/apps/snipping.app
-	install -Dm755 vapps/vmusic $(DESTDIR)/usr/bin/vmusic
-	install -Dm644 apps/vmusic.app $(DESTDIR)/usr/share/apps/vmusic.app
-	install -Dm755 vapps/vmedia $(DESTDIR)/usr/bin/vmedia
-	install -Dm644 apps/vmedia.app $(DESTDIR)/usr/share/apps/vmedia.app
+	install -Dm755 vapps/vstore $(DESTDIR)/usr/bin/vstore
+	install -Dm644 apps/apps.app $(DESTDIR)/usr/share/apps/apps.app
 	install -Dm755 vapps/vactivity $(DESTDIR)/usr/bin/vactivity
 	install -Dm644 apps/activity.app $(DESTDIR)/usr/share/apps/activity.app
 	install -Dm755 vapps/vterminal $(DESTDIR)/usr/bin/vterminal
 	install -Dm644 apps/terminal.app $(DESTDIR)/usr/share/apps/terminal.app
-	install -Dm755 vapps/vimage $(DESTDIR)/usr/bin/vimage
-	install -Dm644 apps/image.app $(DESTDIR)/usr/share/apps/image.app
-	install -Dm755 vapps/vpdf $(DESTDIR)/usr/bin/vpdf
-	install -Dm644 apps/pdf.app $(DESTDIR)/usr/share/apps/pdf.app
 	install -Dm644 services/vcomp $(DESTDIR)/usr/lib/voidix/services/vcomp
 	install -Dm644 services/vshell $(DESTDIR)/usr/lib/voidix/services/vshell
 	install -Dm644 services/xwayland $(DESTDIR)/usr/lib/voidix/services/xwayland
@@ -325,11 +320,11 @@ install: all pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) */*.o */pointer-gestures-*-protocol.[ch] vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.119
+VERSION = 0.120
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/pointer-gestures-*' --exclude='vapps/pointer-gestures-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \
-		--exclude=vapps/vimage --exclude=vapps/vpdf --exclude=vapps/vmedia --exclude=vapps/vmusic \
+		--exclude=vapps/vimage --exclude=vapps/vpdf --exclude=vapps/vmedia --exclude=vapps/vmusic --exclude=vapps/vstore \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^core/vaudio,lib/vaudio,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
 		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h core/vaudio/proto.h core/vaudio/limit.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz

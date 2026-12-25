@@ -1,0 +1,8 @@
+name = Image Viewer
+about = Looks at pictures
+text = Files opens your pictures with it.
+from = Voidix
+group = voidix
+icon = vk:image
+data = Its settings
+# Its version, size and download are written by recipes/voidix-apps/build

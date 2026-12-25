@@ -1,0 +1,5 @@
+/* Unity's menu bar is as high as the top row of Voidix's own apps, with room at the left for the three window buttons. */
+menubar { min-height: 48px; padding-left: 84px; }
+menubar > menuitem { min-height: 32px; }
+/* Unity's questions: the window buttons are above the text, not on it */
+messagedialog .dialog-vbox, dialog .dialog-vbox { padding-top: 34px; }

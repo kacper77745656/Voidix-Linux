@@ -53,6 +53,10 @@ for a in /usr/share/voidix/app-etc/*/*; do
 	n=$ETCDIR/${a##*/}
 	[ -e "$n" ] || [ -L "$n" ] || ln -s "..$a" "$n"
 done
+case " $ROUND " in *" voidix-apps "*)
+	gen=$(sed -n 's/^current *= *//p' /var/lib/vx/boot 2>/dev/null | head -1)
+	[ -z "$gen" ] || . "$K/apps-step.sh" ;;
+esac
 # Which kit made the new generation, for Settings > About (since m16): "GENERATION KIT DATE" in /var/lib/voidix/kits.
 gen=$(sed -n 's/^current *= *//p' /var/lib/vx/boot 2>/dev/null | head -1)
 if [ -n "$gen" ]; then mkdir -p /var/lib/voidix && echo "$gen @NAME@ $(date +%Y-%m-%d)" >> /var/lib/voidix/kits; fi

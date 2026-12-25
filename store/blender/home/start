@@ -1,0 +1,60 @@
+#!/bin/sh
+# Starts Blender in Voidix's sandbox. In Terminal:
+#   ~/Blender/start                          Blender's window
+#   ~/Blender/start open GAME/FILE.blend     the same, with a file from ~/Blender/Projects
+#   ~/Blender/start run GAME/SCRIPT.py ...   a Python script from ~/Blender/Projects, without a window (how Claude Code makes
+#                                            models); the rest goes to the script. Its output and exit code come back here
+#   ~/Blender/start send GAME/FILE.fbx UNITYPROJECT [FOLDER]   puts a model and its pictures into a Unity project (Assets/Models or Assets/FOLDER)
+#   ~/Blender/start stop                     ends everything of Blender
+# Blender sees only ~/Blender/App (as its home folder), ~/Downloads, the screen and the sound. No internet. Nothing is installed on the system.
+B=$(cd "$(dirname "$0")" && pwd); S=$B/Setup; CG=/sys/fs/cgroup/blender; P=$B/App/Projects; UID_=29900
+[ "$(id -u)" = 0 ] || { echo "Start this in Voidix's Terminal."; exit 1; }
+die() { echo "$*" >&2; exit 1; }
+inside() {   # a path that must stay below the folder $1, without links on the way out
+	r=$(realpath -e "$1/$2" 2>/dev/null) || die "No file \"$2\" in $1."
+	case "$r" in "$(realpath "$1")"/*) echo "${r#"$(realpath "$1")"/}" ;; *) die "\"$2\" is outside $1." ;; esac
+}
+sandbox() {  # ID: vapp with everything pointing into this folder
+	export B S CG
+	mkdir -p $CG; echo "+cpu +pids" > $CG/cgroup.subtree_control 2>/dev/null
+	unshare -m sh -c '
+		mount --make-rprivate / && mount -t tmpfs -o size=64k none "$S/box" && mkdir -p "$S/box/.apps/$0" "$S/box/Downloads" &&
+		mount --bind "$B/App" "$S/box/.apps/$0" && mount --bind "$HOME/Downloads" "$S/box/Downloads" && mount --bind "$S/app-etc" /usr/share/voidix/app-etc || exit 1
+		VAPP_HOME="$S/box" VAPP_APPS="$S/apps" VAPP_STATE="$S/state" VAPP_NET_ETC="$S" VAPP_CGROUP="$CG" exec /usr/lib/voidix/vapp "$0" 3>&2' "$1"
+}
+quote() { for a; do printf "'%s' " "$(printf %s "$a" | sed "s/'/'\\\\''/g")"; done; }
+own() { chown -hR $UID_:$UID_ "$P"; }          # what Claude Code or the files app put there becomes Blender's too
+
+case "${1:-window}" in
+window|open)
+	f=; [ "$1" = open ] && { f=$(inside "$P" "$2") || exit 1; f=/home/app/Projects/$f; }
+	grep -q . $CG/blender-window/cgroup.procs 2>/dev/null &&
+		die "Blender is already open (a second start would end it): open the file from its File menu."
+	own; printf %s "$f" > $B/App/bin/open
+	sandbox blender-window ;;
+run)
+	f=$(inside "$P" "$2") || exit 1; shift 2
+	exec 9> $S/run.lock; flock 9               # one script at a time
+	own; { echo '#!/bin/sh'; echo '. /home/app/bin/env'; echo "cd '/home/app/Projects/$(dirname "$f" | sed "s/'/'\\\\''/g")'"
+	  echo "/home/app/Blender/blender --background --factory-startup --python-exit-code 1 --python /home/app/bin/prelude.py --python $(quote "/home/app/Projects/$f") -- $(quote "$@")"
+	  echo 'echo "@@exit $?"'; } > $B/App/bin/job; chmod 755 $B/App/bin/job
+	L=/run/vapp/blender-run.log; rm -f $L
+	sandbox blender-run 9>&- || { cat $L >&2; exit 1; }
+	(while grep -q . $CG/blender-run/cgroup.procs 2>/dev/null; do sleep 0.2; done) &    # (not /run/vapp/*.pid: vapp sometimes writes it inside the sandbox)
+	tail -n +1 -s 0.2 --pid=$! -f $L 2>/dev/null | awk '/^vapp: .*started in/ {on = 1; next} on && !/^@@exit |no version information|list of mounted file-systems/ {print; fflush()}'
+	c=$(sed -n 's/^@@exit //p' $L | tail -1); exit ${c:-137} ;;
+send)
+	f=$(inside "$P" "$2") || exit 1; A=$(realpath -e "$B/../Unity/App/Projects/$3/Assets" 2>/dev/null) || die "No Unity project \"$3\"."
+	case "/$4/" in */../*) die "The folder must be inside Assets." ;; esac
+	D=$A/${4:-Models}; o=$(stat -c %u:%g "$A"); mkdir -p "$D"; [ "$(realpath "$D")" = "$D" ] || die "$D is a link."
+	put() { rm -f "$D/$(basename "$1")"; cp "$P/$1" "$D/"; chown -h $o "$D" "$D/$(basename "$1")"; echo "$3/Assets/${4:-Models}/$(basename "$1")"; }
+	# the pictures a model uses go first: Unity looks for them by name when it reads the model
+	case "$f" in *.fbx) strings -a "$P/$f" | grep -oiE '[^/\\]+\.(png|jpe?g|tga|exr|bmp|tiff?)$' | sort -u | while read -r t; do
+		for c in "${f%.*}.fbm/$t" "$(dirname "$f")/$t"; do      # (Blender puts copies of them into NAME.fbm)
+			c=$(inside "$P" "$c" 2>/dev/null) && [ -f "$P/$c" ] && { put "$c" "" "$3" "$4"; break; }; done; done ;; esac
+	put "$f" "" "$3" "$4" ;;
+stop)
+	[ -e $CG/cgroup.kill ] && echo 1 > $CG/cgroup.kill; sleep 0.5
+	rmdir $CG/blender-window $CG/blender-run $CG 2>/dev/null; rm -rf /run/vapp/blender-window.* /run/vapp/blender-run.* ;;
+*)	sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

@@ -1,0 +1,29 @@
+name = Unity
+about = Make 2D and 3D games
+text = Unity 6.3 LTS with its Hub, and VSCodium with C# help for the scripts, in a folder of its own, ~/Unity.
+text = Claude Code can make games with it too.
+note = Unity needs a free account and your agreement to its terms. You sign in on Unity's page, in Chromium.
+note = It is big: about 5.4 GB to download and 10 GB on the disk.
+from = Unity Technologies, unity.com
+group = create games
+icon = vk:cube
+version = 6000.3.31f1
+place = Unity
+keep = App/Projects App/Downloads App/.config/unity3d App/.config/unityhub/accounts.db App/.config/unityhub/accounts.db-wal App/.config/unityhub/accounts.db-shm App/.config/chromium App/.config/chromium-keep App/.config/VSCodium App/.local/share/unity3d App/.local/share/UnityAuthBroker App/.local/share/pki
+own = 29000 App App/Projects App/Downloads App/bin App/Editor App/Hub App/.config App/.cache App/.local App/.local/share App/.local/share/applications App/.vscode-oss App/.vscode-oss/extensions App/.config/VSCodium App/.config/VSCodium/User App/.config/VSCodium/User/settings.json App/.config/gtk-3.0
+data = Your projects in ~/Unity/Projects
+uses = chromium
+# Unity's list gives an MD5 for the editor; it comes over an encrypted connection.
+source = https://download.unity3d.com/download_unity/52445af23368/LinuxEditorInstaller/Unity-6000.3.31f1.tar.xz md5:3e8575baab92586fc138e5995f8b0cad unity.tar.xz 4238001712
+source = https://hub.unity3d.com/linux/repos/deb/pool/main/u/unity/unityhub_amd64/UnityHubSetup-4.0.4-amd64.deb 83e7ecf87b628e1dccab1e3f09090ef0d7dd777d705f61ff8430e57189d24009 unityhub.deb 49471360
+# The code editor, Microsoft's .NET for its C# help, and the two extensions from Open VSX
+source = https://github.com/VSCodium/vscodium/releases/download/1.143.17232/VSCodium-linux-x64-1.143.17232.tar.gz ca1895aa040bd91a09c709d79eac7862d8c1aa0237fdc25b503deeb8bcd87efd vscodium.tar.gz 214776735
+source = https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz 503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f dotnet.tar.gz 243163691
+source = https://open-vsx.org/api/muhammad-sammy/csharp/linux-x64/11.10.5-ga83ff0cc93/file/muhammad-sammy.csharp-11.10.5-ga83ff0cc93@linux-x64.vsix 18a4d1596add3361f2805f49ec3cf503cbda8c1c32a68cacfa1d26f4ebd637da csharp.vsix 82044996
+source = https://open-vsx.org/api/ms-dotnettools/vscode-dotnet-runtime/3.2.0/file/ms-dotnettools.vscode-dotnet-runtime-3.2.0.vsix a4cff5409f66e3827ee2c6a727ae59382290a182a653ca0f9ac97c63536ee541 dotnet-runtime.vsix 1457925
+# Two libraries Voidix does not have
+source = https://archive.archlinux.org/packages/i/icu/icu-78.3-1-x86_64.pkg.tar.zst 118fe41efa6c550f3fe67893946dcea2c6cbb5272299a6ddf4160fb17f3e4bb0 icu.pkg.tar.zst 12272670
+source = https://archive.archlinux.org/packages/l/libxkbcommon-x11/libxkbcommon-x11-1.13.1-1-x86_64.pkg.tar.zst e7ead32dc32faf3c1ace296f9d3ea11173e665118da6d049a06b73b1de49bb4f libxkbcommon-x11.pkg.tar.zst 32595
+download = 4830000000
+size = 9900000000
+user = 29000

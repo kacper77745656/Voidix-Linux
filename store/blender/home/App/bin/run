@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs inside the sandbox: Blender's window. The file to open is in ~/bin/open (written by ~/Blender/start).
+. /home/app/bin/env
+# scripts/startup: room for Voidix's window dots
+export BLENDER_SYSTEM_SCRIPTS=/home/app/bin/scripts
+# autosaves and the last session: on the disk, not in memory (File > Recover)
+export TMPDIR=/home/app/.cache/tmp; mkdir -p $TMPDIR
+cd /home/app/Projects
+f=$(cat /home/app/bin/open 2>/dev/null)
+exec /home/app/Blender/blender ${f:+"$f"}

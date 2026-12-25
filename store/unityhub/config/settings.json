@@ -1,0 +1,29 @@
+{
+	"window.titleBarStyle": "custom",
+	"window.controlsStyle": "hidden",
+	"window.menuBarVisibility": "compact",
+	"window.restoreWindows": "none",
+	"workbench.startupEditor": "none",
+	"workbench.tips.enabled": false,
+	"telemetry.telemetryLevel": "off",
+	"update.mode": "none",
+	"extensions.ignoreRecommendations": true,
+	"editor.fontSize": 15,
+	"files.autoSave": "onFocusChange",
+	"editor.fontFamily": "'Roboto Mono', monospace",
+	"workbench.secondarySideBar.defaultVisibility": "hidden",
+	"chat.disableAIFeatures": true,
+	"dotnet.server.useOmnisharp": false,
+	"dotnetAcquisitionExtension.enableTelemetry": false,
+	"dotnetAcquisitionExtension.sharedExistingDotnetPath": "/home/app/DotNet/dotnet",
+	"dotnetAcquisitionExtension.existingDotnetPath": [
+		{
+			"extensionId": "muhammad-sammy.csharp",
+			"path": "/home/app/DotNet/dotnet"
+		}
+	],
+	"dotnet.codeLens.enableReferencesCodeLens": false,
+	"dotnet.codeLens.enableTestsCodeLens": false,
+	"extensions.autoUpdate": "off",
+	"extensions.autoCheckUpdates": false
+}

@@ -60,6 +60,12 @@ static const struct def defs[VK_ICON_COUNT] = {
 	[VK_ICON_KEYBOARD]    = { "keyboard", 1.7f, "R2.5 6 19 12 2.5|D6.75 10 1|D10.25 10 1|D13.75 10 1|D17.25 10 1|PM8 14.5h8" },
 	/* Claude's own (2026-12-22), for V-Music's library, V-Media and the viewers. */
 	[VK_ICON_NOTE]        = { "note", 1.7f, "C6.4 18 2.6|C17.4 16 2.6|PM9 18V5.9l11-2.4V16" },
+	/* Claude's own (2026-12-24), for Apps: a bag; a gamepad, a cube, a flame and three shapes for kinds of apps. */
+	[VK_ICON_STORE]       = { "store", 1.7f, "PM5.2 8.5h13.6l1 10a2 2 0 0 1-2 2.2H6.2a2 2 0 0 1-2-2.2zM8.5 11V7.2a3.5 3.5 0 0 1 7 0V11" },
+	[VK_ICON_GAMEPAD]     = { "gamepad", 1.7f, "PM7.5 7h9a5 5 0 0 1 4.9 4.1l.9 4.6a2.5 2.5 0 0 1-4.4 2L15.8 15H8.2l-2.1 2.7a2.5 2.5 0 0 1-4.4-2l.9-4.6A5 5 0 0 1 7.5 7zM8.4 9.6v3M6.9 11.1h3|D14.6 12.1 1|D17 10.1 1" },
+	[VK_ICON_CUBE]        = { "cube", 1.7f, "PM12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM4.2 7.5L12 12l7.8-4.5M12 12v9" },
+	[VK_ICON_FLAME]       = { "flame", 1.7f, "PM12 3c.6 3.4 5.8 5.6 5.8 11a5.8 5.8 0 0 1-11.6 0c0-2.2 1-3.8 2.3-5 .2 1.7.9 2.6 1.8 3C10 8.900 10.400 5.600 12 3z" },
+	[VK_ICON_SHAPES]      = { "shapes", 1.7f, "C7.6 16.400 3.9|R13.2 12.900 7.4 7.4 1.4|PM12 3.500l4 6.500H8z" },
 	[VK_ICON_DISC]        = { "disc", 1.7f, "C12 12 8.5|C12 12 2.4" },
 	[VK_ICON_PERSON]      = { "person", 1.7f, "C12 8 3.8|PM4.7 20c.5-3.7 3.3-5.9 7.3-5.9s6.8 2.2 7.3 5.9" },
 	[VK_ICON_TAG]         = { "tag", 1.7f, "PM4 5.6A1.6 1.6 0 0 1 5.6 4H11.4a2 2 0 0 1 1.4.6l6.8 6.8a2 2 0 0 1 0 2.8l-5.4 5.4a2 2 0 0 1-2.8 0L4.6 12.8a2 2 0 0 1-.6-1.4z|D8.3 8.3 1.2" },

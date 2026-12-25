@@ -1,0 +1,48 @@
+name = Steam
+about = Valve's store and library for PC games
+text = Buy, download and play your games. Steam starts Windows games through Proton, which it downloads when a game needs it.
+text = Your games, saves and sign-in are kept when you remove Steam, unless you ask for them to be deleted.
+note = At its first start Steam downloads another 520 MB by itself.
+note = Older games that are 32-bit programs need the 32-bit part of Voidix's kernel, which comes with a new boot file.
+from = Valve, store.steampowered.com
+group = games
+icon = vk:gamepad
+version = 1
+updates = itself
+internet = yes
+download = 235000000
+size = 460000000
+data = Its games, saves and sign-in
+# Valve's list of the parts of the 64-bit client; `list` picks the four that a first start needs, with their checksums.
+source = https://client-update.steamstatic.com/steam_client_steamrt64 - parts
+# The icon.
+source = https://repo.steampowered.com/steam/archive/stable/steam_latest.deb - steam.deb
+# A session bus and a PulseAudio for Steam alone, in its own sandbox: it does not start without the first and has no sound without
+# the second. Arch Linux's packages, from its permanent archive.
+source = https://archive.archlinux.org/packages/d/dbus/dbus-1.16.6-1-x86_64.pkg.tar.zst 9a6b116cae600de895dbd64c01a6ab3fd8b6c6ba448e1050568149d646efc7dd dbus.pkg.tar.zst 369357
+source = https://archive.archlinux.org/packages/s/systemd-libs/systemd-libs-263-1-x86_64.pkg.tar.zst d50c5f2ab2712359191ba70807e073334a2e1c9e3af9e608efce41ab492fc9f2 systemd-libs.pkg.tar.zst 1597310
+source = https://archive.archlinux.org/packages/a/audit/audit-4.2.2-1-x86_64.pkg.tar.zst 139966b68255f8b47a8b4d6a1c26da8ccae8ad3fc0851ea25c12a93c28fdda51 audit.pkg.tar.zst 425554
+source = https://archive.archlinux.org/packages/l/libcap-ng/libcap-ng-1.0-1-x86_64.pkg.tar.zst df8b527046626a5d7365c63d02d5183ac6ed8ea6d190f7a3ab65c624e29a2d35 libcap-ng.pkg.tar.zst 78490
+source = https://archive.archlinux.org/packages/l/libcap/libcap-2.78-1-x86_64.pkg.tar.zst 3e984fe1d323b1c5a5fc60fef005776a4882fbca913d6fe3c41ad11128929ed1 libcap.pkg.tar.zst 854184
+source = https://archive.archlinux.org/packages/p/pulseaudio/pulseaudio-17.0%2Br134%2Bg77d25a1e6-2-x86_64.pkg.tar.zst 8d5e9d1f3bee7bb6365c9df09f57c380e98b569e3e5a83c12d6768a01740cef2 pulseaudio.pkg.tar.zst 1288352
+source = https://archive.archlinux.org/packages/l/libpulse/libpulse-17.0%2Br134%2Bg77d25a1e6-2-x86_64.pkg.tar.zst 7b994b72565823ea2732a41fd1e47355d9e247bf47749a7cc9a7245a306c13c7 libpulse.pkg.tar.zst 424299
+source = https://archive.archlinux.org/packages/l/libsndfile/libsndfile-1.2.2-4-x86_64.pkg.tar.zst 9b580a25a4d38f688c3561bacdd1d8c2d3451eee657f317220a38cffe41fa512 libsndfile.pkg.tar.zst 321153
+source = https://archive.archlinux.org/packages/t/tdb/tdb-1.4.16-1-x86_64.pkg.tar.zst e492523d699e511bf6b32e3c37f6910f199d3cdffe0248342be4e691611a0342 tdb.pkg.tar.zst 77089
+source = https://archive.archlinux.org/packages/l/libsoxr/libsoxr-0.1.3-5-x86_64.pkg.tar.zst 5d23ef0082854b031a4ac5867018969d3008f1d3ccb841872b8cdc12073ef55e libsoxr.pkg.tar.zst 84244
+source = https://archive.archlinux.org/packages/s/speexdsp/speexdsp-1.2.1-3-x86_64.pkg.tar.zst 56cdf8b95fca61e610fa3c08a428c516b85df4a7e9d497096232cbaafc0e8c2b speexdsp.pkg.tar.zst 462423
+source = https://archive.archlinux.org/packages/o/orc/orc-0.4.44-1-x86_64.pkg.tar.zst 87bf68a92af1281feacdccd04f9e3a8494e1da19adc76f2fd3b7080c316f8db5 orc.pkg.tar.zst 357190
+source = https://archive.archlinux.org/packages/f/fftw/fftw-3.3.11-1-x86_64.pkg.tar.zst 4548ce6c2b143c2118adc2a24d37782eadf3215df7f499b57289fae536957a44 fftw.pkg.tar.zst 2799340
+source = https://archive.archlinux.org/packages/l/libtool/libtool-2.6.2-5-x86_64.pkg.tar.zst 75da3b1ff54182ba18061714996943cb04d59b5206adfc76241ebb33934984cc libtool.pkg.tar.zst 439406
+source = https://archive.archlinux.org/packages/l/libasyncns/libasyncns-1%3A0.8%2Br3%2Bg68cd5af-3-x86_64.pkg.tar.zst de65e601391ace5c126e863ad67245b03cfe87f46c12b509668f3da2419bbf15 libasyncns.pkg.tar.zst 17309
+source = https://archive.archlinux.org/packages/l/libice/libice-1.1.2-1-x86_64.pkg.tar.zst bb613be39e5bc1707a39f895c178674bbda52f022da51612e7a10a386608e107 libice.pkg.tar.zst 80999
+source = https://archive.archlinux.org/packages/l/libsm/libsm-1.2.6-1-x86_64.pkg.tar.zst ce334b07a9701ba6ef4d610257500f7b035dc1cdc0a658e056d293547cde0976 libsm.pkg.tar.zst 46693
+source = https://archive.archlinux.org/packages/l/libxtst/libxtst-1.2.6-1-x86_64.pkg.tar.zst c2a5db58aa5b4af3de2f985644b6573b4c34692a74478f0bdf913a5865966265 libxtst.pkg.tar.zst 27132
+source = https://archive.archlinux.org/packages/l/libogg/libogg-1.3.6-1-x86_64.pkg.tar.zst b6d4724c1ed16b4806fa596cd823a2930efeeddeb95f7d8a869644b665a9ba37 libogg.pkg.tar.zst 202092
+source = https://archive.archlinux.org/packages/l/libvorbis/libvorbis-1.3.7-4-x86_64.pkg.tar.zst 3aea2a31212fe7aa9f3d8922e8f71c2608d6260e8af0b7c1b5da790786763089 libvorbis.pkg.tar.zst 186353
+source = https://archive.archlinux.org/packages/m/mpg123/mpg123-1.34.1-1-x86_64.pkg.tar.zst 2884f78a160a50f1692cb225b150db4b10435fba82a0f955dee50c2f160a0de7 mpg123.pkg.tar.zst 473587
+source = https://archive.archlinux.org/packages/e/expat/expat-2.11.0-1-x86_64.pkg.tar.zst 56376e57f46331bf7ebee2e0ccf2773a0683e3fff6fbd92c36613e665f4ca715 expat.pkg.tar.zst 146132
+source = https://archive.archlinux.org/packages/f/flac/flac-1.5.0-2-x86_64.pkg.tar.zst a74abd97d0d9f33668487cb981e203ce905297f44cf32122e33d1fea946dc995 flac.pkg.tar.zst 363537
+source = https://archive.archlinux.org/packages/l/lame/lame-4.0-1-x86_64.pkg.tar.zst 2c7bf7150e41a12b7b2ef62fec6ab5a071e20b537ac734490922fa64c204af77 lame.pkg.tar.zst 319710
+source = https://archive.archlinux.org/packages/o/opus/opus-1.6.1-1-x86_64.pkg.tar.zst 191b1f303950e184bdbe12105d8cb06e69e727e8f9160cfdcf33105f70d05b46 opus.pkg.tar.zst 3451036
+source = https://archive.archlinux.org/packages/l/lsof/lsof-4.99.7-1-x86_64.pkg.tar.zst 798590776e511d13ddde0763ed0b7e8cfc6e9a366be5bdc73e81e235dac857d0 lsof.pkg.tar.zst 158295
+source = https://archive.archlinux.org/packages/l/libtirpc/libtirpc-1.3.8-1-x86_64.pkg.tar.zst 4861eac60e6daffdf02366a09fc559ffe456e987410362793cd7faf91be22b30 libtirpc.pkg.tar.zst 181209

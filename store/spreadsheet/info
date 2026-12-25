@@ -1,0 +1,7 @@
+name = Spreadsheet
+about = Tables, formulas and charts
+text = Saves its own tables and exports to Excel (.xlsx). Your tables are files in your home folder.
+from = Voidix
+group = voidix create
+icon = vk:sheet
+# Its version, size and download are written by recipes/voidix-apps/build

@@ -1,0 +1,7 @@
+name = Apps
+about = Install, update and remove apps
+text = A part of Voidix. It comes and is updated with the system.
+from = Voidix
+group = voidix
+icon = vk:store
+system = yes

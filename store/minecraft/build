@@ -1,0 +1,8 @@
+tar -xzf "$SRC/Minecraft.tar.gz" -C "$DEST" --no-same-owner
+[ -x "$DEST/minecraft-launcher/minecraft-launcher" ] || { echo "the launcher is not in the download"; exit 1; }
+mkdir -p "$DEST/bin" "$DEST/lib"
+install -m755 "$HERE/run" "$DEST/bin/run"
+# Two libraries the launcher is linked to; on Voidix everything they would hold is in libGL. Empty ones that lead there are enough.
+for l in OpenGL GLX; do
+	$CC -shared -x c /dev/null -o "$DEST/lib/lib$l.so.0" -Wl,-soname,lib$l.so.0 -Wl,--no-as-needed -lGL
+done

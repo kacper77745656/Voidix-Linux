@@ -1,5 +1,5 @@
 /* launch.c: starting apps for the desktop shell. The socket /run/vinit/apps takes one line, "launch ID", and answers one line:
-   "ok" or "error REASON". ID names a description file /usr/share/apps/ID.app (written by the packages, see apps in
+   "ok" or "error REASON". ID names a description file /usr/share/apps/ID.app or /var/apps/ID.app (written by the packages and by Apps, see apps in
    BLUEPRINT); its `command` line is what is started.
    Asked by root (the desktop shell): the app is started through /usr/lib/voidix/vapp (milestone 9), which gives it its own
    user, control group (CPU budget, freezing, ending) and sandbox. Asked by anyone else: the app runs as the user who asked
@@ -36,6 +36,9 @@
 #endif
 
 static const char *apps_dir = "/usr/share/apps";
+#ifndef ADDONS_DIR
+#define ADDONS_DIR "/var/apps"           /* what the Apps app installed (2026-12-24); the packages' apps come first */
+#endif
 
 /* Connections in progress. ep < 0: the client has not sent its request line yet (it has until `until`); ep >= 0: the app is
    being started and ep is the pipe its reason for failing would come through. */
@@ -111,6 +114,7 @@ static void child(const struct ucred *cr, const char *id, const char *file, int 
 	char path[300];
 	snprintf(path, sizeof path, "%.200s/%.63s.app", apps_dir, id);
 	FILE *f = fopen(path, "r");
+	if (!f) { snprintf(path, sizeof path, ADDONS_DIR "/%.63s.app", id); f = fopen(path, "r"); }
 	if (!f) { dprintf(err, "no app %s", id); _exit(127); }
 	char line[600], command[512] = "";
 	int lines = 0;

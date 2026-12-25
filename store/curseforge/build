@@ -1,0 +1,10 @@
+cd "$DEST"
+ar p "$SRC/curseforge.deb" data.tar.xz | tar -xJ --no-same-owner ./opt/CurseForge ./usr/share/icons/hicolor/256x256
+mv opt/CurseForge CurseForge
+mv usr/share/icons/hicolor/256x256/apps/*.png icon.png
+rm -rf opt usr CurseForge/chrome-sandbox CurseForge/resources/app-update.yml       # (updates come through Apps)
+[ -x CurseForge/curseforge ] || { echo "CurseForge is not in the download"; exit 1; }
+mkdir bin etc
+install -m755 "$HERE/run" bin/run
+cp "$HERE/hosts" etc/hosts
+sed -n 's/^version: *//p' "$SRC/latest.yml" | head -1 > .version

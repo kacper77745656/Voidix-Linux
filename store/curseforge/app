@@ -1,0 +1,5 @@
+name = CurseForge
+command = /var/apps/curseforge/bin/run
+icon = /var/apps/curseforge/icon.png
+windows = many
+buttons = 250,15

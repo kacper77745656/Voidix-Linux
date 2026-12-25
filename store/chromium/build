@@ -1,0 +1,10 @@
+. /recipe/common.sh
+# The recipe of the system package (recipes/chromium/build), with its folders here
+W=/tmp/chromium; mkdir -p $W
+tar --zstd -xf "$SRC/chromium.pkg.tar.zst" -C $W usr
+for z in "$SRC"/uBOLite_*.zip; do ln -s "$z" $W/; done
+rm -f "$DEST/usr"
+SRC=$W VX_HOST= sh -e "$HERE/recipe"
+rm -rf $W
+relocate chromium
+libraries "$DEST/lib/chromium" "$DEST/lib/chromium/chromium"

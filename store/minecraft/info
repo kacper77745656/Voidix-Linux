@@ -1,0 +1,16 @@
+name = Minecraft
+about = The official launcher for Minecraft: Java Edition
+text = Sign in with your Microsoft account; the launcher downloads the game and its Java by itself.
+text = Your worlds and settings are kept when you remove Minecraft, unless you ask for them to be deleted.
+note = At its first start the launcher downloads about 200 MB, and the game when you press Play.
+from = Mojang, minecraft.net
+group = games
+icon = vk:cube
+version = 1
+updates = itself
+internet = yes
+download = 1102510
+size = 3000000
+data = Your worlds, settings and sign-in
+# Mojang publishes no checksum for it; it comes over an encrypted connection from Mojang itself.
+source = https://launcher.mojang.com/download/Minecraft.tar.gz - Minecraft.tar.gz

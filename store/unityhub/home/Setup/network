@@ -1,0 +1,3 @@
+unity allow
+unity-run allow
+unity-game deny

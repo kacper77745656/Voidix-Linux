@@ -1,0 +1,7 @@
+name = Screen Recorder
+about = Pictures and videos of the screen
+text = Windows + Shift + S starts it. Without it that shortcut does nothing.
+from = Voidix
+group = voidix
+icon = vk:snip
+# Its version, size and download are written by recipes/voidix-apps/build

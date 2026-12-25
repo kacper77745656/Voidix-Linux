@@ -1,0 +1,7 @@
+name = Database
+about = Lists and records with forms and searches
+text = Saves its own databases and exports to CSV. Your databases are files in your home folder.
+from = Voidix
+group = voidix create
+icon = vk:database
+# Its version, size and download are written by recipes/voidix-apps/build

@@ -399,6 +399,9 @@ static void try_show(struct xwl *x, struct xwin *xw)
 	snprintf(w->title, sizeof w->title, "%s", xw->title);
 	read_app(x, xw);
 	snprintf(w->app_id, sizeof w->app_id, "%s", xw->app);
+	int own;                                               /* (only where the dots go: who draws the frame is said by the window itself) */
+	double scroll;
+	app_file_settings(w->app_id, &own, &scroll, &w->dot_x, &w->dot_y);
 	int k = scale_of(x);
 	w->min_w = (xw->min_w + k - 1) / k; w->min_h = (xw->min_h + k - 1) / k;
 	w->max_w = xw->max_w / k; w->max_h = xw->max_h / k;

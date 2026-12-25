@@ -1,0 +1,7 @@
+#!/bin/sh
+# Opens VSCodium in Voidix's way (Unity starts this when a script is double-clicked; ~/Unity/start code also does).
+unset GDK_SCALE; export SHELL=/bin/sh
+export FONTCONFIG_FILE=/home/app/.config/code-fonts/fonts.conf
+# Microsoft's .NET tools, for the C# extension; LD_LIBRARY_PATH: they need ICU from there
+export DOTNET_ROOT=/home/app/DotNet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 PATH=/home/app/DotNet:$PATH LD_LIBRARY_PATH=/home/app/Libraries
+exec /home/app/Code/codium --ozone-platform=wayland --password-store=basic --force-disable-user-env "$@"

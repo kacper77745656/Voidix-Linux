@@ -1,0 +1,8 @@
+name = V-Music
+about = Your music, with lyrics and a 16-band equaliser
+text = Plays the music in your Downloads, at any speed and pitch.
+from = Voidix
+group = voidix
+icon = vk:note
+data = Its settings
+# Its version, size and download are written by recipes/voidix-apps/build

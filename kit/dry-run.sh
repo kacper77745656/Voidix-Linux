@@ -63,6 +63,7 @@ chmod +x "$D/bin/vx"
 mkdir -p "$D/fs/var/lib/vx" "$D/fs/etc"
 sed -i -e "s|/var/lib/voidix|$D/fs/var/lib/voidix|g" -e "s|/var/lib/vx/boot|$D/fs/var/lib/vx/boot|g" -e "s|/etc/os-release|$D/fs/etc/os-release|g" -e "s|^ETCDIR=/etc$|ETCDIR=$D/fs/etc|" "$D/k/next.sh" \
 	$( [ -f "$D/k/next-packages.sh" ] && echo "$D/k/next-packages.sh" )   # a kit with a boot file: the packages part (2026-11-27)
+export GENS="$D/fs/generations"          # (kit/apps-step.sh: none there, so it does nothing)
 printf 'current = 1\n' > "$D/fs/var/lib/vx/boot"
 PATH="$D/bin:$PATH" KIT="$D/k" TOOLS="$D/tools" sh "$D/k/next.sh" > "$D/out.txt" 2>&1 || true
 tail -12 "$D/out.txt"

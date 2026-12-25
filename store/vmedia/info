@@ -1,0 +1,8 @@
+name = V-Media
+about = Cut sound and video, and make music
+text = A small studio: trim and join clips, record, loops and a guitar.
+from = Voidix
+group = voidix create
+icon = vk:wave
+data = Its settings
+# Its version, size and download are written by recipes/voidix-apps/build

@@ -1,0 +1,6 @@
+cd "$DEST"
+if [ -f "$SRC/launcher/unity.png" ]; then cp "$SRC/launcher/unity.png" icon.png; fi
+sed -n 's/^version = //p' "$HERE/info" > .version
+# Its picture, when there is one
+i=vk:cube; if [ -f icon.png ]; then i=/var/apps/unityhub/icon.png; fi
+sed "s,@ICON@,$i," "$HERE/app" > unityhub.app

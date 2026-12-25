@@ -1,0 +1,8 @@
+name = PDF Viewer
+about = Reads PDF files
+text = Files opens your PDF files with it.
+from = Voidix
+group = voidix
+icon = vk:text
+data = Its settings
+# Its version, size and download are written by recipes/voidix-apps/build

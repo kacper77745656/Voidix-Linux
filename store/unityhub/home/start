@@ -1,0 +1,84 @@
+#!/bin/sh
+# Starts Unity in Voidix's sandbox. In Terminal:  ~/Unity/start         the Hub: your projects, new projects
+#                                                 ~/Unity/start open NAME   the editor with the project NAME
+#                                                 ~/Unity/start login   signs in with your Unity account (after a restart of the computer it may be needed again)
+#                                                 ~/Unity/start code    the code editor (VSCodium) with all projects
+#                                                 ~/Unity/start stop    ends everything of Unity
+# Without a window (how Claude Code makes games; also works while the Hub is open, but not for a project that is open in the editor):
+#   ~/Unity/start new NAME [2d]           a new 3D (or 2D) project
+#   ~/Unity/start run NAME Class.Method [ARGS]   a static method of an Editor script (its lines that start with "> " are shown)
+#   ~/Unity/start check NAME              do the scripts compile?       ~/Unity/start build NAME   the finished game: Build/NAME
+#   ~/Unity/start shot NAME [SCENE]       a picture of the scene        ~/Unity/start test NAME [SECONDS] [SCENE]   plays it, 3 pictures
+#   ~/Unity/start play NAME               plays the built game in its own window
+#   ~/Unity/start own [NAME]              gives files that Claude Code wrote to Unity (the others do that themselves)
+# Unity sees only ~/Unity/App (as its home folder), the screen, the sound and the internet. Nothing is installed on the system.
+U=$(cd "$(dirname "$0")" && pwd); S=$U/Setup; CG=/sys/fs/cgroup/unity
+[ "$(id -u)" = 0 ] || { echo "Start this in Voidix's Terminal."; exit 1; }
+if [ "$1" = stop ]; then
+	[ -e $CG/cgroup.kill ] && echo 1 > $CG/cgroup.kill; sleep 0.5
+	for i in unity unity-run unity-game; do rmdir $CG/$i/net $CG/$i 2>/dev/null; rm -rf /run/vapp/$i.*; done; rmdir $CG/net $CG 2>/dev/null; exit 0
+fi
+box() {   # ID: Unity's sandbox under this name, with everything pointing into this folder
+	mkdir -p $CG $U/App/.config; echo "+cpu +pids" > $CG/cgroup.subtree_control 2>/dev/null
+	export U S CG
+	unshare -m sh -c '
+		mount --make-rprivate / && mount -t tmpfs -o size=64k none "$S/box" && mkdir -p "$S/box/.apps/$0" "$S/box/Downloads" &&
+		mount --bind "$U/App" "$S/box/.apps/$0" && mount --bind "$S/app-etc" /usr/share/voidix/app-etc || exit 1
+		VAPP_HOME="$S/box" VAPP_APPS="$S/apps" VAPP_STATE="$S/state" VAPP_NET_ETC="$S" VAPP_CGROUP="$CG" exec /usr/lib/voidix/vapp "$0" 3>&2' "$1"
+}
+own() { find "$U/App/Projects/$1" -xdev ! -user 29000 -exec chown -h 29000:29000 {} +; }
+known() { case "$1" in ''|*/*|.*) false ;; *) [ -d "$U/App/Projects/$1/Assets" ] ;; esac || { echo "No project \"$1\". There are: $(ls "$U/App/Projects")" >&2; exit 1; }; }
+quote() { for a; do printf "'%s' " "$(printf %s "$a" | sed "s/'/'\\\\''/g")"; done; }
+lock() { [ -n "$locked" ] || { exec 9> $S/run.lock; flock 9; locked=1; }; }
+batch() { # Unity without a window, one at a time, in a sandbox of its own; its output and exit code come back here
+	lock
+	[ -d $S/app-etc/unity-run ] || { mkdir $S/app-etc/unity-run; cp -r $S/app-etc/unity/machine-id $S/app-etc/unity/ssl $S/app-etc/unity-run/; }
+	rm -f $U/App/bin/job; (set -C; { echo '#!/bin/sh'; echo "/home/app/bin/batch $(quote "$@")"; echo 'echo "@@exit $?"'; } > $U/App/bin/job) || exit 1
+	chmod 755 $U/App/bin/job; L=/run/vapp/unity-run.log; rm -f $L
+	box unity-run 9>&- || { cat $L >&2; exit 1; }
+	(while grep -q . $CG/unity-run/cgroup.procs 2>/dev/null; do sleep 0.2; done) &      # (not /run/vapp/*.pid: vapp sometimes writes it inside the sandbox)
+	tail -n +1 -s 0.2 --pid=$! -f $L 2>/dev/null | awk '/^vapp: .*started in/ {on = 1; next} on && !/^@@exit |no version information|list of mounted file-systems/ {print; fflush()}'
+	c=$(sed -n 's/^@@exit //p' $L | tail -1); return ${c:-137}
+}
+method() { p=$1; m=$2; k=$3; shift 3; known "$p"; lock
+	[ -e "$U/App/Projects/$p/Temp/UnityLockfile" ] && pgrep -f "[E]ditor/Unity .*/Projects/$p( |\$)" > /dev/null &&
+		{ echo "\"$p\" is open in Unity: close it there first, or only write the files and run ~/Unity/start own $p (Unity loads them when you click into it)."; exit 1; }
+	cmp -s $U/App/bin/Voidix.cs "$U/App/Projects/$p/Assets/Editor/Voidix.cs" || tool "$p"; own "$p"
+	batch "$p" $k -projectPath "/home/app/Projects/$p" -executeMethod "$m" -args "$@"; }
+tool() { D=$U/App/Projects/$1/Assets/Editor; [ -L "$D" ] && exit 1; mkdir -p "$D"; rm -f "$D/Voidix.cs"; cp $U/App/bin/Voidix.cs "$D/"; own "$1"; }
+case "$1" in
+new)
+	case "$2" in ''|*[!A-Za-z0-9_-]*) echo "A name with letters, numbers, - and _ please."; exit 1 ;; esac
+	[ -e "$U/App/Projects/$2" ] && { echo "There is already a project \"$2\"."; exit 1; }
+	t=3d-cross-platform; [ "$3" = 2d ] && t=2d-cross-platform-2d
+	T=$(cd $U/App/Editor/*/Editor/Data/Resources/PackageManager/ProjectTemplates && ls "$PWD"/com.unity.template.$t-*.tgz | tail -1)
+	batch "$2" quit -createProject "/home/app/Projects/$2" -cloneFromTemplate "/home/app/${T#"$U/App/"}" || exit $?
+	tool "$2"; mkdir -p "$U/App/Projects/$2/Assets/Fonts"      # a game brings its own font: Unity's built-in one shows no letters here
+	cp /usr/share/fonts/inter/Inter-Regular.ttf /usr/share/fonts/inter/Inter-SemiBold.ttf "$U/App/Projects/$2/Assets/Fonts/"; own "$2"
+	echo "Projects/$2 is ready."; exit 0 ;;
+run)	p=$2; m=$3; [ -n "$m" ] || { echo "Which method? (Class.Method)"; exit 1; }; shift 3; method "$p" "$m" quit "$@"; exit $? ;;
+check)	method "$2" Voidix.Check quit; exit $? ;;
+build)	method "$2" Voidix.Build quit; exit $? ;;
+shot)	p=$2; shift 2; method "$p" Voidix.Shot quit "$@"; exit $? ;;
+test)	p=$2; shift 2; method "$p" Voidix.Play keep "$@"; exit $? ;;
+own)	[ -z "$2" ] || known "$2"; own "$2"; exit 0 ;;
+play)
+	known "$2"; [ -x "$U/App/Projects/$2/Build/$2" ] || { echo "Not built yet: ~/Unity/start build $2"; exit 1; }
+	rm -f $U/App/bin/game; (set -C; { echo '#!/bin/sh'; echo "cd '/home/app/Projects/$2/Build' && exec './$2' -logFile /home/app/game.log"; } > $U/App/bin/game) || exit 1
+	chmod 755 $U/App/bin/game; box unity-game; exit $? ;;
+esac
+what=${1:-hub}; [ $# -gt 0 ] && shift
+if [ "$what" = open ]; then
+	[ -d "$U/App/Projects/$1/Assets" ] || { echo "No project \"$1\". There are: $(ls "$U/App/Projects")"; exit 1; }
+	what=editor; set -- -projectPath "/home/app/Projects/$1"
+fi
+mkdir -p $CG $U/App/.config; echo "+cpu +pids" > $CG/cgroup.subtree_control 2>/dev/null
+rm -f $U/App/bin/what $U/App/bin/args            # (removed first: the folder is the app's, a link there is never followed)
+echo "$what" > $U/App/bin/what; (IFS='|'; echo "$*") > $U/App/bin/args
+C=/var/apps/chromium/etc/chromium; [ -d $C ] || C=/usr/share/voidix/app-etc/chromium/chromium       # (Chromium from Apps, or the system's)
+rm -rf $S/app-etc/unity/chromium; cp -r $C $S/app-etc/unity/
+export U S CG
+exec unshare -m sh -c '
+	mount --make-rprivate / && mount -t tmpfs -o size=64k none "$S/box" && mkdir -p "$S/box/.apps/unity" "$S/box/Downloads" &&
+	mount --bind "$U/App" "$S/box/.apps/unity" && mount --bind "$S/app-etc" /usr/share/voidix/app-etc || exit 1
+	VAPP_HOME="$S/box" VAPP_APPS="$S/apps" VAPP_STATE="$S/state" VAPP_NET_ETC="$S" VAPP_CGROUP="$CG" exec /usr/lib/voidix/vapp unity 3>&2'

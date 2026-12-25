@@ -100,11 +100,11 @@ static int by_name(const void *x, const void *y)
 }
 
 /* What the app files look like now: their names, sizes and times, and the folder's time, in one number. */
-static long long apps_stamp(struct shell *sh)
+static long long folder_stamp(const char *dir)
 {
 	unsigned long long h = 1469598103934665603ULL;
 	struct stat st;
-	DIR *d = opendir(sh->apps_dir);
+	DIR *d = opendir(dir);
 	if (!d) return 1;
 	if (!fstat(dirfd(d), &st)) h = (h ^ (unsigned long long)st.st_mtim.tv_sec ^ ((unsigned long long)st.st_mtim.tv_nsec << 32)) * 1099511628211ULL;
 	struct dirent *e;
@@ -117,6 +117,13 @@ static long long apps_stamp(struct shell *sh)
 	}
 	closedir(d);
 	return (long long)(h | 2);                                   /* never 0 (nothing read yet) or 1 (no folder) */
+}
+
+/* The packages' apps and the ones the Apps app installed (/var/apps, 2026-12-24). */
+static long long apps_stamp(struct shell *sh)
+{
+	unsigned long long a = (unsigned long long)folder_stamp(sh->apps_dir), b = (unsigned long long)folder_stamp(sh->addons_dir);
+	return (long long)((a ^ (b << 7) ^ (b >> 57)) | 2);
 }
 
 /* Read the app files, when they changed since the last time (the home menu asks each time it opens, so a new app shows up
@@ -139,17 +146,24 @@ int data_load_apps(struct shell *sh)
 		free(sh->apps[i].id);                                    /* (the block of its four texts) */
 	}
 	sh->napps = 0;
-	DIR *d = opendir(sh->apps_dir);
-	struct dirent *e;
-	while (d && (e = readdir(d))) {
-		size_t n = strlen(e->d_name);
-		if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
-		struct app *g = vk_grow(sh->apps, &sh->apps_cap, sh->napps + 1, sizeof *sh->apps);
-		if (!g) break;
-		sh->apps = g;
-		if (parse_app(sh, sh->apps_dir, e->d_name, &sh->apps[sh->napps]) == 0) sh->napps++;
+	const char *dirs[2] = { sh->apps_dir, sh->addons_dir };
+	for (int k = 0; k < 2; k++) {
+		int before = sh->napps;                                  /* an id the packages have counts, not a second one of that name */
+		DIR *d = opendir(dirs[k]);
+		struct dirent *e;
+		while (d && (e = readdir(d))) {
+			size_t n = strlen(e->d_name);
+			if (n < 5 || strcmp(e->d_name + n - 4, ".app")) continue;
+			int have = 0;
+			for (int i = 0; k && i < before && !have; i++) have = strlen(sh->apps[i].id) == n - 4 && !strncmp(sh->apps[i].id, e->d_name, n - 4);
+			if (have) continue;
+			struct app *g = vk_grow(sh->apps, &sh->apps_cap, sh->napps + 1, sizeof *sh->apps);
+			if (!g) break;
+			sh->apps = g;
+			if (parse_app(sh, dirs[k], e->d_name, &sh->apps[sh->napps]) == 0) sh->napps++;
+		}
+		if (d) closedir(d);
 	}
-	if (d) closedir(d);
 	if (sh->napps > 1) qsort(sh->apps, (size_t)sh->napps, sizeof sh->apps[0], by_name);
 	for (int k = 0; k < nwas; k++) {
 		struct app *a = app_by_id(sh, was[k].id);

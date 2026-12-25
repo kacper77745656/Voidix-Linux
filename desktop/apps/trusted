@@ -1,3 +1,5 @@
-# Voidix's own apps in this package: trusted: they run as their own users and in their
+# Voidix's own apps, in this package and in Apps' downloads (/var/apps): trusted: they run as their own users and in their
 # own control groups (CPU budget, freezing, ending) but without the sandbox, and are never asked about the internet.
-settings files writer snipping activity terminal spreadsheet database
+settings files writer snipping activity terminal spreadsheet database apps
+# Installed by Apps with a sandbox of their own: only their start script runs as root (~/Unity/start, ~/Blender/start).
+unityhub blender

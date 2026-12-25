@@ -1,0 +1,7 @@
+# The app is called unityhub because that is the name the Hub gives its window. It must not be called "unity": ~/Unity/start makes the
+# sandbox for an app of that name, and a name on the list of trusted apps gets no sandbox.
+name = Unity
+command = @HOME@/Unity/start
+user = root
+icon = @ICON@
+windows = one

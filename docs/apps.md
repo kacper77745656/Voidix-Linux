@@ -392,6 +392,20 @@ text turns tables into tab-separated cells and replaces each picture with [Image
 **File → Export to Word** writes editable Word tables, inline media and page breaks.
 Writer cannot read .docx files yet.
 
+## Apps
+
+All apps are in the column's lists: All apps, Installed, Updates, Games, Create, Internet and Voidix. **Ctrl+F**
+searches. A click on a card opens the app's page. The button installs, opens, updates or, during a download, cancels.
+
+Remove asks first and says how much space it frees. **Also delete** is off: it would delete what the app keeps in
+`~/.apps/ID` (its settings, saves and sign-in), or for Unity and Blender the projects in their folder.
+
+Updates are looked for only when you click **Check for updates**. Steam and Minecraft update themselves. An app that is open has to be closed first.
+
+In Terminal, `vstore` does the same: `vstore list`, `vstore install steam`, `vstore remove steam`, `vstore check`.
+The log of the last install is `/run/vstore/ID.log`. How the catalogue works and how to add an app is in
+[store/README.md](../store/README.md).
+
 ## Settings
 
 Use **Ctrl+F** or click the sidebar field. Try *opacity*, *wallpaper*, *microphone*,

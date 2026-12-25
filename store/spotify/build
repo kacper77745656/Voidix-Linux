@@ -1,0 +1,13 @@
+. /recipe/common.sh
+# The recipe of the system package (recipes/spotify/build), with Chromium's settings from where Chromium is
+W=/tmp/spotify; mkdir -p $W; cd $W
+cp "$SRC"/spotify-client_*_amd64.deb "$HERE/spotify-audio.c" .
+P=/usr/share/voidix/app-etc/chromium; [ -d $P/chromium ] || P=/uses/etc
+sed "s,/usr/share/voidix/app-etc/chromium/chromium,$P/chromium," "$HERE/recipe" > recipe
+VX_HOST= sh -e ./recipe
+cd /; rm -rf $W
+relocate spotify
+libraries "$DEST/lib/spotify" "$DEST/lib/spotify/spotify" "$DEST/lib/spotify/libcef.so"
+# Its sign-in page opens in the Chromium of the system or of Apps, whichever is there
+sed -i -E 's,exec /usr/bin/chromium,c=/var/apps/chromium/bin/chromium; [ -x $c ] || c=/usr/bin/chromium; exec $c,' "$DEST/lib/spotify/bin/xdg-open"
+grep -q '^uses' "$DEST/spotify.app" || echo 'uses = chromium' >> "$DEST/spotify.app"

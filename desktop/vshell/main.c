@@ -1,6 +1,6 @@
 /* vshell: the Voidix desktop shell. Start-up, the Wayland connection, mouse and keyboard, the event loop and the
    small socket other Voidix programs use to show a notification. See shell.h for the parts.
-     vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]
+     vshell [--fonts DIR] [--apps DIR] [--addons DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]
      vshell [--run DIR] --notify "ICON|TITLE|DETAIL"        show a card in the running shell
      vshell [--run DIR] --ctl COMMAND                       send a line to the socket and print the answer (test commands need --test)
    --test adds commands to the socket that the bench uses (see handle_test). */
@@ -485,6 +485,7 @@ int main(int argc, char **argv)
 	struct shell *sh = &SH;
 	sh->font_dir = "/usr/share/fonts/inter";
 	sh->apps_dir = "/usr/share/apps";
+	sh->addons_dir = "/var/apps";
 	sh->state_dir = "/var/lib/vshell";
 	sh->look_dir = LOOK_DIR;
 	sh->look_fd = -1;
@@ -499,7 +500,8 @@ int main(int argc, char **argv)
 		const char *a = argv[i];
 		int more = i + 1 < argc;
 		if (!strcmp(a, "--fonts") && more) sh->font_dir = argv[++i];
-		else if (!strcmp(a, "--apps") && more) sh->apps_dir = argv[++i];
+		else if (!strcmp(a, "--apps") && more) { sh->apps_dir = argv[++i]; sh->addons_dir = "/nowhere"; }      /* a test: only these, and --addons after it */
+		else if (!strcmp(a, "--addons") && more) sh->addons_dir = argv[++i];
 		else if (!strcmp(a, "--state") && more) sh->state_dir = argv[++i];
 		else if (!strcmp(a, "--look") && more) sh->look_dir = argv[++i];
 		else if (!strcmp(a, "--run") && more) sh->run_dir = argv[++i];
@@ -510,7 +512,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--notify") && more) notify = argv[++i];
 		else if (!strcmp(a, "--ctl") && more) ctl = argv[++i];
 		else if (!strcmp(a, "--test")) sh->test = 1;
-		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--look DIR] [--test]\n"
+		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--addons DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--look DIR] [--test]\n"
 		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"       (with --ctl COMMAND: the bench's commands, shell started with --test)\n"); return 2; }
 	}
 	if (notify) {

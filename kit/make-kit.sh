@@ -4,7 +4,8 @@
 #   example: sh kit/make-kit.sh m16a "voidix-desktop" "Writer: fix the title bar" ""
 # NAME is the kit's name (m16a, later 1.1), RECIPE... the recipes to build and install (in this order; voidix-release is added), NOTE one or two lines for
 # the README and the top of next.sh. Needs: the recipes' versions already raised (a changed recipe needs a new version).
-# voidix-desktop, voidix-core and vx get their source archive made first (make dist, from this repo's code).
+# voidix-desktop, voidix-core and vx get their source archive made first (make dist, from this repo's code); voidix-apps too, with the
+# catalogue of the Apps app (store/). Voidix's own apps are in voidix-apps: a kit with voidix-desktop needs it as well, after it.
 # A new boot file too (2026-11-27): BOOT=path/BOOTX64.EFI BOOT_OLD=SHA256-OF-THE-ONE-ON-THE-LAPTOP BOOT_WHAT="why" sh kit/make-kit.sh ...
 #   The kit then installs the packages first and the boot file after them (kit/boot-step.sh.in: keeps the old one next to it).
 # Result: kit-out/build-kit-NAME.tar and kit-out/SHA256SUMS (kit-out/ is not in git). Run from the repo root.
@@ -39,6 +40,14 @@ for r in $ROUND; do
 		make -C "$R/desktop" dist >/dev/null
 		sum=$(sha256sum "$R/recipes/voidix-desktop/voidix-desktop-$ver.tar.gz" | cut -d' ' -f1)
 		sed -i "s/^sha256 *=.*/sha256      = $sum/" "$R/recipes/voidix-desktop/info" ;;
+	voidix-apps)                                      # the desktop's source again (its apps) and the catalogue of Apps (store/)
+		ver=$(sed -n 's/^VERSION *= *//p' "$R/desktop/Makefile"); f=$R/recipes/voidix-apps
+		[ "$ver" = "$(field $r version)" ] || { echo "desktop/Makefile says VERSION $ver but recipes/voidix-apps/info says $(field $r version): raise both together"; exit 1; }
+		make -C "$R/desktop" dist >/dev/null
+		cp "$R/recipes/voidix-desktop/voidix-desktop-$ver.tar.gz" "$f/"
+		sh "$R/store/pack.sh" "$f/store-catalog.tar.gz"
+		a=$(sha256sum "$f/voidix-desktop-$ver.tar.gz" | cut -d' ' -f1) b=$(sha256sum "$f/store-catalog.tar.gz" | cut -d' ' -f1)
+		awk -v a="$a" -v b="$b" '/^sha256 *=/ { n++; $0 = "sha256      = " (n == 1 ? a : b) } { print }' "$f/info" > "$f/info.new" && mv "$f/info.new" "$f/info" ;;
 	voidix-release) stamp_release ;;
 	voidix-core) make -C "$R/core" dist >/dev/null ;;
 	vx)          make -C "$R/vx" dist >/dev/null ;;
@@ -62,6 +71,10 @@ for r in $ROUND; do
 		# Source exports leave older archives beside the recipe on a long-lived checkout.
 		mkdir "$K/recipes/$r"
 		cp -a "$R/recipes/$r/info" "$R/recipes/$r/build" "$R/recipes/$r/$(field "$r" source)" "$K/recipes/$r/"
+	elif [ "$r" = voidix-apps ]; then
+		mkdir "$K/recipes/$r"
+		cp -a "$R/recipes/$r/info" "$R/recipes/$r/build" "$R/recipes/$r/$(field "$r" source)" "$R/recipes/$r/store-catalog.tar.gz" "$K/recipes/$r/"
+		cp "$R/kit/apps-step.sh" "$K/"
 	else
 		cp -a "$R/recipes/$r" "$K/recipes/$r"
 	fi

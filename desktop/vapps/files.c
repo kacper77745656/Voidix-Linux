@@ -187,10 +187,10 @@ static int pkg_trusted(const char *id)
 
 static int by_name(const void *x, const void *y) { return strcasecmp(((const struct app *)x)->name, ((const struct app *)y)->name); }
 
-static void load_apps(void)
+static void load_apps_in(const char *dir)
 {
-	napps = 0;
-	DIR *d = opendir(path("/usr/share/apps"));
+	int before = napps;                                /* what the packages have counts, not a second one of that name */
+	DIR *d = opendir(path("%s", dir));
 	if (!d) return;
 	struct dirent *e;
 	while ((e = readdir(d))) {
@@ -199,11 +199,14 @@ static void load_apps(void)
 		struct app *g = vk_grow(apps, &apps_cap, napps + 1, sizeof *apps);
 		if (!g) break;
 		apps = g;
-		FILE *f = fopen(path("/usr/share/apps/%s", e->d_name), "re");
+		FILE *f = fopen(path("%s/%s", dir, e->d_name), "re");
 		if (!f) continue;
 		struct app *a = &apps[napps];
 		memset(a, 0, sizeof *a);
 		snprintf(a->id, sizeof a->id, "%.*s", (int)n - 4, e->d_name);
+		int have = 0;
+		for (int i = 0; i < before && !have; i++) have = !strcmp(apps[i].id, a->id);
+		if (have) { fclose(f); continue; }
 		char line[600];
 		int lines = 0, have_cmd = 0;
 		while (fgets(line, sizeof line, f) && lines++ < 64) {
@@ -226,6 +229,13 @@ static void load_apps(void)
 		napps++;
 	}
 	closedir(d);
+}
+
+static void load_apps(void)
+{
+	napps = 0;
+	load_apps_in("/usr/share/apps");
+	load_apps_in("/var/apps");                         /* what the Apps app installed (2026-12-24) */
 	if (napps > 1) qsort(apps, (size_t)napps, sizeof apps[0], by_name);
 }
 

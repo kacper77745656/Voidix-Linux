@@ -177,17 +177,16 @@ static void trim(char *s)
 	while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
 }
 
-static void load_names(void)
+static void load_names_in(const char *dir)
 {
-	ninfos = 0;
-	DIR *d = opendir(app_dir);
+	DIR *d = opendir(dir);
 	if (!d) return;
 	struct dirent *e;
 	while ((e = readdir(d))) {
 		size_t n = strlen(e->d_name);
 		if (n < 5 || n > 60 || strcmp(e->d_name + n - 4, ".app")) continue;
 		char p[600], text[4096];
-		snprintf(p, sizeof p, "%s/%s", app_dir, e->d_name);
+		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
 		if (read_file(p, text, sizeof text) < 0) continue;
 		struct appinfo *g = vk_grow(infos, &infos_cap, ninfos + 1, sizeof *infos);
 		if (!g) break;
@@ -211,6 +210,13 @@ static void load_names(void)
 		ninfos++;
 	}
 	closedir(d);
+}
+
+static void load_names(void)
+{
+	ninfos = 0;
+	load_names_in(app_dir);
+	if (!getenv("VACTIVITY_APPDIR")) load_names_in("/var/apps");      /* what the Apps app installed; info_of finds the packages' first */
 }
 
 static const struct appinfo *info_of(const char *id)

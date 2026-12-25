@@ -1,0 +1,5 @@
+[ -n "$VX_HOST" ] && { echo "voidix-apps is built in normal mode only"; exit 1; }
+cd /src/voidix-desktop-*/
+make VMEDIA_SYSTEM=1 DEPS=/usr CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" -j"$JOBS" app-progs
+# Mistral comes from its own package (build-needs)
+sh /src/catalog/finish.sh /src/catalog "$PWD/vapps" "$DEST/usr/share/voidix/store" /usr

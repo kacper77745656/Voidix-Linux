@@ -1,0 +1,7 @@
+name = Writer
+about = Letters, notes and documents
+text = Saves its own documents and plain text, and exports to Word (.docx). Your documents are files in your home folder.
+from = Voidix
+group = voidix create
+icon = vk:text
+# Its version, size and download are written by recipes/voidix-apps/build

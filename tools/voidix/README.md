@@ -210,6 +210,27 @@ for vmedia-bank.sh to check automatic discovery. Run vmedia-print.sh and
 vmedia-export.sh against that executable. Include the verified private .vx
 in the same approved install transaction as the kit packages.
 
+### The Apps app in a kit
+
+Since desktop 0.120 the apps are not in `voidix-desktop` any more. `voidix-apps` has them packed, with the catalogue
+from `store/`, and `kit/apps-step.sh` puts them into `/var/apps` when the kit is installed. A kit with
+`voidix-desktop` therefore needs these recipes, in this order:
+
+    voidix-core mistral voidix-desktop voidix-apps
+
+- `ffmpeg lame signalsmith-linear taglib` belong in the list as before, so that the build finds their packages.
+- `desktop/Makefile`, `recipes/voidix-desktop/info` and `recipes/voidix-apps/info` carry the same version.
+- `make-kit.sh` puts `kit/apps-step.sh` into the kit and `next.sh` runs it after `vx install`. When a kit is installed by hand with
+  `vx install`, run it by hand as well: `gen=N; . kit/apps-step.sh`, with N the new generation. Without it the new system has only
+  Files, Settings, Terminal, Activity and Apps, until the others are installed in Apps.
+- It takes over Chromium, Spotify, Unity and Blender from this computer and removes the packages `mistral`, `chromium`, `spotify` and
+  `unity-launcher` from the new generation. Other local packages (`siups`, `homelab-launcher`, `vmedia-local`) stay packages.
+- 32-bit games need a boot file made from the current `kernel/base.config`.
+- After the kit is approved and published: `sh kit/publish-apps.sh /usr/share/voidix/store "MESSAGE"`. Until then Apps installs
+  Voidix's own apps from the kit's copies and finds no newer catalogue.
+
+Checks: `sh tests/store/check.sh` (B is the build folder), `tests/vinit/launch-tests.py` and `tests/sandbox/pid-file.sh`.
+
 ### Mustang Micro monitoring
 
 Use the packaged mixer, plug-in, ALSA config and editor from m84 or later. The test below uses private sockets and synthetic audio. Run again

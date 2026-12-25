@@ -14,6 +14,21 @@ root when packages are built; not needed to use Voidix), **tool** (a command for
 
 The m69 recipe downloads Spotify’s proprietary Linux amd64 client from [Spotify’s testing repository](https://repository.spotify.com/dists/testing/non-free/binary-amd64/Packages). The recipe pins the version and SHA-256. The executable, bundled Chromium Embedded Framework, app icon and other vendor resources stay in the downloaded package and local build output. See [Spotify’s terms](https://www.spotify.com/legal/end-user-agreement/) and the bundled `Apps/native-licenses.html` for third-party notices. The kit contains only the recipe and Voidix integration.
 
+## What the Apps app downloads
+
+Nothing here is part of a kit. Apps downloads it from its maker when the user installs the app, and checks it against the checksum in `store/ID/info` or in the maker's own list. Mojang publishes no checksum for the Minecraft launcher, which is protected by HTTPS alone. The makers' licences apply.
+
+| App | Downloaded from | Licence |
+|---|---|---|
+| Steam | Valve (`client-update.steamstatic.com`, `repo.steampowered.com`) | proprietary |
+| Minecraft launcher | Mojang (`launcher.mojang.com`) | proprietary |
+| CurseForge | Overwolf (`curseforge.overwolf.com`) | proprietary |
+| Unity editor and Hub | Unity Technologies | proprietary |
+| VSCodium, .NET SDK and two C# extensions (with Unity) | GitHub, Microsoft, Open VSX | MIT |
+| Blender | Blender Foundation | GPL-3.0-or-later |
+| Chromium, Spotify | as in their recipes | BSD-3-Clause and others, proprietary |
+| D-Bus, PulseAudio and the libraries they need (with Steam), a few libraries for Unity and Blender | Arch Linux's package archive, pinned | LGPL, MIT, BSD and others, in the packages |
+
 ## Optional local browser components
 
 Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3112.0) for protected playback. The module is installed separately from the kit. The local download from Google was checked against the SHA-512 in [Mozilla’s Widevine manifest](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/content/gmp-sources/widevinecdm.json).

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Mojang's launcher in Voidix's sandbox (store/minecraft). What it downloads (itself, Java, the game) and your worlds are in ~/.minecraft.
+A=/var/apps/minecraft
+export SSL_CERT_FILE=/usr/lib/ssl/cert.pem LD_LIBRARY_PATH=$A/lib FONTCONFIG_PATH=/usr/share/fontconfig
+export GDK_SCALE=2
+cd "$HOME" && exec $A/minecraft-launcher/minecraft-launcher --force-device-scale-factor=2

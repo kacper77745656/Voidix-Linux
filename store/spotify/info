@@ -1,0 +1,15 @@
+name = Spotify
+about = Music and podcasts
+text = Spotify's own app for Linux, playing through Voidix's sound.
+note = Spotify calls this version a test build: it makes no promises for Linux.
+note = Signing in opens a page in Chromium, so Chromium is installed with it.
+from = Spotify AB, spotify.com
+group = internet
+icon = vk:note
+# version and sources: from recipes/spotify (store/pack.sh)
+package = spotify
+uses = chromium
+internet = yes
+download = 190234584
+size = 430000000
+data = Its sign-in, settings and downloaded music

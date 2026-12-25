@@ -1,0 +1,6 @@
+cd "$DEST"
+if [ -f "$SRC/launcher/blender.png" ]; then cp "$SRC/launcher/blender.png" icon.png; fi
+sed -n 's/^version = //p' "$HERE/info" > .version
+# Its picture, when there is one
+i=vk:shapes; if [ -f icon.png ]; then i=/var/apps/blender/icon.png; fi
+sed "s,@ICON@,$i," "$HERE/app" > blender.app

@@ -1,0 +1,6 @@
+. /recipe/common.sh
+cp -a "$SRC/usr" "$DEST/usr"
+relocate spotify
+# Its sign-in page opens in the Chromium of the system or of Apps, whichever is there
+sed -i -E 's,exec /usr/bin/chromium,c=/var/apps/chromium/bin/chromium; [ -x $c ] || c=/usr/bin/chromium; exec $c,' "$DEST/lib/spotify/bin/xdg-open"
+grep -q '^uses' "$DEST/spotify.app" || echo 'uses = chromium' >> "$DEST/spotify.app"

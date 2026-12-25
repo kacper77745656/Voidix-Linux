@@ -1,0 +1,18 @@
+name = Blender
+about = 3D models, animation and rendering
+text = Blender 5.2 LTS in a folder of its own, ~/Blender. It has no internet and sees only its folder and Downloads.
+text = Claude Code makes the models for your games with it.
+from = The Blender Foundation, blender.org
+group = create
+icon = vk:shapes
+version = 5.2.6
+place = Blender
+keep = App/Projects App/Downloads App/.config
+own = 29900 App App/Projects App/Downloads App/.config App/.cache
+data = Your projects in ~/Blender/Projects
+download = 440000000
+size = 1250000000
+source = https://download.blender.org/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e blender.tar.xz
+# libSM and libICE, which Voidix does not have
+source = https://archive.archlinux.org/packages/l/libice/libice-1.1.2-1-x86_64.pkg.tar.zst bb613be39e5bc1707a39f895c178674bbda52f022da51612e7a10a386608e107 libice.pkg.tar.zst 80999
+source = https://archive.archlinux.org/packages/l/libsm/libsm-1.2.6-1-x86_64.pkg.tar.zst ce334b07a9701ba6ef4d610257500f7b035dc1cdc0a658e056d293547cde0976 libsm.pkg.tar.zst 46693

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Signs in: Unity's page opens in a private Chromium, the answer comes back here. The result is written to ~/.login
+export UNITY_NO_BANNER=1 UNITY_NO_PAGER=1
+rm -f .login; Hub/unity auth login > .login 2>&1; echo "exit $?" >> .login

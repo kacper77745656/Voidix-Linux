@@ -1,0 +1,7 @@
+name = Activity
+about = What runs, and what it uses
+text = A part of Voidix. It comes and is updated with the system.
+from = Voidix
+group = voidix
+icon = vk:activity
+system = yes
