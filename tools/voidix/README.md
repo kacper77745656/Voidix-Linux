@@ -231,7 +231,7 @@ from `store/`, and `kit/apps-step.sh` puts them into `/var/apps` when the kit is
 - After the kit is approved and published: `sh kit/publish-apps.sh /usr/share/voidix/store "MESSAGE"`. Until then Apps installs
   Voidix's own apps from the kit's copies and finds no newer catalogue.
 
-Checks: `sh tests/store/check.sh` (B is the build folder), `tests/vinit/launch-tests.py` and `tests/sandbox/pid-file.sh`.
+Checks: `bash tests/store/check.sh` and `bash tests/store/window.sh` (B is the build folder), `tests/vinit/launch-tests.py` and `tests/sandbox/pid-file.sh`.
 
 ### Mustang Micro monitoring
 

@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m98 (2026-12-25, local update for m84 and later)
+- Apps has a bin on the card of every installed app. It asks before it deletes the app, like Remove on the app's page [voidix-desktop].
+
 ## m97 (2026-12-25, local update for m84 and later; new boot file)
 - 32-bit programs can run, which most older games need [EFI].
 - Older Windows games in Steam use Voidix's own graphics drivers through Proton's newer 32-bit mode. Older Linux games that are 32-bit have no graphics drivers: choose a Proton version for them in Steam, under Properties, Compatibility [voidix-apps].

@@ -396,6 +396,7 @@ Writer cannot read .docx files yet.
 
 All apps are in the column's lists: All apps, Installed, Updates, Games, Create, Internet and Voidix. **Ctrl+F**
 searches. A click on a card opens the app's page. The button installs, opens, updates or, during a download, cancels.
+The bin beside it removes the app, as **Remove** on its page does. Parts of Voidix (Files, Settings, Terminal, Activity and Apps) have none.
 
 Remove asks first and says how much space it frees. **Also delete** is off: it would delete what the app keeps in
 `~/.apps/ID` (its settings, saves and sign-in), or for Unity and Blender the projects in their folder.

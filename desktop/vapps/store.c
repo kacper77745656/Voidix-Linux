@@ -284,15 +284,18 @@ static void progress(const struct sc_app *a, int x, int y, int w)
 	vk_rrect(ui.cv, (float)VX(&ui, x), (float)VY(&ui, y), (float)(d > w ? w : d), (float)h, (float)h / 2, C_LIGHT);
 }
 
+static int removable(const struct sc_app *a) { return a->where != SC_NONE && !a->system && !a->gone && !a->doing[0]; }
+
 #define CARD_H 136
-/* A card: a click on it opens the app's page, except on its button. */
+/* A card: a click on it opens the app's page, except on its button and on the bin beside it, which asks before it deletes. */
 static void card(const struct sc_app *a, struct vui_rect r)
 {
 	int p = S(&ui, 16), ic = S(&ui, 48), bw = S(&ui, 92), bh = S(&ui, 34);
 	struct vui_rect b = R(r.x + r.w - p - bw, r.y + r.h - p - bh, bw, bh);
-	int on_button = vui_over(&ui, b), was = ui.click, pr = ui.press;
+	struct vui_rect d = R(b.x - S(&ui, 6) - bh, b.y, bh, bh);
 	int has = a->doing[0] ? stoppable(a) : !a->gone && strcmp(a->id, "apps") && (a->where != SC_NONE || SC(a, SOURCE)[0]);
-	if (on_button && has) ui.click = ui.press = 0;
+	int bin = removable(a), on_bin = bin && vui_over(&ui, d), on_button = (has && vui_over(&ui, b)) || on_bin, was = ui.click, pr = ui.press;
+	if (on_button) ui.click = ui.press = 0;
 	int hit = vui_tile(&ui, r, S(&ui, 19));
 	ui.click = was;
 	ui.press = pr;
@@ -302,16 +305,22 @@ static void card(const struct sc_app *a, struct vui_rect r)
 	para(tx, r.y + p + S(&ui, 22), tw, SC(a, ABOUT)[0] ? SC(a, ABOUT) : a->local ? "Made for this computer" : "", S(&ui, 13), C_TEXT2, VK_REGULAR, 2, 1);
 	char t[300];
 	state_words(a, t, sizeof t);
-	int sw = has ? b.x - r.x - p - S(&ui, 10) : r.w - 2 * p;
+	int sw = (bin ? d.x : has ? b.x : r.x + r.w - p + S(&ui, 10)) - r.x - p - S(&ui, 10);
 	uint32_t col = a->doing[0] ? C_TEXT : a->error[0] ? VK_RGB(LOOK_ERROR) : a->update ? C_LIGHT : C_OFF;
 	if (a->doing[0] && a->total > 0) {
 		vui_text(&ui, r.x + p, b.y, S(&ui, 22), t, S(&ui, 12), col, VK_REGULAR, sw);
 		progress(a, r.x + p, b.y + S(&ui, 25), sw);
 	} else vui_text(&ui, r.x + p, b.y, bh, t, S(&ui, 12), col, VK_REGULAR, sw);
-	int id = ui.nid;                                      /* (a card has as many widgets with its button as without) */
+	int id = ui.nid;                                      /* (a card has as many widgets with its buttons as without) */
 	main_button(a, b);
 	ui.nid = id + 1;
-	if (hit && !(on_button && has)) open_app(a->id);
+	if (bin) {
+		int size = S(&ui, 18);
+		if (vui_row(&ui, d, 0, (float)S(&ui, 11))) ask_remove(a);
+		vk_icon(ui.cv, VK_ICON_TRASH, VX(&ui, d.x + (bh - size) / 2), VY(&ui, d.y + (bh - size) / 2), size, on_bin ? VK_RGB(LOOK_ERROR) : C_TEXT2);
+	}
+	ui.nid = id + 2;
+	if (hit && !on_button) open_app(a->id);
 }
 
 static int cards(int x, int y, int w)
@@ -377,7 +386,7 @@ static void detail(const struct sc_app *a, struct vui_rect area, int x, int w)
 	int id = ui.nid, bx = x;
 	if (main_button(a, R(bx, y, S(&ui, 130), bh))) bx += S(&ui, 138);
 	ui.nid = id + 1;
-	if (a->where != SC_NONE && !a->system && !a->gone && !a->doing[0]) {
+	if (removable(a)) {
 		if (a->update) { if (vui_button(&ui, R(bx, y, S(&ui, 110), bh), "Open", 0, 1)) launch(a->id); bx += S(&ui, 118); }
 		if (vui_button(&ui, R(bx, y, S(&ui, 110), bh), "Remove", 0, 1)) ask_remove(a);
 		bx += S(&ui, 118);
