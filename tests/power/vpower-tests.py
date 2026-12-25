@@ -69,6 +69,11 @@ w(f"{ROOT}/sys/fs/cgroup/apps/cheater/cpu.max", "400000 100000\n")
 w(f"{ROOT}/apps/terminal.app", "name = Terminal\ncommand = /usr/bin/vterminal\nuser = root\ncpu = all\n")
 w(f"{ROOT}/apps/cheater.app", "name = Cheater\ncommand = /usr/bin/true\ncpu = all\n")
 os.environ["VPOWER_APPS"] = f"{ROOT}/apps"
+# (2026-12-25) a game from the Apps app has the whole processor, and two cores in Power Saver; the system's description counts first
+os.environ["VPOWER_ADDONS"] = f"{ROOT}/addons"
+w(f"{ROOT}/sys/fs/cgroup/apps/game/cpu.max", "max 100000\n")
+w(f"{ROOT}/addons/game.app", "name = Game\ncommand = /var/apps/game/run\ncpu = game\n")
+w(f"{ROOT}/addons/cheater.app", "name = Cheater\ncommand = /usr/bin/true\ncpu = game\n")
 # (2026-12-06) USB devices without a driver may sleep: a root hub, a hub, one with a driver, two without (one already auto)
 def usbdev(name, cls, control, ifaces):
     w(f"{ROOT}/sys/bus/usb/devices/{name}/bDeviceClass", cls + "\n")
@@ -512,7 +517,7 @@ def ps_files():
                 gpu=g("bus/pci/devices/0000:00:02.0/power/control"), isa=g("bus/pci/devices/0000:00:1f.0/power/control"),
                 usb=g("bus/pci/devices/0000:00:14.0/power/control"),
                 alpha=g("fs/cgroup/apps/alpha/cpu.max"), beta=g("fs/cgroup/apps/beta/cpu.max"),
-                term=g("fs/cgroup/apps/terminal/cpu.max"), cheat=g("fs/cgroup/apps/cheater/cpu.max"))
+                term=g("fs/cgroup/apps/terminal/cpu.max"), cheat=g("fs/cgroup/apps/cheater/cpu.max"), game=g("fs/cgroup/apps/game/cpu.max"))
 
 
 flag = f"{ROOT}/run/vpower/saver"
@@ -534,6 +539,7 @@ ok("Power Saver on: processor preference 'power' on every core and turbo off", f
 ok("Power Saver on: every app's processor budget halved", f1["alpha"] == "200000 100000" and f1["beta"] == "200000 100000", f1)
 ok("Power Saver on: the Terminal (cpu = all, a root app) keeps the whole processor; an app only claiming it is halved",
    f1["term"] == "max 100000" and f1["cheat"] == "200000 100000", f1)
+ok("Power Saver on: a game has two cores like every app", f1["game"] == "200000 100000", f1)
 ok("Power Saver on: ASPM policy powersupersave; PCI devices that were 'on' are 'auto' (the one that was auto stays)",
    f1["aspm"] == "powersupersave" and f1["gpu"] == "auto" and f1["isa"] == "auto" and f1["usb"] == "auto", f1)
 nt = open(note).read().split("\n") if os.path.exists(note) else []
@@ -567,6 +573,7 @@ f3 = ps_files()
 ok("Power Saver off: confirmed to the shell", o == ["powersaver 0"], o)
 ok("Power Saver off: the processor is balanced again, turbo on, budgets normal", f3["epp0"] == "balance_performance" and f3["maxp"] == "85" and f3["epp1"] == "balance_performance"
    and f3["turbo"] == "0" and f3["alpha"] == "400000 100000" and f3["beta"] == "400000 100000", f3)
+ok("Power Saver off: a game has the whole processor again; an app the system describes otherwise has not", f3["game"] == "max 100000" and f3["cheat"] == "400000 100000", f3)
 ok("Power Saver off: the Terminal still has no budget (not given the normal one)", f3["term"] == "max 100000", f3)
 ok("Power Saver off: the ASPM policy and the devices are exactly as before (the 'auto' one untouched)",
    f3["aspm"] == "default" and f3["gpu"] == "on" and f3["isa"] == "on" and f3["usb"] == "auto", f3)

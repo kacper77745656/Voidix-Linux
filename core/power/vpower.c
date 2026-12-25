@@ -973,7 +973,7 @@ static void usb_sleep_unused(void)
    What it changes (supported features):
      - the processor's energy preference "power" instead of "balance_performance" (what power-profiles-daemon uses too);
      - turbo boost off (intel_pstate no_turbo);
-     - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4); vapp gives the lower budget to apps
+     - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4, or of all for a game); vapp gives the lower budget to apps
        that start while the flag file exists;
      - the PCIe links and the disk saving as much as they can: the ASPM policy "powersupersave", and runtime power
        management "auto" for the PCI devices that had it "on".
@@ -983,6 +983,7 @@ static void usb_sleep_unused(void)
 
 #define SAVER_BUDGET  "200000 100000"
 #define NORMAL_BUDGET "400000 100000"       /* the same as CPU_MAX in vapp */
+#define GAME_BUDGET   "max 100000"
 
 static void saver_path(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", p_sock_dir, name); }
 
@@ -1052,27 +1053,31 @@ static void saver_note_before(void)
 }
 
 /* Does the app's .app file say `cpu = all` together with `user = root`? Then vapp gave its group no processor budget and Power Saver leaves it so (vapp checks that a root app is one of the packages' own; an
-   app that only claims it runs as its own user with the normal budget, which this does not change back). */
-static int app_unlimited(const char *id)
+   app that only claims it runs as its own user with the normal budget, which this does not change back). `cpu = game`: a game, which
+   has the whole processor while Power Saver is off. Looked for as vapp does it: the system's apps first, then those of the Apps app. */
+enum { CPU_NORMAL, CPU_UNLIMITED, CPU_GAME };
+static int app_cpu(const char *id)
 {
 	char p[400], line[256];
 	const char *dir = getenv("VPOWER_APPS") ? getenv("VPOWER_APPS") : "/usr/share/apps";
+	const char *add = getenv("VPOWER_ADDONS") ? getenv("VPOWER_ADDONS") : "/var/apps";
 	snprintf(p, sizeof p, "%s/%.64s.app", dir, id);
 	FILE *f = fopen(p, "re");
-	if (!f) return 0;
-	int all = 0, root = 0;
+	if (!f) { snprintf(p, sizeof p, "%s/%.64s.app", add, id); f = fopen(p, "re"); }
+	if (!f) return CPU_NORMAL;
+	int all = 0, game = 0, root = 0;
 	while (fgets(line, sizeof line, f)) {
 		char k[32], v[32];
 		if (sscanf(line, " %31[a-z] = %31s", k, v) != 2) continue;
-		if (!strcmp(k, "cpu")) all = !strcmp(v, "all");
+		if (!strcmp(k, "cpu")) { all = !strcmp(v, "all"); game = !strcmp(v, "game"); }
 		if (!strcmp(k, "user")) root = !strcmp(v, "root");
 	}
 	fclose(f);
-	return all && root;
+	return all && root ? CPU_UNLIMITED : game ? CPU_GAME : CPU_NORMAL;
 }
 
 /* The apps' processor budget (cpu.max of every app's group). */
-static int saver_budgets(const char *value)
+static int saver_budgets(int saver)
 {
 	char dir[400];
 	snprintf(dir, sizeof dir, "%s/fs/cgroup/apps", p_sys);
@@ -1081,10 +1086,11 @@ static int saver_budgets(const char *value)
 	struct dirent *e;
 	int n = 0;
 	while ((e = readdir(d))) {
-		if (e->d_name[0] == '.' || app_unlimited(e->d_name)) continue;
+		int kind = e->d_name[0] == '.' ? CPU_UNLIMITED : app_cpu(e->d_name);
+		if (kind == CPU_UNLIMITED) continue;
 		char p[800];
 		snprintf(p, sizeof p, "%s/%s/cpu.max", dir, e->d_name);
-		if (!write_file(p, value)) n++;
+		if (!write_file(p, saver ? SAVER_BUDGET : kind == CPU_GAME ? GAME_BUDGET : NORMAL_BUDGET)) n++;
 	}
 	closedir(d);
 	return n;
@@ -1136,7 +1142,7 @@ static void saver_enter(void)
 	int done, failed;
 	cpu_epp("power", &done, &failed);
 	int turbo = !sys_put("devices/system/cpu/intel_pstate/no_turbo", "1");
-	int apps = saver_budgets(SAVER_BUDGET);
+	int apps = saver_budgets(1);
 	int aspm = !sys_put("module/pcie_aspm/parameters/policy", "powersupersave");
 	int pci = 0;
 	saver_each_note(saver_apply_note, &pci);
@@ -1156,7 +1162,7 @@ static void saver_leave(void)
 	int pci = 0;
 	saver_each_note(saver_restore_note, &pci);
 	if (!had_note) sys_put("devices/system/cpu/intel_pstate/no_turbo", "0");
-	int apps = saver_budgets(NORMAL_BUDGET);
+	int apps = saver_budgets(0);
 	unlink(np);
 	say("power saver off: processor balanced on %d cores%s, %d apps back to the normal budget, %d PCI devices back on", done,
 	    failed ? " (some refused)" : "", apps, pci);

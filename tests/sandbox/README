@@ -39,6 +39,7 @@ In Claude's workspace the test root is a stand-in (the host's /usr and /etc boun
 the tests bind it recursively (--rbind) so that its /usr comes along.
 Not checkable here: the CPU budget (the workspace's CPU controller is in cgroup v1), the real GPU and sound devices,
 LibreWolf's user namespaces (the test root is itself a chroot, where the kernel refuses them).
+cpu-budget.sh (2026-12-25, runs on Voidix itself) how many cores an app and a game get, also in Power Saver.
 lib32.sh      (2026-12-25, runs on Voidix itself) an app with lib32/ in its folder can start 32-bit programs, no other app can, and the
               limit of open files may be raised.
 run-test14.sh  (2026-11-21) an app's own /etc files (voidix-core 0.26, for Chromium's locked settings): the folder

@@ -9,7 +9,7 @@ arch /tmp/arch usr/bin/dbus-daemon usr/bin/pulseaudio usr/bin/lsof 'usr/lib/*.so
 cd /tmp/arch/usr
 mkdir "$DEST/sys/bin" "$DEST/sys/lib"
 cp bin/dbus-daemon bin/pulseaudio bin/lsof "$DEST/sys/bin/"
-rm -f lib/libfftw3.so* lib/libfftw3_* lib/libfftw3l* lib/libfftw3q* lib/libfftw3f_* lib/libudev* lib/libpsx* lib/libauparse* lib/libauplugin* lib/libdrop*
+rm -f lib/libfftw3.so* lib/libfftw3_* lib/libfftw3l* lib/libfftw3q* lib/libfftw3f_* lib/libudev* lib/libpsx* lib/libauparse* lib/libauplugin* lib/libdrop* lib/ld-linux.so.2
 cp -a lib/*.so.* lib/pulseaudio "$DEST/sys/lib/"
 mkdir /tmp/deb; cd /tmp/deb
 ar x "$SRC/steam.deb"

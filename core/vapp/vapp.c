@@ -4,7 +4,8 @@
    Every app:
      - runs as its own user (one user number per app, kept in /var/lib/voidix/apps/uids), never as root;
      - runs in its own control group /sys/fs/cgroup/apps/ID: at most half the processor (cpu.max 4 of 8 cores; none for one of
-       Voidix's own root apps whose .app file says `cpu = all`: the Terminal app, 2026-11-14); the
+       Voidix's own root apps whose .app file says `cpu = all`: the Terminal app, 2026-11-14; none for a game, `cpu = game`, except in
+       Power Saver, 2026-12-25); the
        compositor freezes the group while all its windows are minimised (or the screen is away) and ends the whole group 5 s after its last window closed;
      - keeps its settings in its own folder ~/.apps/ID; all apps share ~/Downloads.
    An app on the trusted list (Voidix's own apps: the files in /usr/share/voidix/trusted.d, plus /etc/voidix/trusted) runs like that
@@ -31,7 +32,7 @@
    old copy is one that is closing (the 5 seconds after its last window) or a leftover.
    Two starts of the same app at the same moment are taken one after the other (a lock per app in /run/vapp).
 
-   While Power Saver is on (the flag file /run/vpower/saver, made by vpower) an app's processor budget is 2 cores' worth, not 4.
+   While Power Saver is on (the flag file /run/vpower/saver, made by vpower) an app's processor budget is 2 cores' worth, not 4, and a game's too.
 
    For tests: VAPP_CGROUP (default /sys/fs/cgroup/apps), VAPP_SAVER (the flag file), VAPP_STATE (default /var/lib/voidix/apps), VAPP_HOME (default:
    root's home from /etc/passwd), VAPP_APPS (default /usr/share/apps), VAPP_ADDONS (default /var/apps). */
@@ -73,6 +74,7 @@
 #define UID_FIRST 20001
 #define UID_LAST 29999
 #define CPU_MAX "400000 100000"         /* 4 cores' worth of time per 100 ms: half of the 8 */
+#define CPU_ALL "max 100000"
 #define CPU_MAX_SAVER "200000 100000"   /* while Power Saver is on (vpower keeps the flag file): 2 cores' worth */
 #define PIDS_MAX "4096"                 /* processes and threads per app: far above what a browser uses, stops a fork bomb */
 #define LOG_MAX (4 * 1024 * 1024)       /* an app's log in /run (memory) is started again when it reaches this */
@@ -476,7 +478,7 @@ static uid_t app_uid(const char *id)
 
 /* ---- the app's description file ------------------------------------------------------------------------------------- */
 
-struct desc { char command[512]; char name[96]; char uses[64]; int join; int root; int x11; int cpu_all; int addon; };
+struct desc { char command[512]; char name[96]; char uses[64]; int join; int root; int x11; int cpu_all; int game; int addon; };
 
 static void read_desc(const char *id, struct desc *d)
 {
@@ -497,6 +499,7 @@ static void read_desc(const char *id, struct desc *d)
 	d->root = 0;
 	d->x11 = 0;
 	d->cpu_all = 0;
+	d->game = 0;
 	while (fgets(line, sizeof line, f) && lines++ < 64) {
 		char *hash = strchr(line, '#');
 		if (hash && (hash == line || isspace((unsigned char)hash[-1]))) *hash = 0;
@@ -511,7 +514,7 @@ static void read_desc(const char *id, struct desc *d)
 		else if (!strcmp(key, "join")) d->join = !strcmp(val, "yes");
 		else if (!strcmp(key, "user")) d->root = !strcmp(val, "root");
 		else if (!strcmp(key, "x11")) d->x11 = !strcmp(val, "yes");
-		else if (!strcmp(key, "cpu")) d->cpu_all = !strcmp(val, "all");
+		else if (!strcmp(key, "cpu")) { d->cpu_all = !strcmp(val, "all"); d->game = !strcmp(val, "game"); }
 		else if (!strcmp(key, "uses") && valid_id(val)) snprintf(d->uses, sizeof d->uses, "%s", val);
 	}
 	fclose(f);
@@ -600,9 +603,11 @@ static void folders(const char *id, uid_t uid, struct where *w)
 /* ---- the control group -------------------------------------------------------------------------------------------- */
 
 /* The processor budget of an app's group: lower while Power Saver is on. An app whose .app file says `cpu = all` (and
-   `user = root`: one of Voidix's own) has none: the Terminal app. vpower leaves such a group alone when Power Saver changes budgets. */
-static int unlimited;
-static const char *cpu_budget(void) { return unlimited ? "max 100000" : access(saver_flag, F_OK) == 0 ? CPU_MAX_SAVER : CPU_MAX; }
+   `user = root`: one of Voidix's own) has none: the Terminal app. vpower leaves such a group alone when Power Saver changes budgets.
+   A game (`cpu = game`) has the whole processor too, but only while Power Saver is off. The screen, the sound and the shell do not
+   suffer: they are not in the group `apps`, whose weight is that of one program however many threads its apps have. */
+static int unlimited, game;
+static const char *cpu_budget(void) { return unlimited ? CPU_ALL : access(saver_flag, F_OK) == 0 ? CPU_MAX_SAVER : game ? CPU_ALL : CPU_MAX; }
 
 /* The limits of an app's group: its processor budget and how many processes and threads it may have. */
 static int cg_limits(const char *cg)
@@ -1232,6 +1237,7 @@ int main(int argc, char **argv)
 	int rootapp = d.root && package_trusted(id);
 	if (d.root && !rootapp) fprintf(stderr, "vapp: %s: asks for root but is not one of the packages' own apps: runs as its own user\n", id);
 	unlimited = rootapp && d.cpu_all;
+	game = d.game;
 	uid_t uid = rootapp ? 0 : app_uid(id);
 	struct where w;
 	folders(id, uid, &w);

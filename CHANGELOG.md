@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m101 (2026-12-25, local update for m84 and later)
+- Games may use the whole processor instead of half of it: Steam and what it starts, Minecraft and CurseForge. In Power Saver they get two cores, like every app [voidix-core, voidix-apps].
+
 ## m100 (2026-12-25, local update for m84 and later)
 - Games in Steam start. Steam starts every game through a small 32-bit program, and Voidix had no 32-bit libraries, so each game ended at once. Steam brings them now, with 32-bit graphics drivers for older games. Only Steam sees them [voidix-core, voidix-apps].
 - Games can take the mouse: turning around in a first-person game no longer stops at the edge of the screen. A game's own pointer replaces Voidix's arrow [voidix-desktop].

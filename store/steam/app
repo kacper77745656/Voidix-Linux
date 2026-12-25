@@ -4,3 +4,4 @@ icon = /var/apps/steam/icon.png
 windows = many
 x11 = yes
 join = yes
+cpu = game

@@ -14,7 +14,7 @@ it start 32-bit programs.
 | File | What it is |
 |---|---|
 | `info` | what Apps shows, and where the downloads are (below) |
-| `app` | the description file, as in `desktop/apps/`, with `/var/apps/ID/...` as the command |
+| `app` | the description file, as in `desktop/apps/`, with `/var/apps/ID/...` as the command. `cpu = game` gives it all of the processor instead of half, except in Power Saver |
 | `list` | optional script: prints more `source` lines once the first downloads are there (`$SRC`) |
 | `build` | optional script: makes the app's folder `$DEST` out of the downloads `$SRC`; `$HERE` is this folder. Without it the one archive is unpacked |
 | `newest` | optional script: prints the newest version from the page named by `check` (`$SRC/page`) |

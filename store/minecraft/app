@@ -4,3 +4,4 @@ icon = vk:cube
 windows = many
 x11 = yes
 buttons = 330,20
+cpu = game
