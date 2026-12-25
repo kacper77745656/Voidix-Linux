@@ -6,9 +6,9 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It is built and tested, not installed. m98 was never installed.
+Local m99 (desktop 0.122) contains m98, which adds a bin to the cards of installed apps in Apps, and stops V-Media from leaving copies in Downloads. It is installed as generation 130 for the next start, including the owner's local packages. m98 was never installed by itself.
 
-Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. It runs as generation 129, including the owner's local packages. The fallback is generation 126 (m95).
+Local m97 adds the boot file for 32-bit programs and Proton's mode for them; its packages are otherwise those of m96. It runs as generation 129 and becomes the fallback.
 
 Local m96 (desktop 0.120, core 0.54, Mistral 0.10) adds the Apps app with Steam, the Minecraft launcher and CurseForge, moves Voidix's own apps, Mistral, Chromium, Spotify, Unity and Blender into `/var/apps`, and brings canvas, workers and databases to Mistral.
 
@@ -90,7 +90,8 @@ Listen to the [VoidEngine](VoidEngine.md) version in m95 and reduce its startup 
 
 ## 5. Verification backlog
 
-- Check Apps on the laptop after m97: the move of the installed apps, signing in to Steam, Minecraft and CurseForge, a native game, a Windows game through Proton, a 32-bit game with the new boot file, sound, controllers and Unity with links opening in Chromium.
+- After m99 starts, check on the laptop that opening a recording from another folder in V-Media leaves nothing in Downloads.
+- Check Apps on the laptop: the move of the installed apps, signing in to Steam, Minecraft and CurseForge, a native game, a Windows game through Proton, a 32-bit game with the new boot file, sound, controllers and Unity with links opening in Chromium.
 - Check Mistral 0.10 on the laptop: the bar that offers JavaScript, and big sites with it allowed.
 - Check m95 on the laptop: 44.1 kHz songs on wired headphones, VoidEngine against Normal by ear, the 16 bands by hand, and Mistral 0.9 on real sites with JavaScript allowed.
 - Check m94 on the laptop: pinching in V-Media and Chromium and its speed, dragging and cutting clips by hand, and Mistral 0.8 on real sites with JavaScript allowed.
