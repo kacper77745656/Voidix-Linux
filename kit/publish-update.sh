@@ -7,6 +7,7 @@
 #   news = TEXT                      what is new, a line for each point (several)
 #   packages = FOR FOLDER NAME...    packages from FOLDER (NAME-VERSION-RELEASE.vx, the newest). FOR: - for every computer, or
 #                                    cpu:znver3, gpu:amd, dev:galaxybook5pro, or several of these with commas
+#   tuned = FOLDER NAME...           packages for every kind of processor in devices/generic/processors, from FOLDER/KIND (install/build-tuned.sh)
 #   add = NAME                       a package that computers do not have yet
 #   remove = NAME                    a package that goes
 #   kernel = NAME FILE               a new kernel: the kit of kit/make-kernel-kit.sh. NAME has to be new for each kernel
@@ -20,11 +21,33 @@ KEY=${KEY:-$HOME/.config/voidix-signing/update.key}
 OUT=${OUT:-$R/kit-out/updates}
 REPO=${REPO:-kacper77745656/Voidix-Linux}
 PUB=${PUB:-$R/core/update/update.pub}
+PROCESSORS=${PROCESSORS:-$R/devices/generic/processors}
 die() { echo "STOPPED: $*" >&2; exit 1; }
 sum() { sha256sum < "$1" | cut -c1-64; }
-[ $# -ge 2 ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2; }
 DO=$1 NAME=$2 D=$OUT/$2
 case $NAME in *[!A-Za-z0-9._-]*) die "bad name: $NAME" ;; esac
+
+# Copies packages and writes their lines: FOR FOLDER NAME...
+packages() {
+	local for=$1 from=$2 p f meta v made file; shift 2
+	for p in "$@"; do
+		f=$(find "$from" -maxdepth 1 -name "$p-[0-9]*.vx" 2>/dev/null | sort -V | tail -1 || :)
+		[ -f "$f" ] || die "no package $p in $from"
+		meta=$(vx info "$f")
+		v=$(awk '$1 == "version" { print $2; exit }' <<< "$meta")-$(awk '$1 == "release" { print $2; exit }' <<< "$meta")
+		[ "$p-$v.vx" = "$(basename "$f")" ] || die "$f says it is version $v"
+		made=$(awk '$1 == "device" { print $2; exit }' <<< "$meta")
+		case ,$for, in
+		,-,|*,gpu:*) [ "$made" = generic ] || [ "$p" = voidix-release ] || die "$f is made for $made, not for every computer" ;;
+		*",cpu:$made,"*|*",dev:$made,"*) ;;
+		*) die "$f is made for $made, but listed for $for" ;;
+		esac
+		file=$p-$v$([ "$for" = - ] || echo ".$for" | tr ':,' '-.').vx
+		cp "$f" "$D/$file"
+		echo "package = $p $v $for $(stat -c %s "$f") $(sum "$f") $NAME/$file" >> "$D/index"
+	done
+}
 
 make_update() {
 	list=$1 seen=" "
@@ -42,24 +65,13 @@ make_update() {
 		case $key in
 		news) ;;
 		add|remove) echo "$key = $1" >> "$D/index" ;;
-		packages)
-			for=$1 from=$2; shift 2
-			for p in "$@"; do
-				f=$(find "$from" -maxdepth 1 -name "$p-[0-9]*.vx" | sort -V | tail -1)
-				[ -f "$f" ] || die "no package $p in $from"
-				meta=$(vx info "$f")
-				v=$(awk '$1 == "version" { print $2; exit }' <<< "$meta")-$(awk '$1 == "release" { print $2; exit }' <<< "$meta")
-				[ "$p-$v.vx" = "$(basename "$f")" ] || die "$f says it is version $v"
-				made=$(awk '$1 == "device" { print $2; exit }' <<< "$meta")
-				case ,$for, in
-				,-,|*,gpu:*) [ "$made" = generic ] || [ "$p" = voidix-release ] || die "$f is made for $made, not for every computer" ;;
-				*",cpu:$made,"*|*",dev:$made,"*) ;;
-				*) die "$f is made for $made, but listed for $for" ;;
-				esac
-				file=$p-$v$([ "$for" = - ] || echo ".$for" | tr ':,' '-.').vx
-				cp "$f" "$D/$file"
-				echo "package = $p $v $for $(stat -c %s "$f") $(sum "$f") $NAME/$file" >> "$D/index"
-			done ;;
+		packages) packages "$@" ;;
+		tuned)
+			from=$1; shift
+			while read -r cpu others; do
+				[ -z "$others" ] || echo "processor = $cpu $others" >> "$D/index"
+				packages "cpu:$cpu" "$from/$cpu" "$@"
+			done < <(grep -v '^#' "$PROCESSORS") ;;
 		kernel)
 			file=kernel-$1.tar.zst; cp "$2" "$D/$file"
 			version=$(tar --zstd -xOf "$2" repo/kernel/build.sh | sed -n 's/^LINUX=linux-//p')

@@ -15,9 +15,10 @@ b() {          # NAME VERSION DEVICE
 	printf 'DEVICE = %s\nCFLAGS = -O2\n' "$3" > "$T/$1-$2-$3.conf"
 	vx build "$d" --bootstrap "$T/boot" --flags "$T/$1-$2-$3.conf" --out "$T/$3" --work "$T/w-$1-$2-$3" --cache "$T/c-$1-$2-$3" > "$d.log" 2>&1 || { tail -3 "$d.log"; exit 1; }
 }
-b base 1 generic & b base 2 generic & b base 2 laptop9 & b tool 1 generic & b tool 1 laptop9 & wait
+b base 1 generic & b base 2 generic & b base 2 laptop9 & b tool 1 generic & b tool 1 laptop9 & b base 2 kind1 & b base 2 kind2 & wait
+mkdir "$T/tuned"; mv "$T/kind1" "$T/kind2" "$T/tuned/"; printf '# kinds\nkind1 kind1b kind1c\nkind2\n' > "$T/processors"
 openssl genpkey -algorithm ed25519 -out "$T/key" 2>/dev/null; openssl pkey -in "$T/key" -pubout -out "$T/pub"; openssl genpkey -algorithm ed25519 -out "$T/other" 2>/dev/null
-p() { env KEY="${K:-$T/key}" PUB="$T/pub" OUT="$T/out" ME=laptop9 bash "$R0/kit/publish-update.sh" "$@" 2>&1; }
+p() { env KEY="${K:-$T/key}" PUB="$T/pub" OUT="$T/out" ME=laptop9 PROCESSORS="$T/processors" bash "$R0/kit/publish-update.sh" "$@" 2>&1; }
 l() { printf '%s\n' "news = One thing" "news = Another" "$@" > "$T/list"; p make u1 "$T/list"; }
 
 out=$(l "packages = - $T/generic base tool" "packages = dev:laptop9 $T/laptop9 base tool" "add = tool")
@@ -28,6 +29,11 @@ has "[$(ls "$T/out/u1" | tr -d 'A-Za-z0-9._\n-')]" "[]" "no file name that the s
 has "$(l "packages = - $T/generic base")" "base has no version for laptop9" "a package without this computer's own version is refused"
 has "$(l "packages = - $T/laptop9 base")" "is made for laptop9, not for every computer" "a package of one computer is not offered to all"
 has "$(l "packages = cpu:znver3 $T/generic base")" "is made for generic, but listed for cpu:znver3" "a general package is not called a tuned one"
+out=$(l "packages = - $T/generic base" "tuned = $T/tuned base" "packages = dev:laptop9 $T/laptop9 base")
+has "$out" "check OK: 4 packages" "versions for every kind of processor"
+has "$(cat "$T/out/u1/index")" "processor = kind1 kind1b kind1c" "the list says which processors get the same"
+has "$(cat "$T/out/u1/index")" "base 2-1 cpu:kind2" "each kind has its line"
+printf 'kind3\n' >> "$T/processors"; has "$(l "packages = - $T/generic base" "tuned = $T/tuned base" "packages = dev:laptop9 $T/laptop9 base")" "no package base in $T/tuned/kind3" "no kind is forgotten"
 has "$(l "packages = - $T/generic nothing")" "no package nothing" "a package that is not there"
 has "$(l "pakages = - $T/generic base")" "what is pakages?" "a word that it does not know"
 has "$(K=$T/other l "packages = - $T/generic tool")" "the key does not belong" "another key"

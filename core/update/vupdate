@@ -78,10 +78,16 @@ running_gen() {
 	done | tail -1
 }
 
-# What this computer is, as words that a line of the list can ask for: cpu:znver3 gpu:amd dev:NAME.
+# What this computer is, as words that a line of the list can ask for: cpu:znver3 gpu:amd dev:NAME. The list says which processors get
+# the same programs: processor = alderlake raptorlake ... (a Raptor Lake is cpu:alderlake too).
 hardware() {
 	cpu=${VUPDATE_CPU:-$(gcc -march=native -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p' | tr -d ' \t' | head -1)}
-	[ -z "$cpu" ] || echo "cpu:$cpu"
+	if [ -n "$cpu" ]; then
+		echo "cpu:$cpu"
+		key processor | while read -r kind others; do
+			case " $others " in *" $cpu "*) echo "cpu:$kind" ;; esac
+		done
+	fi
 	case $(cat "$SYS/class/dmi/id/product_name" 2>/dev/null) in 940XHA*) echo dev:galaxybook5pro ;; esac
 	for d in "$SYS"/bus/pci/devices/*; do
 		read -r class 2>/dev/null < "$d/class" || continue
@@ -121,7 +127,7 @@ get_index() {
 
 # Compares the list with the system version that starts next. $RUN/plan gets a line for each package to install: SIZE SHA256 PATH NAME.
 # A line of the list: package = NAME VERSION-RELEASE FOR SIZE SHA256 PATH. FOR is - (every computer) or words of hardware(), with commas:
-# all of them have to fit, and the line with the most words counts. The same version counts as new when it is made for this processor and
+# all of them have to fit, and the line with the most words counts; one for this very computer (dev:) comes before all others. The same version counts as new when it is made for this processor and
 # the installed one is not.
 make_plan() {
 	DB=$R/var/lib/vx/generations/$(next_gen)/lib/vx/db
@@ -133,7 +139,7 @@ make_plan() {
 		if [ "$for" != - ]; then
 			for w in $(echo "$for" | tr , ' '); do
 				grep -qxF -e "$w" "$RUN/hardware" || continue 2
-				words=$((words + 1))
+				case $w in dev:*) words=$((words + 100)) ;; *) words=$((words + 1)) ;; esac
 			done
 		fi
 		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" $words "$v" "$for" "$bytes" "$sum" "$path"

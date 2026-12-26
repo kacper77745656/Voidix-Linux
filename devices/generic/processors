@@ -1,0 +1,14 @@
+# The kinds of processor that programs are tuned for (install/build-tuned.sh, kit/publish-update.sh: "tuned =").
+# First gcc's name to build for, then the other names (gcc -march=native) that get the same: gcc 16 makes identical code for most of them;
+# the others (servers, Hygon) get the nearest one. A processor that is not here gets the general programs. Only processors with AVX2.
+znver1 c86-4g-m4 c86-4g-m6 c86-4g-m7 c86-4g-m8
+znver2
+znver3
+znver4
+znver5 znver6
+haswell broadwell core-avx2
+skylake
+skylake-avx512 cascadelake cooperlake
+icelake-client icelake-server rocketlake tigerlake cannonlake sapphirerapids emeraldrapids graniterapids graniterapids-d diamondrapids
+alderlake raptorlake meteorlake gracemont sierraforest grandridge clearwaterforest
+arrowlake arrowlake-s lunarlake pantherlake wildcatlake novalake

@@ -16,7 +16,7 @@ Settings → System → Updates looks for a new Voidix when you open it and inst
 4. If the update has a new kernel, the computer builds it for its own hardware, with half of the processor and pauses when it gets hot. That takes about 10 to 30 minutes. The PC starts it once, on trial. When the desktop is there and every graphics and network card still has its driver, it becomes the normal one, and the one before stays in the PC's boot menu as "Voidix (previous kernel)". Otherwise the old one starts again the next time, and this kernel is not offered again. When a new kernel does not start at all, switch the PC off and on.
 
 ## Made for your hardware
-The kernel, the drivers and the firmware are always those of the one computer. Programs are compiled for every PC with AVX2, and an update can also have versions for one kind of processor (`cpu:znver3`), graphics card (`gpu:amd`) or computer (`dev:galaxybook5pro`). `vupdate` takes the version that fits the hardware best. The processor's name is the one that `gcc -march=native` finds.
+The kernel, the drivers and the firmware are always those of the one computer. Voidix's own programs come in a version for every kind of processor in `devices/generic/processors`: AMD Ryzen of every generation, Intel Core since the fourth. `vupdate` finds out which processor the computer has (the name that `gcc -march=native` gives) and takes the version for it; nobody has to say or choose anything. Only a processor that is not in that file gets the general programs, which run on every PC with AVX2. An update can also have versions for one maker's graphics cards (`gpu:amd`) or one computer (`dev:galaxybook5pro`).
 
 ## The first update (up to m104)
 Voidix up to m104 has no `vupdate`. Type this once in Terminal:
@@ -28,7 +28,7 @@ curl -fsSL https://github.com/kacper77745656/Voidix-Linux/releases/latest/downlo
 It brings `vupdate` and installs the newest version. After the restart, use Settings.
 
 ## Making an update
-1. Raise the versions of what changed, write `CHANGELOG.md`, build the packages: `install/build-any.sh` for every PC, `tools/voidix/stage-kit.sh` for the reference laptop.
+1. Raise the versions of what changed, write `CHANGELOG.md`, build the packages: `install/build-any.sh` for every PC, then `install/build-tuned.sh` for each kind of processor, and `tools/voidix/stage-kit.sh` for the reference laptop.
 2. Write the list (`kit/publish-update.sh` explains it) with every package that changed since m104. For a new kernel, `kit/make-kernel-kit.sh` makes its kit.
 3. `bash kit/publish-update.sh make NAME LIST` makes and signs it, and checks it. Nothing leaves the computer.
 4. `bash kit/publish-update.sh publish NAME` uploads it as a GitHub release, first as a draft, and downloads every file back.

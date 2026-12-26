@@ -25,8 +25,8 @@ b() {
 }
 unlock='mkdir -p "$DEST/usr/lib/voidix"; echo unlock > "$DEST/usr/lib/voidix/vunlock"'
 b base 1 generic "$unlock" & b mesa 1 generic & b mine 1 generic & b old 1 generic & b quick 1 generic & b quick 1 zen9 &
-b base 2 generic "$unlock 2" & b mesa 2 generic & b mesa 2 amdonly & b added 1 generic & b other 5 generic & b base 3 generic "$unlock 3" & wait
-[ "$(find "$T/p" -name '*.vx' | wc -l)" = 12 ] || { echo "packages missing"; exit 1; }
+b base 2 generic "$unlock 2" & b mesa 2 generic & b mesa 2 amdonly & b added 1 generic & b other 5 generic & b base 3 generic "$unlock 3" & b quick 1 galaxybook5pro & wait
+[ "$(find "$T/p" -name '*.vx' | wc -l)" = 13 ] || { echo "packages missing"; exit 1; }
 
 # ---- the made-up computer
 S=$T/root; G=$S/var/lib/vx/generations
@@ -75,7 +75,7 @@ index() {          # SERIAL [KEY]: the lines on the input, signed
 	{ printf 'voidix-update\nformat = 1\nname = m%s\nserial = %s\ndate = 2026-12-27\nnews = Something new\nnews = And more\n' "$1" "$1"; cat; } > "$W/latest/download/index"
 	openssl pkeyutl -sign -inkey "${2:-$T/key}" -rawin -in "$W/latest/download/index" -out "$W/latest/download/index.sig"
 }
-v() { env VUPDATE_ROOT="$S" VUPDATE_BASE="http://127.0.0.1:$(cat "$T/port")" VUPDATE_LIB="$T/lib" VUPDATE_FETCH="$VSTORE fetch" VUPDATE_CPU=zen9 SYS="$T/sys" VUPDATE_PATH="$T/bin:/usr/bin" \
+v() { env VUPDATE_ROOT="$S" VUPDATE_BASE="http://127.0.0.1:$(cat "$T/port")" VUPDATE_LIB="$T/lib" VUPDATE_FETCH="$VSTORE fetch" VUPDATE_CPU="${CPU:-zen9}" SYS="$T/sys" VUPDATE_PATH="$T/bin:/usr/bin" \
 	VUPDATE_ESP="$T/esp" VUPDATE_PART="$PART" VUPDATE_EFIVARS="$T/vars" CMDLINE="${CMD:-quiet voidix.disk=0-0 voidix.esp=1234-ABCD}" HOT="${HOT:-88}" VUPDATE_WAIT=2 VUPDATE_HOLD="${HOLD:-0.2}" sh "$R0/core/update/vupdate" "$@" 2>&1; }
 st() { sed -n "s/^$1 //p" "$S/run/vupdate/status"; }
 cur() { sed -n 's/^current = //p' "$S/var/lib/vx/boot"; }
@@ -107,6 +107,18 @@ same "$(cut -d' ' -f1,2 "$S/var/lib/voidix/kits")" "3 m2" "Settings, About knows
 same "$(v check | tail -1)" "Voidix m2 is installed. It starts at the next restart." "before the restart"
 same "$(ls "$S/var/cache/voidix-update")" "$(printf 'index\nindex.sig')" "the downloads are gone"
 v undo > /dev/null; same "$(cur)" 1 "undo"
+
+
+# ---- the right version for every processor
+system; { base; echo "processor = zen9 zen9mobile zen10"; } | index 2; CPU=zen9mobile v install > /dev/null
+same "$(t quick)" "1-zen9" "a processor that gets the same as another kind"
+ln -sfn "var/lib/vx/generations/$(cur)" "$S/usr"; same "$(CPU=zen9mobile v check | tail -1)" "Voidix is up to date (m2)." "it is not offered again"
+system; { base; echo "processor = zen9 zen9mobile zen10"; } | index 2; CPU=zen v install > /dev/null; same "$(t quick) $(t base)" "1-generic 2-generic" "a processor that nobody knows: the general programs"
+mkdir -p "$T/sys/class/dmi/id"; echo 940XHA-KG2UK > "$T/sys/class/dmi/id/product_name"
+system; { base; line "$T/p/galaxybook5pro/quick-1-1.vx" quick-1.own.vx "quick 1-1 dev:galaxybook5pro"; line "$T/p/amdonly/mesa-2-1.vx" both.vx "quick 1-1 cpu:zen9,gpu:amd"; } | index 2; v install > /dev/null
+same "$(t quick)" "1-galaxybook5pro" "a computer with versions of its own gets those, not the ones of its processor"
+ln -sfn "var/lib/vx/generations/$(cur)" "$S/usr"; same "$(v check | tail -1)" "Voidix is up to date (m2)." "and keeps them"
+rm -r "$T/sys/class"
 
 # ---- what must not work
 system; base | index 3 "$T/other"; has "$(v install)" "not signed by Voidix" "a list with another signature"

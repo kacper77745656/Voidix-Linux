@@ -5,7 +5,7 @@ Settings → About displays the kit name. Package versions track individual comp
 ## m105 (2026-12-26)
 - Updates: Settings, System, Updates looks for a new Voidix, shows what is new, and downloads and installs it with one button. In Terminal: `vupdate`. Nothing looks for updates by itself. The version from before stays and comes back when a new one does not start [voidix-core, voidix-desktop]. See `docs/updates.md`.
 - An update can bring a new kernel. Each computer builds it for its own hardware, starts it once on trial, and keeps it only when the desktop came up and no graphics or network card lost its driver. The kernel from before stays in the PC's boot menu.
-- An update can have programs made for one kind of processor, graphics card or computer. Each computer takes the ones that fit it, and the general ones otherwise.
+- Voidix's own programs come tuned for each kind of processor: every generation of AMD Ryzen, and Intel Core since the fourth. The computer finds out what it has and takes the right ones by itself.
 - `vx` knows which system version runs when it works on another system folder (`--root`) [vx].
 
 ## m104 (2026-12-26, installer stick)
