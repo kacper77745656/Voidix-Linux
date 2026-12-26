@@ -15,11 +15,14 @@ Answers:   NAME.test A -> 192.0.2.(len(NAME)), AAAA -> 2001:db8::1,
 Logs one line per question to stdout:
   Q name type length padded=0|1 ecs=0|1 opts=CODES
 """
-import datetime, os, random, select, socket, ssl, struct, sys, threading, time
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+import datetime, os, random, select, socket, ssl, struct, subprocess, sys, threading, time
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+except ImportError:                             # on Voidix: the openssl command makes the certificates
+    x509 = None
 
 DIR, PORT = sys.argv[1], int(sys.argv[2])
 WRONG = '--wrong-name' in sys.argv
@@ -27,7 +30,25 @@ FUZZ = '--fuzz' in sys.argv
 os.makedirs(DIR, exist_ok=True)
 
 
+def openssl_certs():
+    def run(*a):
+        subprocess.run(('openssl',) + a, check=True, cwd=DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ec_key = ('-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes')
+    conf = DIR + '/req.cnf'
+    open(conf, 'w').write('[req]\ndistinguished_name=dn\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\n'
+                          'keyUsage=critical,digitalSignature,keyCertSign,cRLSign\n')
+    run('req', '-x509', '-config', conf, '-extensions', 'ca', '-subj', '/CN=Voidix test CA', '-days', '3650', *ec_key,
+        '-keyout', 'ca.key', '-out', 'ca.pem')
+    for name in ('dns.test', 'other.test', 'nts.test'):
+        open(DIR + '/ext.cnf', 'w').write('subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' % name)
+        run('req', '-new', '-config', conf, '-subj', '/CN=' + name, *ec_key, '-keyout', name + '.key', '-out', 'x.csr')
+        run('x509', '-req', '-in', 'x.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '365',
+            '-extfile', 'ext.cnf', '-out', name + '.pem')
+
+
 def make_certs():
+    if x509 is None:
+        return openssl_certs()
     now = datetime.datetime.now(datetime.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Voidix test CA')])

@@ -55,7 +55,7 @@ net/vdhcp: net/vdhcp.o $(NET)
 # TLS (Mbed TLS) for encrypted DNS and secure time.
 TLS      = -L$(DEPS)/lib -l:libmbedtls.a -l:libmbedx509.a -l:libtfpsacrypto.a -pthread
 
-net/vdns: net/vdns.o
+net/vdns: net/vdns.o net/netlink.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TLS)
 
 net/vtime: net/vtime.o net/aes_siv.o $(NET)

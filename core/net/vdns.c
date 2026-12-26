@@ -14,9 +14,12 @@
      vdns [--server IP[:PORT] --name HOSTNAME] [--ca FILE]   (tests)  */
 #define _GNU_SOURCE
 #include "clock.h"
+#include "netlink.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/if.h>
+#include <linux/rtnetlink.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
@@ -41,6 +44,7 @@
 #define CONNECT_MS   5000
 #define IDLE_MS      60000
 #define STALL_MS     3000               /* a question sent this long ago with nothing heard back: the connection is dead */
+#define COMING_MS    15000              /* this long after connecting, an address may still be on its way */
 #define PAD_BLOCK    128
 
 struct server { struct sockaddr_storage addr; socklen_t len; };
@@ -361,8 +365,20 @@ static void fail_all(int rcode)
 static int quiet;                       /* failures already reported */
 static char last_tls[96];               /* the last TLS failure reported */
 
+/* Wi-Fi or a cable was connected at this time and there is no way out to the internet yet: the router takes about 3 seconds to
+   hand out an address (0 = not waiting for one). */
+static long long coming_since;
+
 static void up_failed(const char *why)
 {
+	if (coming_since && now_ms() - coming_since < COMING_MS) {
+		/* The questions of these seconds wait for the address (at most their own 5 s): right after waking, a page then opens
+		   a moment later instead of failing. net_events() connects as soon as the address is there. */
+		up_close();
+		cur_server = (cur_server + 1) % nservers;
+		if (++up_failures >= nservers) { up_failures = 0; up_retry_at = now_ms() + 1000; }
+		return;
+	}
 	/* Offline, every lookup fails the same way: say it once, not every time. But a TLS failure (a certificate refused)
 	   is always said when it is new: hidden behind "Network is unreachable", it kept the clock bug of 2026-12-15 out
 	   of the log. */
@@ -433,7 +449,7 @@ static void up_send_pending(void)
 				write_events = r == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT;
 				return;
 			}
-			if (r != (int)up_outlen) { up_failed("write failed"); return; }
+			if (r != (int)up_outlen) { char m[48]; snprintf(m, sizeof m, "write failed (%d)", r); up_failed(m); return; }
 			struct pending *p = &pend[up_out_slot];
 			if (p->used && !p->sent && p->serial == up_out_serial) {
 				p->sent = 1;
@@ -554,6 +570,52 @@ static void up_writable(void)
 	}
 	if (up_state == UP_HANDSHAKE) up_handshake();
 	if (up_state == UP_READY) up_send_pending();
+}
+
+/* ---- the network comes and goes ------------------------------------------------ */
+
+static struct nlsock net = { .fd = -1 };
+
+static void net_open(void)
+{
+	if (nl_open(&net, NETLINK_ROUTE)) { net.fd = -1; return; }      /* (works without: a lost connection is then noticed after 3 s) */
+	nl_join(&net, RTNLGRP_LINK);
+	nl_join(&net, RTNLGRP_IPV4_ROUTE);
+	nl_join(&net, RTNLGRP_IPV6_ROUTE);
+	fcntl(net.fd, F_SETFL, O_NONBLOCK);
+}
+
+static void net_events(void)
+{
+	static uint8_t buf[NL_BUFSZ];
+	static uint8_t linked[64];              /* by interface number */
+	while (nl_next_event(&net, buf, sizeof buf) > 0) {
+		const struct nlmsghdr *h = (const struct nlmsghdr *)buf;
+		if (h->nlmsg_type == RTM_NEWLINK || h->nlmsg_type == RTM_DELLINK) {
+			const struct ifinfomsg *i = NLMSG_DATA(h);
+			const struct rtattr *a = IFLA_RTA(i);
+			int left = IFLA_PAYLOAD(h), up = 0;
+			for (; RTA_OK(a, left); a = RTA_NEXT(a, left))
+				if (a->rta_type == IFLA_OPERSTATE) up = *(const uint8_t *)RTA_DATA(a) == IF_OPER_UP;
+			up = up && h->nlmsg_type == RTM_NEWLINK && !(i->ifi_flags & IFF_LOOPBACK);
+			uint8_t *was = &linked[(unsigned)i->ifi_index % sizeof linked];
+			if (up && !*was) coming_since = now_ms();
+			if (!up && *was) coming_since = 0;
+			*was = up;
+		} else if (h->nlmsg_type == RTM_NEWROUTE || h->nlmsg_type == RTM_DELROUTE) {
+			const struct rtmsg *r = NLMSG_DATA(h);
+			if (r->rtm_dst_len || r->rtm_type != RTN_UNICAST) continue;     /* only the way out to the internet */
+			if (h->nlmsg_type == RTM_NEWROUTE) {
+				/* An address: connect now, not when the pause after the last failure is over. (With IPv6 the address may
+				   need another second until it can be used: keep waiting for either.) */
+				if (r->rtm_family == AF_INET) coming_since = 0;
+				up_retry_at = 0;
+				up_failures = 0;
+			} else if (up_state != UP_DOWN && servers[cur_server].addr.ss_family == r->rtm_family) {
+				up_close();             /* the connection went with it: nothing will come back on it */
+			}
+		}
+	}
 }
 
 /* ---- questions in ------------------------------------------------------------ */
@@ -702,9 +764,10 @@ int main(int argc, char **argv)
 		psa_generate_random(b, 2);
 		next_id = b[0] << 8 | b[1];
 	}
+	net_open();
 	say("forwarding to %s over TLS (%d address%s)", server_name, nservers, nservers == 1 ? "" : "es");
 	for (;;) {
-		struct pollfd p[5 + MAX_TCP];
+		struct pollfd p[6 + MAX_TCP];
 		int n = 0;
 		for (int i = 0; i < 4; i++) p[n++] = (struct pollfd){ .fd = fds[i], .events = POLLIN };
 		short ue = 0;
@@ -713,6 +776,7 @@ int main(int argc, char **argv)
 		else if (up_state == UP_READY) ue = write_events ? write_events : POLLIN;
 		p[n++] = (struct pollfd){ .fd = up_state == UP_DOWN ? -1 : up_fd, .events = ue };
 		for (int i = 0; i < MAX_TCP; i++) p[n++] = (struct pollfd){ .fd = tcps[i].fd, .events = POLLIN };
+		p[n++] = (struct pollfd){ .fd = net.fd, .events = POLLIN };
 		/* Sleep until something is due; with nothing asked and no connection open that is for ever (no idle wake-ups). */
 		const long long never = 0x7fffffffffffffffLL;
 		long long t = now_ms(), next = never;
@@ -729,6 +793,10 @@ int main(int argc, char **argv)
 		if (up_state == UP_READY && !write_events && mbedtls_ssl_get_bytes_avail(&ssl)) wait = 0;
 		if (poll(p, n, wait) < 0 && errno != EINTR) { say("poll: %s", strerror(errno)); return 1; }
 		static uint8_t buf[65536];
+		if (p[5 + MAX_TCP].revents) {
+			net_events();
+			if (up_state == UP_DOWN) p[4].revents = 0;      /* (it was about the connection just closed) */
+		}
 		for (int i = 0; i < 2; i++)
 			if (p[i].revents & POLLIN) {
 				struct sockaddr_storage from;
