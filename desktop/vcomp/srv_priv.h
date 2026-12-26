@@ -410,7 +410,8 @@ struct seat {
 	struct surface *kb_focus;
 	uint32_t keys[SRV_MAX_KEYS]; int nkeys; /* keys held down */
 	uint32_t mods_depressed, mods_locked;
-	int keymap_fd;                          /* a file holding the keyboard map (keymap_gb.c), sent to every keyboard */
+	int keymap_fd[2];                       /* files holding the keyboard maps, UK (keymap_gb.c) and US (keymap_us.c): a keyboard gets the one that is set */
+	uint32_t keymap_size[2];
 	struct data_source *selection;
 };
 

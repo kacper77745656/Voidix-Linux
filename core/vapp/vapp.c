@@ -819,7 +819,8 @@ static void make_etc(const char *R, const char *id, uid_t uid, int x11, int addo
 	if (dir) {
 		struct dirent *e;
 		while ((e = readdir(dir)))
-			if (!strncmp(e->d_name, id, strlen(id)) && e->d_name[strlen(id)] == '-') {   /* only this app's own switches */
+			if (!strcmp(e->d_name, "keyboard") ||                                        /* the layout, UK or US */
+			    (!strncmp(e->d_name, id, strlen(id)) && e->d_name[strlen(id)] == '-')) {   /* and only this app's own switches */
 				char s[600];
 				snprintf(s, sizeof s, "/etc/voidix/%s", e->d_name);
 				snprintf(d, sizeof d, "%s/etc/voidix/%s", R, e->d_name);

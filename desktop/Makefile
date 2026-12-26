@@ -133,7 +133,7 @@ vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 vcomp/vcomp: vcomp/wp_palette.o vcomp/main.o vcomp/kms.o vcomp/link.o vcomp/input.o vcomp/draw.o vcomp/look.o vcomp/text.o vcomp/ttf.o vcomp/srv.o vcomp/xdg.o vcomp/seat.o vcomp/wm.o vcomp/anim.o vcomp/panel.o \
-		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/gesture.o vcomp/hold.o vcomp/drop.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/gpu.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/voidix-drop-v1-protocol.o vcomp/pointer-gestures-unstable-v1-protocol.o $(HOLD_PROTO:=.o) vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
+		vcomp/sub.o vcomp/dmabuf.o vcomp/viewport.o vcomp/dbg.o vcomp/apps.o vcomp/capture.o vcomp/scroll.o vcomp/gesture.o vcomp/hold.o vcomp/drop.o vcomp/xwayland.o vcomp/keymap_gb.o vcomp/keymap_us.o vcomp/gpu.o vcomp/devnode.o vcomp/gpu_text.o vcomp/linux-dmabuf-v1-protocol.o vcomp/viewporter-protocol.o vcomp/xdg-shell-protocol.o vcomp/xdg-decoration-protocol.o vcomp/voidix-shell-v1-protocol.o vcomp/voidix-capture-v1-protocol.o vcomp/voidix-scroll-v1-protocol.o vcomp/voidix-drop-v1-protocol.o vcomp/pointer-gestures-unstable-v1-protocol.o $(HOLD_PROTO:=.o) vcomp/xwayland-shell-v1-protocol.o vcomp/spleen.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-server -linput -lEGL -lGLESv2 -lgbm -lxcb -lxcb-composite -lxcb-xfixes -lxcb-res -lpthread -lm
 
 vshell/vshell: $(VSHELL_OBJS) $(VKIT_OBJS) vshell/voidix-shell-v1-protocol.o vcomp/text.o vcomp/ttf.o vcomp/draw.o vcomp/look.o vcomp/spleen.o
@@ -275,7 +275,7 @@ vapps/vactivity: vapps/activity.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
 # Only for the live system on the USB stick (apps-live/): not part of `all`, `install` or a kit.
-vapps/installer.o: ../core/lib/uk_keys.h
+vapps/installer.o vkit/vk_key.o vcomp/seat.o: $(wildcard ../core/lib/uk_keys.h ../core/lib/keyboard.h lib/uk_keys.h lib/keyboard.h)
 vapps/vinstaller: vapps/installer.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 live-progs: vapps/vinstaller
@@ -341,13 +341,13 @@ install: system-progs pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) vapps/vinstaller */*.o */pointer-gestures-*-protocol.[ch] vcomp/relative-pointer-*-protocol.[ch] vcomp/pointer-constraints-*-protocol.[ch] vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.124
+VERSION = 0.125
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/pointer-gestures-*' --exclude='vcomp/relative-pointer-*' --exclude='vcomp/pointer-constraints-*' --exclude='vapps/pointer-gestures-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \
 		--exclude=vapps/vimage --exclude=vapps/vpdf --exclude=vapps/vmedia --exclude=vapps/vmusic --exclude=vapps/vstore --exclude=vapps/vinstaller \
 		--transform 's,^core/lib,lib,' --transform 's,^core/vterm,lib,' --transform 's,^core/vaudio,lib/vaudio,' --transform 's,^,voidix-desktop-$(VERSION)/,' \
-		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps apps-live -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h core/vaudio/proto.h core/vaudio/limit.h \
+		-cf - Makefile wallpapers vcomp vkit vshell vapps protocol services apps apps-live -C .. core/lib/font.h core/lib/font_spleen16x32.c core/lib/uk_keys.h core/lib/keyboard.h core/lib/LICENSE.spleen core/vterm/term.c core/vterm/term.h core/vaudio/proto.h core/vaudio/limit.h \
 		| gzip -n9 > ../recipes/voidix-desktop/voidix-desktop-$(VERSION).tar.gz
 
 .PHONY: all test-progs live-progs install install-live clean dist

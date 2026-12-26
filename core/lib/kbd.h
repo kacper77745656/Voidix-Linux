@@ -1,4 +1,4 @@
-/* Keyboard input straight from the kernel (evdev), with the UK layout.
+/* Keyboard input straight from the kernel (evdev), with the UK or US layout.
    Shared by vunlock and vterm. */
 #ifndef VOIDIX_KBD_H
 #define VOIDIX_KBD_H
@@ -25,6 +25,8 @@ struct kbd_event {
 	unsigned mods;       /* MOD_* held at the time */
 };
 
+/* US (1) or UK (0, as it is without this call): keyboard_us() in keyboard.h, or the kernel option at the password screen. */
+void kbd_layout(int is_us);
 /* Open all keyboards (and watch for new ones). grab: exclusive access. */
 int kbd_open(struct kbd *k, int grab);
 void kbd_close(struct kbd *k);

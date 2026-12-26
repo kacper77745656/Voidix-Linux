@@ -1,4 +1,4 @@
-/* Keyboards via evdev with the UK (gb) layout. See kbd.h. */
+/* Keyboards via evdev with the UK or US layout. See kbd.h. */
 #define _GNU_SOURCE
 #include "kbd.h"
 #include <dirent.h>
@@ -12,9 +12,10 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <linux/input.h>
-#include "uk_keys.h"
+#include "keyboard.h"
 
-/* The UK layout: uk_keys[key] = { normal, shift, altgr }, see uk_keys.h. */
+static int us;                             /* the layout: US instead of UK */
+void kbd_layout(int is_us) { us = is_us; }
 
 static int test_bit(const unsigned long *a, int bit)
 {
@@ -158,7 +159,7 @@ static void handle(struct kbd *k, const struct input_event *e,
 		return;
 	}
 	struct kbd_event ev = { .key = e->code, .mods = k->held };
-	const uint32_t *m = uk_keys[e->code];
+	const uint32_t *m = keyboard_row(e->code, us);
 	int shift = (k->held & MOD_SHIFT) != 0;
 	if (k->held & MOD_ALTGR) ev.cp = m[2];
 	else if (m[0] >= 'a' && m[0] <= 'z') ev.cp = (shift ^ k->caps) ? m[0] - 32 : m[0];

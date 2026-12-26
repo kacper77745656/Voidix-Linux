@@ -1,12 +1,23 @@
-/* What a key types on a UK keyboard: the compositor hands our own programs raw Linux key codes ("no keymap"; libxkbcommon
-   is not used), and the table is core/lib's (uk_keys.h: the same one vterm and vunlock use). See vk.h. */
+/* What a key types on a UK or US keyboard: the compositor hands our own programs raw Linux key codes ("no keymap"; libxkbcommon
+   is not used), and the table is core/lib's (keyboard.h: the same one vterm and vunlock use). See vk.h. */
 #include "vk.h"
-#include "uk_keys.h"
+#include "keyboard.h"
+#include <time.h>
+
+/* Looked up again at most once a second: on the installer stick the layout is chosen while programs run. */
+static int layout_us(void)
+{
+	static int us;
+	static time_t at = -1;
+	time_t now = time(NULL);
+	if (now != at) { us = keyboard_us(); at = now; }
+	return us;
+}
 
 uint32_t vk_key_char(unsigned code, int shift, int caps, int altgr)
 {
 	if (code > KEY_MAX) return 0;
-	const uint32_t *m = uk_keys[code];
+	const uint32_t *m = keyboard_row(code, layout_us());
 	if (altgr && m[2]) return m[2];
 	if (m[0] >= 'a' && m[0] <= 'z') return (shift ^ !!caps) ? m[0] - 32 : m[0];
 	if (shift && m[1]) return m[1];

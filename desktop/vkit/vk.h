@@ -125,7 +125,7 @@ void vk_text_metrics(struct vk_font *f, int weight, int px, int *ascent, int *de
 
 /* ---- keys (vk_key.c) -------------------------------------------------------------------------------------------------- */
 
-/* The character (Unicode) a Linux key code types on a UK keyboard, 0 if none. shift: Shift is held, altgr: Alt Gr. */
+/* The character (Unicode) a Linux key code types on this UK or US keyboard, 0 if none. shift: Shift is held, altgr: Alt Gr. */
 uint32_t vk_key_char(unsigned code, int shift, int caps, int altgr);
 /* Put a Unicode character into a UTF-8 buffer; returns the bytes used (0 if it does not fit). */
 int vk_utf8(uint32_t cp, char *out, size_t room);

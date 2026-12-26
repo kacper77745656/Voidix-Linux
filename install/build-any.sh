@@ -22,6 +22,12 @@ for r in "$@"; do
 		sed -i 's/--with-arch=arrowlake-s --with-tune=arrowlake-s/--with-arch=x86-64-v3 --with-tune=generic/' "$W/recipe-gcc/gcc/build"
 		d=$W/recipe-gcc/gcc
 	fi
+	if [ "$r" = voidix-desktop ]; then      # links against the Mesa for every PC, whose AMD driver needs libelf
+		rm -rf "$W/recipe-desktop"; mkdir -p "$W/recipe-desktop/$r"; cp "$R/recipes/build-base" "$W/recipe-desktop/"
+		cp "$d/info" "$d/build" "$d/voidix-desktop-$(sed -n 's/^version *= *//p' "$d/info").tar.gz" "$W/recipe-desktop/$r/"
+		sed -i '/^build-needs/s/$/ libelf/' "$W/recipe-desktop/$r/info"
+		d=$W/recipe-desktop/$r
+	fi
 	vx build "$d" --cache "$W/cache" --work "$W/build" --flags "$R/devices/generic/build.conf" --jobs "$JOBS" --repo "$REPO" --out "$to" \
 		> "$W/build.$r.log" 2>&1 || { tail -20 "$W/build.$r.log"; echo "== $r: FAILED ($W/build.$r.log)"; exit 1; }
 	echo "== $r: done $(date +%H:%M:%S)"

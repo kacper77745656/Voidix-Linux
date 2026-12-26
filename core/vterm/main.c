@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #include "font.h"
 #include "kbd.h"
+#include "keyboard.h"
 #include "screen.h"
 #include "term.h"
 #include "render.h"
@@ -191,7 +192,7 @@ static int start_terminal(void);
 static int ensure_display(int wait_ms)
 {
 	hidden = 0;
-	if (kb.n == 0 && kb.watch < 0) kbd_open(&kb, 0);   /* the keyboards again (closed while hidden) */
+	if (kb.n == 0 && kb.watch < 0) { kbd_layout(keyboard_us()); kbd_open(&kb, 0); }   /* the keyboards again (closed while hidden) */
 	if (!have_screen && open_display(wait_ms)) return 0;
 	if (!started && start_terminal()) exit(1);
 	return 1;
@@ -461,6 +462,7 @@ int main(void)
 	signal(SIGPIPE, SIG_IGN);
 	/* Not grabbed: vpower reads the same keyboards for the volume and
 	   brightness keys (nothing else in the system reads them). */
+	kbd_layout(keyboard_us());
 	kbd_open(&kb, 0);
 	/* If vpower is there and the desktop has the screen, it says so at once ("hide"): then the display is not
 	   opened at all. Without vpower (early boot, or it is not running) we draw straight away. */

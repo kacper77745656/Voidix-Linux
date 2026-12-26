@@ -8,10 +8,11 @@
 
    Clipboard: the app that has the keyboard focus may set it, and only that
    app is offered the contents, so an app in the background cannot read what
-   you copied. Apps get a UK keyboard map (keymap_gb.c) and work out the letters themselves. */
+   you copied. Apps get a UK or US keyboard map (keymap_gb.c, keymap_us.c) and work out the letters themselves. */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include "keymap.h"
+#include "keyboard.h"
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
@@ -475,7 +476,8 @@ static void seat_get_keyboard(struct wl_client *client, struct wl_resource *res,
 	if (!r) { wl_client_post_no_memory(client); return; }
 	wl_resource_set_implementation(r, &keyboard_impl, s, unlink_resource);
 	wl_list_insert(&s->seat.keyboards, wl_resource_get_link(r));
-	wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, s->seat.keymap_fd, (uint32_t)vcomp_keymap_size);
+	int us = keyboard_us();                 /* looked up for each app, as the installer stick can change it */
+	wl_keyboard_send_keymap(r, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, s->seat.keymap_fd[us], s->seat.keymap_size[us]);
 	/* Key repeat: 30 per second after 400 ms. */
 	if (wl_resource_get_version(r) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) wl_keyboard_send_repeat_info(r, 30, 400);
 	struct surface *f = s->seat.kb_focus;
@@ -782,8 +784,17 @@ int seat_init(struct srv *s)
 	wl_list_init(&s->blob_jobs);
 	st->px = s->out.width / s->out.scale / 2.0;
 	st->py = s->out.height / s->out.scale / 2.0;
-	st->keymap_fd = memfd_create("vcomp-keymap", MFD_CLOEXEC);
-	if (st->keymap_fd < 0 || write(st->keymap_fd, vcomp_keymap, vcomp_keymap_size) != (ssize_t)vcomp_keymap_size) return -1;
+	char *map = malloc(vcomp_keymap_size + 200);
+	if (!map) return -1;
+	int bad = 0;
+	for (int us = 0; us < 2; us++) {
+		if (us) st->keymap_size[us] = (uint32_t)vcomp_keymap_us(map);
+		else memcpy(map, vcomp_keymap, st->keymap_size[us] = (uint32_t)vcomp_keymap_size);
+		st->keymap_fd[us] = memfd_create("vcomp-keymap", MFD_CLOEXEC);
+		bad |= st->keymap_fd[us] < 0 || write(st->keymap_fd[us], map, st->keymap_size[us]) != (ssize_t)st->keymap_size[us];
+	}
+	free(map);
+	if (bad) return -1;
 	if (!wl_global_create(s->display, &wl_seat_interface, 7, s, seat_bind)) return -1;
 	if (!wl_global_create(s->display, &wl_data_device_manager_interface, 3, s, mgr_bind)) return -1;
 	return 0;
@@ -794,7 +805,7 @@ void seat_finish(struct srv *s)
 	struct wjob *j, *tmp;
 	wl_list_for_each_safe(j, tmp, &s->blob_jobs, link) wjob_done(j);
 	if (s->seat.selection && !s->seat.selection->res) { retire_source(s->seat.selection); s->seat.selection = NULL; }
-	if (s->seat.keymap_fd >= 0) close(s->seat.keymap_fd);
+	for (int us = 0; us < 2; us++) if (s->seat.keymap_fd[us] >= 0) close(s->seat.keymap_fd[us]);
 }
 
 /* A surface is being destroyed: nothing may point at it any more. */

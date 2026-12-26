@@ -1,7 +1,8 @@
 /* vunlock: the first Voidix program (process 1 inside the boot file).
    Shows the password screen, unlocks the encrypted disk (LUKS2), mounts
    the system, picks the generation and hands over to vinit.
-   Kernel command line: voidix.disk=<LUKS UUID>, or on the installer stick voidix.live=<ext4 UUID> (live.c). */
+   Kernel command line: voidix.disk=<LUKS UUID>, or on the installer stick voidix.live=<ext4 UUID> (live.c).
+   voidix.keys=us: the keyboard is a US one, not UK. */
 #define _GNU_SOURCE
 #include "crypto.h"
 #include "dm.h"
@@ -373,6 +374,9 @@ int main(void)
 	if (u.have_screen) logmsg("display %s (%s) %ux%u\n", u.scr.path, u.scr.driver, u.scr.width, u.scr.height);
 	else logmsg("no display found; typing the password still works\n");
 	long long t_kbd = now_ms();
+	char keys[8];
+	luks2_boot_option("voidix.keys", keys, sizeof keys);
+	kbd_layout(!strcmp(keys, "us"));
 	kbd_open(&u.kbd, 1);
 	long long t_draw = now_ms();
 	u.full_redraw = 1;
