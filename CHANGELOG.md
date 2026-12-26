@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m106 (2026-12-26)
+- Updates install on PCs without Intel graphics. The desktop and the apps said that they need Intel's video driver, which the Installer rightly removes from a PC with an AMD or NVIDIA card, so m105 was refused there [voidix-desktop, voidix-apps].
+- An update that cannot be installed says why, and not only where the log is [voidix-core].
+
 ## m105 (2026-12-26)
 - Updates: Settings, System, Updates looks for a new Voidix, shows what is new, and downloads and installs it with one button. In Terminal: `vupdate`. Nothing looks for updates by itself. The version from before stays and comes back when a new one does not start [voidix-core, voidix-desktop]. See `docs/updates.md`.
 - An update can bring a new kernel. Each computer builds it for its own hardware, starts it once on trial, and keeps it only when the desktop came up and no graphics or network card lost its driver. The kernel from before stays in the PC's boot menu.

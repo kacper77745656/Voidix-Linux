@@ -131,13 +131,15 @@ check_update() {
 
 publish_update() {
 	check_update
+	bash "$R/tests/update/pc-kinds.sh" "$D" || die "this update does not install on every kind of PC"
 	git -C "$R" fetch -q origin main
 	[ -z "$(git -C "$R" status --porcelain)" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$R" rev-parse origin/main)" ] ||
 		die "commit and push the sources of this update first"
 	last=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null | sed -n 's/^serial = //p' || :)
 	[ "$(sed -n 's/^serial = //p' "$D/index")" -gt "${last:-0}" ] || die "a newer update is out already: make this one again"
 	gh release view "$NAME" -R "$REPO" > /dev/null 2>&1 && die "the release $NAME is there already"
-	{ sed -n 's/^news = /- /p' "$D/index"; echo; echo "In Voidix: Settings, System, Updates, or \`vupdate\` in Terminal."; } > "$OUT/$NAME.notes"
+	{ sed -n 's/^news = /- /p' "$D/index"; echo; echo "In Voidix: Settings, System, Updates, or \`vupdate\` in Terminal."
+		printf '\nA Voidix that has no Updates page yet (up to m104), once in Terminal:\n```\ncurl -fsSL https://github.com/%s/releases/latest/download/first | sh\n```\n' "$REPO"; } > "$OUT/$NAME.notes"
 	# A draft first: computers see the release only when every file is there.
 	gh release create "$NAME" -R "$REPO" --draft --target "$(git -C "$R" rev-parse HEAD)" --title "Voidix $NAME" --notes-file "$OUT/$NAME.notes" "$D"/*
 	gh release edit "$NAME" -R "$REPO" --draft=false --latest

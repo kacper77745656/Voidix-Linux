@@ -261,7 +261,8 @@ install_programs() {
 	if [ $# -gt 0 ]; then
 		vx ${R:+--root "$R"} install "$@" >> "$RUN/log" 2>&1 || {
 			[ "$(next_gen)" = "$old" ] || vx ${R:+--root "$R"} gen previous >> "$RUN/log" 2>&1
-			fail "The update could not be installed. Voidix stays as it is. (The reason is in $RUN/log.)"
+			why=$(sed -n 's/^vx: warning: //p; s/^vx: error: //p' "$RUN/log" | head -n 1)
+			fail "The update could not be installed. Voidix stays as it is. ${why:+Reason: $why. }(More is in $RUN/log.)"
 		}
 	fi
 	# shellcheck disable=SC2046

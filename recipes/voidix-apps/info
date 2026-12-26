@@ -1,14 +1,14 @@
 name        = voidix-apps
-version     = 0.126
+version     = 0.127
 release     = 1
 description = What the Apps app can install: its catalogue (store/) and Voidix's own apps, packed one by one, so they install without the internet. Nothing of it runs from here: Apps unpacks it into /var/apps
 license     = TBD (Voidix); the programs in the catalogue are downloaded from their makers and have their own licences
 # Both written by kit/make-kit.sh: the desktop's source (the version is the desktop's) and store/pack.sh's catalogue.
-source      = voidix-desktop-0.126.tar.gz
-sha256      = ce76c3efbf4e17c5eee186081e41b0375e9004a86d85a8f43e9e6f1834d7d01d
+source      = voidix-desktop-0.127.tar.gz
+sha256      = f9ba8bc9f35638f88c4579df38375f512cf40ab25505c8ddc9480c730672839c
 source      = store-catalog.tar.gz
-sha256      = 3ee43afd28ba987b30c651cd473a9f297b811e55661d2b4bd9bb15f3abca19be
+sha256      = 4cb73093734bb2778069921986e8f26e240167c3042f029e486f4e6aabf0c3c9
 # What Voidix's apps need, and the libraries that Chromium, Spotify and CurseForge expect from the system: they are not
 # packages any more that could say so themselves.
-needs       = voidix-desktop inter-font libwayland libxcb poppler libjpeg-turbo libwebp libva alsa-lib ffmpeg taglib gcc-libs mbedtls ca-certificates at-spi2-core brotli cairo dav1d dbus double-conversion expat flac fontconfig freetype glib gtk3 harfbuzz highway intel-media-driver libX11 libXcomposite libXdamage libXext libXfixes libXrandr libcups libdrm libffi libjpeg8 libudev-zero libxkbcommon libxml2 libxshmfence mesa minizip nspr nss openh264 opus pango simdutf sqlite tzdata zlib zstd-libs xwayland
+needs       = voidix-desktop inter-font libwayland libxcb poppler libjpeg-turbo libwebp libva alsa-lib ffmpeg taglib gcc-libs mbedtls ca-certificates at-spi2-core brotli cairo dav1d dbus double-conversion expat flac fontconfig freetype glib gtk3 harfbuzz highway libX11 libXcomposite libXdamage libXext libXfixes libXrandr libcups libdrm libffi libjpeg8 libudev-zero libxkbcommon libxml2 libxshmfence mesa minizip nspr nss openh264 opus pango simdutf sqlite tzdata zlib zstd-libs xwayland
 build-needs = mistral util-linux util-linux-libs libva libinput libevdev mtdev libudev-zero libwayland libffi expat zlib bzip2-libs mesa libdrm libpciaccess zstd libxcb libXau libXdmcp libX11 libXext libXfixes libxshmfence libXxf86vm cairo pixman freetype fontconfig libXrender glib pcre2 libpng libjpeg-turbo libwebp lcms2 alsa-lib ffmpeg lame taglib signalsmith-linear gcc-libs
