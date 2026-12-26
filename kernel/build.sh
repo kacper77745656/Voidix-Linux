@@ -27,7 +27,6 @@ LINUX=linux-7.3.5
 DEVICE=$1 LIST=$2 EXTRA=$3 OUT=$4
 DEVICES=${DEVICES:-$REPO/devices}
 FW=$WORK/firmware/$DEVICE
-KSRC=$WORK/kernel-src/$LINUX
 KOBJ=$WORK/kernel-obj/$DEVICE${KERNEL_VARIANT:+-$KERNEL_VARIANT}
 TARGET=x86_64-voidix-linux-gnu
 if [ -n "${TOOLS:-}" ]; then
@@ -38,22 +37,7 @@ else export PATH=$WORK/sysroot/tools/bin:$PATH; fi
 export SOURCE_DATE_EPOCH=1760400000 LC_ALL=C TZ=UTC
 export KBUILD_BUILD_TIMESTAMP="@1760400000" KBUILD_BUILD_USER=voidix KBUILD_BUILD_HOST=voidix
 
-# Patched source tree, re-made only when the tarball or patches change
-# (so small changes rebuild incrementally instead of from scratch).
-# (The version is part of the stamp: a new kernel with the same patches must be unpacked and patched afresh. Until 7.3.5
-# (2026-11-20) the stamp read a .tar.xz.sig file that never existed, so only the patches counted.)
-STAMP=$( (echo "$LINUX"; cat "$REPO"/kernel/patches/*.patch) 2>/dev/null | sha256sum | cut -c1-16)
-if [ "$(cat "$WORK/kernel-src/.stamp" 2>/dev/null)" != "$STAMP" ]; then
-	rm -rf "$WORK/kernel-src" "$WORK"/kernel-obj/"$DEVICE"*
-	mkdir -p "$WORK/kernel-src"
-	tar -C "$WORK/kernel-src" -xf "$WORK/sources/$LINUX.tar.xz"
-	for p in "$REPO"/kernel/patches/*.patch; do
-		[ -e "$p" ] || continue
-		echo "== patch $(basename "$p")"
-		patch -d "$KSRC" -p1 --quiet < "$p"
-	done
-	echo "$STAMP" > "$WORK/kernel-src/.stamp"
-fi
+. "$REPO/kernel/source.sh"
 mkdir -p "$KOBJ"
 
 # Command line: base + device + caller's extra options.

@@ -14,12 +14,13 @@ pc() {      # NAME PROCESSOR DRIVER...
 	local n=$1 cpu=$2 S=$T/$1 G g DB bad='' out; shift 2
 	mkdir -p "$S" "$T/$n.pc"; cp -a "$STICK/system/." "$S/"
 	for m in "$@"; do echo "$m x"; done > "$T/$n.pc/modules"
-	PATH=$STICK/kit/tools/bin:$PATH sh "$STICK/kit/repo/install/tailor.sh" "$S" "$S/var/lib/vx/generations/1" "$T/$n.pc" > "$T/$n.tailor" 2>&1 || bad="the Installer's fitting failed"
+	CPU=$cpu PATH=$STICK/kit/tools/bin:$PATH sh "$STICK/kit/repo/install/tailor.sh" "$S" "$S/var/lib/vx/generations/1" "$T/$n.pc" > "$T/$n.tailor" 2>&1 || bad="the Installer's fitting failed"
 	rmdir "$S/usr"; ln -s var/lib/vx/generations/1 "$S/usr"
 	sed "s,^D=/run/vupdate-first,D=$T/$n.first,; s,--proto =https --proto-redir =https,,; s,^\[ ! -x /usr/bin/vupdate \] || .*,,; s,-d /var/lib/vx/generations,-d $S/var/lib/vx/generations," "$U/first" > "$T/$n.sh"
 	env="VUPDATE_ROOT=$S VUPDATE_BASE=file://$T/net VUPDATE_CPU=$cpu SYS=$T/sys CMDLINE=quiet"
 	out=$(env $env sh "$T/$n.sh" 2>&1) || bad="$bad $(tail -n 1 <<< "$out")"
-	g=$(sed -n 's/^current = //p' "$S/var/lib/vx/boot"); [ "$g" = 2 ] || bad="$bad; no new system version"
+	# (A stick of the same version has nothing to update, with the programs for this processor on it.)
+	g=$(sed -n 's/^current = //p' "$S/var/lib/vx/boot"); [ "$g" = 2 ] || [[ $out = *"is up to date ($name)"* ]] || bad="$bad; no new system version"
 	G=$S/var/lib/vx/generations/$g DB=$S/var/lib/vx/generations/$g/lib/vx/db
 	for p in $(grep -h '^needs = ' "$DB"/*/meta | sed 's/^needs = //' | sort -u); do [ -d "$DB/$p" ] || bad="$bad; $p is needed and missing"; done
 	rm "$S/usr"; ln -s "var/lib/vx/generations/$g" "$S/usr"

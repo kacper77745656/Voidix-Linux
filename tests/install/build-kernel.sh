@@ -12,8 +12,8 @@ export WORK=$T/work
 mkdir -p "$WORK/sources" "$T/profile/testpc"
 ln -s "$TAR" "$WORK/sources/linux-7.3.5.tar.xz"
 printf 'Module Size Used by\nxe 1 0\niwlwifi 1 0\niwlmvm 1 0\nnvme 1 0\nxhci_pci 1 0\n' > "$T/lsmod"
-ALSO="$R/kernel/base.config $R/install/common-intel.config" sh "$R/install/make-config.sh" "$KSRC" "$T/lsmod" "$T/frag" || exit 1
-{ cat "$R/install/common-intel.config" "$T/frag"; echo "CONFIG_NR_CPUS=$(nproc)"; } > "$T/profile/testpc/kernel.config"
+ALSO="$R/kernel/base.config $R/install/common.config $R/install/common-intel.config" sh "$R/install/make-config.sh" "$KSRC" "$T/lsmod" "$T/frag" || exit 1
+{ cat "$R/install/common.config" "$R/install/common-intel.config" "$T/frag"; echo "CONFIG_NR_CPUS=$(nproc)"; } > "$T/profile/testpc/kernel.config"
 start=$(date +%s)
 sh "$R/install/build-kernel.sh" "$T/profile/testpc" "$VUN" 00000000-0000-0000-0000-000000000000 "$T/out/BOOTX64.EFI" || { echo "FAIL the build stopped"; exit 1; }
 secs=$(( $(date +%s) - start ))

@@ -38,7 +38,7 @@ Programs are compiled for x86-64-v3 (`devices/generic/build.conf`).
 ## Making a stick
 
 ```
-python3 install/live-config.py KERNEL-SOURCE OUT kernel/base.config install/common-intel.config install/live.config   the stick's kernel options
+python3 install/live-config.py KERNEL-SOURCE OUT kernel/base.config install/common.config install/common-intel.config install/live.config   the stick's kernel options
 sh install/build-any.sh RECIPE...                 packages that any PC can run
 sh install/build-graphics.sh                      Mesa for one graphics maker each (tailor.sh)
 sh install/live-firmware.sh ...                   firmware of all PCs

@@ -10,7 +10,7 @@
 #   tuned = FOLDER NAME...           packages for every kind of processor in devices/generic/processors, from FOLDER/KIND (install/build-tuned.sh)
 #   add = NAME                       a package that computers do not have yet
 #   remove = NAME                    a package that goes
-#   kernel = NAME FILE               a new kernel: the kit of kit/make-kernel-kit.sh. NAME has to be new for each kernel
+#   kernel = FILE                    a new kernel: the kit of kit/make-kernel-kit.sh. Once an update had one, every later list has it too
 #   kernel-source = FILE URL         Linux itself: the file here (for its checksum) and where computers get it
 # A computer with an older version gets only this list, so a list has every package that changed since the first one (m104).
 # ME: the device whose own versions must be in the list (default: this computer's, if its packages are made for it).
@@ -73,10 +73,10 @@ make_update() {
 				packages "cpu:$cpu" "$from/$cpu" "$@"
 			done < <(grep -v '^#' "$PROCESSORS") ;;
 		kernel)
-			file=kernel-$1.tar.zst; cp "$2" "$D/$file"
-			version=$(tar --zstd -xOf "$2" repo/kernel/build.sh | sed -n 's/^LINUX=linux-//p')
-			[ -n "$version" ] || die "$2 is not a kernel kit"
-			echo "kernel = $1 $version $(stat -c %s "$2") $(sum "$2") $NAME/$file" >> "$D/index" ;;
+			kname=$(tar --zstd -xOf "$1" repo/kernel/NAME) version=$(tar --zstd -xOf "$1" repo/kernel/build.sh | sed -n 's/^LINUX=linux-//p')
+			[ -n "$version" ] && [ "${kname%-*}" = "$version" ] || die "$1 is not a kernel kit"
+			file=kernel-$kname.tar.zst; cp "$1" "$D/$file"
+			echo "kernel = $kname $version $(stat -c %s "$1") $(sum "$1") $NAME/$file" >> "$D/index" ;;
 		kernel-source) echo "kernel-source = $(stat -c %s "$1") $(sum "$1") $2" >> "$D/index" ;;
 		*) die "$list: what is $key?" ;;
 		esac
@@ -129,14 +129,27 @@ check_update() {
 	echo "check OK: $(grep -c '^package = ' "$D/index") packages$(sed -n 's/^kernel = \([^ ]*\) \([^ ]*\) .*/, kernel \1 (\2)/p' "$D/index")"
 }
 
+# Computers take a kernel only when its name is newer. $1: the kernel line that is out (may be empty), $2: the one of this update.
+newer_kernel() {
+	[ -n "$1" ] || return 0
+	[ -n "$2" ] || die "the update before this one has a kernel (${1%% *}), so this list needs that one or a newer one"
+	case $(vx vercmp "${2%% *}" "${1%% *}") in
+	newer) ;;
+	same) [ "$(cut -d' ' -f4 <<< "$1")" = "$(cut -d' ' -f4 <<< "$2")" ] || die "the kernel kit is another one than the one that is out as ${1%% *}, but has the same name: use that file, or commit the changes and make it again" ;;
+	*) die "the kernel ${2%% *} is older than the one that is out (${1%% *})" ;;
+	esac
+}
+
 publish_update() {
 	check_update
 	bash "$R/tests/update/pc-kinds.sh" "$D" || die "this update does not install on every kind of PC"
 	git -C "$R" fetch -q origin main
 	[ -z "$(git -C "$R" status --porcelain)" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$R" rev-parse origin/main)" ] ||
 		die "commit and push the sources of this update first"
-	last=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null | sed -n 's/^serial = //p' || :)
+	out=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null || :)
+	last=$(sed -n 's/^serial = //p' <<< "$out")
 	[ "$(sed -n 's/^serial = //p' "$D/index")" -gt "${last:-0}" ] || die "a newer update is out already: make this one again"
+	newer_kernel "$(sed -n 's/^kernel = //p' <<< "$out")" "$(sed -n 's/^kernel = //p' "$D/index")"
 	gh release view "$NAME" -R "$REPO" > /dev/null 2>&1 && die "the release $NAME is there already"
 	{ sed -n 's/^news = /- /p' "$D/index"; echo; echo "In Voidix: Settings, System, Updates, or \`vupdate\` in Terminal."
 		printf '\nA Voidix that has no Updates page yet (up to m104), once in Terminal:\n```\ncurl -fsSL https://github.com/%s/releases/latest/download/first | sh\n```\n' "$REPO"; } > "$OUT/$NAME.notes"

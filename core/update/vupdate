@@ -88,7 +88,8 @@ hardware() {
 			case " $others " in *" $cpu "*) echo "cpu:$kind" ;; esac
 		done
 	fi
-	case $(cat "$SYS/class/dmi/id/product_name" 2>/dev/null) in 940XHA*) echo dev:galaxybook5pro ;; esac
+	# One very computer with versions of its own. Its kernel has no class/dmi, but the firmware's table itself (only root can read it).
+	if cat "$SYS/class/dmi/id/product_name" "$SYS/firmware/dmi/tables/DMI" 2>/dev/null | grep -aq 940XHA; then echo dev:galaxybook5pro; fi
 	for d in "$SYS"/bus/pci/devices/*; do
 		read -r class 2>/dev/null < "$d/class" || continue
 		case $class in 0x03*) basename "$(readlink "$d/driver" 2>/dev/null)" ;; esac
@@ -162,11 +163,13 @@ make_plan() {
 	programs=$(wc -l < "$RUN/plan")
 	size=$(awk -F "$T" '{ s += $1 } END { print s + 0 }' "$RUN/plan")
 	# kernel = NAME VERSION SIZE SHA256 PATH     the kernel kit;     kernel-source = SIZE SHA256 URL     Linux itself
+	# NAME tells how new it is (kernel/name.sh). A stick may have brought a newer kernel than the one in the list.
 	kernel=no
 	key kernel > "$RUN/kernel"
 	if [ -s "$RUN/kernel" ] && [ -s "$R/var/lib/voidix/pc/kernel.config" ]; then
 		read -r kname kversion kbytes ksum kpath < "$RUN/kernel"
-		if [ "$kname" != "$(cat "$STORE/kernel" 2>/dev/null)" ] && [ "$kname" != "$(sed -n 's/^name = //p' "$STORE/kernel-trial" 2>/dev/null)" ]; then
+		have=$(cat "$STORE/kernel" 2>/dev/null)
+		if { [ -z "$have" ] || [ "$(vx vercmp "$kname" "$have")" = newer ]; } && [ "$kname" != "$(sed -n 's/^name = //p' "$STORE/kernel-trial" 2>/dev/null)" ]; then
 			if [ "$kname" = "$(sed -n 's/^name = //p' "$STORE/kernel-failed" 2>/dev/null)" ]; then
 				note="The new kernel ($kversion) was tried on this computer, but $(sed -n 's/^why = //p' "$STORE/kernel-failed"). The old one stays."
 			else
@@ -344,12 +347,13 @@ install_kernel() {
 		rm -f "$ESP/EFI/voidix/next.efi"; esp_close
 		fail "The new kernel could not be set up for the next start. The programs are updated, the kernel is not."
 	}
-	printf 'name = %s\nversion = %s\nsum = %s\ngraphics = %s\nnetwork = %s\n' "$kname" "$kversion" "$(sha256sum < "$new" | cut -c1-64)" "$(cards 0x03)" "$(cards 0x02)" > "$STORE/kernel-trial"
+	printf 'name = %s\nversion = %s\nsum = %s\ngraphics = %s\nnetwork = %s\nsound = %s\n' "$kname" "$kversion" "$(sha256sum < "$new" | cut -c1-64)" \
+		"$(cards 0x03)" "$(cards 0x02)" "$(cards 0x04)" > "$STORE/kernel-trial"
 	sync -f "$STORE/kernel-trial"
 	esp_close
 }
 
-# How many graphics (0x03) or network (0x02) cards have a driver.
+# How many graphics (0x03), network (0x02) or sound (0x04) cards have a driver.
 cards() {
 	for d in "$SYS"/bus/pci/devices/*; do
 		c=; read -r c 2>/dev/null < "$d/class"
@@ -377,11 +381,12 @@ keep_kernel() {
 	trial=$STORE/kernel-trial
 	[ -f "$trial" ] || return 0
 	kname=$(sed -n 's/^name = //p' "$trial") sum=$(sed -n 's/^sum = //p' "$trial")
-	graphics=$(sed -n 's/^graphics = //p' "$trial") network=$(sed -n 's/^network = //p' "$trial")
+	graphics=$(sed -n 's/^graphics = //p' "$trial") network=$(sed -n 's/^network = //p' "$trial") sound=$(sed -n 's/^sound = //p' "$trial")
 	if [ "$(arg voidix.kernel)" != "$kname" ]; then why="it did not start"
 	elif ! desktop_up; then why="the desktop did not appear with it"
 	elif [ "$(cards 0x03)" -lt "${graphics:-0}" ]; then why="it had no driver for the graphics card"
 	elif [ "$(cards 0x02)" -lt "${network:-0}" ]; then why="it had no driver for the network card"
+	elif [ "$(cards 0x04)" -lt "${sound:-0}" ]; then why="it had no driver for the sound card"
 	else why=
 	fi
 	esp_open || { echo "vupdate: the boot partition could not be opened" >&2; return 1; }

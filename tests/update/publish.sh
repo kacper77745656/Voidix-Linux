@@ -37,6 +37,27 @@ printf 'kind3\n' >> "$T/processors"; has "$(l "packages = - $T/generic base" "tu
 has "$(l "packages = - $T/generic nothing")" "no package nothing" "a package that is not there"
 has "$(l "pakages = - $T/generic base")" "what is pakages?" "a word that it does not know"
 has "$(K=$T/other l "packages = - $T/generic tool")" "the key does not belong" "another key"
+
+# ---- a new kernel. Its name comes with its kit. publish_update itself needs the internet, so only its rule is tried here.
+kit() { mkdir -p "$T/kk/repo/kernel"; echo "$1" > "$T/kk/repo/kernel/NAME"; echo "LINUX=linux-$2" > "$T/kk/repo/kernel/build.sh"; tar -C "$T/kk" --zstd -cf "$T/kk.tar.zst" repo; }
+two="packages = - $T/generic base"; three="packages = dev:laptop9 $T/laptop9 base"
+kit 9.9-202612262130 9.9; echo source > "$T/linux-9.9.tar.xz"
+out=$(l "$two" "$three" "kernel = $T/kk.tar.zst" "kernel-source = $T/linux-9.9.tar.xz https://example.org/linux-9.9.tar.xz")
+has "$out" "2 packages, kernel 9.9-202612262130 (9.9)" "a kernel with the name out of its kit"
+has "$(cat "$T/out/u1/index")" "u1/kernel-9.9-202612262130.tar.zst" "and a file name of its own"
+has "$(l "$two" "$three" "kernel = $T/kk.tar.zst")" "a kernel needs its kernel-source" "a kernel without Linux itself"
+kit 9.8-202612262130 9.9; has "$(l "$two" "$three" "kernel = $T/kk.tar.zst")" "is not a kernel kit" "a name that does not fit the Linux inside"
+eval "$(sed -n '/^die() /p; /^newer_kernel() {/,/^}/p' "$R0/kit/publish-update.sh")"
+rule() { (newer_kernel "$1" "$2") 2>&1 && echo fine; }
+has "$(rule "" "")" fine "no kernel yet"
+has "$(rule "" "9.9-5 9.9 10 aa u")" fine "the first kernel"
+has "$(rule "9.9-5 9.9 10 aa u" "9.9-6 9.9 10 bb u")" fine "a newer kernel"
+has "$(rule "9.9-5 9.9 10 aa u" "9.9-5 9.9 10 aa v")" fine "the same kernel again"
+has "$(rule "9.9-5 9.9 10 aa u" "")" "needs that one or a newer one" "the kernel of the update before is missing"
+has "$(rule "9.9-5 9.9 10 aa u" "9.9-4 9.9 10 bb u")" "is older than the one that is out" "an older kernel"
+has "$(rule "9.9-5 9.9 10 aa u" "9.9-5 9.9 10 bb u")" "but has the same name" "another kernel with the same name"
+
+# ---- after signing
 l "packages = - $T/generic base tool" "packages = dev:laptop9 $T/laptop9 base tool" > /dev/null
 cp -a "$T/out/u1" "$T/out/u2"; echo x >> "$T/out/u2/base-2-1.vx"; has "$(p check u2)" "does not match the list" "a file that changed after signing"
 cp -a "$T/out/u1" "$T/out/u3"; echo "add = siups" >> "$T/out/u3/index"; has "$(p check u3)" "the signature is wrong" "a list that changed after signing"

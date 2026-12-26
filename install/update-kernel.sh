@@ -3,6 +3,8 @@
 # kernel kit (kit/make-kernel-kit.sh); vupdate starts it and puts the result on the boot partition. Changes nothing itself.
 #   usage: sh KIT/repo/install/update-kernel.sh WORK VUNLOCK KERNEL-SOURCE NAME FROM TO      result: WORK/out/BOOTX64.EFI
 # Prints on descriptor 3 what vupdate shows: progress PERCENT (FROM to TO), heat DEGREES [paused], failed TEXT.
+# Which options it gets is worked out afresh from the drivers that the installer saw at work (install/options.sh), so what Voidix has
+# learned since then reaches this PC too.
 # The kernel is for the disk and the boot partition of the running system. NAME is on its command line (voidix.kernel=), so that vupdate
 # can tell after the restart whether it is this one that runs.
 set -u
@@ -26,7 +28,7 @@ trap 'exit 1' INT TERM HUP
 die() { echo "FAILED: $1"; tell "failed $1"; exit 1; }
 arg() { for a in $CMDLINE; do case $a in "$1"=*) echo "${a#*=}";; esac; done; }
 
-[ -s "$PC/kernel.config" ] || die "This computer has no record of its hardware, so no kernel can be built for it."
+[ -s "$PC/modules" ] || [ -s "$PC/kernel.config" ] || die "This computer has no record of its hardware, so no kernel can be built for it."
 UUID=$(arg voidix.disk) ESPID=$(arg voidix.esp)
 [ -n "$UUID" ] && [ -n "$ESPID" ] || die "This Voidix was not started from its own disk."
 PROFILE=$W/profile/thispc FW=$W/firmware/thispc
@@ -34,14 +36,40 @@ mkdir -p "$PROFILE" "$FW" "$W/out" "$W/sources" "$W/tmp"
 cp "$PC"/* "$PROFILE/" || die "The record of this computer's hardware could not be read."
 grep -v '^voidix\.kernel=' "$PC/cmdline" > "$PROFILE/cmdline"
 echo "voidix.kernel=$NAME" >> "$PROFILE/cmdline"
-# Its firmware: the files that the installer kept in the system, and the processor's own update out of the kit.
-[ ! -d "$R/usr/lib/firmware" ] || cp -a "$R/usr/lib/firmware/." "$FW/" || die "The firmware could not be copied. Is the disk full?"
-sed -n 's/^ucode //p' "$PROFILE/firmware.list" | while read -r u; do
-	mkdir -p "$FW/$(dirname "$u")"
-	cp "$KIT/firmware/$u" "$FW/$u" || exit 1
-done || die "The kernel kit has no update for this processor."
 ln -sfn "$SOURCE" "$W/sources/$(sed -n 's/^LINUX=//p' "$KIT/repo/kernel/build.sh").tar.xz"
 export TMPDIR="$W/tmp" TOOLS="$KIT/tools"
+# Its firmware: the files that the installer kept in the system, and the processor's own update out of the kit.
+[ ! -d "$R/usr/lib/firmware" ] || cp -a "$R/usr/lib/firmware/." "$FW/" || die "The firmware could not be copied. Is the disk full?"
+(cd "$FW" && find . -type f) | sed 's/^\.\///' > "$W/firmware.names"
+
+fresh() {
+	[ -s "$PROFILE/modules" ] && [ -s "$KIT/stick.config" ] || return 1
+	PATH=$TOOLS/bin:$PATH CPATH=$TOOLS/include LIBRARY_PATH=$TOOLS/lib LD_LIBRARY_PATH=$TOOLS/lib \
+		setsid sh "$KIT/repo/install/options.sh" "$PROFILE" "$W" "$W/firmware.names" "$KIT/stick.config" &
+	BUILDER=$!
+	wait $BUILDER; rc=$?
+	BUILDER=
+	return $rc
+}
+if fresh; then
+	grep '=y$' "$PC/kernel.config" 2>/dev/null | sort > "$W/before"
+	grep '=y$' "$PROFILE/kernel.config" | sort > "$W/now"
+	echo "options that go: $(comm -23 "$W/before" "$W/now" | tr '\n' ' ')"
+	echo "options that come: $(comm -13 "$W/before" "$W/now" | tr '\n' ' ')"
+elif [ -s "$PC/kernel.config" ]; then
+	echo "the options could not be worked out afresh, so they are the ones from the installation and what every PC gets now"
+	vendor=intel; ! grep -q -E 'AuthenticAMD|HygonGenuine' "${PROC:-/proc}/cpuinfo" || vendor=amd
+	cat "$PC/kernel.config" "$KIT/repo/install/common.config" "$KIT/repo/install/common-$vendor.config" > "$PROFILE/kernel.config"
+	cp "$PC/firmware.list" "$PROFILE/firmware.list"
+else die "The options of the new kernel could not be worked out. The old one stays."
+fi
+sed 's/^ucode //' "$PROFILE/firmware.list" | while read -r u; do
+	[ -f "$KIT/firmware/$u" ] || { echo "no update for this processor: $u" >&2; continue; }
+	mkdir -p "$FW/$(dirname "$u")"
+	cp "$KIT/firmware/$u" "$FW/$u" && echo "ucode $u"
+done > "$PROFILE/firmware.list.new"
+mv "$PROFILE/firmware.list.new" "$PROFILE/firmware.list"
+FROM=$((FROM + 3)); progress "$FROM"
 build_cool "$FROM" "$TO" "$VUNLOCK" "$UUID" "$ESPID" || { tail -40 "$W/out/kernel-build.log"; die "The new kernel could not be built. The old one stays."; }
 firmware_inside || die "The new kernel lacks firmware that this computer needs. The old one stays."
 progress "$TO"

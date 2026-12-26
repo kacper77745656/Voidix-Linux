@@ -431,6 +431,7 @@ finish() {
 	rm -rf "$T/var/lib/voidix/pc"
 	cp -r "$PROFILE" "$T/var/lib/voidix/pc"
 	chmod -R go-w "$T/var/lib/voidix/pc"
+	[ ! -s "$KIT/repo/kernel/NAME" ] || cp "$KIT/repo/kernel/NAME" "$T/var/lib/voidix/kernel"      # an update builds only a newer one
 	if [ -f "$KIT/repo/install/tailor.sh" ]; then
 		sh "$KIT/repo/install/tailor.sh" "$T" "$G" "$PROFILE" || die "The system could not be fitted to this PC."
 	fi

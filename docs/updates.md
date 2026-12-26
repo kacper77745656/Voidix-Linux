@@ -29,7 +29,7 @@ It brings `vupdate` and installs the newest version. After the restart, use Sett
 
 ## Making an update
 1. Raise the versions of what changed, write `CHANGELOG.md`, build the packages: `install/build-any.sh` for every PC, then `install/build-tuned.sh` for each kind of processor, and `tools/voidix/stage-kit.sh` for the reference laptop.
-2. Write the list (`kit/publish-update.sh` explains it) with every package that changed since m104. For a new kernel, `kit/make-kernel-kit.sh` makes its kit.
+2. Write the list (`kit/publish-update.sh` explains it) with every package that changed since m104. For a new kernel, `kit/make-kernel-kit.sh` makes its kit (`kernel = FILE`). Its name comes from `kernel/name.sh`: Linux's version and the time of the last change to the kernel's sources. A PC builds only a kernel with a newer name, with options worked out afresh from its list of drivers (`install/options.sh`).
 3. `bash kit/publish-update.sh make NAME LIST` makes and signs it, and checks it. Nothing leaves the computer.
 4. `bash kit/publish-update.sh publish NAME` uploads it as a GitHub release, first as a draft, and downloads every file back.
 

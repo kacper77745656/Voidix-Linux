@@ -42,8 +42,9 @@ system() {
 	python3 -I "$R0/core/update/bootentry.py" --efivars "$T/vars" $PART > /dev/null
 }
 A=11111111-2222-3333-4444-555555555555; PART="--guid $A --part 1 --start 2048 --size 2097152"
-mkdir -p "$T/sys/bus/pci/devices/0" "$T/sys/bus/pci/drivers/amdgpu" "$T/lib"
+mkdir -p "$T"/sys/bus/pci/devices/{0,1} "$T"/sys/bus/pci/drivers/{amdgpu,snd_hda_intel} "$T/lib"
 echo 0x030000 > "$T/sys/bus/pci/devices/0/class"; ln -s ../../drivers/amdgpu "$T/sys/bus/pci/devices/0/driver"
+echo 0x040300 > "$T/sys/bus/pci/devices/1/class"; ln -s ../../drivers/snd_hda_intel "$T/sys/bus/pci/devices/1/driver"
 openssl genpkey -algorithm ed25519 -out "$T/key" 2>/dev/null; openssl pkey -in "$T/key" -pubout -out "$T/lib/update.pub"; openssl genpkey -algorithm ed25519 -out "$T/other" 2>/dev/null
 cp "$R0/core/update/bootentry.py" "$T/lib/"
 
@@ -118,7 +119,9 @@ mkdir -p "$T/sys/class/dmi/id"; echo 940XHA-KG2UK > "$T/sys/class/dmi/id/product
 system; { base; line "$T/p/galaxybook5pro/quick-1-1.vx" quick-1.own.vx "quick 1-1 dev:galaxybook5pro"; line "$T/p/amdonly/mesa-2-1.vx" both.vx "quick 1-1 cpu:zen9,gpu:amd"; } | index 2; v install > /dev/null
 same "$(t quick)" "1-galaxybook5pro" "a computer with versions of its own gets those, not the ones of its processor"
 ln -sfn "var/lib/vx/generations/$(cur)" "$S/usr"; same "$(v check | tail -1)" "Voidix is up to date (m2)." "and keeps them"
-rm -r "$T/sys/class"
+rm -r "$T/sys/class"; mkdir -p "$T/sys/firmware/dmi/tables"; printf 'x\0MAKER\000940XHA-KG2UK\0y' > "$T/sys/firmware/dmi/tables/DMI"
+same "$(v check | tail -1)" "Voidix is up to date (m2)." "also when only the firmware's own table names it"
+rm -r "$T/sys/firmware"; has "$(v check)" "1 program" "(on another computer it would be offered)"
 
 # ---- what must not work
 system; base | index 3 "$T/other"; has "$(v install)" "not signed by Voidix" "a list with another signature"
@@ -139,7 +142,7 @@ same "$(grep -c 'cut-base.vx bytes=[1-9]' "$W.log")" 1 "from where it stopped"
 
 # ---- a new kernel. The real update-kernel.sh, with a compiler that only pretends.
 K=$T/kit; mkdir -p "$K/repo/install" "$K/repo/kernel" "$K/firmware/amd-ucode" "$K/tools/bin"
-cp "$R0/install/update-kernel.sh" "$R0/install/cool.sh" "$K/repo/install/"; echo LINUX=linux-9.9 > "$K/repo/kernel/build.sh"; echo u > "$K/firmware/amd-ucode/u.bin"
+cp "$R0/install/update-kernel.sh" "$R0/install/cool.sh" "$R0"/install/common*.config "$K/repo/install/"; echo LINUX=linux-9.9 > "$K/repo/kernel/build.sh"; echo u > "$K/firmware/amd-ucode/u.bin"
 cat > "$K/repo/install/build-kernel.sh" <<'B'
 [ "$(cat "$2")" = "unlock 2" ] || [ "$(cat "$2")" = unlock ] || exit 1
 [ "$3 $5" = "0-0 1234-ABCD" ] && [ -f "$WORK/firmware/thispc/amd-ucode/u.bin" ] && [ -s "$WORK/sources/linux-9.9.tar.xz" ] || exit 1
@@ -147,7 +150,13 @@ cat > "$K/repo/install/build-kernel.sh" <<'B'
 mkdir -p "$(dirname "$4")/initramfs"; echo "file /usr/lib/firmware/amdgpu/navi10_sos.bin x 0644 0 0" > "$(dirname "$4")/initramfs/initramfs.list"
 for i in 1 2 3; do echo "  CC      x$i.o"; sleep 0.4; done > "$(dirname "$4")/kernel-build.log"
 echo "second kernel: $(tr '\n' ' ' < "$1/cmdline")" > "$4"
+cp "$1/kernel.config" "$WORK/../../built.config"; cp "$1/firmware.list" "$WORK/../../built.firmware"
 B
+cat > "$K/repo/install/options.sh" <<'B'
+[ "$(cat "$1/modules")" = "Module amdgpu" ] && [ "$(cat "$3")" = amdgpu/navi10_sos.bin ] && [ "$(cat "$4")" = "all drivers" ] && [ "$TOOLS" ] && [ -s "$2/sources/linux-9.9.tar.xz" ] || exit 1
+echo CONFIG_FRESH=y > "$1/kernel.config"; printf 'ucode amd-ucode/u.bin\nucode amd-ucode/not-there.bin\n' > "$1/firmware.list"
+B
+echo "all drivers" > "$K/stick.config"
 tar -C "$K" -cf "$T/kernel-kit.tar" .; echo source > "$W/download/u/linux-9.9.tar.xz"
 kernel() {
 	cp "$T/kernel-kit.tar" "$W/download/u/"
@@ -167,6 +176,8 @@ out=$(v check); has "$out" "4 programs and a new kernel, 9.9." "a new kernel is 
 out=$(v install); has "$out" "It starts at the next restart" "programs and kernel installed"
 same "$(cat "$T/esp/EFI/BOOT/BOOTX64.EFI"; cat "$T/esp/EFI/voidix/next.efi")" "$(printf 'first kernel\nsecond kernel: quiet voidix.kernel=k9 ')" "the old kernel is still the normal one"
 same "$(menu)" "Voidix / Voidix (new kernel)" "the PC starts the new one once"
+built() { cat "$S/var/cache/voidix-update/built.config"; }
+same "$(built | head -1) $(built | grep -c -x -e CONFIG_EFI_DXE_MEM_ATTRIBUTES=y -e CONFIG_MITIGATION_RETBLEED=y)" "CONFIG_DRM_AMDGPU=y 2" "no list of drivers: the options of the installation, and what every PC gets now"
 same "$(v check | tail -1)" "Voidix m10 is installed. It starts at the next restart." "it is not offered a second time"
 cp -a "$S" "$T/root3"; cp -a "$T/esp" "$T/esp3"; cp -a "$T/vars" "$T/vars3"; cp -a "$S" "$T/root2"; cp -a "$T/esp" "$T/esp2"; cp -a "$T/vars" "$T/vars2"
 CMD="quiet voidix.kernel=k9" v started > /dev/null
@@ -186,8 +197,18 @@ bad_start() {          # WHAT-IT-SAYS NAME: the new kernel runs, and the code on
 	has "$(v check)" "$1" "$2: it says so"
 }
 mv "$T/sys/bus/pci/devices/0/driver" "$T/driver"; bad_start "it had no driver for the graphics card" "no graphics driver"; mv "$T/driver" "$T/sys/bus/pci/devices/0/driver"
+mv "$T/sys/bus/pci/devices/1/driver" "$T/driver"; bad_start "it had no driver for the sound card" "no sound driver"; mv "$T/driver" "$T/sys/bus/pci/devices/1/driver"
 ( sleep 0.8; echo 78 > "$T/vcomp" ) & HOLD=2 bad_start "the desktop did not appear with it" "a desktop that stops again"; wait $!; echo 77 > "$T/vcomp"
 rm "$T/root3/run/vshell/ctl"; bad_start "the desktop did not appear with it" "no desktop"
+
+# The options are worked out afresh from the list of drivers. A kernel is new only when its name is newer than the one that the PC has.
+system; echo "Module amdgpu" > "$S/var/lib/voidix/pc/modules"; echo 9.9-202612262130 > "$S/var/lib/voidix/kernel"
+{ base; kernel 9.9-202612262130; } | index 11; has "$(v check)" "4 programs." "the kernel that the stick brought is not built again"
+{ base; kernel 9.9-202612262129; } | index 11; has "$(v check)" "4 programs." "nor an older one"
+{ base; kernel 9.9-202612262131; } | index 11; has "$(v install)" "It starts at the next restart" "a newer one is"
+same "$(built) $(cat "$S/var/cache/voidix-update/built.firmware")" "CONFIG_FRESH=y ucode amd-ucode/u.bin" "with options that are worked out afresh, and the processor updates that there are"
+system; echo "Module other" > "$S/var/lib/voidix/pc/modules"; { base; kernel k9; } | index 11; v install > /dev/null
+same "$(built | head -1)" "CONFIG_DRM_AMDGPU=y" "if that does not work: the options of the installation"
 system; { base; kernel k9; } | index 11; touch /run/vupdate-test-fail; out=$(v install); rm -f /run/vupdate-test-fail
 has "$out" "could not be built. The old one stays. The programs are updated." "a kernel that cannot be built"
 same "$(t base) $(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(ls "$T/esp/EFI") $(menu)" "2-generic first kernel BOOT Voidix / " "the boot partition was not touched"

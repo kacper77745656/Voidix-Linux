@@ -15,6 +15,8 @@ usage: parents.py KERNEL-SOURCE REFERENCE-CONFIG DRIVERS OUT [FRAGMENT...]
                     parents. Hidden options (no prompt: FB_CORE, CEC_CORE, ...) are left out: only another option can
                     select them, and they come on by themselves when one that is built in does.
   FRAGMENT          the other fragments the kernel is built from (kernel/base.config, the vendor set), in build order
+  MAYBE (environment) a fragment of wishes: the ones that come out as requested are written to OUT too, the others are named and left out
+  START (environment) what allnoconfig makes of the FRAGMENTs alone: the first look at what is missing, which saves a round
 Needs make, gcc, flex, bison on PATH (as install/make-config.sh does). Exits 1 when a driver option still does not come
 out as requested, naming it and its dependencies, so the installer stops before a kernel is built that would lack it
 (OUT is still written, for a look). COMPILE_TEST is never chosen as a parent: it only lets drivers for other machines be
@@ -53,12 +55,13 @@ for f in frags:
     base.update(read_frag(f))
 drivers_all = read_frag(drivers_path)
 drivers = {n: v for n, v in drivers_all.items() if n in syms and syms[n].has_prompt()}
+maybe = {n: v for n, v in read_frag(os.environ["MAYBE"]).items() if n not in base} if os.environ.get("MAYBE") else {}
 want = dict(base)
 want.update(drivers)
 work = tempfile.mkdtemp(prefix="parents.", dir=os.environ.get("TMPDIR", "/var/tmp"))
 
 
-def write_out(extra, own=()):
+def write_out(extra, own=(), wishes=()):
     with open(out_path, "w") as out:
         out.write("# Made by install/make-config.sh and install/parents.py: the drivers this PC loaded, built in.\n")
         for name in sorted(drivers):
@@ -70,11 +73,15 @@ def write_out(extra, own=()):
             out.write("# The drivers' own yes/no options that the kernel's authors have on (AMD's display part, for example).\n")
         for name in sorted(own):
             out.write("CONFIG_%s=y\n" % name)
+        if wishes:
+            out.write("# What fits this PC besides its drivers (install/fit.py).\n")
+        for name in sorted(wishes):
+            out.write("# CONFIG_%s is not set\n" % name if maybe[name] == "n" else "CONFIG_%s=%s\n" % (name, maybe[name]))
 
 
-def allnoconfig(extra, own=()):
+def allnoconfig(extra, own=(), wishes=()):
     """The kernel's own allnoconfig with the fragments and the parents found so far, as kernel/build.sh runs it."""
-    write_out(extra, own)
+    write_out(extra, own, wishes)
     allfrag = os.path.join(work, "all.frag")
     with open(allfrag, "w") as f:
         for path in frags + [out_path]:
@@ -146,7 +153,7 @@ def own_options(cur, have):
     while True:
         new = set()
         for name, s in syms.items():
-            if s.type != "bool" or name in out or name in want or not s.has_prompt() or not on_in_ref(name):
+            if s.type != "bool" or name in out or name in want or name in maybe or not s.has_prompt() or not on_in_ref(name):
                 continue
             if re.search(r"DEBUG|TEST|TRACE|INJECT|WERROR|EXPERT|_STATS$", name) or cur.get(name, "n") != "n":
                 continue
@@ -157,6 +164,17 @@ def own_options(cur, have):
         if not new:
             return out
         out |= new
+
+
+def parents_of(names, cur):
+    """The options that have to come on for these."""
+    new = set()
+    for name in names:
+        out = set()
+        needed(("sym", name), cur, out, set())
+        out.discard(name)
+        new |= out
+    return new
 
 
 def wrong(cur):
@@ -171,30 +189,42 @@ def wrong(cur):
 
 
 try:
-    extra = set()
+    start = kconfig.read_config(os.environ["START"]) if os.path.isfile(os.environ.get("START", "")) else {}
+    extra = parents_of([n for n in drivers if want[n] != "n"], start) - set(want) if start else set()
     for _round in range(ROUNDS):
         cur = allnoconfig(extra)
         bad = wrong(cur)
-        new = set()
-        for name in bad:
-            if want[name] == "n":
-                continue
-            out = set()
-            needed(("sym", name), cur, out, set())
-            out.discard(name)
-            new |= out - extra - set(want)
+        new = parents_of([n for n in bad if want[n] != "n"], cur) - extra - set(want)
         if not new:
             break
         extra |= new
-    own = set() if bad else own_options(cur, {n for n in drivers_all if cur.get(n) == "y"})
-    if own:
-        cur = allnoconfig(extra, own)
-        own = {n for n in own if cur.get(n) == "y"}       # one that cannot be on here is no loss
-        cur = allnoconfig(extra, own)
-        bad = wrong(cur)
-    write_out(extra, own)
-    print("parents: %d driver options (%d hidden ones left out), %d parents, %d options of theirs" % (
-        len(drivers), len(drivers_all) - len(drivers), len(extra), len(own)))
+    own = wishes = more = set()
+    if not bad:
+        # What may be left out: the drivers' own options and the wishes for this PC. The ones that do not come on are no loss, and if the
+        # rest does not come out as requested with them, it does without all of them.
+        own = own_options(cur, {n for n in drivers_all if cur.get(n) == "y"})
+        wishes = {n for n in maybe if n in syms}
+        for _round in range(ROUNDS):
+            cur = allnoconfig(extra | more, own, wishes)
+            off = {n for n in wishes if cur.get(n, "n") != maybe[n]}
+            new = parents_of([n for n in off if maybe[n] == "y"], cur) - extra - more - own - set(want) - set(maybe)
+            if not new:
+                break
+            more = more | new
+        out = {n for n in own if cur.get(n) != "y"}
+        if out or off:
+            own, wishes = own - out, wishes - off
+            cur = allnoconfig(extra | more, own, wishes)
+        if wrong(cur) or any(cur.get(n) != "y" for n in own) or any(cur.get(n, "n") != maybe[n] for n in wishes):
+            print("parents: the drivers' own options and what fits this PC do not go together with the rest, so it does without them",
+                  file=sys.stderr)
+            own = wishes = more = set()
+        extra |= more
+    if set(maybe) - wishes:
+        print("parents: left out: " + " ".join(sorted(set(maybe) - wishes)))
+    write_out(extra, own, wishes)
+    print("parents: %d driver options (%d hidden ones left out), %d parents, %d options of theirs, %d wishes" % (
+        len(drivers), len(drivers_all) - len(drivers), len(extra), len(own), len(wishes)))
     if bad:
         for name in bad:
             deps = " || ".join("(%s)" % kconfig.show(n.dep()) for n in syms[name].nodes)

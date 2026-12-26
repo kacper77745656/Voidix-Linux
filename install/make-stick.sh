@@ -15,7 +15,8 @@ R=$(cd "$(dirname "$0")/.." && pwd)
 W=${LIVEWORK:-/var/tmp/live}
 S=$W/stick G=var/lib/vx/generations/1
 KB=${KB:-/var/tmp/kb}
-KSRC=${KSRC:-$KB/kernel-src/linux-7.3.5}
+LINUX=$(sed -n 's/^LINUX=//p' "$R/kernel/build.sh")
+KSRC=${KSRC:-$KB/kernel-src/$LINUX}
 GEN=${GEN:-/var/lib/vx/generations/$(sed -n 's/^current *= *//p' /var/lib/vx/boot)}
 DROP=${DROP:-siups homelab-launcher vmedia-local firmware-galaxybook5pro}     # the packages of the computer it is made on
 OWNAPPS="writer spreadsheet database image pdf vmedia vmusic snipping mistral"
@@ -23,7 +24,9 @@ say() { echo "== $*"; }
 die() { echo "STOPPED: $*" >&2; exit 1; }
 
 # Packages that must come from any/: the laptop's own would run on the laptop only.
-NEED="mesa libdrm libelf gcc python perl poppler ffmpeg cairo freetype libpng libwebp opus dav1d openh264 voidix-core voidix-desktop voidix-apps voidix-release"
+NEED="mesa libdrm libelf gcc python perl poppler ffmpeg cairo freetype libpng libwebp opus dav1d openh264 vx voidix-core voidix-desktop voidix-apps voidix-release"
+# Voidix's own programs, which the stick also has for every kind of processor (install/build-tuned.sh with these names).
+TUNED=${TUNED-vx voidix-core voidix-desktop voidix-apps}
 
 cmd_system() {
 	T=$S/system
@@ -124,15 +127,25 @@ cmd_app() {
 
 cmd_kit() {
 	K=$S/kit
-	rm -rf "${K:?}"; mkdir -p "$K/repo" "$K/work/sources" "$K/tools" "$K/graphics"
+	sh "$R/install/stick-config.sh" "$W/k/.config" || die "the stick's kernel is older than what the PCs' kernels are made from"
+	rm -rf "${K:?}"; mkdir -p "$K/repo" "$K/work/sources" "$K/tools" "$K/graphics" "$K/programs"
 	for v in intel amd nvidia; do [ ! -d "$W/graphics/$v" ] || cp -a "$W/graphics/$v" "$K/graphics/"; done      # tailor.sh
+	for c in $(sed -n 's/^\([a-z][^ ]*\).*/\1/p' "$R/devices/generic/processors"); do                             # tailor.sh, too
+		mkdir "$K/programs/$c"
+		for p in $TUNED; do
+			m=$S/system/$G/lib/vx/db/$p/meta          # exactly the version that the system on the stick has
+			f=$c/$p-$(sed -n 's/^version = //p' "$m")-$(sed -n 's/^release = //p' "$m").vx
+			cp "$W/any/$f" "$K/programs/$c/" || die "$f is missing (sh install/build-tuned.sh $TUNED). Without them: TUNED= in front of this command"
+		done
+	done
 	[ ! -d "$S/system" ] || du -sk "$S/system" | cut -f1 > "$S/system.kb"                                     # vinstall's progress
 	for d in install kernel image devices; do cp -a "$R/$d" "$K/repo/"; done
 	rm -rf "$K/repo/install/recipes" "$K/repo/install/__pycache__"
-	cp "$KB/sources/linux-7.3.5.tar.xz" "$K/work/sources/"
+	sh "$R/kernel/name.sh" > "$K/NAME"; mv "$K/NAME" "$K/repo/kernel/NAME"
+	cp "$KB/sources/$LINUX.tar.xz" "$K/work/sources/"
 	for d in bin include lib share; do cp -a "$KB/tools/$d" "$K/tools/"; done
 	chown -R 0:0 "$K"
-	say "kit: $(du -sm "$K" | cut -f1) MB"
+	say "kit: $(du -sm "$K" | cut -f1) MB, kernel $(cat "$K/repo/kernel/NAME")"
 }
 
 # The live kernel with its first program inside. UUID: of the stick's ext4 partition.
@@ -168,6 +181,11 @@ cmd_check() {
 		[ -z "$w" ] || ! grep -rlF -- "$w" "$S/system/etc" "$S/system/home" "$S/system/var/lib/voidix" "$S/kit/repo" 2>/dev/null | grep . || { echo "BAD: an email address is on the stick"; bad=1; }
 	done
 	find "$S/system/home" -type f | grep . && { echo "BAD: files in home"; bad=1; }
+	for f in "$S"/kit/programs/*/*.vx; do
+		[ -f "$f" ] || continue
+		p=$(basename "$f"); p=${p%-*-*}; m=$S/system/$G/lib/vx/db/$p/meta
+		[ "$p-$(sed -n 's/^version = //p' "$m")-$(sed -n 's/^release = //p' "$m").vx" = "$(basename "$f")" ] || { echo "BAD: $f is another version than the system's"; bad=1; }
+	done
 	[ -e "$S/system/var/lib/voidix/wifi" ] && { echo "BAD: Wi-Fi settings on the stick"; bad=1; }
 	find "$S/system/$G" "$S/system/var/apps" "$S/live/$G/bin" "$S/kit/tools" \( -name '*.so*' -o -perm -u+x \) -type f -size +8k -print0 |
 		xargs -0 -P "$(nproc)" -n 1 sh "$R/install/isa.sh" > "$W/isa.txt" 2>/dev/null

@@ -3,7 +3,7 @@
 built from.
 
 usage: hardware.py list                    for the Installer app: KIND, NAME, DRIVER, STATE (ok|nodriver), TAB separated
-       hardware.py modules [OUT]           the modules this PC uses, in lsmod's format (install/make-config.sh reads it)
+       hardware.py modules [OUT]           the modules this PC uses: NAME SIZE COUNT USED-BY BOUND, with - for none (install/fit.py)
        hardware.py firmware                the firmware files the kernel loaded since the start
        hardware.py check                   exits 1 and says why when a graphics card's firmware is not in that list
 SYS and PROC (environment) name other folders than /sys and /proc for tests; KMSG a file with the kernel log.
@@ -17,8 +17,6 @@ SYS, PROC = os.environ.get("SYS", "/sys"), os.environ.get("PROC", "/proc")
 IDS = os.environ.get("IDS", "/usr/share/hwdata")
 # Only for the stick itself, or a second way to the same thing: never part of an installed kernel.
 LIVE_ONLY = {"overlay", "loop"}
-# Devices Voidix has no programs for: a driver nobody uses stays out of the installed kernel.
-NO_USE = {"btusb", "bluetooth", "btintel", "btrtl", "btbcm", "btmtk", "ath3k", "bfusb", "hci_uart", "bnep", "rfcomm"}
 
 
 def read(path, default=""):
@@ -46,6 +44,7 @@ def modules():
 
 
 def used_modules():
+    """(every loaded module, the ones this PC uses, the ones with a device of their own)"""
     mods = modules()
     bound, registers = set(), set()
     for d in glob.glob(SYS + "/bus/*/drivers/*"):
@@ -59,12 +58,12 @@ def used_modules():
                 break
     # Some drivers are "bound" only through what they registered with another subsystem (a Wi-Fi card's operation mode).
     keep = {m for m in mods if m in bound or m not in registers}
-    keep -= LIVE_ONLY | NO_USE
+    keep -= LIVE_ONLY
     change = True
     while change:                               # what a kept module needs is kept: "used by" read backwards
         change = False
         for m, (_, users) in mods.items():
-            if m not in keep and m not in NO_USE and any(u in keep for u in users):
+            if m not in keep and any(u in keep for u in users):
                 keep.add(m)
                 change = True
     # A module without a driver of its own that only an unused driver needed goes with it.
@@ -76,15 +75,15 @@ def used_modules():
             if m not in bound and users and not any(u in keep for u in users):
                 keep.discard(m)
                 change = True
-    return mods, keep
+    return mods, keep, bound
 
 
 def write_modules(out):
-    mods, keep = used_modules()
-    print("Module                  Size  Used by", file=out)
+    mods, keep, bound = used_modules()
+    print("Module                  Size  Used by, bound to a device", file=out)
     for m in sorted(keep):
         users = [u for u in mods[m][1] if u in keep]
-        print("%-22s %8s  %d %s" % (m, mods[m][0], len(users), ",".join(users)), file=out)
+        print("%-22s %8s  %d %s %s" % (m, mods[m][0], len(users), ",".join(users) or "-", "bound" if m in bound else "-"), file=out)
     return sorted(keep), sorted(set(mods) - keep)
 
 
@@ -117,9 +116,10 @@ def bound(kinds):
 
 
 def declared(loaders):
-    """Some Wi-Fi drivers load their firmware only when Wi-Fi is switched on. If a card loaded none yet: every file its driver names."""
+    """Some network drivers load their firmware only when the card is switched on (all the wired ones). If a card loaded none yet: every
+    file its driver names."""
     out = set()
-    cards = bound(("0280",))
+    cards = bound(("0280", "0200"))
     for n in glob.glob(SYS + "/class/net/*/phy80211"):              # USB ones too
         d = os.path.dirname(n) + "/device"
         cards.append((os.path.basename(os.path.realpath(d)), link(d + "/driver"), link(d + "/driver/module")))
