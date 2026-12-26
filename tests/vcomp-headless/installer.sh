@@ -21,9 +21,9 @@ run() {
 	[ -z "$WIFI" ] || printf '# networks\n486f6d65204e6574 %s\n' "$(printf secretwifi | od -An -tx1 | tr -d ' \n')" > "$D/wifi/networks"
 	sed "s,SHOT,$D/," | awk -v s="$SLOW" '{ $1 = int($1 * s); print }' > "$D/script"
 	printf '#!/bin/sh\necho "reboot $*" >> "$FAKE/calls"\n' > "$D/bin/reboot"; chmod 755 "$D/bin/reboot"
-	HH_SCALE=$2 HH_ANIM=0 HH_OPENMAX=1 "$HH" "$D/s" /usr/share/fonts/inter "$D/script" "$3" "$4" > "$D/hh.log" 2>&1 & local H=$!
+	VOIDIX_KEYBOARD=$D/keyboard HH_SCALE=$2 HH_ANIM=0 HH_OPENMAX=1 "$HH" "$D/s" /usr/share/fonts/inter "$D/script" "$3" "$4" > "$D/hh.log" 2>&1 & local H=$!
 	for k in 1 2 3 4 5 6 7 8 9 10; do [ -S "$D/s/wayland-0" ] && break; sleep 0.1; done
-	PATH=$D/bin:$PATH FAKE=$D/fake VINSTALL=$HERE/installer-vinstall.sh INSTALLER_WIFI=$D/wifi XDG_RUNTIME_DIR=$D/s \
+	PATH=$D/bin:$PATH FAKE=$D/fake VOIDIX_KEYBOARD=$D/keyboard VINSTALL=$HERE/installer-vinstall.sh INSTALLER_WIFI=$D/wifi XDG_RUNTIME_DIR=$D/s \
 		WAYLAND_DISPLAY=wayland-0 VWIN_LOOK_DIR=$D/look "$V" > "$D/app.log" 2>&1 & local P=$!
 	if [ -n "$LOOKIN" ]; then
 		sleep "$(awk -v s="$SLOW" 'BEGIN { print 6.5 * s }')"
@@ -192,6 +192,33 @@ run odd 1 1024 768 odd <<E &
 2100 shot SHOTdisk.ppm
 2200 quit
 E
+# US is chosen with the keyboard (Shift and Tab twice from Continue); Shift and 2 is then an @. The PC went off last time.
+run hot 1 1024 768 hot <<E &
+800 shot SHOTuk.ppm
+900 chord 42 15
+1000 chord 42 15
+1100 key 28
+1500 shot SHOTus.ppm
+2200 key 15
+2300 key 15
+2400 key 28
+2900 key 28
+3300 key 15
+3450 key 28
+3600 key 28
+3900 type abcdefg
+4100 chord 42 3
+4300 key 28
+4400 type abcdefg
+4600 chord 42 3
+4800 shot SHOTpassword.ppm
+4900 key 28
+5200 type erase
+5400 key 28
+6300 shot SHOTwarm.ppm
+7400 shot SHOTpaused.ppm
+7500 quit
+E
 run try 1 1024 768 ok <<E &
 900 click 330 733
 1500 quit
@@ -204,7 +231,8 @@ size=1000204886016
 model=Samsung SSD 980 PRO 1TB
 password=$PW
 timezone=Europe/Warsaw
-wifi=no" ]'
+wifi=no
+keyboard=gb" ]'
 ok "ERAS is not enough, also not with Enter" '! same keys/notyet keys/confirm && [ "$(grep -c install "$T/keys/fake/calls")" = 1 ]'
 ok "Details opens the log" '! same keys/run keys/details'
 ok "the window stays open while it installs" '! same keys/details keys/stays && ! same keys/stays keys/done && [ -f "$T/keys/alive" ]'
@@ -218,7 +246,8 @@ ok "the last disk clicked is the one, London and the Wi-Fi are kept" '[ "$(told 
 size=1000204886016
 model=Samsung SSD 980 PRO 1TB
 timezone=Europe/London
-wifi=keep" ]'
+wifi=keep
+keyboard=gb" ]'
 ok "Show shows the password" '! same mouse/hidden mouse/shown'
 ok "the red button needs the word" '! same mouse/red mouse/confirm'
 ok "failed: its page, then the disks again" '! same failing/failed failing/again && [ "$(calls failing)" = "hardware disks install disks " ]'
@@ -227,5 +256,9 @@ ok "a short password does not go on" 'same wrong/short wrong/short2 && ! same wr
 ok "Esc goes back to Welcome and stays there" 'same wrong/welcome wrong/welcome2 && [ "$(calls wrong)" = "hardware disks " ] && [ -f "$T/wrong/alive" ]'
 ok "a scan that fails does not go on" 'same noscan/pc noscan/still && [ "$(calls noscan)" = "hardware " ]'
 ok "broken output of a scan is left out" '[ -f "$T/odd/alive" ] && [ "$(calls odd)" = "hardware disks " ]'
+ok "US: saved for the other programs, Shift and 2 types @, and vinstall gets it" '[ "$(cat "$T/hot/keyboard")" = us ] && [ "$(told hot | grep -E "password|keyboard")" = "password=abcdefg@
+keyboard=us" ] && ! same hot/uk hot/us'
+ok "UK is not saved when nobody chose" '[ ! -e "$T/keys/keyboard" ]'
+ok "too hot: it says so" '! same hot/warm hot/paused'
 ok "Try Voidix first closes it" '[ ! -f "$T/try/alive" ] && [ "$(cat "$T/try/exit")" = 0 ] && [ ! -f "$T/try/fake/calls" ]'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

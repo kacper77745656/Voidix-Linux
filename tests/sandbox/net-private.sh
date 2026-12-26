@@ -15,7 +15,7 @@
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d /var/tmp/netpriv.XXXXXX)
-cc -O2 -Wall -std=gnu11 -o $T/vapp $REPO/core/vapp/vapp.c || { echo "FAIL: vapp does not build"; exit 1; }
+cc -O2 -Wall -std=gnu11 -I$REPO/core/lib -o $T/vapp $REPO/core/vapp/vapp.c || { echo "FAIL: vapp does not build"; exit 1; }
 mkdir -p $T/state $T/apps $T/etc $T/home
 printf 'name = Net test\ncommand = /usr/bin/sh -c "cat /proc/net/dev > /home/app/dev.txt; ls /sys/class/net > /home/app/sys.txt 2>&1; cat /etc/resolv.conf > /home/app/resolv.txt 2>&1; echo started > /home/app/started.txt; sleep 1"\n' > $T/apps/nettest.app
 cat > $T/pasta <<'X'

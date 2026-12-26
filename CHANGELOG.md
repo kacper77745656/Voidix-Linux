@@ -2,6 +2,12 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m103 (2026-12-26, installer stick)
+- US keyboards: the Installer asks for UK or US on its first page. The choice counts at once, on the installed system and at its password screen [voidix-core, voidix-desktop, mistral].
+- Installing keeps the PC cooler: the kernel is built with half of the processor and without turbo, and waits when the processor is too hot. The Installer shows the temperature.
+- A crash log on the stick while Voidix installs: temperature, progress and the kernel's messages every three seconds. After a PC went off, the Installer says what happened. A finished installation deletes it.
+- The list of disks says when an installation of Voidix on a disk did not finish.
+
 ## m102 (2026-12-25, installer stick)
 - Voidix can be installed on other PCs from a USB stick. The stick starts a live system with the drivers and firmware of most PCs, shows what it found, erases the chosen disk, encrypts it and builds a kernel for that PC with only its own drivers [installer, voidix-core, voidix-desktop]. See `docs/install-stick.md`.
 - Packages on the stick run on any 64-bit PC with AVX2, with graphics drivers for Intel, AMD and NVIDIA cards.

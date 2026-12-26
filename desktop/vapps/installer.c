@@ -1,5 +1,6 @@
 /* Installer: puts Voidix on a PC, from the live system on the USB stick (2026-12-25). It only asks and shows; the work is
    done by vinstall (/usr/lib/voidix/install/vinstall, another one with VINSTALL=PATH for tests):
+     vinstall last       if the PC went off during the last installation: PERCENT STEP HEAT HOTTEST, with tabs between
      vinstall hardware   lines KIND NAME DRIVER STATE, with tabs between them (STATE: ok, nodriver)
      vinstall rescan     looks for the devices again
      vinstall disks      lines DEV SIZE_BYTES MODEL KIND CONTENT FLAG (FLAG: ok, stick, small, readonly)
@@ -17,7 +18,7 @@
 #define _GNU_SOURCE
 #include "vui.h"
 #include "vk_grow.h"
-#include "uk_keys.h"
+#include "keyboard.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -43,7 +44,7 @@ enum { P_WELCOME, P_PC, P_DISK, P_SETUP, P_CONFIRM, P_RUN, P_DONE, P_FAILED };
 
 /* The numbers of the controls; rows of lists have the numbers from K_DISK and K_ZONE on. */
 enum { K_NONE = -1, K_NEXT = 1000, K_BACK = 1010, K_AGAIN = 1020, K_PW1 = 1030, K_SHOW = 1040, K_PW2 = 1050, K_ZONES = 1060,
-       K_WIFI = 1070, K_ERASE = 1080, K_DETAILS = 1090, K_CLOSE = 1100, K_FIND = 1110, K_CANCEL = 1120, K_DISK = 2000, K_ZONE = 4000 };
+       K_WIFI = 1070, K_ERASE = 1080, K_DETAILS = 1090, K_CLOSE = 1100, K_FIND = 1110, K_CANCEL = 1120, K_UK = 1130, K_US = 1140, K_DISK = 2000, K_ZONE = 4000 };
 
 struct device { char kind[16], name[160], driver[64]; int missing; };
 struct disk { char dev[64], raw_model[160], model[160], kind[32], content[200], flag[16]; long long size; };
@@ -84,6 +85,10 @@ static int picking, zone_sel, zone_off, *zone_list, zone_n, zone_list_cap;      
 static char zone_find[64];
 static char wifi_name[100];
 static int wifi_saved, wifi_keep = 1;
+static int us;                       /* the keyboard: US, not UK */
+static struct job before;            /* `vinstall last` */
+static char went_off[300];           /* the last installation ended with the PC going off: what is known about it */
+static int heat, heat_paused;        /* the processor, in degrees; 0: not known */
 static char typed[16];               /* on the Confirm page */
 
 static int step_n, step_total, percent, said_done, details, log_end = 1;
@@ -171,6 +176,15 @@ static int row(int k, struct vui_rect r, int selected, int radius)
 {
 	int keys = note(k, r, 0), c = clicked(k, vui_row(&ui, r, selected, (float)radius), keys);
 	show_focus(k, r, radius);
+	return c;
+}
+
+/* One of a few buttons of which one is chosen. */
+static int choice(int k, struct vui_rect r, const char *text, int on)
+{
+	int c = row(k, r, on, S(&ui, 11)), w = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 14), text);
+	vk_soft_border(ui.cv, (float)VX(&ui, r.x), (float)VY(&ui, r.y), (float)r.w, (float)r.h, (float)S(&ui, 11), S(&ui, 1), 0, on ? C_ACCENT : C_BORDER);
+	vui_text(&ui, r.x + (r.w - w) / 2, r.y, r.h, text, S(&ui, 14), on ? C_TEXT : C_TEXT2, VK_SEMIBOLD, r.w);
 	return c;
 }
 
@@ -524,6 +538,13 @@ static int told(const char *l)
 		percent = n;
 		return 1;
 	}
+	if (sscanf(l, "heat %d", &n) == 1) {
+		int was = heat_paused;
+		heat = n;
+		heat_paused = strstr(l, " paused") != NULL;
+		if (heat_paused != was) add_line(heat_paused ? "The processor is too hot: waiting for it to cool down" : "The processor is cooler: going on");
+		return 1;
+	}
 	if (!strcmp(l, "done")) { said_done = 1; return 0; }
 	if (!strncmp(l, "failed ", 7)) { put(failed_text, sizeof failed_text, l + 7); return 0; }
 	add_line(strncmp(l, "log ", 4) ? l : l + 4);
@@ -569,18 +590,49 @@ static void install(void)
 {
 	const struct disk *d = &disks[chosen];
 	for (int i = 0; i < nlines; i++) free(lines[i]);
-	nlines = log_off = step_n = step_total = percent = said_done = details = 0;
+	nlines = log_off = step_n = step_total = percent = said_done = details = heat = heat_paused = 0;
 	part_n = 0;
 	log_end = 1;
 	step_text[0] = failed_text[0] = 0;
-	int n = snprintf(secret->msg, sizeof secret->msg, "disk=%s\nsize=%lld\nmodel=%s\npassword=%s\ntimezone=%s\nwifi=%s\n", d->dev, d->size, d->raw_model,
-	                 secret->pw[0], zone_i >= 0 ? zones[zone_i].name : "Europe/London", wifi_saved && wifi_keep ? "keep" : "no");
+	int n = snprintf(secret->msg, sizeof secret->msg, "disk=%s\nsize=%lld\nmodel=%s\npassword=%s\ntimezone=%s\nwifi=%s\nkeyboard=%s\n", d->dev, d->size, d->raw_model,
+	                 secret->pw[0], zone_i >= 0 ? zones[zone_i].name : "Europe/London", wifi_saved && wifi_keep ? "keep" : "no", us ? "us" : "gb");
 	int bad = n < 0 || (size_t)n >= sizeof secret->msg || start(&work, backend(), "install", secret->msg, work_got, work_end);
 	forget();
 	typed[0] = 0;
 	if (bad) snprintf(failed_text, sizeof failed_text, "The installer's program could not be started. Nothing was written to the disk.");
 	open_page(bad ? P_FAILED : P_RUN);
 	if (!bad) { go(K_DETAILS); to_primary = 0; }
+}
+
+/* PERCENT STEP HEAT HOTTEST, or nothing. */
+static void before_end(struct job *j)
+{
+	char *at = j->buf, *f[4];
+	if (WIFEXITED(j->status) && !WEXITSTATUS(j->status) && j->len && next_line(&at, f, 4) == 4) {
+		int p = atoi(f[0]), h = atoi(f[2]), m = atoi(f[3]), n;
+		n = snprintf(went_off, sizeof went_off, "The PC went off during the last installation, at %d%%", p);
+		if (*f[1]) n += snprintf(went_off + n, sizeof went_off - (size_t)n, " (%.80s)", f[1]);
+		if (h > 0) snprintf(went_off + n, sizeof went_off - (size_t)n, ". The processor was at %d °C, at most %d °C before.", h, m);
+		else snprintf(went_off + n, sizeof went_off - (size_t)n, ". This PC does not say how hot its processor is.");
+		clean(went_off);
+	}
+	job_free(j);
+	vwin_redraw(win);
+}
+
+/* The layout is used at once: the desktop's programs and new apps read this file. What was typed as a password goes, as the
+   same keys would type something else when the PC starts. */
+static void set_keyboard(int to)
+{
+	if (us == to) return;
+	us = to;
+	explicit_bzero(secret->pw, sizeof secret->pw);
+	const char *file = keyboard_file();
+	if (access("/run/live/stick", F_OK) && !strcmp(file, KEYBOARD_FILE)) return;      /* tried out on an installed Voidix */
+	int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) return;
+	if (write(fd, us ? "us\n" : "gb\n", 3) != 3) fprintf(stderr, "installer: the layout could not be saved\n");
+	close(fd);
 }
 
 /* After a failure: the disk is looked at again (it has changed), and everything is asked once more but the settings. */
@@ -606,7 +658,7 @@ static const char *untypable(const char *s)
 		uint32_t c = n == 1 ? *p : *p & (0x7fu >> n);
 		for (int i = 1; i < n; i++) { if (!p[i]) return s; c = c << 6 | (p[i] & 0x3f); }
 		if (c >= 'A' && c <= 'Z') c += 32;
-		for (int k = 0; k <= KEY_MAX && !found; k++) for (int m = 0; m < 3; m++) if (uk_keys[k][m] == c) found = 1;
+		for (int k = 0; k <= KEY_MAX && !found; k++) for (int m = 0; m < 3; m++) if (keyboard_row((unsigned)k, us)[m] == c) found = 1;
 		if (!found) return s;
 		s += n;
 	}
@@ -620,7 +672,7 @@ static int password_ok(const char **say, uint32_t *col)
 	const char *a = secret->pw[0], *b = secret->pw[1];
 	size_t n = letters(a);
 	*col = C_TEXT2;
-	if (untypable(a)) { *col = VK_RGB(LOOK_ERROR); *say = "A character in it cannot be typed when the PC starts. Use what is on a UK keyboard."; return 0; }
+	if (untypable(a)) { *col = VK_RGB(LOOK_ERROR); *say = us ? "A character in it cannot be typed when the PC starts. Use what is on a US keyboard." : "A character in it cannot be typed when the PC starts. Use what is on a UK keyboard."; return 0; }
 	if (n < PASSWORD_MIN) {
 		if (!n) snprintf(t, sizeof t, "At least %d characters.", PASSWORD_MIN);
 		else snprintf(t, sizeof t, "%zu more character%s.", PASSWORD_MIN - n, n == PASSWORD_MIN - 1 ? "" : "s");
@@ -797,7 +849,16 @@ static void page_welcome(void)
 		{ VK_ICON_DISC, "You choose one disk. Everything on it is erased. The other disks are left alone." },
 		{ VK_ICON_LOCK, "The new system is encrypted. Your password unlocks it when the PC starts." },
 	};
+	int p = S(&ui, 16), bw = S(&ui, 72), rh = S(&ui, 62), fh = S(&ui, 38);
 	body_begin(y);
+	if (went_off[0]) y += notice(X, y, W, VK_ICON_POWER, went_off, VK_RGB(LOOK_ERROR)) + S(&ui, 8);
+	vui_card(&ui, R(X, y, W, rh));
+	int tw = W - 2 * p - 2 * bw - S(&ui, 24);
+	vui_text(&ui, X + p, y + S(&ui, 10), S(&ui, 22), "Your keyboard", S(&ui, 14), C_TEXT, VK_SEMIBOLD, tw);
+	vui_text(&ui, X + p, y + S(&ui, 31), S(&ui, 20), us ? "Shift and 2 types @" : "Shift and 2 types \"", S(&ui, 13), C_TEXT2, VK_REGULAR, tw);
+	if (choice(K_UK, R(X + W - p - 2 * bw - S(&ui, 8), y + (rh - fh) / 2, bw, fh), "UK", !us)) { set_keyboard(0); vwin_redraw(win); }
+	if (choice(K_US, R(X + W - p - bw, y + (rh - fh) / 2, bw, fh), "US", us)) { set_keyboard(1); vwin_redraw(win); }
+	y += rh + S(&ui, 8);
 	for (size_t i = 0; i < sizeof what / sizeof *what; i++) y += notice(X, y, W, what[i].icon, what[i].t, C_TEXT) + S(&ui, 8);
 	y += S(&ui, 8);
 	y += words(X, y, W, "Before you start: copy what you want to keep from the disk to somewhere else, and plug a laptop into its charger.", C_TEXT2);
@@ -927,7 +988,8 @@ static void page_setup(void)
 	int y = heading("Your settings", NULL) - S(&ui, 8), p = S(&ui, 16), in = W - 2 * p, fh = S(&ui, 38), bw = S(&ui, 80), lh = S(&ui, 21);
 	int fw = in - bw - S(&ui, 8) < S(&ui, 360) ? in - bw - S(&ui, 8) : S(&ui, 360), x = X + p;
 	static const char *const about = "It unlocks the disk when the PC starts, and the screen when it is locked. Write it down somewhere safe: nobody can recover it, and without it everything on the disk is lost.";
-	static const char *const keys = "Voidix uses the UK keyboard: Shift and 2 types \", and Shift and ' types @.";
+	const char *keys = us ? "Your keyboard is set to US: Shift and 2 types @. You can change that on the first page."
+	                      : "Your keyboard is set to UK: Shift and 2 types \", and Shift and ' types @. You can change that on the first page.";
 	const char *say;
 	uint32_t col;
 	body_begin(y);
@@ -998,7 +1060,7 @@ static void page_confirm(void)
 	words(x, y + S(&ui, 52), in, t, C_TEXT2);
 	y += S(&ui, 52) + ch + p + S(&ui, 8);
 	y += notice(X, y, W, VK_ICON_TRASH, "Everything on this disk is deleted, Windows included if it is there, and cannot be brought back. Your other disks are left alone.", VK_RGB(LOOK_ERROR)) + S(&ui, 16);
-	snprintf(t, sizeof t, "Time zone: %s. Wi-Fi: %s.", zone_i >= 0 ? zones[zone_i].label : "London", wifi_saved && wifi_keep ? wifi_name : "not set up yet");
+	snprintf(t, sizeof t, "Keyboard: %s. Time zone: %s. Wi-Fi: %s.", us ? "US" : "UK", zone_i >= 0 ? zones[zone_i].label : "London", wifi_saved && wifi_keep ? wifi_name : "not set up yet");
 	y += words(X, y, W, t, C_TEXT2) + S(&ui, 16);
 	vui_text(&ui, X, y, S(&ui, 22), "Type ERASE to go on", S(&ui, 14), C_TEXT, VK_SEMIBOLD, W);
 	y += S(&ui, 28);
@@ -1044,6 +1106,11 @@ static void page_run(void)
 	int at = W * percent / 100;
 	if (at) vk_rrect(ui.cv, (float)VX(&ui, X), (float)VY(&ui, y), (float)(at < bh ? bh : at), (float)bh, (float)bh / 2, C_LIGHT);
 	y += bh + S(&ui, 13);
+	if (heat) {
+		snprintf(t, sizeof t, heat_paused ? "Processor: %d °C. Waiting for it to cool down." : "Processor: %d °C", heat);
+		y += words(X, y, W, t, heat_paused ? VK_RGB(LOOK_ERROR) : C_TEXT2) + S(&ui, 8);
+	}
+	if (step_n == 6 && !heat_paused) y += words(X, y, W, "This is the longest part. It uses only half of the processor, so that it stays cool.", C_TEXT2) + S(&ui, 8);
 	if (refused) y += words(X, y, W, "This window stays open until the installation is finished.", C_TEXT) + S(&ui, 8);
 	if (details) log_box(y, bottom - S(&ui, 16));
 	if (footer(NULL, 0, 0, 0, details ? "Hide details" : "Details", K_DETAILS, 1)) { details = !details; log_end = 1; vwin_redraw(win); }
@@ -1261,7 +1328,8 @@ int main(void)
 	secret = mmap(NULL, sizeof *secret, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (secret == MAP_FAILED) return 1;
 	mlock(secret, sizeof *secret);
-	scan.out = scan.pidfd = work.out = work.pidfd = -1;
+	scan.out = scan.pidfd = work.out = work.pidfd = before.out = before.pidfd = -1;
+	us = keyboard_us();
 	win = vwin_create("Install Voidix", "installer", 960, 680, 620, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
@@ -1272,6 +1340,7 @@ int main(void)
 	int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	if (fd >= 0 && inotify_add_watch(fd, wifi_dir(), IN_MOVED_TO | IN_DELETE) >= 0) vwin_watch_fd(win, fd, wifi_changed, NULL);
 	open_page(P_WELCOME);
+	start(&before, backend(), "last", NULL, NULL, before_end);
 	vwin_run(win);
 	forget();
 	/* The desktop went away during the installation: vinstall is still read from, or its next word would end it. */

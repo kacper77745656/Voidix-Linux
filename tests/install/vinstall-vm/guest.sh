@@ -4,11 +4,17 @@ export PATH=/usr/bin LC_ALL=C
 OUT=/run/out; mkdir -p $OUT; exec > $OUT/result 2>&1
 V="sh /run/live/stick/kit/repo/install/vinstall"
 PW='pass "word" with $signs = and \ slash'
-export VLUKS=/usr/lib/voidix/vluks WIFI_FROM=/run/wifi
+export VLUKS=/usr/lib/voidix/vluks WIFI_FROM=/run/wifi RECORD_EVERY=1
+# A made-up processor: 60 degrees, one sensor that reads too high as on some Ryzens, and turbo that can be switched off.
+export HWMON=/run/hwmon CPUS=/run/cpu
+mkdir -p $HWMON/hwmon0 $HWMON/hwmon1 $CPUS/cpufreq; echo nvme > $HWMON/hwmon0/name; echo 99000 > $HWMON/hwmon0/temp1_input
+echo k10temp > $HWMON/hwmon1/name; echo 87000 > $HWMON/hwmon1/temp1_input; echo Tctl > $HWMON/hwmon1/temp1_label
+echo 60000 > $HWMON/hwmon1/temp2_input; echo Tdie > $HWMON/hwmon1/temp2_label; echo 1 > $CPUS/cpufreq/boost
+LOGS=/run/live/boot/voidix-logs
 bad=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=1; fi; }
 same() { if [ "$1" = "$2" ]; then ok 0 "$3"; else ok 1 "$3 (got '$1', want '$2')"; fi; }
-wish() { printf 'disk=%s\nsize=%s\nmodel=%s\npassword=%s\ntimezone=%s\nwifi=%s\n' "$1" "$2" "$3" "$4" "$5" "$6"; }
+wish() { printf 'disk=%s\nsize=%s\nmodel=%s\npassword=%s\ntimezone=%s\nwifi=%s\nkeyboard=%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "${7:-us}"; }
 refused() { got=$(wish "$1" "$2" "$3" "$4" "$5" no | $V install); rc=$?; same "$rc $got" "1 failed $6" "refused: $7"; }
 clean() { ! grep -q vinstall /proc/self/mountinfo && [ -z "$(ls /sys/block | grep '^dm-')" ]; ok $? "$1: nothing stays mounted or open"; }
 mkdir -p /run/wifi && printf 'secret-of-the-wifi\n' > /run/wifi/net && chown -R 105:105 /run/wifi && chmod 700 /run/wifi && chmod 600 /run/wifi/net
@@ -30,6 +36,7 @@ refused "$D" "$S" "$M" short Europe/London "The password must have at least 8 ch
 refused "$D" "$S" "$M" "$PW" ../../etc/passwd "The time zone is not known." "a time zone with a path in it"
 refused /dev/nvme9n9 "$S" "$M" "$PW" Europe/London "The chosen disk is not there any more. Choose it again." "a disk that is gone"
 refused "" "" "" "$PW" Europe/London "No disk was chosen." "no disk"
+got=$(wish "$D" "$S" "$M" "$PW" Europe/London no "us quiet" | $V install); same "$got" "failed The keyboard layout is not known." "refused: a layout with more in it"
 same "$(blkid -p "$D")" "" "after all these the disk is still empty"
 
 # A disk as a PC with Windows has it, with an old encrypted partition too.
@@ -44,13 +51,43 @@ umount /run/m
 clean "after refusals"
 same "$(ls /run/live/boot | grep -c voidix-logs)" 0 "a refusal leaves nothing on the stick"
 
+# What the last installation left when the PC went off in it: the app gets the last line, also when that was cut off.
+same "$($V last)" "" "no crash log: nothing to say"
+mkdir -p $LOGS/crash-log; printf 'time\tpercent\n10:00:00\t56\tBuilding\t90\t93\t-\t900\t4\n10:00:03\t57\tBuilding\t95\t95\t-\t900\t4\n10:0' > $LOGS/crash-log/heat.txt
+mkdir -p /run/pstore; echo "Kernel panic" > /run/pstore/dmesg-efi-1
+same "$(PSTORE=/run/pstore $V last)" "57	Building	95	95" "a crash log: what it says"
+same "$(cat $LOGS/crash-log/dmesg-efi-1)" "Kernel panic" "the kernel's last words are saved with it"
+
 t0=$(date +%s)
+# While it builds: turbo is off, the crash log is written, and it waits when the processor is too hot.
+(
+	for _ in $(seq 1200); do grep -q 'progress 4' $OUT/lines 2>/dev/null && break; sleep 0.5; done
+	cat $CPUS/cpufreq/boost > $OUT/turbo; cp -r $LOGS $OUT/logs-then
+	echo 91000 > $HWMON/hwmon1/temp2_input
+	for _ in $(seq 60); do grep -q 'heat 91 paused' $OUT/lines && break; sleep 0.5; done
+	sleep 2; a=$(wc -l < /run/vinstall/kernel-build.log); sleep 4; b=$(wc -l < /run/vinstall/kernel-build.log); echo "$a $b" > $OUT/waits
+	echo 80000 > $HWMON/hwmon1/temp2_input; sleep 3; grep heat $OUT/lines | tail -1 | cut -d' ' -f2- > $OUT/still
+	echo 70000 > $HWMON/hwmon1/temp2_input
+) & hot=$!
 wish "$D" "$S" "$M" "$PW" America/New_York keep | $V install | while IFS= read -r l; do echo "$(($(date +%s) - t0))s $l"; done > $OUT/lines; same "${PIPESTATUS[1]}" 0 "the installation"
 cp /run/vinstall/install.log $OUT/; grep -v progress $OUT/lines
 same "$(tail -1 $OUT/lines | cut -d' ' -f2-)" "done" "ends with done"
 grep -o 'progress [0-9]*' $OUT/lines | cut -d' ' -f2 > $OUT/p; same "$(sort -n -u $OUT/p | tr '\n' ' ')" "$(tr '\n' ' ' < $OUT/p)" "progress only grows"
 same "$(tail -1 $OUT/p)" 100 "and reaches 100"
+wait $hot
 clean "after the installation"
+same "$($V disks | grep "^$D	" | cut -f5)" "Voidix, 2 partitions" "the disk list says Voidix"
+same "$(cat $OUT/turbo) $(cat $CPUS/cpufreq/boost)" "0 1" "turbo is off while it builds, and on again after"
+same "$(cut -d' ' -f1 $OUT/waits)" "$(cut -d' ' -f2 $OUT/waits)" "too hot: nothing is built"
+same "$(cat $OUT/still)" "heat 80 paused" "at 80 degrees it still waits"
+same "$(grep heat $OUT/lines | tail -1 | cut -d' ' -f2-)" "heat 70" "at 70 it goes on"
+same "$(grep heat $OUT/lines | head -1 | cut -d' ' -f2-)" "heat 60" "the right sensor is read"
+cat $OUT/logs-then/crash-log/pc.txt; tail -4 $OUT/logs-then/crash-log/heat.txt
+same "$(tail -1 $OUT/logs-then/crash-log/heat.txt | cut -f3,4,5)" "Building the kernel for this PC	60	60" "the crash log has the step and the heat"
+[ -s $OUT/logs-then/crash-log/kernel.txt ]; ok $? "and the kernel's messages"
+[ -s $OUT/logs-then/crash-log-1/heat.txt ]; ok $? "the older crash log is kept beside it"
+same "$(ls $LOGS 2>&1 | grep -c -v 'No such file')" 0 "installed: no logs stay on the stick"
+same "$(ps ax -o args | grep -c '[d]mesg --follow')" 0 "nothing goes on running"
 sfdisk -d "$D"; sfdisk --verify "$D"; ok $? "the partition table is right"
 P1=${D}p1 P2=${D}p2
 same "$(blkid -p -s TYPE -o value $P1)/$(blkid -p -s LABEL -o value $P1)" vfat/VOIDIX "boot partition"
@@ -79,18 +116,27 @@ import sys; sys.path.insert(0, "/run/live/stick/kit/repo/install"); import boote
 v = b.Vars(b.EFIVARS); e = {n: b.parse(d) for n, d in v.entries().items()}; print(e)
 sys.exit(0 if e[int(sys.argv[1], 16)] == ("Voidix", sys.argv[2]) and sum(x[0] == "Voidix" for x in e.values()) == 1 and len(e) > 1 else 1)
 P
-same "$(ls /run/live/boot/voidix-logs/*/ | tail -8 | tr '\n' ' ')" "cmdline disks.txt dmesg.txt firmware.list hardware.txt install.log kernel-build.log kernel.config " "the logs are on the stick"
+mount -o ro "$(printf '%s\n' "$PW" | $VLUKS open $P2 check)" /run/t
+same "$(cat /run/t/etc/voidix/keyboard)" us "the keyboard layout"
+same "$(cat /run/t/var/lib/voidix/pc/cmdline)" "quiet
+voidix.keys=us" "the password screen gets it too"
+same "$(find /run/t -name 'crash-log*' -o -name heat.txt | wc -l)" 0 "no crash log in the new system"
+umount /run/t; $VLUKS close check
 
 # A kernel that does not build, and an installation that is stopped half-way.
-touch /run/fail-build; n=$(ls -d /run/live/boot/voidix-logs/* | wc -l)
-wish "$D" "$S" "$M" "$PW" Europe/London keep | $V install > $OUT/lines2; same "${PIPESTATUS[1]}" 1 "a kernel that does not build: fails"
+touch /run/fail-build; n=0
+wish "$D" "$S" "$M" "$PW" Europe/London keep gb | $V install > $OUT/lines2; same "${PIPESTATUS[1]}" 1 "a kernel that does not build: fails"
 same "$(tail -1 $OUT/lines2)" "failed The kernel for this PC could not be built. The logs are on the stick, in the folder voidix-logs." "and says so"
 same "$(ls -d /run/live/boot/voidix-logs/* | wc -l)" $((n + 1)) "with its own logs"; clean "after that failure"
+same "$(ls $LOGS/* | tr '\n' ' ')" "cmdline disks.txt dmesg.txt firmware.list hardware.txt heat install.log kernel-build.log kernel.config " "the logs are on the stick, the heat too"
+same "$(cat $LOGS/*/cmdline)" quiet "UK needs no kernel option"
+same "$($V last)" "" "a failure is not a PC that went off"
+same "$($V disks | grep "^$D	" | cut -f5)" "An installation of Voidix that did not finish" "the disk list says that it did not finish"
 rm /run/fail-build; touch /run/slow-build
 wish "$D" "$S" "$M" "$PW" Europe/London keep > /run/w; $V install < /run/w > $OUT/lines3 & v=$!
 for _ in $(seq 600); do grep -q 'step 6' $OUT/lines3 && break; sleep 0.5; done; sleep 3; kill -TERM $v; wait $v; same $? 1 "stopped while building: fails"
 same "$(tail -1 $OUT/lines3)" "failed The installation was stopped. The disk is not ready to use." "and says so"
-clean "after stopping"; rm -f /run/w; same "$(ps ax -o args | grep -c '[f]ake-compiler')" 0 "the build does not go on"
+clean "after stopping"; same "$(cat $CPUS/cpufreq/boost)" 1 "turbo is on again after stopping"; rm -f /run/w; same "$(ps ax -o args | grep -c '[f]ake-compiler')" 0 "the build does not go on"
 grep -r -l -F "$PW" /run/vinstall /run/live/boot $OUT > /run/leak; same "$(cat /run/leak)" "" "the password is in no log"
 grep -r -l secret-of-the-wifi /run/vinstall /run/live/boot > /run/leak; same "$(cat /run/leak)" "" "nor is the Wi-Fi password"
 [ $bad = 0 ] && echo "vinstall in the emulator: all passed" || echo "vinstall in the emulator: FAILED"

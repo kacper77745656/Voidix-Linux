@@ -6,12 +6,23 @@ A USB stick that starts Voidix on any 64-bit PC with AVX2 (Intel since 2013, AMD
 
 1. In the PC's firmware settings (often Del or F2 at the start), turn **Secure Boot off**. Voidix's boot file is not signed.
 2. Start the PC from the stick (boot menu, often F12, F11, F8 or Esc). Voidix starts without a password and opens the Installer.
-3. The Installer shows what it found in the PC. **Scan again** looks once more, for example after plugging something in.
+3. Choose the keyboard, UK or US, on the first page. It counts at once, on the installed system and at its password screen.
+   The Installer then shows what it found in the PC. **Scan again** looks once more, for example after plugging something in.
 4. Choose the disk. **Everything on it is erased**, including other systems such as Windows.
 5. Choose the password. It opens the disk at every start and unlocks the screen. Nobody can recover it.
 6. The PC copies the system and builds its own kernel. That takes from a few minutes to half an hour. Then restart and pull the stick when the screen goes dark.
 
 If something fails, the logs are on the stick's partition VOIDIX, in `voidix-logs`. Any computer can read them.
+
+## Heat, and a PC that goes off
+
+The first real PC went off while it built its kernel (2026-12-26), and a PC without power writes no logs. So `vinstall`, only while it installs:
+
+- builds with half of the processor's threads (at least four) and without turbo. Both are as before when it ends.
+- stops the compilers at 88 °C and goes on at 75 °C (after three minutes, below 88 °C). The Installer shows the temperature.
+- writes `voidix-logs/crash-log` on the stick every three seconds: `heat.txt` (time, percent, step, processor and graphics temperature, free memory, load), `kernel.txt` (the kernel's messages) and `pc.txt` (processor, board, sensors).
+
+After a PC went off, the Installer says on its first page at which percent and temperature. An installation that ends with an error keeps the record in its own log folder, as `heat`. One that is complete deletes `voidix-logs`. Nothing of this is on the installed system. Until everything is on the disk, the list of disks calls it "An installation of Voidix that did not finish".
 
 ## How it fits Voidix to the PC
 
@@ -38,4 +49,4 @@ sh install/make-stick.sh write /dev/sdX           erases that USB stick, writes 
 
 ## Not there yet
 
-- Secure Boot, installing beside another system, wired internet, keyboard layouts other than UK, a second kernel.
+- Secure Boot, installing beside another system, wired internet, keyboard layouts other than UK and US, a second kernel.

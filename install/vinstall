@@ -8,10 +8,12 @@
 #                        Only reads.
 #   vinstall hardware    one line for each device: KIND NAME DRIVER STATE, with tabs between (hardware.py)
 #   vinstall rescan      looks for devices without a driver again
+#   vinstall last        if the PC went off during the last installation: PERCENT STEP HEAT HOTTEST, with tabs between
 #
 #   vinstall install     reads lines "key=value" until the end of the input: disk, size and model as "disks" printed them,
-#                        password, timezone (Europe/London), wifi (keep or no). ERASES THAT DISK. Prints lines:
+#                        password, timezone (Europe/London), wifi (keep or no), keyboard (gb or us). ERASES THAT DISK. Prints:
 #                          step N TOTAL TEXT     progress PERCENT (of the whole)     log TEXT     done | failed TEXT
+#                          heat DEGREES [paused]     (the processor; paused: the build waits until it is cooler)
 #                        and exits 0 (done) or 1 (failed).
 #
 # What it makes: a 1 GiB boot partition with one file (the kernel with this PC's drivers and firmware inside), and the rest
@@ -80,9 +82,11 @@ disk_kind() {
 	esac
 }
 
+HALF=VOIDIX-HALF                                  # the name of the boot partition until everything is on the disk
+
 # What is on the disk, in words. Looks at the partition table and at the first sectors of each partition; mounts nothing.
 disk_content() {
-	count=0 windows='' voidix='' linux='' mac='' files=''
+	count=0 half='' windows='' voidix='' linux='' mac='' files=''
 	for p in $(partitions "$1"); do
 		count=$((count + 1))
 		i=$(blkid -p -o export "/dev/$p" 2>/dev/null)
@@ -91,6 +95,7 @@ disk_content() {
 		e3c9e316-0b5c-4db8-817d-f92df00215ae|de94bba4-06d1-4d40-a16a-bfd50179d6ac) windows=1 ;;    # its reserved and rescue parts
 		c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef) type=boot ;;
 		esac
+		[ "$label" = "$HALF" ] && half=1
 		case $type in
 		BitLocker) windows=1 ;;
 		crypto_LUKS) [ "$label" = voidix ] && voidix=1 || linux=1 ;;
@@ -100,6 +105,7 @@ disk_content() {
 		esac
 	done
 	what=
+	[ -z "$half" ] || { echo "An installation of Voidix that did not finish"; return; }
 	for w in ${windows:+Windows} ${voidix:+Voidix} ${linux:+Linux} ${mac:+macOS}; do what="$what${what:+ and }$w"; done
 	if [ $count = 0 ]; then
 		if [ -n "$(blkid -p -s TYPE -o value "/dev/$1" 2>/dev/null)" ]; then echo "Files"; else echo "Empty"; fi
@@ -130,15 +136,124 @@ cmd_disks() {
 # ---- talking to the app ---------------------------------------------------
 
 STEPS=7
-percent=-1
+percent=0 STEP=
 tell() { printf '%s\n' "$*" >&3; }                # to the app; everything else goes to the log
-step() { echo "== step $1: $2 ($(date +%T))"; tell "step $1 $STEPS $2"; }
+step() { STEP=$2; note_now; echo "== step $1: $2 ($(date +%T))"; tell "step $1 $STEPS $2"; }
+note_now() { printf '%s\t%s\n' "$percent" "$STEP" > "$RUN/now"; }
 progress() {                                      # never goes back
 	[ "$1" -gt "$percent" ] || return 0
 	percent=$1
+	note_now
 	tell "progress $1"
 }
 note() { echo "$*"; tell "log $*"; }
+
+# ---- heat, and a record in case the PC goes off ------------------------------
+# Only while the installer works, and nothing of it goes onto the new system. The record is on the stick, written every few
+# seconds: it is still there after the PC went off (cmd_last tells the app), and goes when an installation is complete.
+
+HWMON=${HWMON:-$SYS/class/hwmon}
+CPUS=${CPUS:-$SYS/devices/system/cpu}
+HOT=${HOT:-88} COOL=${COOL:-75}                   # degrees: the build pauses at HOT and goes on at COOL
+RECORD=$STICK_BOOT/voidix-logs/crash-log
+heat= heat_told= BOOST= RECORDER= PAUSED=
+
+# The hottest sensor of the drivers named in $1, in degrees, into `heat`; empty if there is none. Starts no other program.
+read_heat() {
+	heat=
+	for h in "$HWMON"/hwmon*; do
+		n=; read -r n 2>/dev/null < "$h/name"
+		case " $1 " in *" $n "*) ;; *) continue ;; esac
+		one=
+		for i in "$h"/temp*_input; do
+			v=; read -r v 2>/dev/null < "$i" || continue
+			l=; read -r l 2>/dev/null < "${i%_input}_label"
+			case $v in ''|*[!0-9]*) continue ;; esac
+			[ "$l" = Tdie ] && { one=$v; break; }     # some Ryzens add 10 to 27 degrees to Tctl; Tdie is the real one
+			[ "$v" -gt "${one:-0}" ] && one=$v
+		done
+		[ -n "$one" ] && [ $((one / 1000)) -gt "${heat:-0}" ] && heat=$((one / 1000))
+	done
+}
+read_cpu_heat() {
+	read_heat "k10temp zenpower coretemp"
+	[ -z "$heat" ] || return 0
+	for z in "$SYS"/class/thermal/thermal_zone*; do      # Intel processors that coretemp does not know
+		t=; read -r t 2>/dev/null < "$z/type"
+		if [ "$t" = x86_pkg_temp ]; then v=; read -r v 2>/dev/null < "$z/temp"; case $v in ''|*[!0-9]*) ;; *) heat=$((v / 1000)) ;; esac; fi
+	done
+}
+
+tell_heat() {                                     # to the app, when it changed
+	[ "$heat$PAUSED" = "$heat_told" ] && return 0
+	heat_told=$heat$PAUSED
+	[ -z "$heat" ] || tell "heat $heat$PAUSED"
+}
+
+# No turbo while the kernel is built: it is what makes a processor hottest and hungriest.
+calm() {
+	for f in cpufreq/boost:0 intel_pstate/no_turbo:1; do
+		p=$CPUS/${f%:*}
+		[ -w "$p" ] || continue
+		was=$(cat "$p")
+		echo "${f#*:}" 2>/dev/null > "$p" && BOOST="$BOOST $p:$was" && echo "turbo off ($p, was $was)"
+	done
+	[ -n "$BOOST" ] || echo "turbo: this processor has no switch for it"
+}
+uncalm() { for f in $BOOST; do echo "${f##*:}" 2>/dev/null > "${f%:*}"; done; BOOST=; }
+
+record() {
+	{
+		date
+		sed -n 's/^model name.*: /processor: /p' /proc/cpuinfo | sort | uniq -c
+		sed -n 's/^MemTotal: */memory: /p' /proc/meminfo
+		for f in board_vendor board_name bios_version bios_date; do echo "$f: $(cat "$SYS/class/dmi/id/$f" 2>/dev/null)"; done
+		echo "sensors: $(cat "$HWMON"/hwmon*/name 2>/dev/null | tr '\n' ' ')"
+		echo "disk: $model"
+	} > "$RECORD/pc.txt"
+	dmesg > "$RECORD/kernel.txt"
+	dmesg --follow-new >> "$RECORD/kernel.txt" &
+	hottest=0
+	while :; do
+		p= s=; IFS=$TAB read -r p s < "$RUN/now"
+		read_heat "amdgpu nouveau radeon"; gpu=$heat
+		read_cpu_heat
+		[ "${heat:-0}" -gt $hottest ] && hottest=$heat
+		free=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
+		read -r load _ < /proc/loadavg
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%T)" "$p" "$s" "${heat:--}" "$hottest" "${gpu:--}" $((free / 1024)) "$load" >> "$RECORD/heat.txt"
+		sync "$RECORD/heat.txt" "$RECORD/kernel.txt"
+		sleep "${RECORD_EVERY:-3}"
+	done
+}
+
+start_record() {
+	mountpoint -q "$STICK_BOOT" || return 0
+	if [ -d "$RECORD" ]; then                        # an earlier one that ended with the PC going off
+		i=1; while [ -e "$RECORD-$i" ]; do i=$((i + 1)); done
+		mv "$RECORD" "$RECORD-$i"
+	fi
+	mkdir -p "$RECORD" || return 0
+	printf 'time\tpercent\tstep\tprocessor °C\thottest\tgraphics °C\tfree MB\tload\n' > "$RECORD/heat.txt"
+	set -m; record 3>&- 9>&- < /dev/null & RECORDER=$!; set +m      # (a process group of its own, so that all of it can be ended)
+}
+
+stop_record() {
+	[ -n "$RECORDER" ] || return 0
+	kill -TERM -- "-$RECORDER" 2>/dev/null
+	wait "$RECORDER" 2>/dev/null
+	RECORDER=
+}
+
+# What the record says, if the last installation ended with the PC going off: PERCENT STEP HEAT HOTTEST, with tabs between.
+cmd_last() {
+	[ -s "$RECORD/heat.txt" ] || return 0
+	# If it was the kernel that stopped, its last words are in the PC's own memory (EFI variables): they go into the record.
+	p=${PSTORE:-$SYS/fs/pstore}
+	mountpoint -q "$p" || mount -t pstore pstore "$p" 2>/dev/null
+	for f in "$p"/dmesg*; do [ -f "$f" ] && ! [ -e "$RECORD/${f##*/}" ] && cp "$f" "$RECORD/"; done 2>/dev/null
+	tail -n +2 "$RECORD/heat.txt" | awk -F'\t' 'NF >= 8 && $2 ~ /^[0-9]+$/ { p = $2; s = $3; h = $4; m = $5 } END { if (p != "") printf "%s\t%s\t%s\t%s\n", p, s, h, m }'
+}
 
 # ---- the end, good or bad ---------------------------------------------------
 
@@ -168,10 +283,16 @@ unmount() { mountpoint -q "$1" && { umount "$1" || { sleep 1; umount "$1"; } || 
 cleanup() {
 	trap '' EXIT INT TERM HUP
 	[ -n "$COPIER" ] && kill "$COPIER" 2>/dev/null
-	[ -n "$BUILDER" ] && kill -TERM -- "-$BUILDER" 2>/dev/null
+	[ -n "$BUILDER" ] && { kill -TERM -- "-$BUILDER"; kill -CONT -- "-$BUILDER"; } 2>/dev/null
+	stop_record
+	uncalm
 	wait
 	password=
-	save_logs
+	if [ -n "$FINISHED" ]; then rm -rf "$STICK_BOOT/voidix-logs"; sync -f "$STICK_BOOT"      # it worked: no logs stay
+	else
+		save_logs
+		[ -n "$LOGDIR" ] && [ -d "$RECORD" ] && mv "$RECORD" "$LOGDIR/heat" && sync -f "$LOGDIR"      # the PC did not go off: the app says what happened
+	fi
 	cd /
 	unmount "$B"
 	unmount "$T"
@@ -191,7 +312,7 @@ die() {                                           # $1: a sentence for the perso
 is_disk() { [ -b "$1" ] || { [ -n "${VINSTALL_TEST:-}" ] && [ -f "$1" ]; }; }
 
 read_wishes() {
-	disk='' size='' model='' password='' timezone='' wifi=no
+	disk='' size='' model='' password='' timezone='' wifi=no keyboard=gb
 	while IFS= read -r line || [ -n "$line" ]; do
 		value=${line#*=}
 		case $line in
@@ -201,6 +322,7 @@ read_wishes() {
 		password=*) password=$value ;;
 		timezone=*) timezone=$value ;;
 		wifi=*) wifi=$value ;;
+		keyboard=*) keyboard=$value ;;
 		esac
 	done
 	line='' value=''
@@ -231,6 +353,10 @@ check_wishes() {
 	case $timezone in
 	''|/*|*..*|*[!A-Za-z0-9_+/-]*) die "The time zone is not known." ;;
 	esac
+	case $keyboard in
+	gb|us) ;;
+	*) die "The keyboard layout is not known." ;;
+	esac
 	for f in "$SYSTEM/var/lib/vx/generations" "$KIT/repo/install/scan.sh" "$KIT/repo/install/build-kernel.sh" "$KIT/work/sources"; do
 		[ -e "$f" ] || { echo "missing: $f"; die "The Voidix stick is not complete. Make it again."; }
 	done
@@ -260,7 +386,7 @@ make_partitions() {
 		sleep 0.1
 	done
 	ESPID=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ' | tr a-f A-F)
-	mkfs.fat -F 32 -i "$ESPID" -n VOIDIX "$P1" || die "The boot partition could not be made."
+	mkfs.fat -F 32 -i "$ESPID" -n "$HALF" "$P1" || die "The boot partition could not be made."
 	ESPID=$(echo "$ESPID" | sed 's/^\(....\)/\1-/')
 }
 
@@ -290,6 +416,7 @@ copy_system() {                                   # 6 to 30 percent
 		part=$((($(used_kb) - start) * 24 / total))
 		[ $part -gt 24 ] && part=24
 		progress $((6 + part))
+		read_cpu_heat; tell_heat
 		sleep 0.5
 	done
 	wait $COPIER; rc=$?
@@ -308,6 +435,7 @@ settings() {
 	ln -sfn "/usr/share/zoneinfo/$timezone" "$T/etc/localtime"
 	mkdir -p "$T/etc/voidix" "$T/var/lib/voidix"
 	: > "$T/etc/voidix/desktop"
+	echo "$keyboard" > "$T/etc/voidix/keyboard"
 	if [ "$wifi" = keep ] && [ -d "$WIFI_FROM" ]; then
 		rm -rf "$T/var/lib/voidix/wifi"
 		cp -a "$WIFI_FROM" "$T/var/lib/voidix/wifi" || note "The Wi-Fi network could not be kept."
@@ -322,6 +450,8 @@ look_at_pc() {
 	export TMPDIR="$W" TOOLS="$KIT/tools"
 	sh "$KIT/repo/install/scan.sh" "$PROFILE" "$W" || die "The hardware of this PC could not be read."
 	[ -s "$PROFILE/kernel.config" ] || die "The hardware of this PC could not be read."
+	# The password screen comes before the disk is open, so the kernel tells it the layout.
+	if [ "$keyboard" = us ]; then echo "voidix.keys=us" >> "$PROFILE/cmdline"; fi
 }
 
 # How many files the compiler will make, to show how far it is: measured on 7.3.5 (AMD 4101, NVIDIA 3828). Only the display matters much.
@@ -339,15 +469,33 @@ expected_objects() {
 	echo $n
 }
 
+# Stops the compilers for as long as the processor is too hot. After three minutes they go on below HOT, for a PC that never
+# gets as cool as COOL.
+keep_cool() {
+	read_cpu_heat
+	if [ -z "$heat" ]; then :
+	elif [ -z "$PAUSED" ] && [ "$heat" -ge "$HOT" ]; then
+		kill -STOP -- "-$BUILDER" 2>/dev/null && PAUSED=" paused" && paused_at=$(date +%s) && echo "$heat degrees: paused ($(date +%T))"
+	elif [ -n "$PAUSED" ] && { [ "$heat" -le "$COOL" ] || { [ "$heat" -lt "$HOT" ] && [ $(($(date +%s) - paused_at)) -ge 180 ]; }; }; then
+		kill -CONT -- "-$BUILDER" 2>/dev/null; PAUSED=; echo "$heat degrees: going on ($(date +%T))"
+	fi
+	tell_heat
+}
+
 build_kernel() {                                  # 34 to 95 percent
 	EFI=$W/out/BOOTX64.EFI
 	log=$W/out/kernel-build.log
 	want=$(expected_objects)
-	# As many compilers as processors, but not more than fit in the memory (the AMD display driver needs 700 MB for one
-	# file). kernel/build.sh asks nproc, which follows OMP_THREAD_LIMIT.
-	cpus=$(nproc) fit=$(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) / 700000))
+	# Half of the processor's threads (four at least), so that it stays cool and does not draw all it can: PCs have gone off
+	# at full load. And not more than fit in the memory (the AMD display driver needs 700 MB for one file). kernel/build.sh
+	# asks nproc, which follows OMP_THREAD_LIMIT.
+	all=$(nproc) fit=$(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) / 700000))
+	cpus=$(((all + 1) / 2))
+	[ $cpus -lt 4 ] && cpus=4
+	[ $cpus -gt "$all" ] && cpus=$all
 	[ $fit -lt 1 ] && fit=1
 	[ $cpus -gt $fit ] && cpus=$fit
+	calm
 	echo "about $want objects, $cpus at a time"
 	WORK=$W OMP_THREAD_LIMIT=$cpus setsid sh "$KIT/repo/install/build-kernel.sh" "$PROFILE" "$G/lib/voidix/vunlock" "$UUID" "$EFI" "$ESPID" &
 	BUILDER=$!
@@ -358,8 +506,10 @@ build_kernel() {                                  # 34 to 95 percent
 		if [ $((n * 10)) -lt $((want * 9)) ]; then p=$((n * 100 / want))
 		else over=$((n - want * 9 / 10)); p=$((90 + 10 * over / (over + want / 5))); fi
 		progress $((34 + p * 61 / 100))
+		keep_cool
 		sleep 1
 	done
+	uncalm
 	wait $BUILDER; rc=$?
 	BUILDER=
 	[ $rc = 0 ] && [ -s "$EFI" ] || { tail -40 "$log"; die "The kernel for this PC could not be built. The logs are on the stick, in the folder voidix-logs."; }
@@ -398,12 +548,12 @@ finish() {
 			echo "boot menu: $reason"
 			note "Voidix could not be put first in the PC's boot menu. If it does not start by itself, choose this disk in the PC's boot menu."
 		}
-	save_logs
 	rm -rf "$W"
 	W=
 	progress 98
 	sync -f "$T"
 	unmount "$B"
+	fatlabel "$P1" VOIDIX || die "The boot partition could not be finished. Try again."
 	umount "$T" || die "The new system could not be closed. Try again."
 	"$VLUKS" close "$MAPPED" || die "The new system could not be closed. Try again."
 	MAPPED=
@@ -425,7 +575,8 @@ cmd_install() {
 	echo "vinstall $(date): $model, $size bytes, $disk; $timezone; Wi-Fi: $wifi"
 	check_wishes
 	STARTED=1
-	progress 0
+	start_record
+	tell "progress 0"
 	step 1 "Preparing the disk"
 	make_partitions
 	progress 2
@@ -451,8 +602,9 @@ cmd_install() {
 
 case "${1:-}" in
 disks) cmd_disks ;;
+last) cmd_last ;;
 hardware) exec python3 "$HERE/hardware.py" list ;;
 rescan) exec "${LIVE_SCRIPTS:-/usr/lib/voidix/live}/drivers" ;;
 install) cmd_install ;;
-*) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+*) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
