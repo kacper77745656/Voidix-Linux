@@ -531,8 +531,28 @@ static void forward_output(struct service *s, int final)
 	}
 }
 
+/* This start had a new kernel on trial, or should have had: vupdate keeps it or drops it, once. */
+static void check_kernel(void)
+{
+	if (access("/var/lib/voidix/kernel-trial", F_OK)) return;
+	pid_t pid = fork();
+	if (pid) return;                                 /* (its end is collected like that of every process without a parent) */
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	setsid();
+	int nul = open("/dev/null", O_RDWR), log = open("/dev/kmsg", O_WRONLY);
+	dup2(nul, 0);
+	dup2(log >= 0 ? log : nul, 1);
+	dup2(log >= 0 ? log : nul, 2);
+	syscall(SYS_close_range, 3u, ~0u, 0u);
+	execl("/usr/bin/vupdate", "vupdate", "started", (char *)NULL);
+	_exit(127);
+}
+
 static void confirm_boot(void)
 {
+	check_kernel();
 	FILE *f = fopen(BOOT_STATE, "r");
 	if (!f) { boot_confirmed = 1; return; }
 	char lines[16][128];

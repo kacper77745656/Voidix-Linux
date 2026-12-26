@@ -2,9 +2,12 @@
 """Add Voidix to the PC's own boot menu (its UEFI variables), as the first system to start.
 
 usage: bootentry.py --guid PARTUUID --part N --start LBA --size LBA [--label Voidix] [--loader '\\EFI\\BOOT\\BOOTX64.EFI']
-                    [--replaces PARTUUID]... [--efivars DIR]
+                    [--replaces PARTUUID]... [--efivars DIR] [--once | --last | --remove]
   --guid, --part, --start, --size   the boot partition as the partition table has it (LBA: in the disk's own sectors)
   --replaces   boot partitions that were on this disk before: a "Voidix" entry for one of them is removed too
+  --once       not in the order: the PC starts it one time, at the next start, and then goes on as before (BootNext)
+  --last       at the end of the order: for choosing it by hand
+  --remove     takes the entry away
   --efivars    the folder with the variables (tests); by default the kernel's efivarfs, which is mounted if it is not yet
 
 Every other entry stays, after ours in the order. Without an entry most PCs still find the disk, because the boot file has
@@ -98,7 +101,7 @@ class Vars:
         return out
 
 
-def add(v, label, guid, part, start, size, loader, replaces):
+def add(v, label, guid, part, start, size, loader, replaces, place="first"):
     option = load_option(label, device_path(part, start, size, guid, loader))
     raw = v.read("BootOrder") or b""
     order = list(struct.unpack("<%dH" % (len(raw) // 2), raw[:len(raw) // 2 * 2]))
@@ -108,12 +111,31 @@ def add(v, label, guid, part, start, size, loader, replaces):
     free = [n for n in range(0x10000) if n not in entries]
     number = old[0] if old else free[0]
     v.write("Boot%04X" % number, option)
-    v.write("BootOrder", struct.pack("<%dH" % (1 + sum(n != number and n not in old for n in order)),
-                                     number, *[n for n in order if n != number and n not in old]))
+    rest = [n for n in order if n != number and n not in old]
+    new = {"first": [number] + rest, "last": rest + [number], "once": rest}[place]
+    if new != order:
+        v.write("BootOrder", struct.pack("<%dH" % len(new), *new))
+    if place == "once":
+        v.write("BootNext", struct.pack("<H", number))
     for n in old:
         if n != number:
             v.remove("Boot%04X" % n)
     return number
+
+
+def remove(v, label, guid):
+    gone = [n for n, data in v.entries().items() if parse(data) == (label, guid.lower())]
+    raw = v.read("BootOrder") or b""
+    order = struct.unpack("<%dH" % (len(raw) // 2), raw[:len(raw) // 2 * 2])
+    if set(order) & set(gone):
+        new = [n for n in order if n not in gone]
+        v.write("BootOrder", struct.pack("<%dH" % len(new), *new))
+    follows = v.read("BootNext")
+    if follows and struct.unpack("<H", follows[:2])[0] in gone:
+        v.remove("BootNext")
+    for n in gone:
+        v.remove("Boot%04X" % n)
+    return gone
 
 
 def main():
@@ -126,6 +148,8 @@ def main():
     p.add_argument("--loader", default="\\EFI\\BOOT\\BOOTX64.EFI")
     p.add_argument("--replaces", action="append", default=[], type=lambda s: str(uuid.UUID(s)))
     p.add_argument("--efivars", default=EFIVARS)
+    for name in ("once", "last", "remove"):
+        p.add_argument("--" + name, action="store_const", const=name, dest="place", default="first")
     a = p.parse_args()
     if a.efivars == EFIVARS:
         if not os.path.isdir(EFIVARS):
@@ -133,7 +157,10 @@ def main():
         if not any(f.startswith("Boot") for f in os.listdir(EFIVARS)):
             subprocess.run(["mount", "-t", "efivarfs", "efivarfs", EFIVARS], stderr=subprocess.DEVNULL)
     try:
-        n = add(Vars(a.efivars), a.label, a.guid, a.part, a.start, a.size, a.loader, a.replaces)
+        if a.place == "remove":
+            print("removed " + (" ".join("Boot%04X" % n for n in remove(Vars(a.efivars), a.label, a.guid)) or "nothing"))
+            return
+        n = add(Vars(a.efivars), a.label, a.guid, a.part, a.start, a.size, a.loader, a.replaces, a.place)
     except OSError as e:
         sys.exit("The PC's boot menu could not be changed (%s)." % (e.strerror or e))
     print("Boot%04X" % n)

@@ -16,15 +16,15 @@ for width in 1036 640; do
 	if [ "$width" = 640 ]; then height=420; fi
 	t=400
 	echo "300 move 5 5" > "$d/script"
-	for y in 145 185 225 303 343 383 423 501 541 581; do
+	for y in 145 185 225 303 343 383 423 501 541 581 621; do
 		cy=$y
 		if [ "$width" = 640 ] && [ "$y" -ge 423 ]; then
 			if [ "$y" = 423 ]; then
 				echo "$t move 90 220" >> "$d/script"
-				echo "$((t+50)) finger 100" >> "$d/script"
+				echo "$((t+50)) finger 200" >> "$d/script"
 				t=$((t+350))
 			fi
-			cy=$((y-190))
+			cy=$((y-230))
 		fi
 		cat >> "$d/script" <<SCRIPT
 $t click 90 $cy
@@ -86,15 +86,15 @@ for w in (1036,640):
         return b''.join(buf[3*(w*i+x):3*(w*i+x+width)] for i in range(y,y+height))
     titles = set()
     search = region(image(145),15,57,180,32)
-    for y in (145,185,225,303,343,383,423,501,541,581):
+    for y in (145,185,225,303,343,383,423,501,541,581,621):
         buf = image(y)
-        cy = y-190 if w==640 and y>=423 else y
+        cy = y-230 if w==640 and y>=423 else y
         assert region(buf,20,cy,1,1)==bytes.fromhex('203047'), (w,y)
         assert region(buf,15,57,180,32)==search, (w,y,'search moved')
         titles.add(region(buf,251 if w==1036 else 233,62,300,36))
-    assert len(titles)==10, (w,len(titles))
+    assert len(titles)==11, (w,len(titles))
     assert region(image('search'),20,145,1,1)==bytes.fromhex('203047'), 'destination hidden after search'
     if w==640:
         assert region(image('custom'),497,130,1,1)==bytes.fromhex('39597e'), 'custom editor'
-    print(w,'all ten destinations and pinned search passed')
+    print(w,'all eleven destinations and pinned search passed')
 PY

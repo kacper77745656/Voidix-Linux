@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define VX_VERSION "0.6"
+#define VX_VERSION "0.7"
 
 /* ---- util.c ---- */
 _Noreturn void die(const char *fmt, ...);

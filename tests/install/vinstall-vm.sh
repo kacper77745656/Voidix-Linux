@@ -48,7 +48,7 @@ for l in bin:usr/bin lib:usr/lib; do ln -sfn "${l#*:}" "$S/${l%%:*}"; done
 chmod 1777 $S/var/tmp; chmod 700 $S/home/voidix
 echo src > stick/kit/work/sources/linux-7.3.5.tar.xz
 mkdir -p stick/kit/repo/install stick/kit/tools
-cp "$R/install/vinstall" "$R/install/bootentry.py" "$R/install/hardware.py" stick/kit/repo/install/
+cp "$R/install/vinstall" "$R/core/update/bootentry.py" "$R/install/hardware.py" "$R/install/cool.sh" stick/kit/repo/install/
 cat > stick/kit/repo/install/scan.sh <<'X'
 set -e; [ -f "$2/sources/linux-7.3.5.tar.xz" ]
 echo CONFIG_DRM_I915=y > "$1/kernel.config"; echo quiet > "$1/cmdline"; echo "lf gpu/a.bin" > "$1/firmware.list"; echo "made-up PC" > "$1/hardware.txt"

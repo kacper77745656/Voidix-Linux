@@ -113,7 +113,7 @@ cmd_app() {
 	cp "$W/dl/hwdata/pci.ids" "$W/dl/hwdata/usb.ids" "$L/$G/share/hwdata/"
 	install -m 755 "$R"/install/live/* "$L/$G/lib/voidix/live/"
 	install -m 755 "$R/install/vinstall" "$L/$G/lib/voidix/install/"
-	install -m 644 "$R/install/bootentry.py" "$R/install/hardware.py" "$L/$G/lib/voidix/install/"
+	install -m 644 "$R/core/update/bootentry.py" "$R/install/hardware.py" "$R/install/cool.sh" "$L/$G/lib/voidix/install/"
 	install -m 644 "$R/desktop/apps-live/installer.app" "$L/$G/share/apps/"
 	install -Dm644 "$R/desktop/apps-live/trusted" "$L/$G/share/voidix/trusted.d/installer"
 	install -m 755 "${VINSTALLER:?the built desktop/vapps/vinstaller}" "$L/$G/bin/vinstaller"

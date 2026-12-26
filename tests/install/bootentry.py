@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""install/bootentry.py on a made-up folder of UEFI variables. Never touches the PC's own.
+"""core/update/bootentry.py on a made-up folder of UEFI variables. Never touches the PC's own.
 usage: bootentry.py [FOLDER]   FOLDER: a copy of real variables; every GPT entry in it that has no extra data is built again
 from its own values and must come out the same, byte for byte."""
 import os, re, struct, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL = os.path.join(HERE, "..", "..", "install", "bootentry.py")
+TOOL = os.path.join(HERE, "..", "..", "core", "update", "bootentry.py")
 sys.path.insert(0, os.path.dirname(TOOL))
 import bootentry as b
 bad = 0
@@ -55,6 +55,18 @@ with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
     check("Windows is untouched although its disk was named", v.read("Boot0000"), windows)
     check("Voidix on another disk stays", run("--guid", A), (0, "Boot0002"))
     check("both are in the order", order(), [2, 1, 3, 0])
+    nxt = "\\EFI\\voidix\\next.efi"
+    before = order()
+    code, name = run("--guid", A, "--label", "Voidix (new kernel)", "--loader", nxt, "--once")
+    num = int(name[4:], 16)
+    check("a trial is not in the order", (code, order()), (0, before))
+    check("it starts once", v.read("BootNext"), struct.pack("<H", num))
+    check("it has its own file", b.load_option("Voidix (new kernel)", b.device_path(1, 2048, 2097152, A, nxt)), v.read("Boot%04X" % num))
+    check("a second trial takes the same entry", run("--guid", A, "--label", "Voidix (new kernel)", "--loader", nxt, "--once"), (0, name))
+    check("the previous kernel goes last", (run("--guid", A, "--label", "Voidix (previous kernel)", "--loader", "\\EFI\\voidix\\previous.efi", "--last")[0], order()[:-1]), (0, before))
+    check("the trial goes", run("--guid", A, "--label", "Voidix (new kernel)", "--loader", nxt, "--remove")[0], 0)
+    check("with its one start", (v.read("BootNext"), v.read("Boot%04X" % num)), (None, None))
+    check("the installer's entry is the same again", (run("--guid", A), order()[:len(before)]), ((0, "Boot0002"), before))
     check("the variables are kept without power", open(v.path("Boot0002"), "rb").read()[:4], b"\x07\0\0\0")
 
 if len(sys.argv) > 1:

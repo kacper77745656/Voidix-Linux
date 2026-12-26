@@ -58,7 +58,7 @@ static char *path(const char *fmt, ...)
 static struct vwin *win;
 static struct vui ui;
 
-enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_ABOUT, PG_COUNT };
+enum { PG_APPS, PG_WIFI, PG_DISPLAY, PG_POWER, PG_LOOK, PG_ABOUT, PG_UPDATES, PG_COUNT };
 /* Retain the page numbers used by --page and by the underlying settings handlers. */
 struct destination { int page, tab, icon; const char *group, *name; };
 static const struct destination sidebar[] = {
@@ -71,6 +71,7 @@ static const struct destination sidebar[] = {
 	{ PG_LOOK,    3, VK_ICON_IMAGE,      "Personalisation", "Wallpaper" },
 	{ PG_APPS,    0, VK_ICON_APP,        "System", "Apps" },
 	{ PG_POWER,   1, VK_ICON_LOCK,       "System", "Security" },
+	{ PG_UPDATES, 0, VK_ICON_DOWNLOAD,   "System", "Updates" },
 	{ PG_ABOUT,   0, VK_ICON_INFO,       "System", "About" },
 };
 #define DEST_COUNT ((int)(sizeof sidebar / sizeof *sidebar))
@@ -2042,6 +2043,162 @@ static void draw_about(int x, int y, int w)
 	page_h[PG_ABOUT] = y;
 }
 
+/* ---- Updates ---------------------------------------------------------------------------------------- */
+
+/* The page only shows /run/vupdate/status and starts vupdate (core/update), which goes on when this window is closed. It looks for an
+   update when the page is opened, never by itself. */
+#include "para.h"
+#define UP_STATUS "/run/vupdate/status"
+
+static struct {
+	char state[16], name[48], date[24], kernel[32], step[80], heat[24], note[240], error[240], news[12][160];
+	long long size;
+	int programs, percent, pid, nnews;
+} up;
+static long long up_asked, up_read;                  /* when this window last started vupdate, and read its status */
+static pid_t up_child;
+
+static int up_busy(void) { return !strcmp(up.state, "checking") || !strcmp(up.state, "working"); }
+
+static void up_load(void)
+{
+	memset(&up, 0, sizeof up);
+	up_read = vwin_now_ms();
+	if (up_child > 0 && waitpid(up_child, NULL, WNOHANG) == up_child) up_child = 0;
+	char *t = read_all(path(UP_STATUS));
+	if (!t) return;
+	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+		char *v = strchr(l, ' ');
+		if (!v) continue;
+		*v++ = 0;
+#define TEXT(k) if (!strcmp(l, #k)) { snprintf(up.k, sizeof up.k, "%s", v); continue; }
+		TEXT(state) TEXT(name) TEXT(date) TEXT(kernel) TEXT(step) TEXT(heat) TEXT(note) TEXT(error)
+#undef TEXT
+		if (!strcmp(l, "size")) up.size = atoll(v);
+		else if (!strcmp(l, "programs")) up.programs = atoi(v);
+		else if (!strcmp(l, "progress")) up.percent = atoi(v);
+		else if (!strcmp(l, "pid")) up.pid = atoi(v);
+		else if (!strcmp(l, "news") && up.nnews < 12) snprintf(up.news[up.nnews++], sizeof up.news[0], "%s", v);
+	}
+	free(t);
+	/* A status without its program: the computer was switched off, or the program was stopped. */
+	if (up_busy() && up.pid > 0 && kill(up.pid, 0) && errno == ESRCH) {
+		snprintf(up.error, sizeof up.error, "The update was stopped before it was ready. Nothing is damaged: start it again.");
+		snprintf(up.state, sizeof up.state, "failed");
+	}
+}
+
+static void up_start(const char *what)
+{
+	if (up_child > 0) return;
+	pid_t pid = fork();
+	if (pid < 0) return;
+	if (!pid) {
+		const char *prog = getenv("VSETTINGS_VUPDATE");
+		execl(prog ? prog : "/usr/bin/vupdate", "vupdate", "start", what, (char *)NULL);
+		_exit(127);
+	}
+	up_child = pid;
+	up_asked = vwin_now_ms();
+	snprintf(up.state, sizeof up.state, "%s", !strcmp(what, "check") ? "checking" : "working");
+	up.pid = 0;
+	up_read = up_asked;                              /* its own status is there a moment later */
+	vwin_redraw(win);
+}
+
+static const char *up_bytes(char *b, size_t n, long long v)
+{
+	if (v >= 1000000) snprintf(b, n, "%lld MB", (v + 500000) / 1000000);
+	else snprintf(b, n, "%lld KB", (v + 999) / 1000);
+	return b;
+}
+
+static void draw_updates(int x, int y, int w)
+{
+	long long now = vwin_now_ms();
+	if (!about_loaded) about_load();
+	int live = access(LIVE_FILE, F_OK) == 0;
+	if (!up_read || (up_busy() && now - up_read >= 250) || (up_child > 0 && now - up_read >= 250)) up_load();
+	if (!live && !up_asked && !up_busy() && strcmp(up.state, "restart")) up_start("check");
+
+	char head[120], line[240] = "", b[32];
+	const char *button = NULL, *what = "check";
+	int kind = 0, work = !strcmp(up.state, "working");
+	if (live) {
+		snprintf(head, sizeof head, "Voidix from the USB stick");
+		snprintf(line, sizeof line, "Updates are for an installed Voidix.");
+	} else if (!strcmp(up.state, "available")) {
+		snprintf(head, sizeof head, "Voidix %s is ready", up.name);
+		snprintf(line, sizeof line, "%s to download", up_bytes(b, sizeof b, up.size));
+		button = "Update now"; what = "install"; kind = 1;
+	} else if (work) {
+		snprintf(head, sizeof head, up.name[0] ? "Updating to Voidix %s" : "Updating", up.name);
+		snprintf(line, sizeof line, "%s", up.step[0] ? up.step : "Starting");
+	} else if (!strcmp(up.state, "restart")) {
+		snprintf(head, sizeof head, "Voidix %s is installed", up.name);
+		snprintf(line, sizeof line, "It starts at the next restart.");
+		button = "Restart"; what = NULL; kind = 1;
+	} else if (!strcmp(up.state, "failed")) {
+		snprintf(head, sizeof head, "That did not work");
+		button = "Try again";
+	} else if (!strcmp(up.state, "uptodate")) {
+		snprintf(head, sizeof head, "Voidix is up to date");
+		if (kit_name[0]) snprintf(line, sizeof line, "Version %s", kit_name);
+		else snprintf(line, sizeof line, "Version %s", up.name);
+		button = "Look again";
+	} else {
+		snprintf(head, sizeof head, "Looking for updates");
+		if (kit_name[0]) snprintf(line, sizeof line, "This is Voidix %s", kit_name);
+	}
+
+	mark_setting("Updates", y);
+	int p = S(&ui, 16), h = S(&ui, work ? 96 : 72), bw = S(&ui, 124), tx = x + S(&ui, 60), tw = x + w - tx - p - (button ? bw + p : 0);
+	card(x, y, w, h);
+	vk_icon(ui.cv, VK_ICON_DOWNLOAD, VX(&ui, x + S(&ui, 17)), VY(&ui, y + S(&ui, 21)), S(&ui, 30), C_LIGHT);
+	vui_text(&ui, tx, y + S(&ui, line[0] ? 13 : 22), S(&ui, 28), head, S(&ui, 18), C_TEXT, VK_SEMIBOLD, tw);
+	vui_text(&ui, tx, y + S(&ui, 41), S(&ui, 20), line, S(&ui, 13), C_TEXT2, VK_REGULAR, tw);
+	if (button && vui_button(&ui, R(x + w - p - bw, y + (h - S(&ui, 38)) / 2, bw, S(&ui, 38)), button, kind, up_child <= 0 && (what || power_fd >= 0))) {
+		if (what) up_start(what);
+		else power_send("ask reboot");
+	}
+	if (work) {
+		char t[80];
+		int by = y + S(&ui, 74), bh = S(&ui, 4), full = x + w - p - tx, done = full * (up.percent > 100 ? 100 : up.percent) / 100;
+		vk_rrect(ui.cv, (float)VX(&ui, tx), (float)VY(&ui, by), (float)full, (float)bh, (float)bh / 2, C_LINE);
+		if (done >= bh) vk_rrect(ui.cv, (float)VX(&ui, tx), (float)VY(&ui, by), (float)done, (float)bh, (float)bh / 2, C_LIGHT);
+		int deg = atoi(up.heat);
+		if (deg > 0) snprintf(t, sizeof t, strstr(up.heat, "paused") ? "%d%%    ·    Cooling down, %d °C" : "%d%%    ·    %d °C", up.percent, deg);
+		else snprintf(t, sizeof t, "%d%%", up.percent);
+		int l = vk_text_width(ui.font, VK_REGULAR, S(&ui, 13), t);
+		vui_text(&ui, x + w - p - l, y + S(&ui, 41), S(&ui, 20), t, S(&ui, 13), C_TEXT2, VK_REGULAR, l + S(&ui, 4));
+	}
+	y += h + S(&ui, 14);
+
+	const char *more = !strcmp(up.state, "failed") ? up.error : work ? "You can go on working and close this window. Leave the computer switched on until it is done." : up.note;
+	if (more[0] && !live) y += para(x + S(&ui, 2), y, w - S(&ui, 4), more, S(&ui, 13), !strcmp(up.state, "failed") ? C_DANGER : C_TEXT2, VK_REGULAR, 1) + S(&ui, 14);
+	if (up.nnews && (work || !strcmp(up.state, "available") || !strcmp(up.state, "restart"))) {
+		y = section(x, y + S(&ui, 6), w, "What is new");
+		int at = y + S(&ui, 12), nh = 2 * S(&ui, 12) - S(&ui, 8);
+		for (int i = 0; i < up.nnews; i++) nh += para(0, 0, w - 2 * p - S(&ui, 18), up.news[i], S(&ui, 14), 0, VK_REGULAR, 0) + S(&ui, 8);
+		card(x, y, w, nh);
+		for (int i = 0; i < up.nnews; i++) {
+			vk_rrect(ui.cv, (float)VX(&ui, x + p), (float)VY(&ui, at + S(&ui, 8)), (float)S(&ui, 5), (float)S(&ui, 5), (float)S(&ui, 5) / 2, C_LIGHT);
+			at += para(x + p + S(&ui, 18), at, w - 2 * p - S(&ui, 18), up.news[i], S(&ui, 14), C_TEXT, VK_REGULAR, 1) + S(&ui, 8);
+		}
+		y += nh + S(&ui, 14);
+	}
+	if (!strcmp(up.state, "available") && up.kernel[0] && strcmp(up.kernel, "no")) {
+		char t[260];
+		snprintf(t, sizeof t, "This update has a new kernel, Linux %s. Your computer builds it for its own hardware, which takes about 10 to 30 minutes. "
+		                      "If it does not start, switch the computer off and on: Voidix then goes back to the old one.", up.kernel);
+		y += para(x + S(&ui, 2), y, w - S(&ui, 4), t, S(&ui, 13), C_TEXT2, VK_REGULAR, 1) + S(&ui, 14);
+	}
+	if (!live && !work) y += para(x + S(&ui, 2), y, w - S(&ui, 4), "Voidix looks for updates only on this page, or when you type vupdate in Terminal. The version from before "
+	                              "stays, and comes back by itself if a new one does not start.", S(&ui, 13), C_TEXT2, VK_REGULAR, 1) + S(&ui, 14);
+	page_h[PG_UPDATES] = y + S(&ui, 10);
+	if (up_busy() || up_child > 0) vwin_wake_sooner(win, now + 300);
+}
+
 struct setting { int page, tab; const char *label, *keywords; };
 static const struct setting index_items[] = {
 	{ PG_APPS,0,"App permissions","internet local background trusted network access" },
@@ -2066,6 +2223,7 @@ static const struct setting index_items[] = {
 	{ PG_POWER,0,"Lock the screen after","away idle timeout" },
 	{ PG_POWER,0,"Go to sleep after","away idle timeout" },
 	{ PG_POWER,1,"Disk password","unlock login security change encryption" },
+	{ PG_UPDATES,0,"Updates","update upgrade version new kernel download install vupdate" },
 	{ PG_ABOUT,0,"System","version release kernel kit voidix" }, { PG_ABOUT,0,"Services","version state" }
 };
 static char search[96];
@@ -2089,6 +2247,7 @@ static void navigate(int dest, int tab, const char *label)
 	vui_focus(&ui,-1);
 	if (page == PG_LOOK && tab == 3) pics_scan();
 	if (page == PG_WIFI && wifi_fd >= 0) wifi_cmd("list");
+	if (page == PG_UPDATES && !up_busy()) up_asked = up_read = 0;             /* opened: look (again) */
 	vwin_redraw(win);
 }
 
@@ -2214,6 +2373,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 	case PG_POWER: draw_power(cx, cy, cw); break;
 	case PG_LOOK: draw_look(cx, cy, cw); break;
 	case PG_ABOUT: draw_about(cx, cy, cw); break;
+	case PG_UPDATES: draw_updates(cx, cy, cw); break;
 	}
 	vui_scroll_end(&ui);
 	page_h[page] -= area.y;                              /* the name stays outside the scrolling content */

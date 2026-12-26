@@ -1,9 +1,9 @@
 #!/bin/sh
-# Pack the sources of voidix-core, voidix-desktop and voidix-apps for their recipes, with the checksums, as kit/make-kit.sh does.
+# Pack the sources of vx, voidix-core, voidix-desktop and voidix-apps for their recipes, with the checksums, as kit/make-kit.sh does.
 # For builds without a kit (install/build-any.sh). Usage: sh tools/voidix/pack-own.sh
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
-make -s -C core dist; make -s -C desktop dist
+make -s -C vx dist; make -s -C core dist; make -s -C desktop dist
 v=$(sed -n 's/^VERSION *= *//p' desktop/Makefile)
 cp "recipes/voidix-desktop/voidix-desktop-$v.tar.gz" recipes/voidix-apps/
 sh store/pack.sh "$R/recipes/voidix-apps/store-catalog.tar.gz"

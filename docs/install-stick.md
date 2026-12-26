@@ -31,7 +31,7 @@ After a PC went off, the Installer says on its first page at which percent and t
 - The kernel's log names those files. `tests/install/firmware-vm.sh` starts the stick's real kernel and checks that `hardware.py` finds them. The first real PC lost all its firmware because older tests used made-up log lines. `vinstall` stops before erasing when the graphics card's firmware is not in the list, and refuses a kernel without every kept file.
 - `install/build-kernel.sh` builds the kernel on the PC, for its own processor, with those drivers built in and no modules.
 - `install/tailor.sh` keeps the graphics programs of the makers whose cards are in the PC.
-- There is no second kernel to fall back on. The stick starts the PC if the new kernel does not, and can install again. After new hardware is added, a new kernel is needed.
+- There is no second kernel to fall back on until an [update](updates.md) brings one. The stick starts the PC if the new kernel does not, and can install again. After new hardware is added, a new kernel is needed.
 
 Programs are compiled for x86-64-v3 (`devices/generic/build.conf`).
 
@@ -48,6 +48,10 @@ sh install/make-stick.sh image FILE               for an emulator
 sh install/make-stick.sh write /dev/sdX           erases that USB stick, writes it and compares every file
 ```
 
+## Updates
+
+An installed Voidix updates over the internet: Settings → System → Updates, or `vupdate` in Terminal. See [updates.md](updates.md). The stick is not needed for that.
+
 ## Not there yet
 
-- Secure Boot, installing beside another system, wired internet, keyboard layouts other than UK and US, a second kernel.
+- Secure Boot, installing beside another system, wired internet, keyboard layouts other than UK and US.

@@ -1,0 +1,146 @@
+#!/bin/bash
+# Make a signed update for vupdate, try it, and put it on the internet as a release. How updates work: docs/updates.md.
+#   usage: bash kit/publish-update.sh make NAME LIST      makes OUT/NAME (default kit-out/updates/NAME); nothing leaves this computer
+#          bash kit/publish-update.sh check NAME          signature, checksums, and that the list fits a computer of each kind
+#          bash kit/publish-update.sh publish NAME        uploads it as a release and downloads it back. Everybody gets it then.
+# LIST is a text file:
+#   news = TEXT                      what is new, a line for each point (several)
+#   packages = FOR FOLDER NAME...    packages from FOLDER (NAME-VERSION-RELEASE.vx, the newest). FOR: - for every computer, or
+#                                    cpu:znver3, gpu:amd, dev:galaxybook5pro, or several of these with commas
+#   add = NAME                       a package that computers do not have yet
+#   remove = NAME                    a package that goes
+#   kernel = NAME FILE               a new kernel: the kit of kit/make-kernel-kit.sh. NAME has to be new for each kernel
+#   kernel-source = FILE URL         Linux itself: the file here (for its checksum) and where computers get it
+# A computer with an older version gets only this list, so a list has every package that changed since the first one (m104).
+# ME: the device whose own versions must be in the list (default: this computer's, if its packages are made for it).
+# KEY: the private key. It never leaves this computer. Without it, computers that have Voidix cannot be updated any more.
+set -euo pipefail
+R=$(cd "$(dirname "$0")/.." && pwd)
+KEY=${KEY:-$HOME/.config/voidix-signing/update.key}
+OUT=${OUT:-$R/kit-out/updates}
+REPO=${REPO:-kacper77745656/Voidix-Linux}
+PUB=${PUB:-$R/core/update/update.pub}
+die() { echo "STOPPED: $*" >&2; exit 1; }
+sum() { sha256sum < "$1" | cut -c1-64; }
+[ $# -ge 2 ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+DO=$1 NAME=$2 D=$OUT/$2
+case $NAME in *[!A-Za-z0-9._-]*) die "bad name: $NAME" ;; esac
+
+make_update() {
+	list=$1 seen=" "
+	[ -r "$KEY" ] || die "no key: $KEY"
+	[ "$(openssl pkey -in "$KEY" -pubout)" = "$(cat "$PUB")" ] || die "the key does not belong to $PUB"
+	rm -rf "${D:?}"; mkdir -p "$D"
+	{
+		echo voidix-update; echo "format = 1"; echo "serial = $(date +%Y%m%d%H%M)"; echo "name = $NAME"; echo "date = $(date +%Y-%m-%d)"
+		sed -n 's/^news = /&/p' "$list"
+	} > "$D/index"
+	while read -r key eq rest; do
+		[ "$eq" = "=" ] || continue
+		# shellcheck disable=SC2086
+		set -- $rest
+		case $key in
+		news) ;;
+		add|remove) echo "$key = $1" >> "$D/index" ;;
+		packages)
+			for=$1 from=$2; shift 2
+			for p in "$@"; do
+				f=$(find "$from" -maxdepth 1 -name "$p-[0-9]*.vx" | sort -V | tail -1)
+				[ -f "$f" ] || die "no package $p in $from"
+				meta=$(vx info "$f")
+				v=$(awk '$1 == "version" { print $2; exit }' <<< "$meta")-$(awk '$1 == "release" { print $2; exit }' <<< "$meta")
+				[ "$p-$v.vx" = "$(basename "$f")" ] || die "$f says it is version $v"
+				made=$(awk '$1 == "device" { print $2; exit }' <<< "$meta")
+				case ,$for, in
+				,-,|*,gpu:*) [ "$made" = generic ] || [ "$p" = voidix-release ] || die "$f is made for $made, not for every computer" ;;
+				*",cpu:$made,"*|*",dev:$made,"*) ;;
+				*) die "$f is made for $made, but listed for $for" ;;
+				esac
+				file=$p-$v$([ "$for" = - ] || echo ".$for" | tr ':,' '-.').vx
+				cp "$f" "$D/$file"
+				echo "package = $p $v $for $(stat -c %s "$f") $(sum "$f") $NAME/$file" >> "$D/index"
+			done ;;
+		kernel)
+			file=kernel-$1.tar.zst; cp "$2" "$D/$file"
+			version=$(tar --zstd -xOf "$2" repo/kernel/build.sh | sed -n 's/^LINUX=linux-//p')
+			[ -n "$version" ] || die "$2 is not a kernel kit"
+			echo "kernel = $1 $version $(stat -c %s "$2") $(sum "$2") $NAME/$file" >> "$D/index" ;;
+		kernel-source) echo "kernel-source = $(stat -c %s "$1") $(sum "$1") $2" >> "$D/index" ;;
+		*) die "$list: what is $key?" ;;
+		esac
+	done < "$list"
+	grep -q '^kernel = ' "$D/index" && ! grep -q '^kernel-source = ' "$D/index" && die "a kernel needs its kernel-source"
+	openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$D/index" -out "$D/index.sig"
+	first_update > "$D/first"
+	echo "made $D: $(ls "$D" | wc -l) files, $(du -sm "$D" | cut -f1) MB"
+}
+
+# Voidix up to m104 has no vupdate. This file brings it, only for its first update: curl -fsSL .../releases/latest/download/first | sh
+first_update() {
+	cat <<'F'
+#!/bin/sh
+# The first update of a Voidix that has no vupdate yet (up to m104). It gets vupdate with it; later: Settings, System, Updates.
+set -eu
+[ "$(id -u)" = 0 ] && [ -d /var/lib/vx/generations ] || { echo "This is for an installed Voidix."; exit 1; }
+[ ! -x /usr/bin/vupdate ] || exec /usr/bin/vupdate install
+D=/run/vupdate-first; rm -rf "$D"; mkdir -p "$D/lib"
+F
+	echo "base64 -d > \"\$D/vupdate\" <<'X'"; base64 "$R/core/update/vupdate"; echo X
+	echo "base64 -d > \"\$D/lib/bootentry.py\" <<'X'"; base64 "$R/core/update/bootentry.py"; echo X
+	echo "cat > \"\$D/lib/update.pub\" <<'X'"; cat "$PUB"; echo X
+	cat <<'F'
+cat > "$D/fetch" <<'X'
+exec curl -fsSL --proto =https --proto-redir =https --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 60 --max-filesize "$3" -o "$2" -- "$1"
+X
+VUPDATE_LIB=$D/lib VUPDATE_FETCH="sh $D/fetch" exec sh "$D/vupdate" install
+F
+}
+
+check_update() {
+	[ -s "$D/index" ] || die "no $D/index (make it first)"
+	openssl pkeyutl -verify -pubin -inkey "$PUB" -rawin -in "$D/index" -sigfile "$D/index.sig" > /dev/null || die "the signature is wrong"
+	sh -n "$D/first" || die "the file for the first update is broken"
+	while read -r p v for size want path; do
+		f=$D/${path##*/}
+		[ "$(stat -c %s "$f")" = "$size" ] && [ "$(sum "$f")" = "$want" ] || die "$f does not match the list"
+	done < <(sed -n 's/^package = //p; s/^kernel = \([^ ]*\) \([^ ]*\)/\1 \2 -/p' "$D/index")
+	# Every package that this computer has in a version of its own must come in that version, or an update would make it slower.
+	me=${ME-$(sed -n 's/^device = //p' /var/lib/vx/generations/*/lib/vx/db/voidix-core/meta 2>/dev/null | sort -u | grep -v generic | head -1 || :)}
+	if [ -n "$me" ]; then
+		for p in $(sed -n 's/^package = \([^ ]*\) .*/\1/p' "$D/index" | sort -u); do
+			grep -q "^package = $p [^ ]* [^ ]*\(dev\|cpu\):$me[ ,]" "$D/index" || die "$p has no version for $me"
+		done
+	fi
+	for n in $(sed -n 's/^\(add\|remove\) = //p' "$D/index"); do
+		case $n in siups|homelab-launcher|vmedia-local) die "$n is a private package" ;; esac
+	done
+	echo "check OK: $(grep -c '^package = ' "$D/index") packages$(sed -n 's/^kernel = \([^ ]*\) \([^ ]*\) .*/, kernel \1 (\2)/p' "$D/index")"
+}
+
+publish_update() {
+	check_update
+	git -C "$R" fetch -q origin main
+	[ -z "$(git -C "$R" status --porcelain)" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$R" rev-parse origin/main)" ] ||
+		die "commit and push the sources of this update first"
+	last=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null | sed -n 's/^serial = //p' || :)
+	[ "$(sed -n 's/^serial = //p' "$D/index")" -gt "${last:-0}" ] || die "a newer update is out already: make this one again"
+	gh release view "$NAME" -R "$REPO" > /dev/null 2>&1 && die "the release $NAME is there already"
+	{ sed -n 's/^news = /- /p' "$D/index"; echo; echo "In Voidix: Settings, System, Updates, or \`vupdate\` in Terminal."; } > "$OUT/$NAME.notes"
+	# A draft first: computers see the release only when every file is there.
+	gh release create "$NAME" -R "$REPO" --draft --target "$(git -C "$R" rev-parse HEAD)" --title "Voidix $NAME" --notes-file "$OUT/$NAME.notes" "$D"/*
+	gh release edit "$NAME" -R "$REPO" --draft=false --latest
+	T=$(mktemp -d "$OUT/back.XXXXXX"); trap 'rm -rf "${T:?}"' EXIT
+	for f in "$D"/*; do
+		n=$(basename "$f")
+		curl -fsSL --retry 5 --retry-all-errors -o "$T/$n" "https://github.com/$REPO/releases/download/$NAME/$n" && cmp "$f" "$T/$n" || die "$n is not the same on the internet: gh release delete $NAME"
+	done
+	curl -fsSL -o "$T/latest" "https://github.com/$REPO/releases/latest/download/index" && cmp "$D/index" "$T/latest" || die "the newest release is not this one"
+	echo "published $NAME, and every file downloaded back the same"
+}
+
+case $DO in
+make) [ $# = 3 ] || die "make needs NAME and LIST"; make_update "$3"; check_update ;;
+check) check_update ;;
+publish) publish_update ;;
+*) die "make, check or publish" ;;
+esac

@@ -45,6 +45,7 @@
 static char job[64];                    /* the app this is about; "" before there is one */
 static char now_doing[40];
 static long long now_done, now_total;
+static long long now_most;              /* fetch: no file gets larger than this (0: no limit) */
 static int moving;                      /* adopt: what the user decided about the app (internet) stays as it is */
 static const char *from_dir;            /* --from DIR: Voidix's own downloads are here, not on the internet */
 
@@ -313,7 +314,7 @@ static int fetch(const char *url, const char *file)
 	(void)fcntl(p[0], F_SETPIPE_SZ, 1 << 20);
 	char at[32];
 	snprintf(at, sizeof at, "%lld", (long long)st.st_size);
-	const char *only = getenv("VSTORE_BASE") ? "=https,http,file" : "=https";      /* (the tests have a server of their own) */
+	const char *only = getenv("VSTORE_BASE") || getenv("VUPDATE_BASE") ? "=https,http,file" : "=https";      /* (the tests have a server of their own) */
 	char *argv[] = { "/usr/bin/curl", "-fsSL", "--proto", (char *)only, "--proto-redir", (char *)only, "--retry", "3", "--connect-timeout", "30",
 	                 "--speed-limit", "1000", "--speed-time", "60", "-C", at, "--", (char *)url, NULL };
 	struct box b = { .net = 1, .out = p[1] };
@@ -323,7 +324,9 @@ static int fetch(const char *url, const char *file)
 	now_done += st.st_size;
 	static char buf[1 << 18];
 	ssize_t r;
+	long long got = 0;
 	while ((r = read(p[0], buf, sizeof buf)) > 0) {
+		if (now_most && st.st_size + (got += r) > now_most) { kill(pid, SIGKILL); break; }
 		for (ssize_t w = 0, k; w < r; w += k) if ((k = write(fd, buf + w, (size_t)(r - w))) <= 0) die("the disk is full, or cannot be written: %s", strerror(errno));
 		now_done += r;
 		tell(0);
@@ -1029,12 +1032,33 @@ static int usage(void)
 	                "       vstore install ID [--close]\n"
 	                "       vstore remove ID [--data]   (--data: also what you made in it)\n"
 	                "       vstore cancel ID\n"
-	                "       vstore [--from DIR] adopt ID | catalog FILE.tar.gz\n");
+	                "       vstore [--from DIR] adopt ID | catalog FILE.tar.gz\n"
+	                "       vstore fetch URL FILE MOST-BYTES   (for vupdate: goes on where an earlier try stopped)\n");
 	return 2;
+}
+
+/* For vupdate: only the download, by the user and in the namespaces of all downloads. What it is worth, vupdate finds out itself. */
+static int fetch_only(const char *url, const char *file, long long most)
+{
+	struct stat st;
+	const char *base = getenv("VUPDATE_BASE");
+	if (strncmp(url, "https://", 8) && !(base && !strncmp(url, base, strlen(base)))) { fprintf(stderr, "vstore: only https\n"); return 2; }
+	now_most = most;
+	int c = fetch(url, file);
+	if (c == 33 || c == 36) { unlink(file); c = fetch(url, file); }      /* it cannot be continued there */
+	if (c == 22 && !stat(file, &st) && st.st_size == most) c = 0;        /* it was complete already */
+	if (c) fprintf(stderr, "vstore: %s: curl %d\n", url, c);
+	return c;
 }
 
 int store_command(int argc, char **argv)
 {
+	if (argc == 5 && !strcmp(argv[1], "fetch")) {
+		if (geteuid()) { fprintf(stderr, "vstore: only root can do that\n"); return 1; }
+		signal(SIGPIPE, SIG_IGN);
+		mkdirs(sc_path(SC_RUN), 0755);
+		return fetch_only(argv[2], argv[3], atoll(argv[4]));
+	}
 	int flag_close = 0, flag_data = 0, n = 0;
 	const char *w[2] = { NULL, NULL };
 	for (int i = 1; i < argc; i++) {

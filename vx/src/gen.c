@@ -169,11 +169,13 @@ static void remove_tree(const char *p)
  * remove) deleted the generation that was running, and the running system lost /usr until the restart (2026-11-21). */
 static int running(const char *root)
 {
-	if (*root) return 0;
-	const char *g = getenv("VOIDIX_GENERATION");
+	const char *g = *root ? NULL : getenv("VOIDIX_GENERATION");
 	if (g && atoi(g) > 0) return atoi(g);
 	struct stat u, s;
-	if (stat("/usr", &u)) return 0;
+	char *usr = path(root, "usr");               /* (in another root: the one that is there as /usr, if any) */
+	int none = stat(usr, &u);
+	free(usr);
+	if (none) return 0;
 	for (int n = highest(root); n > 0; n--) {
 		char *p = xasprintf("%s/" GENS "/%d", root, n);
 		int same = stat(p, &s) == 0 && s.st_dev == u.st_dev && s.st_ino == u.st_ino;

@@ -1,13 +1,13 @@
 name        = voidix-apps
-version     = 0.125
+version     = 0.126
 release     = 1
 description = What the Apps app can install: its catalogue (store/) and Voidix's own apps, packed one by one, so they install without the internet. Nothing of it runs from here: Apps unpacks it into /var/apps
 license     = TBD (Voidix); the programs in the catalogue are downloaded from their makers and have their own licences
 # Both written by kit/make-kit.sh: the desktop's source (the version is the desktop's) and store/pack.sh's catalogue.
-source      = voidix-desktop-0.125.tar.gz
-sha256      = 917415e4d3f7f8987b4be1765c9f0c682687c52529df72de86159ef9410a713b
+source      = voidix-desktop-0.126.tar.gz
+sha256      = ce76c3efbf4e17c5eee186081e41b0375e9004a86d85a8f43e9e6f1834d7d01d
 source      = store-catalog.tar.gz
-sha256      = 45cb535abc3fb8024e7d4c9ca28a1e6c4e56dda5f397629d0ad56120f440954a
+sha256      = abb5a69ff7c3b097ffead727054fe8d475cfa847367055534ca80aa0cd52f45a
 # What Voidix's apps need, and the libraries that Chromium, Spotify and CurseForge expect from the system: they are not
 # packages any more that could say so themselves.
 needs       = voidix-desktop inter-font libwayland libxcb poppler libjpeg-turbo libwebp libva alsa-lib ffmpeg taglib gcc-libs mbedtls ca-certificates at-spi2-core brotli cairo dav1d dbus double-conversion expat flac fontconfig freetype glib gtk3 harfbuzz highway intel-media-driver libX11 libXcomposite libXdamage libXext libXfixes libXrandr libcups libdrm libffi libjpeg8 libudev-zero libxkbcommon libxml2 libxshmfence mesa minizip nspr nss openh264 opus pango simdutf sqlite tzdata zlib zstd-libs xwayland

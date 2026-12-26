@@ -1,0 +1,438 @@
+#!/bin/sh
+# vupdate: looks for a newer Voidix, downloads and installs it. Settings, System, Updates shows and starts the same program.
+#
+#   vupdate              looks, shows what is new, asks, and installs it
+#   vupdate check        only looks
+#   vupdate install      looks and installs without a question
+#   vupdate undo         the version from before starts at the next restart
+#   vupdate start check|install     the same in the background, for Settings (it goes on when the window is closed)
+#   vupdate started      for vinit, after a start with a new kernel (keep_kernel below)
+#
+# Nothing here runs or contacts the internet by itself. How it works, and how an update is made: docs/updates.md.
+# What is installed starts at the next restart, as a new system version beside the running one. A version that does not start twice
+# is left again by itself (core/vunlock). A new kernel is started once on trial, and kept only when the desktop came up with it.
+#
+# Trust: the list of an update (index) is signed. The public key is part of the system; everything else is known by its checksum in the
+# list. Downloads are made by a user of its own that can write nowhere (vstore fetch).
+# State, for Settings: the file $RUN/status, lines "KEY VALUE" (show below). VUPDATE_* are for the tests.
+set -u
+export LC_ALL=C PATH="${VUPDATE_PATH:-/usr/bin}"
+umask 022
+ME=$(readlink -f "$0")
+R=${VUPDATE_ROOT:-}
+BASE=${VUPDATE_BASE:-https://github.com/kacper77745656/Voidix-Linux/releases}
+LIB=${VUPDATE_LIB:-/usr/lib/voidix/update}
+RUN=$R/run/vupdate STORE=$R/var/lib/voidix WORK=$R/var/cache/voidix-update
+SYS=${SYS:-/sys} CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
+FETCH=${VUPDATE_FETCH:-vstore fetch}
+FORMAT=1                                          # the lists this program understands
+MODE=lines
+T=$(printf '\t')
+
+# ---- what the person sees ------------------------------------------------
+
+# $RUN/status always holds everything that is known: state (checking, uptodate, available, working, restart, failed), and then what
+# belongs to it: name date size programs kernel news... step progress heat error note
+state= name= date= size=0 programs=0 kernel=no step= percent=0 heat= error= note=
+show() {
+	{
+		echo "state $state"
+		echo "pid $$"
+		[ -z "$name" ] || printf 'name %s\ndate %s\nsize %s\nprograms %s\nkernel %s\n' "$name" "$date" "$size" "$programs" "$kernel"
+		[ ! -s "$RUN/news" ] || sed 's/^/news /' "$RUN/news"
+		[ -z "$step" ] || printf 'step %s\nprogress %s\n' "$step" "$percent"
+		[ -z "$heat" ] || echo "heat $heat"
+		[ -z "$note" ] || echo "note $note"
+		[ -z "$error" ] || echo "error $error"
+	} > "$RUN/status.new" && mv "$RUN/status.new" "$RUN/status"
+}
+say() { [ "$MODE" = quiet ] || printf '%s\n' "$*"; }
+live() { [ "$MODE" = quiet ] || ! [ -t 1 ] || printf '\r\033[K%s' "$*"; }
+endlive() { [ "$MODE" = quiet ] || ! [ -t 1 ] || printf '\r\033[K'; }
+step() { step=$1; endlive; say "$1..."; show; }
+progress() {
+	[ "$1" -gt "$percent" ] || return 0
+	percent=$1
+	show
+	live "  $percent%${heat:+   processor $heat °C}"
+}
+fail() {
+	endlive
+	state=failed error=$1
+	show
+	echo "vupdate: $1" >&2
+	exit 1
+}
+
+mb() { if [ "$1" -ge 1000000 ]; then echo "$((($1 + 500000) / 1000000)) MB"; else echo "$((($1 + 999) / 1000)) KB"; fi; }
+
+# ---- this computer ---------------------------------------------------------
+
+arg() { for a in $CMDLINE; do case $a in "$1"=*) echo "${a#*=}";; esac; done; }
+
+# The system version that starts next: an update that was installed already counts, also before the restart.
+next_gen() { sed -n 's/^current *= *//p' "$R/var/lib/vx/boot" | head -1; }
+running_gen() {
+	for g in "$R"/var/lib/vx/generations/*/; do
+		[ "$g" -ef "$R/usr" ] && basename "$g"
+	done | tail -1
+}
+
+# What this computer is, as words that a line of the list can ask for: cpu:znver3 gpu:amd dev:NAME.
+hardware() {
+	cpu=${VUPDATE_CPU:-$(gcc -march=native -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p' | tr -d ' \t' | head -1)}
+	[ -z "$cpu" ] || echo "cpu:$cpu"
+	case $(cat "$SYS/class/dmi/id/product_name" 2>/dev/null) in 940XHA*) echo dev:galaxybook5pro ;; esac
+	for d in "$SYS"/bus/pci/devices/*; do
+		read -r class 2>/dev/null < "$d/class" || continue
+		case $class in 0x03*) basename "$(readlink "$d/driver" 2>/dev/null)" ;; esac
+	done | sed 's/^i915$/intel/;s/^xe$/intel/;s/^amdgpu$/amd/;s/^radeon$/amd/;s/^nouveau$/nvidia/' | grep -E '^(intel|amd|nvidia)$' | sort -u > "$RUN/gpus"
+	[ "$(wc -l < "$RUN/gpus")" != 1 ] || echo "gpu:$(cat "$RUN/gpus")"        # cards of two makers need the Mesa for all
+}
+
+# ---- looking -----------------------------------------------------------------
+
+key() { sed -n "s/^$1 = //p" "$WORK/index"; }
+
+fetch() { $FETCH "$1" "$2" "$3" 2>> "$RUN/log"; }         # URL FILE MOST-BYTES; goes on where an earlier try stopped
+
+# The checksum and size of a file are right ($1 file, $2 size, $3 sha256).
+right() { [ -f "$1" ] && [ "$(stat -c %s "$1")" = "$2" ] && [ "$(sha256sum < "$1" | cut -c1-64)" = "$3" ]; }
+
+get_index() {
+	rm -f "$WORK/index.new" "$WORK/index.sig"
+	fetch "$BASE/latest/download/index" "$WORK/index.new" 1000000 && fetch "$BASE/latest/download/index.sig" "$WORK/index.sig" 1000 ||
+		fail "The internet could not be reached, or there is no list of updates there. Try again later."
+	ok=
+	for k in "$LIB"/*.pub; do
+		openssl pkeyutl -verify -pubin -inkey "$k" -rawin -in "$WORK/index.new" -sigfile "$WORK/index.sig" > /dev/null 2>&1 && ok=1
+	done
+	[ -n "$ok" ] || { rm -f "$WORK/index.new"; fail "The list of updates is not signed by Voidix. Nothing was changed."; }
+	mv "$WORK/index.new" "$WORK/index"
+	[ "$(head -1 "$WORK/index")" = "voidix-update" ] || fail "The list of updates cannot be read."
+	serial=$(key serial) format=$(key format)
+	case $serial$format in ''|*[!0-9]*) fail "The list of updates cannot be read." ;; esac
+	[ "$format" -le $FORMAT ] || fail "This update needs a newer vupdate. See the notes of the latest version on Voidix's page."
+	# An old list, sent again by somebody in between, would keep this computer on old programs.
+	seen=$(cat "$STORE/update-serial" 2>/dev/null || echo 0)
+	[ "$serial" -ge "$seen" ] || fail "The list of updates is older than the one seen before. Nothing was changed."
+	echo "$serial" > "$STORE/update-serial.new" && mv "$STORE/update-serial.new" "$STORE/update-serial"
+}
+
+# Compares the list with the system version that starts next. $RUN/plan gets a line for each package to install: SIZE SHA256 PATH NAME.
+# A line of the list: package = NAME VERSION-RELEASE FOR SIZE SHA256 PATH. FOR is - (every computer) or words of hardware(), with commas:
+# all of them have to fit, and the line with the most words counts. The same version counts as new when it is made for this processor and
+# the installed one is not.
+make_plan() {
+	DB=$R/var/lib/vx/generations/$(next_gen)/lib/vx/db
+	[ -d "$DB" ] || fail "This Voidix has no system versions, so it cannot be updated this way."
+	hardware > "$RUN/hardware"
+	: > "$RUN/plan"
+	key package | while read -r n v for bytes sum path; do
+		words=0
+		if [ "$for" != - ]; then
+			for w in $(echo "$for" | tr , ' '); do
+				grep -qxF -e "$w" "$RUN/hardware" || continue 2
+				words=$((words + 1))
+			done
+		fi
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" $words "$v" "$for" "$bytes" "$sum" "$path"
+	done | sort -t "$T" -k1,1 -k2,2nr | awk -F "$T" '$1 != last { print; last = $1 }' > "$RUN/fits"
+	while IFS=$T read -r n words v for bytes sum path; do
+		case $path in *..*|/*|*[!A-Za-z0-9._/-]*|'') fail "The list of updates cannot be read." ;; esac
+		m=$DB/$n/meta
+		if [ -f "$m" ]; then
+			have=$(sed -n 's/^version = //p' "$m")-$(sed -n 's/^release = //p' "$m") made=$(sed -n 's/^device = //p' "$m")
+			case $(vx vercmp "$v" "$have") in
+			newer) ;;
+			same) case ,$for, in *",cpu:$made,"*|*",dev:$made,"*) continue ;; *,cpu:*|*,dev:*) ;; *) continue ;; esac ;;
+			*) continue ;;
+			esac
+		elif ! grep -q "^add = $n\$" "$WORK/index"; then continue      # not on this computer, and not new in this update
+		fi
+		printf '%s\t%s\t%s\t%s\n' "$bytes" "$sum" "$path" "$n" >> "$RUN/plan"
+	done < "$RUN/fits"
+	key remove | while read -r n; do [ -d "$DB/$n" ] && echo "$n"; done > "$RUN/gone"
+	programs=$(wc -l < "$RUN/plan")
+	size=$(awk -F "$T" '{ s += $1 } END { print s + 0 }' "$RUN/plan")
+	# kernel = NAME VERSION SIZE SHA256 PATH     the kernel kit;     kernel-source = SIZE SHA256 URL     Linux itself
+	kernel=no
+	key kernel > "$RUN/kernel"
+	if [ -s "$RUN/kernel" ] && [ -s "$R/var/lib/voidix/pc/kernel.config" ]; then
+		read -r kname kversion kbytes ksum kpath < "$RUN/kernel"
+		if [ "$kname" != "$(cat "$STORE/kernel" 2>/dev/null)" ] && [ "$kname" != "$(sed -n 's/^name = //p' "$STORE/kernel-trial" 2>/dev/null)" ]; then
+			if [ "$kname" = "$(sed -n 's/^name = //p' "$STORE/kernel-failed" 2>/dev/null)" ]; then
+				note="The new kernel ($kversion) was tried on this computer, but $(sed -n 's/^why = //p' "$STORE/kernel-failed"). The old one stays."
+			else
+				kernel=$kversion
+				key kernel-source > "$RUN/source"
+				read -r sbytes ssum surl < "$RUN/source"
+				size=$((size + kbytes + sbytes))
+			fi
+		fi
+	fi
+}
+
+look() {
+	state=checking; show
+	say "Looking for updates..."
+	get_index
+	make_plan
+	name=$(key name) date=$(key date)
+	key news > "$RUN/news"
+	if [ "$programs" -gt 0 ] || [ "$kernel" != no ] || [ -s "$RUN/gone" ]; then state=available
+	elif [ -n "$(running_gen)" ] && [ "$(running_gen)" != "$(next_gen)" ] || [ -f "$STORE/kernel-trial" ]; then state=restart
+	else state=uptodate; fi
+	show
+	case $state in
+	uptodate) say "Voidix is up to date ($name)." ;;
+	restart) say "Voidix $name is installed. It starts at the next restart." ;;
+	available)
+		case $programs in 0) what_new= ;; 1) what_new="1 program" ;; *) what_new="$programs programs" ;; esac
+		[ "$kernel" = no ] || what_new="$what_new${what_new:+ and }a new kernel, $kernel"
+		say "Voidix $name ($date): $(mb "$size") to download, ${what_new:-only old programs go}."
+		sed 's/^/  - /' "$RUN/news"
+		[ "$kernel" = no ] || say "  This computer builds its own kernel. That takes about 10 to 30 minutes." ;;
+	esac
+	[ -z "$note" ] || say "$note"
+}
+
+# ---- installing ----------------------------------------------------------------
+
+# Downloads one file while the progress goes on. $1 URL $2 file $3 size $4 sha256; got: what was there before it, all: everything.
+download() {
+	right "$2" "$3" "$4" && { got=$((got + $3)); return 0; }
+	for try in 1 2; do
+		fetch "$1" "$2" "$3" &
+		p=$!
+		while kill -0 $p 2>/dev/null; do
+			progress $(((got + $(stat -c %s "$2" 2>/dev/null || echo 0)) * dl / (all + 1)))
+			sleep 0.3
+		done
+		wait $p; rc=$?
+		right "$2" "$3" "$4" && { got=$((got + $3)); return 0; }
+		[ $rc = 0 ] || [ $try = 2 ] || continue          # the connection was lost: once more, from where it stopped
+		[ $rc != 0 ] || rm -f "$2"                       # complete, but wrong: once more from the start
+	done
+	[ $rc = 0 ] && fail "A download was damaged on the way (${1##*/}). Nothing was changed. Try again."
+	fail "The connection to the internet was lost. Try again: the download goes on where it stopped."
+}
+
+room() { [ "$(df -Pk "$1" | awk 'NR == 2 { print $4 }')" -gt "$2" ] || fail "There is not enough free space on the disk: $(($2 / 1000000 + 1)) GB are needed."; }
+
+install_all() {
+	state=working percent=0
+	if [ "$kernel" = no ]; then dl=75 at=80; room "$WORK" $((size / 1000 * 4 + 200000))
+	else dl=25 at=30; room "$WORK" 8000000; fi
+	all=$size got=0
+	step "Downloading"
+	mkdir -p "$WORK/files"
+	while IFS=$T read -r bytes sum path n; do
+		download "$BASE/download/$path" "$WORK/files/${path##*/}" "$bytes" "$sum"
+	done < "$RUN/plan"
+	if [ "$kernel" != no ]; then
+		download "$BASE/download/$kpath" "$WORK/files/${kpath##*/}" "$kbytes" "$ksum"
+		download "$surl" "$WORK/files/${surl##*/}" "$sbytes" "$ssum"
+	fi
+	progress $dl
+
+	if [ -s "$RUN/plan" ] || [ -s "$RUN/gone" ]; then install_programs; fi
+	progress $at
+	[ "$kernel" = no ] || install_kernel
+	rm -rf "${WORK:?}/files" "${WORK:?}/kernel"
+	step=; percent=100
+	state=restart
+	show
+	endlive
+	say "Voidix $name is installed. It starts at the next restart: type  reboot"
+}
+
+install_programs() {
+	step "Installing"
+	set --
+	while IFS=$T read -r bytes sum path n; do set -- "$@" "$WORK/files/${path##*/}"; done < "$RUN/plan"
+	old=$(next_gen)
+	if [ $# -gt 0 ]; then
+		vx ${R:+--root "$R"} install "$@" >> "$RUN/log" 2>&1 || {
+			[ "$(next_gen)" = "$old" ] || vx ${R:+--root "$R"} gen previous >> "$RUN/log" 2>&1
+			fail "The update could not be installed. Voidix stays as it is. (The reason is in $RUN/log.)"
+		}
+	fi
+	# shellcheck disable=SC2046
+	[ ! -s "$RUN/gone" ] || vx ${R:+--root "$R"} remove $(cat "$RUN/gone") >> "$RUN/log" 2>&1 || echo "vx remove refused" >> "$RUN/log"
+	gen=$(next_gen)
+	G=$R/var/lib/vx/generations/$gen
+	# Settings files that new packages bring for apps outside the sandbox are linked into /etc (as kit/next.sh.in does).
+	for a in "$G"/share/voidix/app-etc/*/*; do
+		[ -e "$a" ] || continue
+		n=$R/etc/${a##*/}
+		[ -e "$n" ] || [ -L "$n" ] || ln -s "../usr/${a#"$G"/}" "$n"
+	done
+	# Voidix's own apps live beside the system: those that are on this computer get their new version.
+	if grep -q "${T}voidix-apps\$" "$RUN/plan"; then
+		S=$G/share/voidix/store
+		VSTORE_ROOT=$R "$G/bin/vstore" --from "$S" catalog "$S/catalog.tar.gz" >> "$RUN/log" 2>&1
+		for a in writer spreadsheet database image pdf vmedia vmusic snipping mistral; do
+			[ -f "$R/var/apps/$a.app" ] || continue
+			VSTORE_ROOT=$R "$G/bin/vstore" --from "$S" install $a >> "$RUN/log" 2>&1 ||
+				note="Some apps could not be updated. Open Apps, Updates to update them."
+		done
+	fi
+	echo "$gen $name $(date +%Y-%m-%d)" >> "$STORE/kits"          # for Settings, About
+}
+
+# ---- the kernel ------------------------------------------------------------------
+
+# The boot partition, on $RUN/boot.
+esp_open() {
+	ESP=${VUPDATE_ESP:-$RUN/boot}
+	[ -z "${VUPDATE_ESP:-}" ] || return 0
+	mkdir -p "$ESP"
+	part=$(findfs "UUID=$(arg voidix.esp)" 2>/dev/null) && [ -b "$part" ] || return 1
+	mountpoint -q "$ESP" || mount -t vfat -o umask=077 "$part" "$ESP"
+}
+esp_close() { [ -n "${VUPDATE_ESP:-}" ] || ! mountpoint -q "$RUN/boot" || { sync -f "$RUN/boot"; umount "$RUN/boot"; }; }
+
+# Entries of the PC's own boot menu for a file on the boot partition: bootentry.py ARGS.
+boot_menu() {
+	if [ -n "${VUPDATE_ESP:-}" ]; then where=${VUPDATE_PART:-}
+	else
+		n=$SYS/class/block/$(basename "$part") b=$(cat "$SYS/class/block/$(basename "$part")/../queue/logical_block_size")
+		where="--guid $(blkid -p -s PART_ENTRY_UUID -o value "$part") --part $(cat "$n/partition") --start $(($(cat "$n/start") * 512 / b)) --size $(($(cat "$n/size") * 512 / b))"
+	fi
+	# shellcheck disable=SC2086
+	python3 -I "$LIB/bootentry.py" $where ${VUPDATE_EFIVARS:+--efivars "$VUPDATE_EFIVARS"} "$@" >> "$RUN/log" 2>&1
+}
+
+same() { [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]; }
+put() { cp "$1" "$2.new" && sync -f "$2.new" && same "$1" "$2.new" && mv "$2.new" "$2" && sync -f "$2"; }       # $2 is the old file or the whole new one
+
+install_kernel() {
+	step "Building the kernel for this computer"
+	K=$WORK/kernel
+	rm -rf "$K"; mkdir -p "$K/kit"
+	tar -C "$K/kit" --no-same-owner -xf "$WORK/files/${kpath##*/}" >> "$RUN/log" 2>&1 || fail "The kernel kit could not be unpacked. The programs are updated, the kernel is not."
+	mkfifo "$K/lines"
+	VUPDATE_ROOT=$R sh "$K/kit/repo/install/update-kernel.sh" "$K/work" "$R/var/lib/vx/generations/$(next_gen)/lib/voidix/vunlock" \
+		"$WORK/files/${surl##*/}" "$kname" $at 96 3> "$K/lines" >> "$RUN/log" 2>&1 &
+	KERNEL_JOB=$!
+	why=
+	while read -r word rest; do
+		case $word in
+		progress) progress "$rest" ;;
+		heat) heat=$rest; show; live "  $percent%   processor $heat °C" ;;
+		failed) why=$rest ;;
+		esac
+	done < "$K/lines"
+	wait $KERNEL_JOB; rc=$?
+	KERNEL_JOB= heat=
+	new=$K/work/out/BOOTX64.EFI
+	[ $rc = 0 ] && [ -s "$new" ] || fail "${why:-The new kernel could not be built. The old one stays.} The programs are updated."
+	step "Setting up the first start of the new kernel"
+	esp_open && [ -f "$ESP/EFI/BOOT/BOOTX64.EFI" ] || { esp_close; fail "The boot partition could not be opened. The programs are updated, the kernel is not."; }
+	mkdir -p "$ESP/EFI/voidix"
+	need=$(($(stat -c %s "$new") * 3 / 1024 + 2048))
+	if [ "$(df -Pk "$ESP" | awk 'NR == 2 { print $4 }')" -lt $need ]; then esp_close; fail "The boot partition is full. The programs are updated, the kernel is not."; fi
+	put "$new" "$ESP/EFI/voidix/next.efi" && boot_menu --label "Voidix (new kernel)" --loader '\EFI\voidix\next.efi' --once || {
+		rm -f "$ESP/EFI/voidix/next.efi"; esp_close
+		fail "The new kernel could not be set up for the next start. The programs are updated, the kernel is not."
+	}
+	printf 'name = %s\nversion = %s\nsum = %s\ngraphics = %s\nnetwork = %s\n' "$kname" "$kversion" "$(sha256sum < "$new" | cut -c1-64)" "$(cards 0x03)" "$(cards 0x02)" > "$STORE/kernel-trial"
+	sync -f "$STORE/kernel-trial"
+	esp_close
+}
+
+# How many graphics (0x03) or network (0x02) cards have a driver.
+cards() {
+	for d in "$SYS"/bus/pci/devices/*; do
+		c=; read -r c 2>/dev/null < "$d/class"
+		case $c in "$1"*) [ ! -e "$d/driver" ] || echo x ;; esac
+	done | wc -l
+}
+
+# The desktop is there: its shell has opened its socket, and the compositor still runs a while later. The start counts as confirmed
+# (vinit) before that, already when the rescue terminal works, which says nothing about the graphics driver.
+desktop_up() {
+	[ -e "$R/etc/voidix/desktop" ] || return 0
+	i=0
+	while [ ! -S "$R/run/vshell/ctl" ]; do
+		[ $i -lt "${VUPDATE_WAIT:-180}" ] || return 1
+		sleep 1; i=$((i + 1))
+	done
+	one=$(pidof vcomp)
+	sleep "${VUPDATE_HOLD:-15}"
+	[ -n "$one" ] && [ "$(pidof vcomp)" = "$one" ]
+}
+
+# After a start: does the new kernel run, with the desktop, and with a driver for every card that had one? Then it becomes the normal
+# one, and the one before stays in the boot menu as "Voidix (previous kernel)". If not, it goes, and the old one starts next time.
+keep_kernel() {
+	trial=$STORE/kernel-trial
+	[ -f "$trial" ] || return 0
+	kname=$(sed -n 's/^name = //p' "$trial") sum=$(sed -n 's/^sum = //p' "$trial")
+	graphics=$(sed -n 's/^graphics = //p' "$trial") network=$(sed -n 's/^network = //p' "$trial")
+	if [ "$(arg voidix.kernel)" != "$kname" ]; then why="it did not start"
+	elif ! desktop_up; then why="the desktop did not appear with it"
+	elif [ "$(cards 0x03)" -lt "${graphics:-0}" ]; then why="it had no driver for the graphics card"
+	elif [ "$(cards 0x02)" -lt "${network:-0}" ]; then why="it had no driver for the network card"
+	else why=
+	fi
+	esp_open || { echo "vupdate: the boot partition could not be opened" >&2; return 1; }
+	next=$ESP/EFI/voidix/next.efi main=$ESP/EFI/BOOT/BOOTX64.EFI
+	if [ -z "$why" ] && { [ ! -f "$next" ] || [ "$(sha256sum < "$next" | cut -c1-64)" != "$sum" ]; }; then why="its file on the boot partition changed"; fi
+	if [ -z "$why" ]; then
+		put "$main" "$ESP/EFI/voidix/previous.efi" && put "$next" "$main" || { esp_close; echo "vupdate: the new kernel could not be kept" >&2; return 1; }
+		boot_menu --label "Voidix (previous kernel)" --loader '\EFI\voidix\previous.efi' --last
+		echo "$kname" > "$STORE/kernel"
+		rm -f "$STORE/kernel-failed"
+		echo "vupdate: kernel $kname works and is the normal one now"
+	else
+		printf 'name = %s\nwhy = %s\n' "$kname" "$why" > "$STORE/kernel-failed"
+		echo "vupdate: kernel $kname: $why; the old one stays"
+	fi
+	boot_menu --label "Voidix (new kernel)" --loader '\EFI\voidix\next.efi' --remove
+	rm -f "$next" "$trial"
+	esp_close
+}
+
+# ---- starting ------------------------------------------------------------------------
+
+[ "$(id -u)" = 0 ] || { echo "vupdate: only root can do that" >&2; exit 1; }
+what=${1:-ask}
+KERNEL_JOB=
+clean() { [ -z "$KERNEL_JOB" ] || kill $KERNEL_JOB 2>/dev/null; esp_close; }
+
+mkdir -p "$RUN" "$STORE"
+install -d -m 700 "$WORK"
+case $what in
+start)
+	case ${2:-} in check|install) ;; *) echo "usage: vupdate start check|install" >&2; exit 2 ;; esac
+	# In a control group of its own, so that it does not end with the window.
+	if [ -z "$R" ] && mkdir -p /sys/fs/cgroup/update 2>/dev/null; then echo $$ > /sys/fs/cgroup/update/cgroup.procs; fi
+	VUPDATE_QUIET=1 setsid sh "$ME" "$2" < /dev/null > /dev/null 2>&1 &
+	exit 0 ;;
+started) keep_kernel; exit ;;
+undo)
+	vx ${R:+--root "$R"} gen previous || exit 1
+	echo "Type  reboot  to start it."
+	exit 0 ;;
+check|install|ask) ;;
+*) sed -n '3,9s/^# \{0,1\}//p' "$ME"; exit 2 ;;
+esac
+
+[ -z "${VUPDATE_QUIET:-}" ] || MODE=quiet
+exec 9> "$RUN/lock"
+flock -n 9 || { echo "vupdate: an update is running already" >&2; exit 1; }
+trap 'clean' EXIT
+trap 'exit 1' INT TERM HUP
+: > "$RUN/log"; : > "$RUN/news"
+look
+[ "$state" = available ] || exit 0
+case $what in
+check) exit 0 ;;
+ask)
+	printf 'Install it now? [Y/n] '
+	read -r answer || answer=n
+	case $answer in ''|[Yy]*) ;; *) exit 0 ;; esac ;;
+esac
+install_all
