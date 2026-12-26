@@ -146,7 +146,11 @@ publish_update() {
 		n=$(basename "$f")
 		curl -fsSL --retry 5 --retry-all-errors -o "$T/$n" "https://github.com/$REPO/releases/download/$NAME/$n" && cmp "$f" "$T/$n" || die "$n is not the same on the internet: gh release delete $NAME"
 	done
-	curl -fsSL -o "$T/latest" "https://github.com/$REPO/releases/latest/download/index" && cmp "$D/index" "$T/latest" || die "the newest release is not this one"
+	i=0          # (GitHub needs a few seconds until "latest" is the new one)
+	until curl -fsSL -o "$T/latest" "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null && cmp -s "$D/index" "$T/latest"; do
+		i=$((i + 1)); [ $i -lt 20 ] || die "it is online, but the newest release is not this one"
+		sleep 3
+	done
 	echo "published $NAME, and every file downloaded back the same"
 }
 
