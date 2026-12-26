@@ -418,33 +418,26 @@ unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix)
 #define GL_RG 0x8227
 #endif
 
-struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pix, int indexed)
+struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pix, const struct wp_index *ix)
 {
 	struct gpu_wallpaper wp = { 0 };
 	glActiveTexture(GL_TEXTURE0);
-	if (indexed && !strncmp(g->version, "OpenGL ES ", 10) && g->version[10] >= '3' &&
+	if (ix && ix->colors && !strncmp(g->version, "OpenGL ES ", 10) && g->version[10] >= '3' &&
 	    (g->p_wallpaper.id || !load_program(&g->p_wallpaper, gpu_vs_src, gpu_fs_wallpaper_src))) {
 		g->wallpaper_sampler = glGetUniformLocation(g->p_wallpaper.id, "u_palette");
-		uint32_t palette[WP_PALETTE_LIMIT] = { 0 };
-		size_t count = (size_t)w * h;
-		uint8_t *index = malloc(count * 2);
-		unsigned colors = index ? wp_palette(pix, count, index, palette) : 0;
-		if (colors) {
-			wp.rows = (colors + WP_PALETTE_WIDTH - 1) / WP_PALETTE_WIDTH;
-			(void)glGetError();
-			wp.palette = gpu_texture_new(WP_PALETTE_WIDTH, wp.rows, palette);
-			glGenTextures(1, &wp.texture);
-			glBindTexture(GL_TEXTURE_2D, wp.texture);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, w, h, 0, GL_RG, GL_UNSIGNED_BYTE, index);
-			if (glGetError() != GL_NO_ERROR || !wp.texture || !wp.palette) gpu_wallpaper_free(&wp);
-			else gpu_log("gpu: wallpaper uses %zu bytes of texels (%u exact colours)",
-			             count * 2 + (size_t)WP_PALETTE_WIDTH * wp.rows * 4, colors);
-		}
-		free(index);
+		wp.rows = (ix->colors + WP_PALETTE_WIDTH - 1) / WP_PALETTE_WIDTH;
+		(void)glGetError();
+		wp.palette = gpu_texture_new(WP_PALETTE_WIDTH, wp.rows, ix->palette);
+		glGenTextures(1, &wp.texture);
+		glBindTexture(GL_TEXTURE_2D, wp.texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, w, h, 0, GL_RG, GL_UNSIGNED_BYTE, ix->index);
+		if (glGetError() != GL_NO_ERROR || !wp.texture || !wp.palette) gpu_wallpaper_free(&wp);
+		else gpu_log("gpu: wallpaper uses %zu bytes of texels (%u exact colours)",
+		             (size_t)w * h * 2 + (size_t)WP_PALETTE_WIDTH * wp.rows * 4, ix->colors);
 	}
 	if (!wp.texture) {
 		(void)glGetError();

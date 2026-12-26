@@ -293,6 +293,7 @@ struct shell {
 	int have_battery, battery_pct, battery_charging;
 	int battery_warned;                                  /* 0: none shown, 1: "low" (15%) shown, 2: "very low" (5%) shown */
 	long long battery_at;
+	int bat_fd, bat_again;                               /* the battery is being read (data.c): its answer comes here, -1 if not; read once more after it */
 	int ue_fd;                                           /* the kernel's device events (NETLINK_KOBJECT_UEVENT): the charger going in
 	                                                        or out is shown at once (2026-12-15), -1 = none */
 	char clock_time[16], clock_date[16];
@@ -346,7 +347,9 @@ long long launches_deadline(struct shell *sh);
 void launches_tick(struct shell *sh, long long now);
 void clock_update(struct shell *sh, long long now);
 void clock_event(struct shell *sh);                             /* the minute timer fired (or the clock was set) */
-void battery_update(struct shell *sh);
+void battery_begin(struct shell *sh);                          /* at start, before the compositor is there */
+void battery_update(struct shell *sh);                         /* read it again; battery_answer gets what came */
+void battery_answer(struct shell *sh);
 void battery_event(struct shell *sh);                           /* a device event came: re-read the battery if it was a power one */
 void power_connect(struct shell *sh);
 void power_read(struct shell *sh);

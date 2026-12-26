@@ -185,7 +185,10 @@ static void mounts(void)
    - dmesg_restrict: the kernel log holds every service's messages (names of Wi-Fi networks, addresses, what was started).
      Only root and vlog (which has the capability for it) may read it, not apps.
    - protected_*: the usual protections against a program being tricked through a link, a FIFO or a file that another user
-     placed in a shared folder (/tmp, Downloads); every large distribution switches them on. */
+     placed in a shared folder (/tmp, Downloads); every large distribution switches them on.
+   - rcu_expedited: where the kernel must wait until every processor core has moved on, it asks them instead of waiting for the
+     clock. Closing one input device took 13 to 60 ms that way, all 17 of the laptop 0.3 to 0.6 s; now 0.8 ms. Every program that
+     looks at the keyboards does it (start-up, lock, unlock). At rest nothing changes: measured 2026-12-26. */
 static void kernel_settings(void)
 {
 	static const char *const set[][2] = {
@@ -194,6 +197,7 @@ static void kernel_settings(void)
 		{ "/proc/sys/fs/protected_hardlinks", "1" },
 		{ "/proc/sys/fs/protected_fifos", "1" },
 		{ "/proc/sys/fs/protected_regular", "1" },
+		{ "/sys/kernel/rcu_expedited", "1" },
 		{ "/proc/sys/vm/max_map_count", "1048576" },       /* large games and Proton need more than 65530 pieces of memory */
 	};
 	for (size_t i = 0; i < sizeof set / sizeof set[0]; i++)

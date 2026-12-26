@@ -369,29 +369,10 @@ static void net_services(void)
 	say("network programs %s", want ? "started (Wi-Fi on)" : "stopped (Wi-Fi off)");
 }
 
-/* What the shell is told about the Wi-Fi: "STATE SSID", the name only while connected ("-" otherwise); "unknown -" if vwifi
-   cannot be reached, "paused -" while the network programs are stopped. The name arrives hex-encoded and is made printable here. */
-static void wifi_line(char *out, size_t size)
-{
-	char buf[1024], state[24] = "unknown", ssid[40] = "";
-	if (!net_running) { snprintf(out, size, "paused -"); return; }
-	if (wifi_ask("status\n", buf, sizeof buf, 300) < 0) { snprintf(out, size, "unknown -"); return; }
-	for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
-		if (!strncmp(l, "state ", 6)) snprintf(state, sizeof state, "%.23s", l + 6);
-		else if (!strncmp(l, "network ", 8)) {
-			const char *h = l + 8;
-			size_t k = 0;
-			while (h[0] && h[1] && k < 32 && isxdigit((unsigned char)h[0]) && isxdigit((unsigned char)h[1])) {
-				char two[3] = { h[0], h[1], 0 };
-				int c = (int)strtol(two, NULL, 16);
-				ssid[k++] = c < 32 || c == 127 ? '?' : (char)c;
-				h += 2;
-			}
-			ssid[k] = 0;
-		}
-	}
-	snprintf(out, size, "%s %s", state, !strcmp(state, "connected") && ssid[0] ? ssid : "-");
-}
+/* What the shell is told about the Wi-Fi: "STATE SSID", the name only while connected ("-" otherwise); "unknown -" while vwifi
+   has not said it, "paused -" while the network programs are stopped. */
+static char wifi_now[80] = "unknown -";     /* as vwifi last said it (wifi_watch_line) */
+static void wifi_line(char *out, size_t size) { snprintf(out, size, "%s", net_running ? wifi_now : "paused -"); }
 
 /* The search's clock (see WIFI_SEARCH_S): runs from the moment vwifi is on and not connected; stops while connected, paused
    (locked or asleep) or with the network programs stopped. */
@@ -415,42 +396,99 @@ static void wifi_publish(int force)
 	shell_send("wifi %s", line);
 }
 
-/* The watch connection: vwifi says "changed" when its state changes, and only then is the shell told again. Made again when vwifi (re)starts. */
+/* The watch connection: vwifi says "changed" when its state changes. The question what it is now goes over the same connection and
+   the answer is read when it comes; vpower does not wait for it. (Until 2026-12-26 it did: vwifi is busy for half a second when it
+   switches the card on, which is just when the desktop wants the screen: at start-up and after every unlock.) */
 static int wifi_watch_fd = -1;
 static long long wifi_watch_retry;
+static int wifi_tries;
+static char wifi_in[1024];
+static size_t wifi_inlen;
+static char wifi_state[24], wifi_ssid[40];     /* the answer being read (state empty: none) */
 
 static void wifi_watch_open(void)
 {
 	if (wifi_watch_fd >= 0 || !net_running || now_ms() < wifi_watch_retry) return;
-	wifi_watch_retry = now_ms() + 2000;
+	wifi_watch_retry = now_ms() + (wifi_tries < 20 ? 100 : 2000);      /* (both programs start at the same moment) */
+	wifi_tries++;
 	int fd = wifi_open(500);
 	if (fd < 0) return;
-	if (send(fd, "watch\n", 6, MSG_NOSIGNAL) != 6) { close(fd); return; }
+	if (send(fd, "watch\nstatus\n", 13, MSG_NOSIGNAL) != 13) { close(fd); return; }
 	fcntl(fd, F_SETFL, O_NONBLOCK);
 	wifi_watch_fd = fd;
-	wifi_publish(0);                                  /* what it is now */
+	wifi_tries = 0;
+	wifi_inlen = 0;
+	wifi_state[0] = 0;
+}
+
+static void wifi_watch_close(void)
+{
+	if (wifi_watch_fd >= 0) close(wifi_watch_fd);
+	wifi_watch_fd = -1;
+	snprintf(wifi_now, sizeof wifi_now, "unknown -");
+}
+
+/* One line from vwifi. Returns 1 for "changed". The network's name arrives hex-encoded and is made printable here. */
+static int wifi_watch_line(const char *l)
+{
+	if (!strcmp(l, "changed")) return 1;
+	if (!strncmp(l, "state ", 6)) {
+		snprintf(wifi_state, sizeof wifi_state, "%.23s", l + 6);
+		wifi_ssid[0] = 0;
+	} else if (!strncmp(l, "network ", 8)) {
+		const char *h = l + 8;
+		size_t k = 0;
+		while (h[0] && h[1] && k < 32 && isxdigit((unsigned char)h[0]) && isxdigit((unsigned char)h[1])) {
+			char two[3] = { h[0], h[1], 0 };
+			int c = (int)strtol(two, NULL, 16);
+			wifi_ssid[k++] = c < 32 || c == 127 ? '?' : (char)c;
+			h += 2;
+		}
+		wifi_ssid[k] = 0;
+	} else if (!strcmp(l, "end") && wifi_state[0]) {
+		snprintf(wifi_now, sizeof wifi_now, "%s %s", wifi_state, !strcmp(wifi_state, "connected") && wifi_ssid[0] ? wifi_ssid : "-");
+		wifi_state[0] = 0;
+		wifi_publish(0);
+	}
+	return 0;
 }
 
 static void wifi_watch_read(void)
 {
-	char b[256];
-	ssize_t n = recv(wifi_watch_fd, b, sizeof b - 1, MSG_DONTWAIT);
+	ssize_t n = recv(wifi_watch_fd, wifi_in + wifi_inlen, sizeof wifi_in - 1 - wifi_inlen, MSG_DONTWAIT);
 	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {   /* vwifi stopped or restarted */
-		close(wifi_watch_fd);
-		wifi_watch_fd = -1;
+		wifi_watch_close();
 		wifi_watch_retry = now_ms() + 500;
 		wifi_publish(0);
 		return;
 	}
-	if (n > 0) { b[n] = 0; if (strstr(b, "changed")) wifi_publish(0); }
+	if (n < 0) return;
+	wifi_inlen += (size_t)n;
+	int changed = 0;
+	char *nl;
+	while ((nl = memchr(wifi_in, '\n', wifi_inlen))) {
+		*nl = 0;
+		changed |= wifi_watch_line(wifi_in);
+		size_t used = (size_t)(nl - wifi_in) + 1;
+		memmove(wifi_in, wifi_in + used, wifi_inlen - used);
+		wifi_inlen -= used;
+	}
+	if (wifi_inlen == sizeof wifi_in - 1) wifi_inlen = 0;
+	if (changed) send(wifi_watch_fd, "status\n", 7, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 static void wifi_pause(const char *why, int on)
 {
 	if (!net_running) return;                        /* vwifi is stopped (Wi-Fi off): nothing to pause or resume */
 	char c[48];
-	snprintf(c, sizeof c, "%s %s\n", on ? "pause" : "resume", why);
-	if (wifi_cmd(c)) say("Wi-Fi (%s %s): not reachable", on ? "pause" : "resume", why);
+	int n = snprintf(c, sizeof c, "%s %s\n", on ? "pause" : "resume", why), bad;
+	if (on) bad = wifi_cmd(c);                       /* waited for: the radio is quiet before the laptop sleeps */
+	else {                                           /* not waited for: the desktop comes back meanwhile */
+		int fd = wifi_open(200);
+		bad = fd < 0 || send(fd, c, (size_t)n, MSG_NOSIGNAL) != n;
+		if (fd >= 0) close(fd);
+	}
+	if (bad) say("Wi-Fi (%s %s): not reachable", on ? "pause" : "resume", why);
 }
 
 /* The search found nothing in time: Wi-Fi off as by the switch (vwifi switches the radio off, then the programs stop). */
@@ -1632,7 +1670,7 @@ static void rescue_key(int to_terminal)
 		if (owner == OWN_DESK) {
 			release_desktop();
 			if (owner == OWN_TERM && !crash_hold) { ack_shown = 0; vterm_send("show"); wait_ack(&ack_shown, &vterm_fd, 1000); }
-		}
+		} else if (!crash_hold) vterm_send("show");           /* (at start-up vterm still waits for the desktop) */
 	} else if (rescue) {
 		say("desktop asked for");
 		rescue = 0;
@@ -1715,23 +1753,52 @@ static int wanted_key(int k)
 	return 0;
 }
 
+/* What a device can do, from /sys (hex words, the highest first). -1: not readable. */
+static int caps(const char *event, const char *what, unsigned long *bits, size_t words)
+{
+	char p[600], b[1024];
+	snprintf(p, sizeof p, "%s/class/input/%s/device/capabilities/%s", p_sys, event, what);
+	int fd = open(p, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t n = read(fd, b, sizeof b - 1);
+	close(fd);
+	if (n <= 0) return -1;
+	b[n] = 0;
+	memset(bits, 0, words * sizeof *bits);
+	for (size_t w = 0; w < words; w++) {
+		while (n > 0 && (b[n - 1] == ' ' || b[n - 1] == '\n')) b[--n] = 0;
+		if (!n) break;
+		while (n > 0 && b[n - 1] != ' ') n--;
+		bits[w] = strtoul(b + n, NULL, 16);
+	}
+	return 0;
+}
+
+/* Keyboards too: the rescue keys and Windows+L are read here, not in the desktop, so they work when it is stuck. */
+static int useful(const unsigned long *keys, const unsigned long *sws)
+{
+	for (int k = 0; k < KEY_MAX; k++)
+		if (test_bit(keys, k) && wanted_key(k)) return 1;
+	return test_bit(sws, SW_LID) || (test_bit(keys, KEY_LEFTCTRL) && test_bit(keys, KEY_F2) && test_bit(keys, KEY_L));
+}
+
 static void add_input(const char *name)
 {
 	if (strncmp(name, "event", 5) || nin >= MAX_IN) return;
+	unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+	unsigned long sws[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+	/* Not opened just to look: closing an input device again takes the kernel 13 to 60 ms, 0.2 s for all of them. */
+	if (!caps(name, "key", keys, sizeof keys / sizeof *keys) && !caps(name, "sw", sws, sizeof sws / sizeof *sws) && !useful(keys, sws)) return;
 	char path[300];
 	snprintf(path, sizeof path, "%s/%s", p_input, name);
 	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) return;
-	unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
-	unsigned long sws[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
-	int want = 0, lid = 0;
-	if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) >= 0)
-		for (int k = 0; k < KEY_MAX && !want; k++)
-			if (test_bit(keys, k) && wanted_key(k)) want = 1;
-	if (ioctl(fd, EVIOCGBIT(EV_SW, sizeof sws), sws) >= 0 && test_bit(sws, SW_LID)) lid = 1;
-	/* Keyboards too: the rescue keys and Windows+L are read here, not in the desktop, so they work when it is stuck. */
-	if (!want && test_bit(keys, KEY_LEFTCTRL) && test_bit(keys, KEY_F2) && test_bit(keys, KEY_L)) want = 1;
-	if (!want && !lid) { close(fd); return; }
+	memset(keys, 0, sizeof keys);
+	memset(sws, 0, sizeof sws);
+	ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+	ioctl(fd, EVIOCGBIT(EV_SW, sizeof sws), sws);
+	if (!useful(keys, sws)) { close(fd); return; }
+	int lid = test_bit(sws, SW_LID);
 	char dev[80] = "?";
 	ioctl(fd, EVIOCGNAME(sizeof dev), dev);
 	in_dev[nin].fd = fd;
@@ -2230,7 +2297,7 @@ int main(int argc, char **argv)
 		if (idx_wifi >= 0 && (p[idx_wifi].revents & (POLLIN | POLLHUP | POLLERR))) wifi_watch_read();
 		idle_check();
 		if (wifi_watch_fd < 0) wifi_watch_open();
-		if (!net_running && wifi_watch_fd >= 0) { close(wifi_watch_fd); wifi_watch_fd = -1; }
+		if (!net_running && wifi_watch_fd >= 0) wifi_watch_close();
 		if (idx_vterm >= 0 && (p[idx_vterm].revents & (POLLIN | POLLHUP | POLLERR))) vterm_read();
 		if (inotify_fd >= 0 && (p[idx_ino].revents & POLLIN)) {
 			char b[4096];

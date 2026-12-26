@@ -78,7 +78,8 @@ unsigned gpu_texture_new(int w, int h, const uint32_t *pix);
 unsigned gpu_texture_new_smooth(int w, int h, const uint32_t *pix);
 struct gpu_wallpaper { unsigned texture, palette; int rows; };
 /* Use a lossless index texture at 1:1 when supported. Always keeps an ordinary RGBA fallback. */
-struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pixels, int indexed);
+struct wp_index;                                /* (wp_palette.h) the same picture packed, or NULL */
+struct gpu_wallpaper gpu_wallpaper_new(struct gpu *g, int w, int h, const uint32_t *pixels, const struct wp_index *ix);
 void gpu_wallpaper_draw(struct gpu *g, const struct gpu_wallpaper *wp, struct rect dst);
 void gpu_wallpaper_free(struct gpu_wallpaper *wp);
 void gpu_texture_update(unsigned tex, int w, int h, const uint32_t *pix);

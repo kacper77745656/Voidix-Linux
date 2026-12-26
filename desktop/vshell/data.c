@@ -8,6 +8,9 @@
 #include <errno.h>
 #include <poll.h>
 #include <limits.h>
+#include <malloc.h>
+#include <pthread.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -420,10 +423,14 @@ void clock_event(struct shell *sh)
 
 static int read_text(const char *path, char *out, size_t n)
 {
-	FILE *f = fopen(path, "r");
-	if (!f) return -1;
-	if (!fgets(out, (int)n, f)) { fclose(f); return -1; }
-	fclose(f);
+	/* (not through stdio: the battery's thread uses it, and a program that ends waits for a file that is being read) */
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t r = read(fd, out, n - 1);
+	close(fd);
+	if (r <= 0) return -1;
+	out[r] = 0;
+	out[strcspn(out, "\n")] = 0;
 	trim(out);
 	return 0;
 }
@@ -455,27 +462,70 @@ void battery_event(struct shell *sh)
 	if (power) battery_update(sh);
 }
 
-void battery_update(struct shell *sh)
+/* The battery is read on a thread of its own, which ends with the reading. The laptop's controller takes a tenth of a second to
+   answer, and until 2026-12-26 the whole shell stood still for it: at its start, every minute, at every message about the charger
+   and each time the quick panel opened. The answer comes through a pipe. */
+struct battery { int found, pct, charging; };
+struct battery_job { char dir[300]; int fd; };
+
+static void *battery_read(void *arg)
 {
-	char dir[300], p[640], v[64];
-	snprintf(dir, sizeof dir, "%s/class/power_supply", sh->sys_dir);
-	DIR *d = opendir(dir);
-	int found = 0, pct = 0, charging = 0;
+	struct battery_job j = *(struct battery_job *)arg;       /* (its own copy: the next reading may begin before this thread has ended) */
+	struct battery b = { 0 };
+	char p[640], v[64];
+	DIR *d = opendir(j.dir);
 	struct dirent *e;
-	while (d && (e = readdir(d)) && !found) {
+	while (d && (e = readdir(d)) && !b.found) {
 		if (e->d_name[0] == '.') continue;
-		snprintf(p, sizeof p, "%s/%s/type", dir, e->d_name);
+		snprintf(p, sizeof p, "%s/%s/type", j.dir, e->d_name);
 		if (read_text(p, v, sizeof v) || strcmp(v, "Battery")) continue;
-		snprintf(p, sizeof p, "%s/%s/capacity", dir, e->d_name);
+		snprintf(p, sizeof p, "%s/%s/capacity", j.dir, e->d_name);
 		if (read_text(p, v, sizeof v)) continue;
-		pct = atoi(v);
-		if (pct < 0) pct = 0;
-		if (pct > 100) pct = 100;
-		snprintf(p, sizeof p, "%s/%s/status", dir, e->d_name);
-		charging = !read_text(p, v, sizeof v) && !strcmp(v, "Charging");
-		found = 1;
+		b.pct = atoi(v);
+		if (b.pct < 0) b.pct = 0;
+		if (b.pct > 100) b.pct = 100;
+		snprintf(p, sizeof p, "%s/%s/status", j.dir, e->d_name);
+		b.charging = !read_text(p, v, sizeof v) && !strcmp(v, "Charging");
+		b.found = 1;
 	}
 	if (d) closedir(d);
+	if (write(j.fd, &b, sizeof b) < 0) { /* the shell ended */ }
+	close(j.fd);
+	return NULL;
+}
+
+void battery_update(struct shell *sh)
+{
+	sh->battery_at = now_ms() + 60000;
+	if (sh->bat_fd >= 0) { sh->bat_again = 1; return; }
+	int p[2];
+	if (pipe2(p, O_CLOEXEC)) return;
+	static struct battery_job job;
+	snprintf(job.dir, sizeof job.dir, "%s/class/power_supply", sh->sys_dir);
+	job.fd = p[1];
+	sigset_t all, old;
+	sigfillset(&all);
+	pthread_sigmask(SIG_SETMASK, &all, &old);                /* signals are for the main thread: they must end its poll */
+	pthread_attr_t at;
+	pthread_attr_init(&at);
+	pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+	pthread_t t;
+	if (pthread_create(&t, &at, battery_read, &job)) battery_read(&job);
+	pthread_attr_destroy(&at);
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+	sh->bat_fd = p[0];
+}
+
+void battery_begin(struct shell *sh)
+{
+	mallopt(M_ARENA_MAX, 1);                                 /* no memory pool of its own for that thread */
+	sh->bat_fd = -1;
+	battery_watch(sh);
+	battery_update(sh);
+}
+
+static void battery_set(struct shell *sh, int found, int pct, int charging)
+{
 	if (found != sh->have_battery || pct != sh->battery_pct || charging != sh->battery_charging) {
 		sh->have_battery = found;
 		sh->battery_pct = pct;
@@ -491,7 +541,16 @@ void battery_update(struct shell *sh)
 		if (pct <= 5 && sh->battery_warned < 2) { sh->battery_warned = 2; cards_notify(sh, "battery", "Battery very low", detail); }
 		else if (pct > 5 && sh->battery_warned < 1) { sh->battery_warned = 1; cards_notify(sh, "battery", "Battery low", detail); }
 	}
-	sh->battery_at = now_ms() + 60000;
+}
+
+void battery_answer(struct shell *sh)
+{
+	struct battery b;
+	ssize_t n = read(sh->bat_fd, &b, sizeof b);
+	close(sh->bat_fd);
+	sh->bat_fd = -1;
+	if (n == (ssize_t)sizeof b) battery_set(sh, b.found, b.pct, b.charging);
+	if (sh->bat_again) { sh->bat_again = 0; battery_update(sh); }
 }
 
 /* ---- vpower -------------------------------------------------------------------------------------------------------------- */
@@ -843,8 +902,8 @@ void data_init(struct shell *sh)
 	rec_init(sh);
 	long long now = now_ms();
 	clock_update(sh, now);
-	battery_update(sh);
-	battery_watch(sh);
+	struct pollfd bat = { .fd = sh->bat_fd, .events = POLLIN };
+	if (sh->bat_fd >= 0 && poll(&bat, 1, 300) > 0) battery_answer(sh);     /* (asked for at the start: there by now) */
 	sh->clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC);
 	clock_arm(sh);
 }

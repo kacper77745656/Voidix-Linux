@@ -542,15 +542,16 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	if (access(LIVE_FILE, F_OK) == 0) sh->live = 1;
 
+	battery_begin(sh);
 	sh->font = vk_font_open(sh->font_dir);
 	if (!sh->font) { shell_log("cannot open the Inter fonts in %s", sh->font_dir); return 1; }
 	/* Started by process 1 next to the compositor: it has no XDG_RUNTIME_DIR, and the compositor may still be starting
 	   (the screen is handed over first), so try for a while. */
 	if (!getenv("XDG_RUNTIME_DIR")) setenv("XDG_RUNTIME_DIR", "/run/vcomp", 1);
 	if (!getenv("WAYLAND_DISPLAY")) setenv("WAYLAND_DISPLAY", "wayland-0", 1);
-	for (int tries = 0; !(sh->dpy = wl_display_connect(NULL)) && tries < 80 && !got_term; tries++) {
+	for (int tries = 0; !(sh->dpy = wl_display_connect(NULL)) && tries < 280 && !got_term; tries++) {
 		if (tries == 0) shell_log("waiting for the compositor");
-		usleep(250000);
+		usleep(tries < 200 ? 10000 : 250000);       /* it is usually there within half a second; 22 s at most */
 	}
 	if (!sh->dpy) { shell_log("cannot connect to the compositor"); return 1; }
 	sh->reg = wl_display_get_registry(sh->dpy);
@@ -586,9 +587,9 @@ int main(int argc, char **argv)
 		if (fl < 0 && errno != EAGAIN) break;
 		if (wl_display_prepare_read(sh->dpy) != 0) continue;
 
-		struct pollfd pf[7 + MAX_CLI + MAX_LAUNCHES];
+		struct pollfd pf[8 + MAX_CLI + MAX_LAUNCHES];
 		int ln_i[MAX_LAUNCHES];
-		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, lk_i = -1, ue_i = -1, cl_i[MAX_CLI];
+		int np = 0, wl_i, pw_i = -1, ls_i = -1, rc_i = -1, ck_i = -1, lk_i = -1, ue_i = -1, ba_i = -1, cl_i[MAX_CLI];
 		pf[wl_i = np++] = (struct pollfd){ .fd = wl_display_get_fd(sh->dpy), .events = POLLIN | (fl < 0 ? POLLOUT : 0) };
 		if (sh->power_fd >= 0) pf[pw_i = np++] = (struct pollfd){ .fd = sh->power_fd, .events = POLLIN };
 		if (lfd >= 0) pf[ls_i = np++] = (struct pollfd){ .fd = lfd, .events = POLLIN };
@@ -596,6 +597,7 @@ int main(int argc, char **argv)
 		if (sh->clock_fd >= 0) pf[ck_i = np++] = (struct pollfd){ .fd = sh->clock_fd, .events = POLLIN };
 		if (sh->look_fd >= 0) pf[lk_i = np++] = (struct pollfd){ .fd = sh->look_fd, .events = POLLIN };
 		if (sh->ue_fd >= 0) pf[ue_i = np++] = (struct pollfd){ .fd = sh->ue_fd, .events = POLLIN };
+		if (sh->bat_fd >= 0) pf[ba_i = np++] = (struct pollfd){ .fd = sh->bat_fd, .events = POLLIN };
 		for (int i = 0; i < MAX_CLI; i++) {
 			cl_i[i] = -1;
 			if (clis[i]) pf[cl_i[i] = np++] = (struct pollfd){ .fd = clis[i]->fd, .events = POLLIN };
@@ -626,6 +628,7 @@ int main(int argc, char **argv)
 			if (rc_i >= 0 && (pf[rc_i].revents & POLLIN)) rec_event(sh);
 			if (ck_i >= 0 && (pf[ck_i].revents & POLLIN)) clock_event(sh);
 			if (lk_i >= 0 && (pf[lk_i].revents & POLLIN)) look_event(sh);
+			if (ba_i >= 0 && pf[ba_i].revents) battery_answer(sh);
 			if (ue_i >= 0 && (pf[ue_i].revents & POLLIN)) battery_event(sh);
 			launches_events(sh, pf, ln_i);
 			for (int i = 0; i < MAX_CLI; i++)

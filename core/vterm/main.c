@@ -33,6 +33,9 @@
 #include <unistd.h>
 
 #define SCROLLBACK 2000
+#ifndef DESKTOP_FILE
+#define DESKTOP_FILE "/etc/voidix/desktop"       /* there is a desktop (vinit starts it) */
+#endif
 
 static struct screen scr;
 static int have_screen;
@@ -465,11 +468,20 @@ int main(void)
 	kbd_layout(keyboard_us());
 	kbd_open(&kb, 0);
 	/* If vpower is there and the desktop has the screen, it says so at once ("hide"): then the display is not
-	   opened at all. Without vpower (early boot, or it is not running) we draw straight away. */
+	   opened at all and no shell is started. Without vpower (early boot, or it is not running) we draw straight away.
+	   At start-up the desktop comes a moment later: the picture of the password screen stays until then, for 3 s at most.
+	   (Until 2026-12-26 the terminal was drawn for a few tenths of a second before the desktop.) */
+	int desktop = access(DESKTOP_FILE, F_OK) == 0;
 	pwr_connect();
-	for (long long until = now_ms() + 300; pwr_fd >= 0 && !hidden && now_ms() < until;) {
+	for (long long until = now_ms() + (desktop ? 3000 : 300), left; !hidden && !have_screen && (left = until - now_ms()) > 0;) {
+		if (pwr_fd < 0) {                             /* vpower starts at the same moment: a second for it to listen */
+			if (!desktop || left < 2000) break;
+			usleep(10000);
+			pwr_connect();
+			continue;
+		}
 		struct pollfd pf = { .fd = pwr_fd, .events = POLLIN };
-		if (poll(&pf, 1, 50) > 0) pwr_read();
+		if (poll(&pf, 1, (int)left) > 0) pwr_read();
 	}
 	if (!hidden && ensure_display(5000) == 0) { fprintf(stderr, "vterm: no display\n"); return 1; }
 

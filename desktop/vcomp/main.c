@@ -57,11 +57,13 @@
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/syscall.h>
+#include <pthread.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include "look.h"
+#include "wp_palette.h"
 
 struct vcomp {
 	struct kms kms;
@@ -572,49 +574,86 @@ static long rec_period_us(void *ctx)
 
 static const struct srv_recorder recorder = { rec_import, rec_drop, rec_render, rec_size, rec_period_us };
 
-/* Slant is sampled at low resolution. Smoke and Night keep every pixel in a lossless palette texture.
-   Custom pictures keep the original RGBA path, including smooth scaling when needed. */
-static void bg_make(struct vcomp *v, int force)
+/* A wallpaper file in memory, ready for the graphics card. Reading it needs no card: at start it runs beside gpu_open. */
+struct wp_file {
+	char path[600];
+	int smoke;                     /* this one has few colours: packed, it takes half the graphics memory */
+	uint32_t *pix;                 /* NULL: it could not be read */
+	int w, h;
+	struct wp_index ix;
+};
+
+static void wp_pack(struct wp_index *ix, const uint32_t *pix, size_t n)
+{
+	free(ix->index);
+	ix->index = malloc(n * 2);
+	ix->colors = ix->index ? wp_palette(pix, n, ix->index, ix->palette) : 0;
+}
+
+static void *wp_read(void *arg)
+{
+	struct wp_file *f = arg;
+	f->pix = look_picture_read(f->path, &f->w, &f->h);
+	if (!f->pix) return NULL;
+	size_t n = (size_t)f->w * f->h;
+	for (size_t i = 0; i < n; i++) f->pix[i] &= 0xFFFFFF;   /* as draw_fill_picture gives it */
+	if (f->smoke) wp_pack(&f->ix, f->pix, n);
+	return NULL;
+}
+
+/* Which wallpaper the look wants: its file, and a key that changes when the picture does. */
+static void wp_which(struct vcomp *v, const struct look *l, struct wp_file *f, char *key, size_t size)
+{
+	if (!strcmp(l->wallpaper, "picture")) {
+		struct stat st;
+		snprintf(f->path, sizeof f->path, "%s/wallpaper", v->look_dir);
+		if (stat(f->path, &st) == 0) {
+			snprintf(key, size, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
+			return;
+		}
+	}
+	int index = look_wallpaper_kind(l->wallpaper);
+	const char *id = look_wallpapers[index < 0 ? 0 : index].id;
+	snprintf(key, size, "%s", id);
+	snprintf(f->path, sizeof f->path, LOOK_ART_DIR "/%s", id);
+	f->smoke = !strcmp(id, "smoke");
+}
+
+/* Slant is sampled at low resolution. Smoke keeps every pixel in a lossless palette texture. Custom pictures keep the original
+   RGBA path, including smooth scaling when needed. `ready`: the file read beforehand (at start), or NULL. */
+static void bg_make(struct vcomp *v, int force, struct wp_file *ready)
 {
 	struct look l;
 	look_read(v->look_dir, &l);
 	if (v->srv) srv_set_look(v->srv, &l);          /* the windows' dots, corners and maximise style */
-	char key[600], path[600];
-	int custom = !strcmp(l.wallpaper, "picture");
-	if (custom) {
-		struct stat st;
-		snprintf(path, sizeof path, "%s/wallpaper", v->look_dir);
-		if (stat(path, &st) == 0)
-			snprintf(key, sizeof key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
-		else custom = 0;
-	}
-	if (!custom) {
-		int index = look_wallpaper_kind(l.wallpaper);
-		snprintf(key, sizeof key, "%s", look_wallpapers[index < 0 ? 0 : index].id);
-		snprintf(path, sizeof path, LOOK_ART_DIR "/%s", look_wallpapers[index < 0 ? 0 : index].id);
-	}
+	char key[600];
+	struct wp_file now = { 0 }, *f = &now;
+	wp_which(v, &l, f, key, sizeof key);
 	if (!force && v->background.texture && !strcmp(key, v->wp_key)) return;
 	double t0 = mono_us();
 	struct gpu_wallpaper bg = { 0 };
 	const char *what = key;
+	if (ready && !strcmp(ready->path, now.path)) f = ready;
+	else wp_read(f);
 	{
-		int pw, ph, w, h;
-		uint32_t *pix = look_picture_read(path, &pw, &ph), *fit = NULL;
+		int w = f->w, h = f->h, pw = f->w, ph = f->h;
+		uint32_t *fit = f->pix;
 		/* Settings cut it for this screen already: then it goes up as it is, without a second copy of 20 MB (review
 		   2026-12-06); a picture made for another screen is cut and made smaller here */
-		if (pix && draw_fill_is_same(pw, ph, v->kms.width, v->kms.height)) {
-			for (size_t i = 0; i < (size_t)pw * ph; i++) pix[i] &= 0xFFFFFF;   /* as draw_fill_picture gives it */
-			fit = pix; pix = NULL; w = pw; h = ph;
+		if (fit && !draw_fill_is_same(pw, ph, v->kms.width, v->kms.height)) {
+			fit = draw_fill_picture(f->pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
+			free(f->pix);
+			if (fit && f->smoke) wp_pack(&f->ix, fit, (size_t)w * h);
 		}
-		else if (pix) fit = draw_fill_picture(pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
-		free(pix);
 		if (fit) {
-			/* Smoke fits an exact palette. Keep linear filtering when scaling. */
-			int indexed = !custom && !strcmp(key, "smoke") && w == v->kms.width && h == v->kms.height;
-			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, indexed);
+			/* (packed pictures are drawn point for point: only when the size is the screen's) */
+			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, w == v->kms.width && h == v->kms.height ? &f->ix : NULL);
 			gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
 			free(fit);
 		} else fprintf(stderr, "vcomp: wallpaper not available: using fallback\n");
+		free(f->ix.index);
+		f->pix = NULL;
+		f->ix.index = NULL;
 		malloc_trim(0);                                /* the 20 MB back to the system at once */
 	}
 	if (!bg.texture) {
@@ -623,7 +662,7 @@ static void bg_make(struct vcomp *v, int force)
 		bc.pix = calloc((size_t)bc.w * bc.h, 4);
 		if (!bc.pix) { fprintf(stderr, "vcomp: out of memory for the wallpaper\n"); return; }
 		draw_background_small(&bc, v->kms.width, v->kms.height);
-		bg = gpu_wallpaper_new(&v->gpu, bc.w, bc.h, bc.pix, 0);
+		bg = gpu_wallpaper_new(&v->gpu, bc.w, bc.h, bc.pix, NULL);
 		free(bc.pix);
 	}
 	if (!bg.texture) { fprintf(stderr, "vcomp: could not upload wallpaper\n"); return; }
@@ -640,7 +679,7 @@ static void look_event(struct vcomp *v)
 {
 	char buf[4096];
 	while (read(v->look_fd, buf, sizeof buf) > 0) {}
-	bg_make(v, 0);
+	bg_make(v, 0, NULL);
 }
 
 /* The wallpaper over the whole screen (cut by the GPU's clip): what is under every window. */
@@ -814,11 +853,23 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	int sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 
+	/* The wallpaper is read while the graphics card starts: together they took 0.18 s, one beside the other 0.11 s. */
+	static struct wp_file first;
+	pthread_t reader;
+	int reading;
+	{
+		struct look l;
+		char key[600];
+		look_read(v->look_dir, &l);
+		wp_which(v, &l, &first, key, sizeof key);
+		reading = !pthread_create(&reader, NULL, wp_read, &first);
+	}
+
 	/* With vpower around, the terminal has the screen until vpower gives it to us. */
 	link_init(&v->link, power_path);
 	v->active = 1;
 	if (link_expected(&v->link)) {
-		for (long until = mono_ms() + 3000; link_connect(&v->link, "starting") && mono_ms() < until;) usleep(100000);
+		for (long until = mono_ms() + 3000; link_connect(&v->link, "starting") && mono_ms() < until;) usleep(10000);
 		/* vpower decides when: after the terminal let go of the screen, or after an unlock. Wait as long as vpower is
 		   there (a stopped desktop is started again while the screen is locked). */
 		int got = v->link.fd < 0;
@@ -855,7 +906,8 @@ int main(int argc, char **argv)
 		close(v->look_fd);
 		v->look_fd = -1;
 	}
-	bg_make(v, 1);
+	if (reading) pthread_join(reader, NULL);
+	bg_make(v, 1, reading ? &first : NULL);
 	for (int k = 0; k < CUR_COUNT; k++) {
 		sprite_cursor(&v->cursors[k], v->scale, k);
 		v->cur_tex[k] = gpu_texture_new(v->cursors[k].w, v->cursors[k].h, v->cursors[k].argb);
@@ -892,13 +944,13 @@ int main(int argc, char **argv)
 	fprintf(stderr, "vcomp: first picture shown (%s)\n", mode_name(v));
 	v->uev_fd = kms_uevent_open();                /* (before the special rights go) */
 	if (v->uev_fd < 0) fprintf(stderr, "vcomp: no device messages (%s): a TV plugged in later is not noticed\n", strerror(errno));
-	ext_check(v);
 
 	static const struct input_handlers h = { on_motion, on_motion_abs, on_button, on_scroll, on_pinch_begin, on_pinch, on_pinch_end, on_key, on_devices };
 	if (input_open(&v->input, &h, v)) { fprintf(stderr, "vcomp: cannot start libinput\n"); v->failed = 1; srv_destroy(v->srv); gpu_close(&v->gpu, &v->kms, 1); kms_close(&v->kms); return 1; }
 	fprintf(stderr, "vcomp: input ready, %d devices\n", v->input.ndev);
 	v->changed = 1;
 	link_send(&v->link, "taken");
+	ext_check(v);                                 /* (a TV that is plugged in: after the pointer works) */
 	drop_everything();
 
 	while (!v->quit) {
