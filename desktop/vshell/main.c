@@ -1,6 +1,6 @@
 /* vshell: the Voidix desktop shell. Start-up, the Wayland connection, mouse and keyboard, the event loop and the
    small socket other Voidix programs use to show a notification. See shell.h for the parts.
-     vshell [--fonts DIR] [--apps DIR] [--addons DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test]
+     vshell [--fonts DIR] [--apps DIR] [--addons DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--test] [--live]
      vshell [--run DIR] --notify "ICON|TITLE|DETAIL"        show a card in the running shell
      vshell [--run DIR] --ctl COMMAND                       send a line to the socket and print the answer (test commands need --test)
    --test adds commands to the socket that the bench uses (see handle_test). */
@@ -448,6 +448,19 @@ static void cli_read(struct shell *sh, int i)
 
 /* ---- client mode: vshell --notify ----------------------------------------------------------------------------------------- */
 
+/* From the USB stick: the installer opens by itself, once. The mark stays in run_dir when the shell is started again. */
+static void open_installer(struct shell *sh)
+{
+	char p[300];
+	int a = app_index(sh, "installer");
+	if (a < 0) return;
+	snprintf(p, sizeof p, "%s/installer-opened", sh->run_dir);
+	int fd = open(p, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0) return;
+	close(fd);
+	if (launch_app_now(sh, &sh->apps[a])) {      /* (without the question about the internet: it does not use it) */ shell_log("the installer could not be opened"); unlink(p); }
+}
+
 static int ctl_client(const char *run_dir, const char *line)
 {
 	char path[300], msg[700], ans[1300];
@@ -512,6 +525,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--notify") && more) notify = argv[++i];
 		else if (!strcmp(a, "--ctl") && more) ctl = argv[++i];
 		else if (!strcmp(a, "--test")) sh->test = 1;
+		else if (!strcmp(a, "--live")) sh->live = 1;
 		else { fprintf(stderr, "usage: vshell [--fonts DIR] [--apps DIR] [--addons DIR] [--state DIR] [--run DIR] [--sys DIR] [--power SOCKET] [--launch SOCKET] [--recording FILE] [--look DIR] [--test]\n"
 		                       "       vshell [--run DIR] --notify \"ICON|TITLE|DETAIL\"       (with --ctl COMMAND: the bench's commands, shell started with --test)\n"); return 2; }
 	}
@@ -526,6 +540,7 @@ int main(int argc, char **argv)
 	struct sigaction sa = { .sa_handler = on_term };
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
+	if (access(LIVE_FILE, F_OK) == 0) sh->live = 1;
 
 	sh->font = vk_font_open(sh->font_dir);
 	if (!sh->font) { shell_log("cannot open the Inter fonts in %s", sh->font_dir); return 1; }
@@ -559,6 +574,7 @@ int main(int argc, char **argv)
 	int lfd = ctl_listen(sh);
 	if (lfd < 0) shell_log("cannot make the socket in %s (%s): notifications will not work", sh->run_dir, strerror(errno));
 	sh->running = 1;
+	if (sh->live) open_installer(sh);
 	printf("vshell: ready %dx%d scale %d\n", sh->W, sh->H, sh->scale);
 	fflush(stdout);
 

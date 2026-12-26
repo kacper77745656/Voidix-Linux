@@ -2,6 +2,13 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m102 (2026-12-25, installer stick)
+- Voidix can be installed on other PCs from a USB stick. The stick starts a live system with the drivers and firmware of most PCs, shows what it found, erases the chosen disk, encrypts it and builds a kernel for that PC with only its own drivers [installer, voidix-core, voidix-desktop]. See `docs/install-stick.md`.
+- Packages on the stick run on any 64-bit PC with AVX2, with graphics drivers for Intel, AMD and NVIDIA cards.
+- The size of text and windows follows the display: 1 on ordinary monitors, 2 on dense ones [voidix-desktop].
+- The time zone can be another than London: programs follow `/etc/localtime` [voidix-core].
+- A PC without a backlight, battery or lid shows no controls that do nothing [voidix-desktop].
+
 ## m101 (2026-12-25, local update for m84 and later)
 - Games may use the whole processor instead of half of it: Steam and what it starts, Minecraft and CurseForge. In Power Saver they get two cores, like every app [voidix-core, voidix-apps].
 

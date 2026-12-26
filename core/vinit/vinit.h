@@ -5,7 +5,6 @@
 #include <sys/types.h>
 
 #define MAX_SERVICES 64
-#define TIMEZONE "Europe/London"
 #define MAX_NEEDS 8
 
 enum { S_WAITING, S_RUNNING, S_BACKOFF, S_STOPPED, S_DISABLED, S_SOCKET };

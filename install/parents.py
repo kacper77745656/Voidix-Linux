@@ -58,7 +58,7 @@ want.update(drivers)
 work = tempfile.mkdtemp(prefix="parents.", dir=os.environ.get("TMPDIR", "/var/tmp"))
 
 
-def write_out(extra):
+def write_out(extra, own=()):
     with open(out_path, "w") as out:
         out.write("# Made by install/make-config.sh and install/parents.py: the drivers this PC loaded, built in.\n")
         for name in sorted(drivers):
@@ -66,11 +66,15 @@ def write_out(extra):
         out.write("# The options those drivers depend on (on in the live kernel, off in allnoconfig).\n")
         for name in sorted(extra):
             out.write("CONFIG_%s=y\n" % name)
+        if own:
+            out.write("# The drivers' own yes/no options that the kernel's authors have on (AMD's display part, for example).\n")
+        for name in sorted(own):
+            out.write("CONFIG_%s=y\n" % name)
 
 
-def allnoconfig(extra):
+def allnoconfig(extra, own=()):
     """The kernel's own allnoconfig with the fragments and the parents found so far, as kernel/build.sh runs it."""
-    write_out(extra)
+    write_out(extra, own)
     allfrag = os.path.join(work, "all.frag")
     with open(allfrag, "w") as f:
         for path in frags + [out_path]:
@@ -135,6 +139,26 @@ def needed(expr, cur, out, seen):
     # !, "is n" and comparisons: turning an option on cannot make them true; they are reported if they block.
 
 
+def own_options(cur, have):
+    """The yes/no options of the drivers that are built in: on in the live kernel, with a prompt (so allnoconfig turned them
+    off), and depending by name on a driver or on another such option."""
+    out = set()
+    while True:
+        new = set()
+        for name, s in syms.items():
+            if s.type != "bool" or name in out or name in want or not s.has_prompt() or not on_in_ref(name):
+                continue
+            if re.search(r"DEBUG|TEST|TRACE|INJECT|WERROR|EXPERT|_STATS$", name) or cur.get(name, "n") != "n":
+                continue
+            for n in s.nodes:
+                if n.where.startswith(("drivers/", "sound/", "net/")) and n.dep() and \
+                        set(kconfig.symbols_in(n.dep())) & (have | out) and kconfig.tri(n.dep(), ref) > 0:
+                    new.add(name)
+        if not new:
+            return out
+        out |= new
+
+
 def wrong(cur):
     bad = []
     for name, val in want.items():
@@ -162,9 +186,15 @@ try:
         if not new:
             break
         extra |= new
-    write_out(extra)
-    print("parents: %d driver options (%d hidden ones left out), %d parents" % (
-        len(drivers), len(drivers_all) - len(drivers), len(extra)))
+    own = set() if bad else own_options(cur, {n for n in drivers_all if cur.get(n) == "y"})
+    if own:
+        cur = allnoconfig(extra, own)
+        own = {n for n in own if cur.get(n) == "y"}       # one that cannot be on here is no loss
+        cur = allnoconfig(extra, own)
+        bad = wrong(cur)
+    write_out(extra, own)
+    print("parents: %d driver options (%d hidden ones left out), %d parents, %d options of theirs" % (
+        len(drivers), len(drivers_all) - len(drivers), len(extra), len(own)))
     if bad:
         for name in bad:
             deps = " || ".join("(%s)" % kconfig.show(n.dep()) for n in syms[name].nodes)

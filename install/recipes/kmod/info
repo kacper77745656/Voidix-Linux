@@ -1,0 +1,10 @@
+name        = kmod
+version     = 34.4
+release     = 1
+description = Loads kernel modules. Only on the installer stick: an installed Voidix has no modules.
+license     = GPL-2.0-or-later AND LGPL-2.1-or-later
+url         = https://git.kernel.org/pub/scm/utils/kernel/kmod/kmod.git
+source      = https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.4.tar.xz
+sha256      = 4c7942dda4793d08f975270322db582c9701438afd4d76ed9e6e7cf4094cb967
+build-tools = meson ninja python
+build-needs = zlib bzip2-libs xz-libs libffi

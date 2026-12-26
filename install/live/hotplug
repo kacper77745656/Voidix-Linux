@@ -1,0 +1,2 @@
+#!/usr/bin/bash
+[ "$ACTION" = add ] && [ -n "$MODALIAS" ] && exec /usr/bin/modprobe -qb "$MODALIAS"

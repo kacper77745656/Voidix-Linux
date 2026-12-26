@@ -837,7 +837,7 @@ void data_init(struct shell *sh)
 	sh->power_fd = -1;
 	sh->rec_fd = -1;
 	snprintf(sh->wifi_state, sizeof sh->wifi_state, "unknown");
-	sh->bright_steps = 16;
+	sh->bright_steps = 0;                               /* until vpower says there is a screen whose brightness it can set */
 	data_load_apps(sh);
 	pins_load(sh);
 	rec_init(sh);

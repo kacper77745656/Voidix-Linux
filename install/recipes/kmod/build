@@ -1,0 +1,7 @@
+[ -z "$VX_HOST" ] || exit 1
+meson setup build --prefix=/usr --libdir=lib --sysconfdir=/etc --buildtype=plain --wrap-mode=nodownload \
+	-Dzstd=disabled -Dxz=disabled -Dzlib=disabled -Dopenssl=disabled -Dmanpages=false -Dbuild-tests=false \
+	-Dtools=true -Dbashcompletiondir=no -Dfishcompletiondir=no -Dzshcompletiondir=no
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+rm -rf "$DEST/etc"

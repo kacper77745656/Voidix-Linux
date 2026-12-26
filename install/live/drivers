@@ -1,0 +1,28 @@
+#!/usr/bin/bash
+# Load a driver for every device that names one it wants (modalias), until no new device appears. Runs once at the start of
+# the live system and again for "Scan again" in the installer.
+export PATH=/usr/bin
+say() { echo "<6>live: $*" > /dev/kmsg; }
+# Devices that appear later (plugged in, or behind a driver that just loaded) start this once each; nothing stays running.
+echo /usr/lib/voidix/live/hotplug > /sys/kernel/uevent_helper
+seen=/run/live/modalias
+: > $seen
+quiet=0
+for _ in $(seq 1 40); do
+	find /sys/devices -name modalias -type f -print0 | xargs -0 cat 2>/dev/null | sort -u > $seen.now
+	comm -13 $seen $seen.now > $seen.new
+	if [ -s $seen.new ]; then
+		quiet=0
+		# Eight at a time: a graphics driver takes seconds and must not hold up the others.
+		xargs -d '\n' -P 8 -n 4 modprobe -qab < $seen.new
+		sort -u $seen $seen.now > $seen.all; mv $seen.all $seen
+	else
+		quiet=$((quiet + 1))
+		[ $quiet -ge 4 ] && break
+		sleep 0.25
+	fi
+done
+# Not tied to a device: the disk encryption the installer uses.
+modprobe -qab dm-crypt loop
+rm -f $seen.now $seen.new
+say "$(wc -l < /proc/modules) drivers loaded for $(wc -l < $seen) kinds of device, $(cut -d' ' -f1 /proc/uptime) s after the start"

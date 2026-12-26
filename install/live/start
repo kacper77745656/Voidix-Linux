@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# First program of the live system on the installer stick (started by vunlock as process 1): loads the drivers for this PC's
+# devices, then becomes vinit. Everything it says goes to the kernel log, which vlog and the installer keep.
+export PATH=/usr/bin
+say() { echo "<6>live: $*" > /dev/kmsg; }
+[ -e /proc/uptime ] || mount -t proc proc /proc
+# The kernel names each firmware file it loads; the installer keeps exactly those.
+echo 'file drivers/base/firmware_loader/main.c +p' > /proc/dynamic_debug/control
+/usr/lib/voidix/live/drivers
+# The stick's boot partition, writable, for the installer's logs: the first partition of the same disk.
+part=$(cat /run/live/device); part=${part#/dev/}
+disk=$(basename "$(dirname "$(readlink -f "/sys/class/block/$part")")")
+for p in /sys/class/block/"$disk"/"$disk"*; do
+	[ "$(cat "$p/partition" 2>/dev/null)" = 1 ] && mount -t vfat -o sync,noatime "/dev/$(basename "$p")" /run/live/boot && say "logs go to $(basename "$p")"
+done
+say "starting vinit after $(cut -d' ' -f1 /proc/uptime) s"
+exec /usr/bin/vinit

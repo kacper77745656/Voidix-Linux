@@ -1,0 +1,9 @@
+name        = cbindgen
+version     = 0.29.4
+release     = 1
+description = Makes C headers from Rust code. Build tool only (Mesa's NVIDIA Vulkan driver); never installed.
+license     = MPL-2.0
+url         = https://github.com/mozilla/cbindgen
+source      = https://github.com/mozilla/cbindgen/releases/download/0.29.4/cbindgen-ubuntu22.04
+sha256      = 27ac237e2ad3ffaffc8ecce0c03e3caa1d1b09e691906c3cb0967367ff6d783d
+strip       = no

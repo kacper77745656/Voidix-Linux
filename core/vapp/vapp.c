@@ -66,6 +66,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "timezone.h"
 
 #define APPS_GID 20000                  /* the group that owns ~/Downloads (shared by all apps) */
 #define GPU_GID 19999                   /* the GPU's drawing devices (every app; Xwayland too). The same numbers as in vinit.h */
@@ -79,7 +80,6 @@
 #define PIDS_MAX "4096"                 /* processes and threads per app: far above what a browser uses, stops a fork bomb */
 #define LOG_MAX (4 * 1024 * 1024)       /* an app's log in /run (memory) is started again when it reaches this */
 #define LOG_PIPE_FD 100                 /* where a sandbox's first process keeps the writing end of its log pipe (for joiners) */
-#define TIMEZONE "Europe/London"
 
 static const char *cg_root = "/sys/fs/cgroup/apps";
 static const char *saver_flag = "/run/vpower/saver";   /* exists while Power Saver is on (vpower) */
@@ -1094,7 +1094,7 @@ static void become_app(uid_t uid, const char *home, const char *id, const struct
 	char env_home[300], env_user[80], cmd[512], *argv[32];
 	snprintf(env_home, sizeof env_home, "HOME=%s", home);
 	snprintf(env_user, sizeof env_user, "USER=%s", uid ? id : "root");
-	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, env_home, env_user, "XDG_RUNTIME_DIR=/run/vcomp",
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", (char *)timezone_env(), env_home, env_user, "XDG_RUNTIME_DIR=/run/vcomp",
 	                "WAYLAND_DISPLAY=wayland-0", d->x11 ? "DISPLAY=:0" : NULL, NULL };
 	snprintf(cmd, sizeof cmd, "%s", d->command);
 	int n = split_args(cmd, argv, 30);

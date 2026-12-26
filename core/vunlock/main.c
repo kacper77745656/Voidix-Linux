@@ -1,11 +1,12 @@
 /* vunlock: the first Voidix program (process 1 inside the boot file).
    Shows the password screen, unlocks the encrypted disk (LUKS2), mounts
    the system, picks the generation and hands over to vinit.
-   Kernel command line: voidix.disk=<LUKS UUID>. */
+   Kernel command line: voidix.disk=<LUKS UUID>, or on the installer stick voidix.live=<ext4 UUID> (live.c). */
 #define _GNU_SOURCE
 #include "crypto.h"
 #include "dm.h"
 #include "kbd.h"
+#include "live.h"
 #include "luks2.h"
 #include "screen.h"
 #include "font.h"
@@ -313,6 +314,45 @@ static void fatal_screen(struct ui *u, const char *msg)
 	}
 }
 
+/* The system is mounted at SYSROOT: pick its version, let go of the screen and keyboards, start process 1. Returns only when
+   that fails. */
+static void hand_over(struct ui *u, int rollback)
+{
+	const char *how;
+	int gen = pick_generation(rollback, &how);
+	if (gen < 0) fatal_screen(u, "No system version found on the disk");
+	char gpath[128];
+	snprintf(gpath, sizeof gpath, GEN_DIR "/%d", gen);
+	if (mount(gpath, SYSROOT "/usr", NULL, MS_BIND, NULL) ||
+	    mount(NULL, SYSROOT "/usr", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL))
+		fatal_screen(u, "Could not mount the system version");
+	logmsg("generation %d (%s)\n", gen, how);
+	long long t_hand = now_ms();
+
+	/* Leave the background on screen for vterm (only the dots area needs
+	   clearing); release the keyboards. */
+	int from_stick = !access(SYSROOT LIVE_START, X_OK);
+	u->msg = from_stick ? "Voidix is starting from the stick. This can take a minute." : NULL;      /* it loads the drivers now */
+	draw(u, 0);
+	if (u->have_screen) screen_close(&u->scr, 1);
+	kbd_close(&u->kbd);
+	munlockall();
+
+	long long t_sw = now_ms();
+	if (switch_root()) fatal_screen(u, "Could not switch to the system");
+	logmsg("timing: screen and keyboard released in %lld ms, switch in %lld ms; starting vinit\n",
+	       t_sw - t_hand, now_ms() - t_sw);
+	char genenv[32];
+	snprintf(genenv, sizeof genenv, "VOIDIX_GENERATION=%d", gen);
+	/* On the stick a script loads this PC's drivers first and then starts vinit itself. */
+	char *argv[] = { from_stick ? LIVE_START : "/usr/bin/vinit", NULL };
+	char *envp[] = { "PATH=/usr/bin", genenv, NULL };
+	if (kmsg >= 0) close(kmsg);
+	execve(argv[0], argv, envp);
+	kmsg = open("/dev/kmsg", O_WRONLY);
+	logmsg("cannot start %s: %s\n", argv[0], strerror(errno));
+}
+
 int main(void)
 {
 	mkdir("/dev", 0755); mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir(SYSROOT, 0755);
@@ -339,6 +379,22 @@ int main(void)
 	draw(&u, 0);
 	logmsg("timing: %d keyboard(s) in %lld ms, first screen drawn in %lld ms\n",
 	       u.kbd.n, t_draw - t_kbd, now_ms() - t_draw);
+	char live[64], err[160] = "";
+	luks2_boot_option("voidix.live", live, sizeof live);
+	if (live[0]) {
+		u.busy = 1;
+		u.msg = "Voidix is starting from the stick. This can take a minute.";
+		u.full_redraw = 1;
+		draw(&u, 0);
+		long long t = now_ms();
+		while (live_find(live, disk, sizeof disk)) {       /* USB needs a moment; slow sticks a few seconds */
+			if (now_ms() - t > 60000) fatal_screen(&u, "The Voidix stick was not found");
+			usleep(100000);
+		}
+		logmsg("stick %s after %lld ms\n", disk, now_ms() - t);
+		if (live_mount(disk, SYSROOT, err, sizeof err)) fatal_screen(&u, err);
+		hand_over(&u, 0);
+	}
 	if (!uuid[0]) fatal_screen(&u, "No disk given (voidix.disk= missing)");
 
 	long long submit_at = 0, scan_ms = 0;
@@ -402,36 +458,6 @@ int main(void)
 
 	if (mount(dmpath, SYSROOT, "ext4", MS_NOATIME, "discard"))
 		fatal_screen(&u, "Could not open the system (ext4 mount failed)");
-	const char *how;
-	int gen = pick_generation(u.rollback, &how);
-	if (gen < 0) fatal_screen(&u, "No system version found on the disk");
-	char gpath[128];
-	snprintf(gpath, sizeof gpath, GEN_DIR "/%d", gen);
-	if (mount(gpath, SYSROOT "/usr", NULL, MS_BIND, NULL) ||
-	    mount(NULL, SYSROOT "/usr", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL))
-		fatal_screen(&u, "Could not mount the system version");
-	logmsg("generation %d (%s)\n", gen, how);
-	long long t_hand = now_ms();
-
-	/* Leave the background on screen for vterm (only the dots area needs
-	   clearing); release the keyboards. */
-	u.msg = NULL;
-	draw(&u, 0);
-	if (u.have_screen) screen_close(&u.scr, 1);
-	kbd_close(&u.kbd);
-	munlockall();
-
-	long long t_sw = now_ms();
-	if (switch_root()) fatal_screen(&u, "Could not switch to the system");
-	logmsg("timing: screen and keyboard released in %lld ms, switch in %lld ms; starting vinit\n",
-	       t_sw - t_hand, now_ms() - t_sw);
-	char genenv[32];
-	snprintf(genenv, sizeof genenv, "VOIDIX_GENERATION=%d", gen);
-	char *argv[] = { "/usr/bin/vinit", NULL };
-	char *envp[] = { "PATH=/usr/bin", genenv, NULL };
-	if (kmsg >= 0) close(kmsg);
-	execve(argv[0], argv, envp);
-	kmsg = open("/dev/kmsg", O_WRONLY);
-	logmsg("cannot start /usr/bin/vinit: %s\n", strerror(errno));
+	hand_over(&u, u.rollback);
 	return 1;     /* the kernel then stops and shows its log on screen */
 }

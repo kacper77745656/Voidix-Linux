@@ -41,6 +41,8 @@ struct kms {
 	int width, height;     /* pixels */
 	struct drm_mode_modeinfo mode;
 	uint32_t crtc_id, conn_id;
+	int internal;          /* a laptop's own panel: always there */
+	int unplugged;         /* a monitor that was switched off or pulled out (kms_replugged) */
 	int modeset_done;      /* the first picture has been set with SETCRTC */
 	int flip_pending;
 	int blit_mode;         /* page flipping off: the video mode is set again for every frame */
@@ -52,8 +54,8 @@ struct kms {
 	struct kms_ext ext;    /* the mirrored external screen */
 };
 
-/* Open the best display: a real GPU driver if one is ready, else the
-   firmware's screen (simpledrm; the GPU path cannot use that one). Waits up to wait_ms. 0 on success. */
+/* Open the best display: the first card of a real GPU driver that has a screen connected (a PC can have two cards). Waits up
+   to wait_ms for one; then the firmware's screen will do (simpledrm; the GPU path cannot use that one). 0 on success. */
 int kms_open(struct kms *k, int wait_ms);
 /* Close the display (the GPU path must be closed before). */
 void kms_close(struct kms *k);
@@ -68,6 +70,10 @@ void kms_release(struct kms *k);
 /* Take the screen back after kms_release: master again, and the next kms_present_fb sets the video mode and the whole
    picture again. 0 on success, -1 if the display is gone or the master role cannot be had. */
 int kms_take(struct kms *k);
+/* Look whether the main screen is still plugged in (after a "drm" uevent, and when the screen comes back). A PC's monitor goes
+   away when it is switched off, and stays black when it returns until the video mode is set again. 1: it has returned, draw
+   the whole picture (the next kms_present_fb sets the mode). Always 0 for a laptop's own panel. */
+int kms_replugged(struct kms *k);
 /* Show a framebuffer that already holds the picture (the GPU path, gpu.h). The first call sets the video mode (the picture
    is on screen when it returns), later calls queue a page flip. 0: done or flip queued; 1: a flip is still pending, try
    again when kms_events() says it landed; -1: display lost. */

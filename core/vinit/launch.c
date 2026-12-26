@@ -12,6 +12,7 @@
    watches (launch_pollfds, launch_events, launch_timeouts). */
 #define _GNU_SOURCE
 #include "vinit.h"
+#include "timezone.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -135,7 +136,7 @@ static void child(const struct ucred *cr, const char *id, const char *file, int 
 	char home[300], user[80], *argv[32];
 	snprintf(home, sizeof home, "HOME=%s", pw ? pw->pw_dir : "/");
 	snprintf(user, sizeof user, "USER=%s", pw ? pw->pw_name : "?");
-	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0", NULL };
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", (char *)timezone_env(), home, user, "XDG_RUNTIME_DIR=/run/vcomp", "WAYLAND_DISPLAY=wayland-0", NULL };
 	int na = split_args(command, argv, 30);
 	if (file) { argv[na++] = (char *)file; argv[na] = NULL; }
 	if (chdir(pw ? pw->pw_dir : "/")) { if (chdir("/")) {} }

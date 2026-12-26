@@ -1,0 +1,9 @@
+[ -z "$VX_HOST" ] || exit 1
+# Only the compiler and its standard library.
+mkdir -p "$DEST/usr"
+for c in rustc rust-std-x86_64-unknown-linux-gnu; do
+	d=$(find . -maxdepth 2 -type d -name "$c" | head -1)
+	[ -n "$d" ] || { echo "rust: $c is missing"; exit 1; }
+	for p in bin lib libexec; do if [ -d "$d/$p" ]; then cp -a "$d/$p" "$DEST/usr/"; fi; done
+done
+rm -f "$DEST/usr/bin/rust-gdb" "$DEST/usr/bin/rust-gdbgui" "$DEST/usr/bin/rust-lldb"

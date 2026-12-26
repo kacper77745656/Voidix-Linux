@@ -1,0 +1,2 @@
+[ -z "$VX_HOST" ] || exit 1
+install -Dm755 cbindgen-ubuntu22.04 "$DEST/usr/bin/cbindgen"

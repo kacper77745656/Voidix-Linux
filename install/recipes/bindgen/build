@@ -1,0 +1,4 @@
+[ -z "$VX_HOST" ] || exit 1
+f=$(find .. -maxdepth 3 -path '*usr/bin/bindgen' | head -1)
+if [ -z "$f" ]; then tar --zstd -xf "$(find .. -maxdepth 2 -name 'rust-bindgen-*.pkg.tar.zst' | head -1)" usr/bin/bindgen; f=usr/bin/bindgen; fi
+install -Dm755 "$f" "$DEST/usr/bin/bindgen"

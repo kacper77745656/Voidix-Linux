@@ -33,7 +33,7 @@ LIST=$STAGE/initramfs.list
 	echo "slink /lib usr/lib 0777 0 0"
 	echo "file /init $STAGE/init 0755 0 0"
 	echo "dir /usr/lib/firmware 0755 0 0"
-	(cd "$FW" && find . -mindepth 1 ! -path './intel-ucode*' | sort) | while read -r f; do
+	(cd "$FW" && find . -mindepth 1 ! -path './intel-ucode*' ! -path './amd-ucode*' | sort) | while read -r f; do
 		f=${f#./}
 		if [ -L "$FW/$f" ]; then echo "slink /usr/lib/firmware/$f $(readlink "$FW/$f") 0777 0 0"
 		elif [ -d "$FW/$f" ]; then echo "dir /usr/lib/firmware/$f 0755 0 0"

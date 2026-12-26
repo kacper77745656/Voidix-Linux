@@ -1,0 +1,27 @@
+name        = mesa
+version     = 26.2.5
+release     = 9
+description = Mesa: graphics drivers for Intel, AMD and NVIDIA (OpenGL, OpenGL ES, EGL, GBM, Vulkan, video), for the installer stick
+license     = MIT AND Apache-2.0
+url         = https://www.mesa3d.org/
+source      = https://archive.mesa3d.org/mesa-26.2.5.tar.xz
+# Same checksum as published in Mesa's release notes (docs.mesa3d.org/relnotes/26.2.5.html).
+sha256      = 794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5
+# Rust source for NVIDIA's shader compiler, the versions and checksums of Mesa's own subprojects/*.wrap files.
+source      = https://static.crates.io/crates/syn/syn-2.0.87.crate
+sha256      = 25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d
+source      = https://static.crates.io/crates/quote/quote-1.0.35.crate
+sha256      = 291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef
+source      = https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.86.crate
+sha256      = 5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77
+source      = https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.12.crate
+sha256      = 3354b9ac3fae1ff6755cb6db53683adb661634f67557942dea4facebec0fee4b
+source      = https://static.crates.io/crates/paste/paste-1.0.14.crate
+sha256      = de3145af08024dea9fa9914f381a17b8fc6034dfb00f3a84013f7ff43f29ed4c
+source      = https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.1.crate
+sha256      = 357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d
+# LLVM, Clang, the SPIR-V libraries and the Python modules are only needed to
+# build it (the Intel drivers compile their built-in shader library with
+# Mesa's own tool, mesa_clc, during the build).
+build-needs = meson ninja python python-mako python-markupsafe python-pyyaml python-packaging zlib bzip2-libs xz-libs zstd expat libffi libdrm libpciaccess libwayland wayland-protocols libudev-zero flex bison pkgconf llvm spirv-tools spirv-headers spirv-llvm-translator glslang xorgproto libX11 libxcb libXau libXdmcp libXext libXfixes libxshmfence libXxf86vm rust bindgen cbindgen libva libelf
+needs       = libdrm libwayland expat zlib zstd libelf

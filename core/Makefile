@@ -20,7 +20,7 @@ NET      = net/netlink.o net/rtnl.o
 WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
-PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw vaudio/vaudio vaudio/libasound_module_pcm_voidix.so vaudio/libasound_module_rate_voidix.so
+PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw vluks/vluks vaudio/vaudio vaudio/libasound_module_pcm_voidix.so vaudio/libasound_module_rate_voidix.so
 
 all: $(PROGS)
 
@@ -28,7 +28,7 @@ all: $(PROGS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -c -o $@ $<
 
 # vunlock runs first, from the boot file, where there are no libraries: static.
-vunlock/vunlock: vunlock/main.o vunlock/dm.o $(LIB) $(LUKS)
+vunlock/vunlock: vunlock/main.o vunlock/live.o vunlock/dm.o $(LIB) $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static-pie -o $@ $^ $(CRYPTO) -lm
 
 vinit/vinit: vinit/main.o vinit/service.o vinit/launch.o vinit/stop.o
@@ -79,6 +79,10 @@ vaudio/libasound_module_rate_voidix.so: vaudio/rate_voidix.c vaudio/limit.h
 vdiskpw/vdiskpw: vdiskpw/main.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(CRYPTO)
 
+# Makes and opens encrypted disks (the installer).
+vluks/vluks: vluks/main.o vunlock/dm.o $(LUKS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(CRYPTO)
+
 luks-tool: tools/luks-tool.o $(LUKS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ $^ $(CRYPTO)
 
@@ -119,6 +123,7 @@ install: all
 	install -Dm755 power/vpower $(DESTDIR)/usr/bin/vpower
 	install -Dm644 services/vpower $(DESTDIR)/usr/lib/voidix/services/vpower
 	install -Dm755 vdiskpw/vdiskpw $(DESTDIR)/usr/bin/vdiskpw
+	install -Dm755 vluks/vluks $(DESTDIR)/usr/lib/voidix/vluks
 	install -Dm755 vaudio/vaudio $(DESTDIR)/usr/bin/vaudio
 	install -Dm755 vaudio/libasound_module_pcm_voidix.so $(DESTDIR)/usr/lib/alsa-lib/libasound_module_pcm_voidix.so
 	install -Dm755 vaudio/libasound_module_rate_voidix.so $(DESTDIR)/usr/lib/alsa-lib/libasound_module_rate_voidix.so
@@ -132,11 +137,11 @@ clean:
 	rm -f $(PROGS) luks-tool wc-tool eapol-tool sae-tool siv-tool */*.o
 
 # Reproducible source archive for recipes/voidix-core (refreshes its sha256).
-VERSION = 0.56
+VERSION = 0.57
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
-		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vapp/vapp --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=power/vpower --exclude=vdiskpw/vdiskpw --exclude=vaudio/vaudio --exclude='*.so' \
-		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vapp vlog vterm services net wifi tools power vdiskpw vaudio \
+		--exclude='*.o' --exclude=vunlock/vunlock --exclude=vinit/vinit --exclude=vapp/vapp --exclude=vlog/vlog --exclude=vterm/vterm --exclude=wifi/vwifi --exclude=tools/wifi --exclude=net/vdhcp --exclude=net/vdns --exclude=net/vtime --exclude=power/vpower --exclude=vdiskpw/vdiskpw --exclude=vluks/vluks --exclude=vaudio/vaudio --exclude='*.so' \
+		--transform 's,^,voidix-core-$(VERSION)/,' -cf - Makefile lib luks vunlock vinit vapp vlog vterm services net wifi tools power vdiskpw vluks vaudio \
 		| gzip -n9 > ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz
 	sum=$$(sha256sum ../recipes/voidix-core/voidix-core-$(VERSION).tar.gz | cut -d' ' -f1); \
 	sed -i "s/^sha256 *=.*/sha256      = $$sum/; s/^version *=.*/version     = $(VERSION)/; s/^source *=.*/source      = voidix-core-$(VERSION).tar.gz/" ../recipes/voidix-core/info

@@ -1,0 +1,3 @@
+/(libcrypto\.so|libssl\.so|openssl|libnettle\.so|libhogweed\.so|libgnutls\.so|git-lfs|cksum|coreutils|libfreebl[a-z0-9]*\.so|libc\.so|ld-linux|chromium/chromium|libopcodes|libbfd|libctf|libstdc\+\+\.so|ossl-modules|libdav1d\.so|libavcodec\.so|libswresample\.so)
+/(libexec/gcc/[^ ]*|bin/[^ ]*) rdseed=4( sha1rnds4=20 sha1msg1=16 sha1msg2=16 sha1nexte=20)?$
+/bin/(ld|ld\.bfd|x86_64-voidix-linux-gnu-ld(\.bfd)?) sha1rnds4=20 sha1msg1=16 sha1msg2=16 sha1nexte=20$

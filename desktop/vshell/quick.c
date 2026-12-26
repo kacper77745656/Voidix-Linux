@@ -44,7 +44,7 @@ static const char *wifi_status(struct shell *sh, char *buf, size_t n)
 	const char *s = sh->wifi_state;
 	if (!strcmp(s, "connected")) { snprintf(buf, n, "%s", sh->wifi_ssid[0] ? sh->wifi_ssid : "Connected"); return buf; }
 	if (!strcmp(s, "connecting") || !strcmp(s, "scanning")) return "Connecting";
-	if (!strcmp(s, "idle") || !strcmp(s, "waiting")) return "Not connected";
+	if (!strcmp(s, "idle") || !strcmp(s, "waiting")) return "No network";   /* ("Not connected" is cut off) */
 	if (!strcmp(s, "unknown")) return "Not available";
 	return "Off";
 }
@@ -66,7 +66,7 @@ static void tile(struct shell *sh, struct vk_canvas *c, int i, int icon, const c
 }
 
 /* A slider row: the knob at pct (0..100) and the number shown at the right (the keyboard light shows its level 0-3, not a
-   percentage). A disabled row (no keyboard light) has a grey track, no knob and "-". */
+   percentage). A disabled row (no keyboard light, no brightness) has a grey track, no knob and "-". */
 static void slider(struct shell *sh, struct vk_canvas *c, int row, int icon, int pct, int shown, int disabled)
 {
 	int sc = sh->scale;
@@ -109,7 +109,7 @@ static void quick_draw(struct panel *p, struct vk_canvas *c)
 	tile(sh, c, 2, VK_ICON_BLUETOOTH, "Bluetooth", "Not available", 0, 1);   /* "Not available yet" did not fit (cut off on the laptop) */
 	tile(sh, c, 3, VK_ICON_BATTERY, "Power saver", sh->saver ? "On" : "Off", sh->saver, 0);   /* the battery icon: no icon of its own yet */
 	tile(sh, c, 4, VK_ICON_MIC, "Microphone", sh->mic ? "On" : "Off", sh->mic, 0);             /* off at every start: only the user switches it on */
-	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh), bright_pct(sh), 0);
+	slider(sh, c, 0, VK_ICON_BRIGHTNESS, bright_pct(sh), bright_pct(sh), sh->bright_steps <= 0);     /* (a PC's monitor) */
 	slider(sh, c, 1, VK_ICON_KEYBOARD, kbd_pct(sh), sh->kbd_light, sh->kbd_max <= 0);
 	int vol = sh->muted ? 0 : sh->volume;
 	slider(sh, c, 2, (sh->muted || sh->volume == 0) ? VK_ICON_VOLUME_MUTE : VK_ICON_VOLUME, vol, vol, 0);
@@ -147,7 +147,8 @@ static void set_slider(struct shell *sh, int which, int x)
 	if (pct < 0) pct = 0;
 	if (pct > 100) pct = 100;
 	if (which == SL_BRIGHT) {
-		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16;
+		int steps = sh->bright_steps;
+		if (steps <= 0) return;
 		int step = (pct * steps + 50) / 100;
 		if (step < 1) step = 1;
 		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }
@@ -219,7 +220,8 @@ static void quick_axis(struct panel *p, int x, int y, double v)
 	if (s < 0 || v == 0) return;
 	int dir = v > 0 ? -1 : 1;                               /* scrolling down lowers */
 	if (s == SL_BRIGHT) {
-		int steps = sh->bright_steps > 0 ? sh->bright_steps : 16, step = sh->bright + dir;
+		int steps = sh->bright_steps, step = sh->bright + dir;
+		if (steps <= 0) return;
 		if (step < 1) step = 1;
 		if (step > steps) step = steps;
 		if (step != sh->bright) { sh->bright = step; power_send(sh, "brightness %d", step); }

@@ -1,0 +1,11 @@
+name        = bindgen
+version     = 0.73.2
+release     = 1
+description = Makes Rust code from C headers. Build tool only (Mesa's NVIDIA Vulkan driver); never installed.
+license     = BSD-3-Clause
+url         = https://github.com/rust-lang/rust-bindgen
+# Arch Linux's build: the project itself publishes no programs for the versions that understand Clang 23.
+source      = https://archive.archlinux.org/packages/r/rust-bindgen/rust-bindgen-0.73.2-1-x86_64.pkg.tar.zst
+sha256      = baefc812b8f757671e7d53775573094cb0ea368e6f6a35d2c09235fb2e2672a4
+build-needs = zstd
+strip       = no

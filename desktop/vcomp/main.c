@@ -20,9 +20,8 @@
    --no-box   with --test: do not draw the status box (the QEMU tests of windows)
    --socket-dir DIR  where the Wayland socket goes (default $XDG_RUNTIME_DIR, else /run/vcomp)
    --font-dir DIR    where Inter-Regular.ttf, Inter-SemiBold.ttf and the two italic files are (default /usr/share/fonts/inter)
-   --scale N  whole-number scale (default 2: the panel is 2880 x 1800 and
-              the desktop works as 1440 x 900; decided 2026-10-17); only the
-              QEMU tests use another value
+   --scale N  whole-number scale, 1 to 4. Without it the screen's size decides (scale.h): 2 on the laptop, whose
+              2880 x 1800 panel gives a desktop of 1440 x 900 (decided 2026-10-17), 1 on an ordinary monitor
    --anim-ms N  length of every animation in milliseconds (default 200; 0 turns them off, which the
               QEMU tests of window positions use; longer values let a test look at a half-way picture)
    --power SOCKET  vpower's socket for the desktop (default /run/vpower/desktop; "none" for no link): vpower
@@ -44,6 +43,7 @@
 #include "input.h"
 #include "kms.h"
 #include "link.h"
+#include "scale.h"
 #include "srv.h"
 #include <errno.h>
 #include <malloc.h>
@@ -410,6 +410,21 @@ static void give_up_screen(struct vcomp *v)
 	link_send(&v->link, "released");
 }
 
+/* The whole picture again: someone else had the screen, or it was unplugged. */
+static void draw_all(struct vcomp *v)
+{
+	gpu_reset(&v->gpu);
+	v->nhist = 0;
+	region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
+}
+
+/* A screen was plugged in or out. */
+static void plug_check(struct vcomp *v)
+{
+	if (v->active && kms_replugged(&v->kms)) draw_all(v);
+	ext_check(v);
+}
+
 static void take_screen(struct vcomp *v)
 {
 	if (!v->active) {
@@ -419,9 +434,8 @@ static void take_screen(struct vcomp *v)
 			return;
 		}
 		v->active = 1;
-		gpu_reset(&v->gpu);
-		v->nhist = 0;                         /* draw the whole picture again */
-		region_add(&v->dmg, (struct rect){ 0, 0, v->kms.width, v->kms.height });
+		(void)kms_replugged(&v->kms);         /* (only to know: the mode is set again anyway) */
+		draw_all(v);
 		srv_set_active(v->srv, 1);
 		v->changed = 1;
 		v->dirty_box = v->test;
@@ -764,7 +778,6 @@ static void srv_changed_hook(void *ctx)
 int main(int argc, char **argv)
 {
 	struct vcomp *v = calloc(1, sizeof *v);
-	v->scale = 2;
 	v->uev_fd = -1;
 	v->look_dir = LOOK_DIR;
 	v->look_fd = -1;
@@ -785,12 +798,14 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--ping-ms") && i + 2 < argc) { ping_every = (unsigned)atoi(argv[i + 1]); ping_stuck = (unsigned)atoi(argv[i + 2]); i += 2; }
 		else if (!strcmp(argv[i], "--shell-uid") && i + 1 < argc) shell_uid = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--trace")) v->trace = 1;
-		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) v->scale = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--scale") && i + 1 < argc) {
+			v->scale = atoi(argv[++i]);
+			if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
+		}
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--look-dir") && i + 1 < argc) v->look_dir = argv[++i];
 		else { fprintf(stderr, "usage: vcomp [--test] [--no-box] [--scale N] [--seconds N] [--trace] [--socket-dir DIR] [--font-dir DIR] [--anim-ms N] [--power SOCKET] [--ping-ms EVERY STUCK] [--shell-uid N] [--look-dir DIR]\n"); return 2; }
 	}
-	if (v->scale < 1 || v->scale > 4) { fprintf(stderr, "vcomp: scale must be 1 to 4\n"); return 2; }
 
 	sigset_t mask;
 	sigemptyset(&mask);
@@ -816,11 +831,13 @@ int main(int argc, char **argv)
 		if (!got || v->link.fd < 0) fprintf(stderr, "vcomp: vpower went away: taking the screen\n");
 		else fprintf(stderr, "vcomp: vpower gave the screen over\n");
 	}
-	if (kms_open(&v->kms, 5000)) { fprintf(stderr, "vcomp: no display\n"); v->failed = 1; return 1; }
+	/* vpower gives up on a desktop that has not taken the screen after 10 s, from the USB stick after 90 s. */
+	if (kms_open(&v->kms, access("/run/live/stick", F_OK) ? 8000 : 40000)) { fprintf(stderr, "vcomp: no display\n"); v->failed = 1; return 1; }
+	if (!v->scale) v->scale = scale_for(v->kms.width, v->kms.height, v->kms.mm_w, v->kms.mm_h);
 	v->lw = v->kms.width / v->scale;
 	v->lh = v->kms.height / v->scale;
-	fprintf(stderr, "vcomp: display %s (%s) %dx%d at %u Hz, scale %d: the desktop is %dx%d\n", v->kms.path, v->kms.driver,
-		v->kms.width, v->kms.height, v->kms.mode.vrefresh, v->scale, v->lw, v->lh);
+	fprintf(stderr, "vcomp: display %s (%s) %dx%d at %u Hz, %dx%d mm, scale %d: the desktop is %dx%d\n", v->kms.path, v->kms.driver,
+		v->kms.width, v->kms.height, v->kms.mode.vrefresh, v->kms.mm_w, v->kms.mm_h, v->scale, v->lw, v->lh);
 
 	/* The GPU path comes first and is not optional: with the GPU the pictures below are made, without it there is no desktop. */
 	char err[256];
@@ -903,7 +920,7 @@ int main(int argc, char **argv)
 		link_events(v, now);
 		if (p[0].revents && kms_events(&v->kms)) { gpu_flip_landed(&v->gpu); v->flip_landed_ms = now; }
 		if (v->kms.ext.landed) { v->kms.ext.landed = 0; gpu_ext_flip_landed(&v->gpu, &v->kms); }
-		if (p[6].revents && kms_uevent_drm(v->uev_fd)) ext_check(v);
+		if (p[6].revents && kms_uevent_drm(v->uev_fd)) plug_check(v);
 		if (p[7].revents) look_event(v);            /* (read even without the screen: the event must not stay pending) */
 		if (p[1].revents) input_dispatch(&v->input);
 		if (p[2].revents) input_watch_dispatch(&v->input);

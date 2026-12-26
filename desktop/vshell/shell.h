@@ -281,6 +281,7 @@ struct shell {
 	int fullscreen;
 
 	/* the system */
+	int live;                           /* running from the USB stick (LIVE_FILE): no lock, no sleep, the installer opens by itself */
 	int have_power, power_fd;
 	long long power_retry_at;
 	int power_retry_ms;                 /* how long after a failed try the next one comes: 2 s, doubling up to 30 s */

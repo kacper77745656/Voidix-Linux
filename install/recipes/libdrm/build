@@ -1,0 +1,9 @@
+[ -n "$VX_HOST" ] && { echo "libdrm is built in normal mode only"; exit 1; }
+# All three graphics makers (the installer stick runs on any PC); no tests, no man pages.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dintel=enabled -Dradeon=enabled -Damdgpu=enabled -Dnouveau=enabled \
+	-Dvmwgfx=disabled -Dfreedreno=disabled -Detnaviv=disabled -Dexynos=disabled \
+	-Domap=disabled -Dtegra=disabled -Dvc4=disabled -Dcairo-tests=disabled \
+	-Dman-pages=disabled -Dvalgrind=disabled -Dtests=false -Dudev=false
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild

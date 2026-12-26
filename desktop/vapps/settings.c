@@ -1038,21 +1038,25 @@ static void draw_display(int x, int y, int w)
 {
 	int narrow = w < S(&ui,480), left = x + S(&ui,16), width = w - S(&ui,32), v = bright;
 	y = section(x,y,w,"Display");
-	card(x,y,w,S(&ui,64 + 114));
+	int dims = bright_steps > 0;                       /* (a PC's monitor sets its own brightness: nothing to dim either) */
+	card(x,y,w,S(&ui,dims ? 64 + 114 : 64));
 	mark_setting("Brightness",y);
 	if (level(left,y+S(&ui,17),width,"Brightness",&v,bright_steps)) {
 		bright = v < 1 ? 1 : v;
 		power_send("brightness %d",bright);
 	}
 	y += S(&ui,64);
-	vui_divider(&ui,left,y,width);
-	mark_setting("Screen dimming",y);
-	vui_text(&ui,left,y+S(&ui,10),S(&ui,24),"Dim the screen after",S(&ui,15),C_TEXT,VK_SEMIBOLD,width);
-	vui_text(&ui,left,y+S(&ui,33),S(&ui,20),narrow ? "Dims to 30% unless audio is playing." :
-	         "The screen dims to 30% unless audio is playing.",S(&ui,13),C_TEXT2,VK_REGULAR,width);
-	int c = times(left,y+S(&ui,63),width,idle_dim,dim_choices,dim_names,NCHOICES(dim_choices));
-	if (c >= 0) { idle_dim = dim_choices[c]; power_send("idle dim %d",idle_dim); }
-	y += S(&ui,114 + 24);
+	mark_setting("Screen dimming",dims ? y : y-S(&ui,64));
+	if (dims) {
+		vui_divider(&ui,left,y,width);
+		vui_text(&ui,left,y+S(&ui,10),S(&ui,24),"Dim the screen after",S(&ui,15),C_TEXT,VK_SEMIBOLD,width);
+		vui_text(&ui,left,y+S(&ui,33),S(&ui,20),narrow ? "Dims to 30% unless audio is playing." :
+		         "The screen dims to 30% unless audio is playing.",S(&ui,13),C_TEXT2,VK_REGULAR,width);
+		int c = times(left,y+S(&ui,63),width,idle_dim,dim_choices,dim_names,NCHOICES(dim_choices));
+		if (c >= 0) { idle_dim = dim_choices[c]; power_send("idle dim %d",idle_dim); }
+		y += S(&ui,114);
+	}
+	y += S(&ui,24);
 
 	y = section(x,y,w,"Sound");
 	card(x,y,w,S(&ui,64 + 56 + 66));
@@ -1823,9 +1827,10 @@ static void draw_power(int x, int y, int w)
 		/* buttons */
 		y = section(x, y, w, "Session");
 		int bw = (w - 3 * S(&ui, 10)) / 4;
+		int live = access(LIVE_FILE, F_OK) == 0;           /* from the USB stick: no lock and no sleep */
 		struct { const char *t; const char *cmd; int kind; } b[4] = { { "Lock", "lock", 0 }, { "Sleep", "sleep", 0 }, { "Restart", "ask reboot", 0 }, { "Shut down", "ask poweroff", 2 } };
 		for (int i = 0; i < 4; i++)
-			if (vui_button(&ui, R(x + i * (bw + S(&ui, 10)), y, bw, S(&ui, 40)), b[i].t, b[i].kind, 1)) power_send("%s", b[i].cmd);
+			if (vui_button(&ui, R(x + i * (bw + S(&ui, 10)), y, bw, S(&ui, 40)), b[i].t, b[i].kind, i >= 2 || !live)) power_send("%s", b[i].cmd);
 		y += S(&ui, 40) + S(&ui, 28);
 		/* idle */
 		y = section(x, y, w, "When away");

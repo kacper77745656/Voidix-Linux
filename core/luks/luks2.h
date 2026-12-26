@@ -68,6 +68,14 @@ int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
    changed, except for the message that says otherwise). */
 int luks2_change_password(int fd, const char *oldpw, size_t oldlen, const char *newpw, size_t newlen,
 			  char *err, size_t errlen);
+/* Make a new, empty LUKS2 volume on fd (a disk, partition or file of dev_bytes bytes; everything on it is lost), with the
+   layout cryptsetup makes: 16 MiB of headers, aes-xts-plain64 with a 512-bit key and 4096-byte sectors, one argon2id
+   keyslot. memory is Argon2's memory in KiB (0 = a quarter of the RAM, at most 1 GiB); passes 0 = measured, so that one
+   try takes about a second (at least 4). label may be NULL. The new volume is proven by opening it again. uuid gets
+   the volume's id (37 bytes). Returns 0, or -1 with a reason in err. */
+int luks2_format(int fd, uint64_t dev_bytes, const char *pw, size_t pwlen, const char *label,
+		 unsigned memory, unsigned passes, char uuid[40], char *err, size_t errlen);
+
 /* The dm-crypt table line for the data segment (device = "major:minor",
    dev_bytes = size of the partition). Returns 0 or -1. */
 #define LUKS2_DM_DISCARDS 1

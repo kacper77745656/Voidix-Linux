@@ -1,0 +1,8 @@
+[ -z "$VX_HOST" ] || exit 1
+./configure --prefix=/usr --libdir=/usr/lib --disable-nls --disable-debuginfod --disable-libdebuginfod --disable-werror \
+	--without-bzlib --without-lzma --without-zstd
+make -C lib -j "$JOBS"
+make -C libelf -j "$JOBS"
+make -C libelf DESTDIR="$DEST" install
+install -Dm644 config/libelf.pc "$DEST/usr/lib/pkgconfig/libelf.pc"
+rm -f "$DEST/usr/lib/libelf.a"

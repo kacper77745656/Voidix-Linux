@@ -85,6 +85,7 @@ static char p_input[256] = "/dev/input";
 static char p_snd[256] = "/dev/snd";
 static char p_sys[256] = "/sys";
 static char p_power_state[256] = "/sys/power/state";
+static char p_live[256] = "/run/live/stick";      /* there while Voidix runs from the USB stick: no lock (there is no password), no sleep */
 static char p_sock_dir[256] = "/run/vpower";
 static char p_sock[256] = "/run/vpower/vterm";
 static char p_shell[256] = "/run/vpower/shell";
@@ -96,6 +97,8 @@ static char p_state[256] = "/var/lib/voidix/power/state";
 static char p_asound[256] = "/proc/asound";
 static char p_audio_playing[256] = "/run/vaudio/playing";
 static char p_init_status[256] = "/run/vinit/status";
+static int live;                        /* p_live is there (looked at once, at the start) */
+static char p_pc[256] = "/var/lib/voidix/pc";      /* there on a PC that the installer set up: it may be any PC, an old one with a slow disk too */
 static int testing;
 
 static long long now_ms(void)
@@ -1588,7 +1591,8 @@ static void give_to_desktop(void)
 	ack_taken = 0;
 	owner = OWN_DESK;                                   /* from now on the screen is the desktop's (undone if it fails) */
 	desk_send("take");
-	if (wait_ack(&ack_taken, &desk_fd, 10000) && ack_taken > 0) say("the desktop has the screen");
+	/* From the stick the programs are read slowly, and graphics drivers may still be starting. */
+	if (wait_ack(&ack_taken, &desk_fd, live ? 90000 : access(p_pc, F_OK) == 0 ? 60000 : 10000) && ack_taken > 0) say("the desktop has the screen");
 	else if (desk_fd >= 0) kill_desktop("did not take the screen and was stopped");
 	/* else it went away meanwhile: desktop_gone has told vterm */
 }
@@ -1607,6 +1611,7 @@ static void settle(void)
 /* Lock now: the desktop gives up the screen and vterm shows the lock screen. */
 static void lock_screen(const char *why)
 {
+	if (live) { say("%s: not from the USB stick", why); return; }
 	say("%s: locking", why);
 	locked = 1;
 	release_desktop();
@@ -1666,6 +1671,7 @@ static int freeze(void)
 /* Lock, then sleep. With the lid (for_lid) it goes back to sleep if something wakes it while the lid is still closed. */
 static void sleep_now(int for_lid)
 {
+	if (live) { say("%s: not from the USB stick", for_lid ? "lid closed" : "sleep asked for"); return; }      /* (it may be pulled out while asleep, or be installing) */
 	lock_screen(for_lid ? "lid closed: locking and sleeping" : "sleep asked for: locking and sleeping");
 	/* Give vterm a moment to draw the lock screen before the screen goes. */
 	struct timespec t = { 0, 150 * 1000 * 1000 };
@@ -1906,6 +1912,8 @@ static void set_paths(const char *root)
 	snprintf(p_snd, sizeof p_snd, "%s/snd", root);
 	snprintf(p_sys, sizeof p_sys, "%s/sys", root);
 	snprintf(p_power_state, sizeof p_power_state, "%s/sys/power/state", root);
+	snprintf(p_live, sizeof p_live, "%s/run/live/stick", root);
+	snprintf(p_pc, sizeof p_pc, "%s/var/lib/voidix/pc", root);
 	snprintf(p_sock_dir, sizeof p_sock_dir, "%s/run/vpower", root);
 	snprintf(p_sock, sizeof p_sock, "%s/run/vpower/vterm", root);
 	snprintf(p_shell, sizeof p_shell, "%s/run/vpower/shell", root);
@@ -2010,8 +2018,8 @@ static int audio_playing(void)
 static long long idle_due(void)
 {
 	long long due = 0;
-	if (idle_lock_s && !locked) due = last_input + idle_lock_s * 1000LL;
-	if (idle_sleep_s) {
+	if (idle_lock_s && !locked && !live) due = last_input + idle_lock_s * 1000LL;
+	if (idle_sleep_s && !live) {
 		long long d = last_input + idle_sleep_s * 1000LL;
 		if (!due || d < due) due = d;
 	}
@@ -2024,7 +2032,7 @@ static void idle_tick(void)
 {
 	long long now = now_ms();
 	if (dim_due() && now >= dim_due()) dim_now();
-	if (idle_sleep_s && now >= last_input + idle_sleep_s * 1000LL) {
+	if (idle_sleep_s && !live && now >= last_input + idle_sleep_s * 1000LL) {
 		if (audio_playing()) last_input = now - idle_sleep_s * 1000LL + idle_recheck_ms;      /* look again later */
 		else {
 			say("idle for %d s: sleeping", idle_sleep_s);
@@ -2033,7 +2041,7 @@ static void idle_tick(void)
 			return;
 		}
 	}
-	if (idle_lock_s && !locked && now >= last_input + idle_lock_s * 1000LL) {
+	if (idle_lock_s && !locked && !live && now >= last_input + idle_lock_s * 1000LL) {
 		lock_screen("idle");              /* `locked` stops it repeating; the sleep timer keeps counting from the last input */
 	}
 }
@@ -2092,6 +2100,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: vpower [--test DIR]\n");
 		return 2;
 	}
+	live = access(p_live, F_OK) == 0;
 	mkdir(p_state_dir, 0700);
 	mkdir(p_sock_dir, 0700);
 	load_state();

@@ -35,6 +35,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+/* This file is there while Voidix runs from the USB stick. There is no password then, so nothing locks the screen, and no sleep
+   (the stick would be gone when the computer wakes). */
+#define LIVE_FILE "/run/live/stick"
 #define LOOK_DIR "/var/lib/voidix/look"
 #define LOOK_SIZE_MIN 40
 #define LOOK_SIZE_MAX 80

@@ -41,7 +41,13 @@ static void driver_name(int fd, char *out, size_t n)
 	else snprintf(out, n, "?");
 }
 
-/* Pick a connected output (the built-in panel first) and its mode and CRTC. */
+static int is_internal(uint32_t type)
+{
+	return type == DRM_MODE_CONNECTOR_eDP || type == DRM_MODE_CONNECTOR_LVDS || type == DRM_MODE_CONNECTOR_DSI;
+}
+
+/* Pick a connected output and its mode and CRTC: the built-in panel first, then any that is connected, last one that cannot
+   tell (3: some old VGA and DVI outputs). */
 static int pick_output(struct kms *k)
 {
 	struct drm_mode_card_res res = { 0 };
@@ -56,14 +62,12 @@ static int pick_output(struct kms *k)
 	res.fb_id_ptr = (uintptr_t)fbs;
 	int ok = -1;
 	if (xioctl(k->fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) goto out;
-	for (int pass = 0; pass < 2 && ok; pass++) {
+	for (int pass = 0; pass < 3 && ok; pass++) {
 		for (uint32_t i = 0; i < res.count_connectors && ok; i++) {
 			struct drm_mode_get_connector c = { .connector_id = conns[i] };
 			if (xioctl(k->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c)) continue;
-			if (c.connection != 1 || !c.count_modes) continue;
-			int internal = c.connector_type == DRM_MODE_CONNECTOR_eDP ||
-				c.connector_type == DRM_MODE_CONNECTOR_LVDS ||
-				c.connector_type == DRM_MODE_CONNECTOR_DSI;
+			if (c.connection != (pass == 2 ? 3 : 1) || !c.count_modes) continue;
+			int internal = is_internal(c.connector_type);
 			if (pass == 0 && !internal) continue;
 			struct drm_mode_modeinfo *modes = calloc(c.count_modes, sizeof *modes);
 			uint32_t *cencs = calloc(c.count_encoders ? c.count_encoders : 1, 4);
@@ -93,6 +97,7 @@ static int pick_output(struct kms *k)
 				k->mode = *m;
 				k->crtc_id = crtc;
 				k->conn_id = c.connector_id;
+				k->internal = internal;
 				k->mm_w = c.mm_width;
 				k->mm_h = c.mm_height;
 				static const char *const names[] = { "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
@@ -156,8 +161,10 @@ static int scan(struct kms *k, int want_real)
 int kms_open(struct kms *k, int wait_ms)
 {
 	for (int waited = 0;; waited += 20) {
-		if (scan(k, 1) == 0 || scan(k, 0) == 0) return 0;
-		if (waited >= wait_ms) return -1;
+		if (scan(k, 1) == 0) return 0;
+		/* The firmware's screen is there from the start, but nothing can be drawn on it: only when no other came. (Until
+		   2026-12-25 it was taken at once: on a PC whose driver was still loading the desktop then ended.) */
+		if (waited >= wait_ms) return scan(k, 0);
 		struct timespec t = { 0, 20 * 1000000L };
 		nanosleep(&t, NULL);
 	}
@@ -210,6 +217,22 @@ int kms_take(struct kms *k)
 	k->flip_pending = 0;
 	k->blit_mode = 0;
 	return 0;
+}
+
+int kms_replugged(struct kms *k)
+{
+	if (k->fd <= 0 || k->internal) return 0;
+	struct drm_mode_get_connector c = { .connector_id = k->conn_id };      /* (no room for modes: the kernel looks again) */
+	if (xioctl(k->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c)) return 0;
+	int gone = c.connection == 2, back = k->unplugged && !gone;
+	if (gone && !k->unplugged) fprintf(stderr, "vcomp: %s: the screen is off or unplugged\n", k->conn_name);
+	k->unplugged = gone;
+	if (!back) return 0;
+	fprintf(stderr, "vcomp: %s: the screen is back: setting the video mode again\n", k->conn_name);
+	k->modeset_done = 0;
+	k->flip_pending = 0;
+	k->blit_mode = 0;
+	return 1;
 }
 
 int kms_events(struct kms *k)
@@ -357,11 +380,6 @@ void kms_cursor_show(struct kms *k, int on)
 void kms_cursor_free(struct kms *k) { cur_free(k->fd, k->crtc_id, &k->cur); }
 
 /* ---- the external screen (mirrored) --------------------------------------------------------------------------------------- */
-
-static int is_internal(uint32_t type)
-{
-	return type == DRM_MODE_CONNECTOR_eDP || type == DRM_MODE_CONNECTOR_LVDS || type == DRM_MODE_CONNECTOR_DSI;
-}
 
 static void conn_name(char *out, size_t n, uint32_t type, uint32_t type_id)
 {

@@ -1,0 +1,458 @@
+#!/bin/sh
+# vinstall: puts Voidix on a disk of this PC. Runs as root in the system started from the Voidix stick; the Installer app
+# starts it and shows what it prints.
+#
+#   vinstall disks       one line for each disk, with tabs between:  DEVICE SIZE MODEL KIND CONTENT FLAG
+#                        SIZE in bytes; KIND NVMe, SATA, USB, eMMC, SD or Virtual; CONTENT words for the person ("Windows, 4
+#                        partitions"); FLAG ok, stick (Voidix runs from it now), small (under 20 GB) or readonly.
+#                        Only reads.
+#   vinstall hardware    one line for each device: KIND NAME DRIVER STATE, with tabs between (hardware.py)
+#   vinstall rescan      looks for devices without a driver again
+#
+#   vinstall install     reads lines "key=value" until the end of the input: disk, size and model as "disks" printed them,
+#                        password, timezone (Europe/London), wifi (keep or no). ERASES THAT DISK. Prints lines:
+#                          step N TOTAL TEXT     progress PERCENT (of the whole)     log TEXT     done | failed TEXT
+#                        and exits 0 (done) or 1 (failed).
+#
+# What it makes: a 1 GiB boot partition with one file (the kernel with this PC's drivers and firmware inside), and the rest
+# of the disk as one encrypted partition with the system. The kernel is built here, for this PC (scan.sh, build-kernel.sh).
+# There is no second kernel to fall back on (decided 2026-11-27); the stick can always be started again.
+#
+# The password goes from the input to vluks through a pipe. It is never in a command line, a file or a log.
+#
+# The stick, mounted read-only at $LIVE/stick:  system/ (the tree that is copied), live/ (never copied), kit/repo (install/,
+# kernel/, image/), kit/work/sources (the kernel's source), kit/tools (flex, bc). Its boot partition is at $LIVE/boot; the
+# logs go there, so that they can be read on another computer. The other variables below are for the tests.
+set -u
+export LC_ALL=C PATH="${VINSTALL_PATH:-/usr/bin}"
+umask 022
+
+LIVE=${LIVE:-/run/live}
+STICK=${STICK:-$LIVE/stick}
+STICK_BOOT=${STICK_BOOT:-$LIVE/boot}
+SYSTEM=${SYSTEM:-$STICK/system}
+KIT=${KIT:-$STICK/kit}
+RUN=${RUN:-/run/vinstall}
+SYS=${SYS:-/sys}
+VLUKS=${VLUKS:-/usr/lib/voidix/vluks}
+WIFI_FROM=${WIFI_FROM:-/var/lib/voidix/wifi}
+SMALLEST=20000000000
+HERE=$(cd "$(dirname "$0")" && pwd)
+TAB=$(printf '\t')
+
+# ---- the disks -----------------------------------------------------------
+
+squeeze() { tr -s ' \t\n' ' ' | sed 's/^ //;s/ $//'; }
+
+# The whole disk that holds what is mounted at $1 ("" if that is not a disk).
+disk_of_mount() {
+	[ -d "$1" ] || return 0
+	n=$(readlink -f "$SYS/dev/block/$(stat -c '%Hd:%Ld' "$1")") && [ -d "$n" ] || return 0
+	[ -f "$n/partition" ] && n=$(dirname "$n")
+	basename "$n"
+}
+
+partitions() {                                    # the partitions of disk $1 (sda: sda1 sda2 ...), in their order
+	for p in "$SYS/block/$1/$1"*; do
+		[ -f "$p/partition" ] && echo "$(cat "$p/partition") $(basename "$p")"
+	done | sort -n | cut -d' ' -f2
+}
+
+disk_model() {
+	m=$(squeeze 2>/dev/null < "$SYS/block/$1/device/model")
+	[ -n "$m" ] || m=$(squeeze 2>/dev/null < "$SYS/block/$1/device/name")        # memory cards and eMMC
+	v=$(squeeze 2>/dev/null < "$SYS/block/$1/device/vendor")
+	case $v in ''|ATA|NVMe|0x*) ;; *) case $m in "$v"*) ;; *) m="$v $m" ;; esac ;; esac
+	[ -n "$m" ] || m="Disk"
+	echo "$m"
+}
+
+disk_kind() {
+	case $1 in
+	nvme*) echo NVMe; return ;;
+	vd*|xvd*) echo Virtual; return ;;
+	mmcblk*) [ "$(cat "$SYS/block/$1/device/type" 2>/dev/null)" = SD ] && echo SD || echo eMMC; return ;;
+	esac
+	case $(readlink -f "$SYS/block/$1") in
+	*/usb[0-9]*) echo USB ;;
+	*/virtio*|*/VMBUS*) echo Virtual ;;
+	*) echo SATA ;;
+	esac
+}
+
+# What is on the disk, in words. Looks at the partition table and at the first sectors of each partition; mounts nothing.
+disk_content() {
+	count=0 windows='' voidix='' linux='' mac='' files=''
+	for p in $(partitions "$1"); do
+		count=$((count + 1))
+		i=$(blkid -p -o export "/dev/$p" 2>/dev/null)
+		type=$(echo "$i" | sed -n 's/^TYPE=//p') label=$(echo "$i" | sed -n 's/^LABEL=//p')
+		case $(echo "$i" | sed -n 's/^PART_ENTRY_TYPE=//p') in
+		e3c9e316-0b5c-4db8-817d-f92df00215ae|de94bba4-06d1-4d40-a16a-bfd50179d6ac) windows=1 ;;    # its reserved and rescue parts
+		c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef) type=boot ;;
+		esac
+		case $type in
+		BitLocker) windows=1 ;;
+		crypto_LUKS) [ "$label" = voidix ] && voidix=1 || linux=1 ;;
+		ext2|ext3|ext4|btrfs|xfs|f2fs|swap|LVM2_member|linux_raid_member|bcachefs|zfs_member) linux=1 ;;
+		apfs|hfsplus|hfs) mac=1 ;;
+		ntfs|exfat|vfat) files=1 ;;
+		esac
+	done
+	what=
+	for w in ${windows:+Windows} ${voidix:+Voidix} ${linux:+Linux} ${mac:+macOS}; do what="$what${what:+ and }$w"; done
+	if [ $count = 0 ]; then
+		if [ -n "$(blkid -p -s TYPE -o value "/dev/$1" 2>/dev/null)" ]; then echo "Files"; else echo "Empty"; fi
+	else
+		[ -n "$what" ] || what=${files:+Files}
+		echo "${what:-Unknown}, $count partition$([ $count = 1 ] || echo s)"
+	fi
+}
+
+disk_flag() {                                     # $1 name, $2 bytes
+	if [ "$1" = "$(disk_of_mount "$STICK")" ] || [ "$1" = "$(disk_of_mount "$STICK_BOOT")" ]; then echo stick
+	elif [ "$(cat "$SYS/block/$1/ro")" != 0 ]; then echo readonly
+	elif [ "$2" -lt $SMALLEST ]; then echo small
+	else echo ok; fi
+}
+
+cmd_disks() {
+	for d in "$SYS"/block/*; do
+		n=$(basename "$d")
+		case $n in dm-*|loop*|ram*|zram*|sr*|md*|nbd*|fd*|mtd*|*boot[0-9]|*rpmb|*gp[0-9]) continue ;; esac
+		bytes=$(($(cat "$d/size" 2>/dev/null || echo 0) * 512))          # sysfs counts in 512 bytes on every disk
+		[ $bytes -gt 0 ] || continue                                     # a card reader without a card
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "/dev/$n" $bytes "$(disk_model "$n")" "$(disk_kind "$n")" "$(disk_content "$n")" \
+			"$(disk_flag "$n" $bytes)"
+	done
+}
+
+# ---- talking to the app ---------------------------------------------------
+
+STEPS=7
+percent=-1
+tell() { printf '%s\n' "$*" >&3; }                # to the app; everything else goes to the log
+step() { echo "== step $1: $2 ($(date +%T))"; tell "step $1 $STEPS $2"; }
+progress() {                                      # never goes back
+	[ "$1" -gt "$percent" ] || return 0
+	percent=$1
+	tell "progress $1"
+}
+note() { echo "$*"; tell "log $*"; }
+
+# ---- the end, good or bad ---------------------------------------------------
+
+T=$RUN/target                                     # the new system
+B=$RUN/esp                                        # its boot partition
+W=                                                # the kernel's work folder, on the new disk
+MAPPED= STARTED= FINISHED= LOGDIR= COPIER= BUILDER=
+
+save_logs() {                                     # onto the stick's boot partition, which every computer can read
+	[ -n "$STARTED" ] && [ -z "$LOGDIR" ] || return 0                          # nothing was done yet, or already saved
+	if ! mountpoint -q "$STICK_BOOT"; then echo "no boot partition of the stick at $STICK_BOOT: the logs stay in $RUN"; return 0; fi
+	LOGDIR=$STICK_BOOT/voidix-logs/$(date +%Y-%m-%d_%H-%M-%S)
+	mkdir -p "$LOGDIR" || return 0
+	dmesg > "$LOGDIR/dmesg.txt" 2>&1
+	cp "$RUN/disks.txt" "$LOGDIR/" 2>/dev/null
+	if [ -n "$W" ]; then
+		for f in "$W"/profile/thispc/hardware.txt "$W"/profile/thispc/kernel.config "$W"/profile/thispc/firmware.list \
+			"$W"/profile/thispc/cmdline "$W"/out/kernel-build.log; do cp "$f" "$LOGDIR/" 2>/dev/null; done
+	fi
+	cp "$RUN/install.log" "$LOGDIR/install.log"
+	sync -f "$LOGDIR"
+	echo "logs: $LOGDIR"
+}
+
+unmount() { mountpoint -q "$1" && { umount "$1" || { sleep 1; umount "$1"; } || umount -l "$1"; }; }
+
+cleanup() {
+	trap '' EXIT INT TERM HUP
+	[ -n "$COPIER" ] && kill "$COPIER" 2>/dev/null
+	[ -n "$BUILDER" ] && kill -TERM -- "-$BUILDER" 2>/dev/null
+	wait
+	password=
+	save_logs
+	cd /
+	unmount "$B"
+	unmount "$T"
+	[ -n "$MAPPED" ] && "$VLUKS" close "$MAPPED"
+	[ -n "$FINISHED" ] || { echo "== the installation did not finish"; exit 1; }
+	exit 0
+}
+
+die() {                                           # $1: a sentence for the person
+	echo "== FAILED: $1"
+	tell "failed $1"
+	exit 1                                    # (cleanup runs on the way out)
+}
+
+# ---- installing -------------------------------------------------------------
+
+is_disk() { [ -b "$1" ] || { [ -n "${VINSTALL_TEST:-}" ] && [ -f "$1" ]; }; }
+
+read_wishes() {
+	disk='' size='' model='' password='' timezone='' wifi=no
+	while IFS= read -r line || [ -n "$line" ]; do
+		value=${line#*=}
+		case $line in
+		disk=*) disk=$value ;;
+		size=*) size=$value ;;
+		model=*) model=$value ;;
+		password=*) password=$value ;;
+		timezone=*) timezone=$value ;;
+		wifi=*) wifi=$value ;;
+		esac
+	done
+	line='' value=''
+}
+
+check_wishes() {
+	name=${disk#/dev/}
+	case $name in ''|*[!a-z0-9]*) die "No disk was chosen." ;; esac
+	[ -d "$SYS/block/$name" ] && is_disk "$disk" || die "The chosen disk is not there any more. Choose it again."
+	found=$(cmd_disks | tee "$RUN/disks.txt" | grep "^$disk$TAB") || die "The chosen disk is not there any more. Choose it again."
+	is_size=$(echo "$found" | cut -f2) is_model=$(echo "$found" | cut -f3) flag=$(echo "$found" | cut -f6)
+	if [ "$is_size" != "$size" ] || [ "$is_model" != "$model" ]; then
+		echo "wanted '$model' with $size bytes, found '$is_model' with $is_size bytes"
+		die "The disks have changed since you chose one. Go back and choose the disk again."
+	fi
+	case $flag in
+	ok) ;;
+	stick) die "Voidix is running from this disk now, so it cannot be erased." ;;
+	small) die "This disk is too small. Voidix needs at least 20 GB." ;;
+	*) die "This disk can only be read." ;;
+	esac
+	for p in "$SYS/block/$name" "$SYS/block/$name/$name"*; do
+		[ -f "$p/dev" ] || continue
+		[ -z "$(ls "$p/holders" 2>/dev/null)" ] && ! grep -q "^[0-9]* [0-9]* $(cat "$p/dev") " /proc/self/mountinfo ||
+			die "This disk is in use. Close it in Files first, then try again."
+	done
+	[ ${#password} -ge 8 ] || die "The password must have at least 8 characters."
+	case $timezone in
+	''|/*|*..*|*[!A-Za-z0-9_+/-]*) die "The time zone is not known." ;;
+	esac
+	for f in "$SYSTEM/var/lib/vx/generations" "$KIT/repo/install/scan.sh" "$KIT/repo/install/build-kernel.sh" "$KIT/work/sources"; do
+		[ -e "$f" ] || { echo "missing: $f"; die "The Voidix stick is not complete. Make it again."; }
+	done
+}
+
+# From here on the disk is written.
+make_partitions() {
+	old=
+	for p in $(partitions "$name"); do
+		g=$(blkid -p -s PART_ENTRY_UUID -o value "/dev/$p" 2>/dev/null)
+		case $g in ????????-????-????-????-????????????) old="$old --replaces $g" ;; esac
+		wipefs -a -f -q "/dev/$p" || die "The disk could not be erased. It may be damaged or locked."
+	done
+	wipefs -a -f -q "$disk" || die "The disk could not be erased. It may be damaged or locked."
+	sfdisk --wipe always --wipe-partitions always -q "$disk" <<-EOF || die "The disk could not be divided. It may be damaged or in use."
+		label: gpt
+		size=1GiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="Voidix boot"
+		type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="Voidix"
+	EOF
+	case $name in *[0-9]) sep=p ;; *) sep='' ;; esac
+	P1=$disk${sep}1 P2=$disk${sep}2
+	i=0
+	until is_disk "$P1" && is_disk "$P2"; do
+		i=$((i + 1))
+		[ $i = 10 ] && partx -u "$disk"
+		[ $i -lt 100 ] || die "The new partitions did not appear."
+		sleep 0.1
+	done
+	ESPID=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ' | tr a-f A-F)
+	mkfs.fat -F 32 -i "$ESPID" -n VOIDIX "$P1" || die "The boot partition could not be made."
+	ESPID=$(echo "$ESPID" | sed 's/^\(....\)/\1-/')
+}
+
+make_encrypted() {
+	UUID=$(printf '%s\n' "$password" | "$VLUKS" format "$P2") || die "The encrypted disk could not be made. The disk may be damaged."
+	DM=$(printf '%s\n' "$password" | "$VLUKS" open "$P2" voidix-install) || die "The new encrypted disk could not be opened."
+	MAPPED=voidix-install
+	password=
+	# 1% is kept back for root instead of 5%, which would be 50 GB of a 1 TB disk.
+	mkfs.ext4 -q -F -L voidix -b 4096 -m 1 "$DM" || die "The system partition could not be made."
+	mkdir -p "$T" "$B"
+	mount -t ext4 -o noatime "$DM" "$T" || die "The system partition could not be opened."
+	mount -t vfat -o umask=077 "$P1" "$B" || die "The boot partition could not be opened."
+}
+
+used_kb() { df -k --output=used "$T" | tail -1 | tr -d ' '; }
+
+copy_system() {                                   # 6 to 30 percent
+	if [ -s "$STICK/system.kb" ]; then total=$(cat "$STICK/system.kb"); else total=$(du -sk "$SYSTEM" | cut -f1); fi
+	[ "$total" -gt 0 ] || die "The Voidix stick is not complete. Make it again."
+	room=$(df -k --output=avail "$T" | tail -1 | tr -d ' ')
+	[ "$room" -gt $((total + 6000000)) ] || die "This disk is too small for Voidix."
+	start=$(used_kb)
+	cp -a "$SYSTEM/." "$T/" &
+	COPIER=$!
+	while kill -0 $COPIER 2>/dev/null; do
+		part=$((($(used_kb) - start) * 24 / total))
+		[ $part -gt 24 ] && part=24
+		progress $((6 + part))
+		sleep 0.5
+	done
+	wait $COPIER; rc=$?
+	COPIER=
+	[ $rc = 0 ] || die "Voidix could not be copied. The stick may be damaged: make it again, or use another one."
+	sync -f "$T"
+	progress 30
+}
+
+settings() {
+	[ -f "$T/var/lib/vx/boot" ] || printf 'current = 1\nprevious = 0\ntries = 0\n' > "$T/var/lib/vx/boot"
+	gen=$(sed -n 's/^current *= *//p' "$T/var/lib/vx/boot")
+	G=$T/var/lib/vx/generations/${gen:-1}
+	[ -x "$G/bin/vinit" ] || die "The Voidix stick is not complete. Make it again."
+	[ -f "$G/share/zoneinfo/$timezone" ] || die "The time zone is not known."
+	ln -sfn "/usr/share/zoneinfo/$timezone" "$T/etc/localtime"
+	mkdir -p "$T/etc/voidix" "$T/var/lib/voidix"
+	: > "$T/etc/voidix/desktop"
+	if [ "$wifi" = keep ] && [ -d "$WIFI_FROM" ]; then
+		rm -rf "$T/var/lib/voidix/wifi"
+		cp -a "$WIFI_FROM" "$T/var/lib/voidix/wifi" || note "The Wi-Fi network could not be kept."
+	fi
+}
+
+look_at_pc() {
+	W=$T/var/tmp/vinstall
+	PROFILE=$W/profile/thispc
+	mkdir -p "$PROFILE" "$W/sources" "$W/out" "$W/firmware/thispc"
+	for f in "$KIT"/work/sources/*; do ln -sfn "$f" "$W/sources/$(basename "$f")"; done
+	export TMPDIR="$W" TOOLS="$KIT/tools"
+	sh "$KIT/repo/install/scan.sh" "$PROFILE" "$W" || die "The hardware of this PC could not be read."
+	[ -s "$PROFILE/kernel.config" ] || die "The hardware of this PC could not be read."
+}
+
+# How many files the compiler will make, to show how far it is: measured on 7.3.5 (AMD 4101, NVIDIA 3828). Only the display matters much.
+expected_objects() {
+	n=3000
+	while read -r option add; do
+		grep -q "^CONFIG_$option=y" "$PROFILE/kernel.config" && n=$((n + add))
+	done <<-EOF
+		DRM_AMDGPU 1080
+		DRM_NOUVEAU 760
+		DRM_I915 440
+		DRM_XE 370
+		DRM_RADEON 110
+	EOF
+	echo $n
+}
+
+build_kernel() {                                  # 34 to 95 percent
+	EFI=$W/out/BOOTX64.EFI
+	log=$W/out/kernel-build.log
+	want=$(expected_objects)
+	# As many compilers as processors, but not more than fit in the memory (the AMD display driver needs 700 MB for one
+	# file). kernel/build.sh asks nproc, which follows OMP_THREAD_LIMIT.
+	cpus=$(nproc) fit=$(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) / 700000))
+	[ $fit -lt 1 ] && fit=1
+	[ $cpus -gt $fit ] && cpus=$fit
+	echo "about $want objects, $cpus at a time"
+	WORK=$W OMP_THREAD_LIMIT=$cpus setsid sh "$KIT/repo/install/build-kernel.sh" "$PROFILE" "$G/lib/voidix/vunlock" "$UUID" "$EFI" "$ESPID" &
+	BUILDER=$!
+	while kill -0 $BUILDER 2>/dev/null; do
+		n=0
+		[ -f "$log" ] && n=$(grep -E -c '^  (CC|AS|LD|AR) ' "$log")
+		# Up to 90% in proportion, then ever slower: the number wanted is an estimate.
+		if [ $((n * 10)) -lt $((want * 9)) ]; then p=$((n * 100 / want))
+		else over=$((n - want * 9 / 10)); p=$((90 + 10 * over / (over + want / 5))); fi
+		progress $((34 + p * 61 / 100))
+		sleep 1
+	done
+	wait $BUILDER; rc=$?
+	BUILDER=
+	[ $rc = 0 ] && [ -s "$EFI" ] || { tail -40 "$log"; die "The kernel for this PC could not be built. The logs are on the stick, in the folder voidix-logs."; }
+	progress 95
+}
+
+finish() {
+	# Only the firmware this PC asked for stays; the kernel reads it again after sleep.
+	if [ -n "$(ls "$W/firmware/thispc")" ]; then
+		rm -rf "$G/lib/firmware"
+		mkdir -p "$G/lib/firmware"
+		cp -a "$W/firmware/thispc/." "$G/lib/firmware/" || die "The firmware could not be copied."
+		rm -rf "$G/lib/firmware/intel-ucode" "$G/lib/firmware/amd-ucode"         # inside the kernel
+	fi
+	# What the next kernel for this PC is built from.
+	rm -rf "$T/var/lib/voidix/pc"
+	cp -r "$PROFILE" "$T/var/lib/voidix/pc"
+	chmod -R go-w "$T/var/lib/voidix/pc"
+	if [ -f "$KIT/repo/install/tailor.sh" ]; then
+		sh "$KIT/repo/install/tailor.sh" "$T" "$G" "$PROFILE" || die "The system could not be fitted to this PC."
+	fi
+	progress 96
+
+	mkdir -p "$B/EFI/BOOT"
+	cp "$EFI" "$B/EFI/BOOT/BOOTX64.EFI" && sync -f "$B" || die "The boot file could not be written."
+	umount "$B" && mount -t vfat -o umask=077 "$P1" "$B"                             # so that it is read from the disk
+	[ "$(sha256sum < "$EFI")" = "$(sha256sum < "$B/EFI/BOOT/BOOTX64.EFI")" ] || die "The boot file on the disk is damaged. The disk may be faulty."
+	progress 97
+
+	part=$SYS/class/block/$(basename "$P1")
+	block=$(cat "$SYS/block/$name/queue/logical_block_size")
+	# shellcheck disable=SC2086
+	reason=$(python3 -I "$HERE/bootentry.py" ${EFIVARS:+--efivars "$EFIVARS"} --part 1 --guid "$(blkid -p -s PART_ENTRY_UUID -o value "$P1")" \
+		--start $(($(cat "$part/start") * 512 / block)) --size $(($(cat "$part/size") * 512 / block)) $old 2>&1) &&
+		echo "boot menu: $reason" || {
+			echo "boot menu: $reason"
+			note "Voidix could not be put first in the PC's boot menu. If it does not start by itself, choose this disk in the PC's boot menu."
+		}
+	save_logs
+	rm -rf "$W"
+	W=
+	progress 98
+	sync -f "$T"
+	unmount "$B"
+	umount "$T" || die "The new system could not be closed. Try again."
+	"$VLUKS" close "$MAPPED" || die "The new system could not be closed. Try again."
+	MAPPED=
+	sync
+}
+
+cmd_install() {
+	[ "$(id -u)" = 0 ] || { echo "failed The installer needs to run as root."; exit 1; }
+	# Mounts of its own: no app that starts meanwhile keeps the new disk busy, and all are gone when this ends.
+	if [ -z "${VINSTALL_NS:-}" ]; then VINSTALL_NS=1 exec unshare -m --propagation private sh "$0" install; fi
+	mkdir -p "$RUN"
+	exec 9> "$RUN/lock"
+	flock -n 9 || { echo "failed Another installation is already running."; exit 1; }
+	exec 3>&1 > "$RUN/install.log" 2>&1
+	trap '' PIPE
+	trap cleanup EXIT
+	trap 'die "The installation was stopped. The disk is not ready to use."' INT TERM HUP
+	read_wishes
+	echo "vinstall $(date): $model, $size bytes, $disk; $timezone; Wi-Fi: $wifi"
+	check_wishes
+	STARTED=1
+	progress 0
+	step 1 "Preparing the disk"
+	make_partitions
+	progress 2
+	step 2 "Encrypting the disk"
+	make_encrypted
+	progress 6
+	step 3 "Copying Voidix"
+	copy_system
+	step 4 "Saving your settings"
+	settings
+	progress 31
+	step 5 "Looking at this PC's hardware"
+	look_at_pc
+	progress 34
+	step 6 "Building the kernel for this PC"
+	build_kernel
+	step 7 "Finishing"
+	finish
+	FINISHED=1
+	progress 100
+	tell "done"
+}
+
+case "${1:-}" in
+disks) cmd_disks ;;
+hardware) exec python3 "$HERE/hardware.py" list ;;
+rescan) exec "${LIVE_SCRIPTS:-/usr/lib/voidix/live}/drivers" ;;
+install) cmd_install ;;
+*) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

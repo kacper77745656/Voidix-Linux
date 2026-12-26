@@ -55,6 +55,8 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 | Intel GPU firmware: GuC, HuC, GSC, display DMC (linux-firmware) | as fetched 2026-10-16 | The GPU's scheduler, video and display power firmware | Intel redistributable | not possible (signed by Intel) |
 | Intel Wi-Fi firmware iwlwifi-bz-b0-fm-c0-c102 (linux-firmware) | as fetched | The Wi-Fi card's own program | Intel redistributable | not possible (signed) |
 | wireless-regdb (regulatory.db + signature) | as fetched | Which Wi-Fi channels and power are legal in the UK | ISC | small, but keep: the kernel checks its signature |
+| Firmware of all PCs (linux-firmware, only on the installer stick; an installed PC keeps the files its kernel loaded) | 20261224 | Graphics, Wi-Fi, Bluetooth, sound and network cards need their makers' programs | each maker's redistributable licence, kept beside the files | not possible (signed by the makers) |
+| AMD and Intel processor updates (linux-firmware, Intel microcode; on the stick) | 20261224, 20261110 | Fixes for the processor, loaded by the kernel at the start | redistributable | not possible (signed) |
 | Intel CPU microcode 06-bd-01 | as fetched | CPU bug and security fixes, loaded at boot | Intel redistributable | not possible (signed) |
 | Sound Open Firmware (sof-bin, Intel-signed build) + topology + DRC library | 2026.09.2 | The audio DSP's program and the microphones' signal chain | BSD-3-Clause + Intel licence | not possible (the laptop only runs Intel-signed DSP code) |
 
@@ -77,6 +79,8 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 | util-linux | 2.42 | mount, lsblk, fdisk, blkid and friends (tools for the user) | GPL-2.0+ and others | medium (vinit already mounts by itself) |
 | e2fsprogs | 1.47.4 | mkfs.ext4, e2fsck (checking the disk) | GPL-2.0 | not realistic for fsck (keep) |
 | dosfstools | 4.2 | mkfs.fat / fsck.fat for the boot partition | GPL-3.0+ | small |
+| kmod | 34.4 | On the installer stick only: loads the drivers a PC's parts ask for. An installed Voidix has its drivers inside the kernel and no kmod | GPL-2.0+ / LGPL-2.1+ | small |
+| hwdata (names of PCI and USB parts) | as fetched 2026-12-25 | On the installer stick only: the names on the "Your PC" page | GPL-2.0+ or XFree86 | not possible (a list of names) |
 | procps-ng | 4.0.7 | ps, top, free | GPL-2.0+ / LGPL | small |
 | nano | 9.2 | Text editor in the rescue terminal | GPL-3.0+ | medium |
 | file | 5.48 | The `file` command; libmagic for util-linux | BSD-2-Clause | small (could also be dropped) |
@@ -135,6 +139,8 @@ Chromium can load Google Widevine CDM (proprietary, tested with Linux x64 4.10.3
 
 | Package | Version | Why it is there | Licence |
 |---|---|---|---|
+| rust 1.101.0, bindgen 0.73.2, cbindgen 0.29.4 (from the Arch archive, only to build Mesa for the installer stick) | see `install/recipes` | Mesa's drivers for newer NVIDIA cards are partly written in Rust | MIT or Apache-2.0 / BSD-3-Clause / MPL-2.0 |
+| libelf (elfutils) | 0.193 | Read by Mesa's AMD drivers, and by the kernel build on the PC | LGPL-3.0+ or GPL-2.0+ |
 | make, m4, pkgconf, bison, flex, gperf, nasm | see recipes | Build tools other projects' builds need | GPL / ISC / BSD |
 | cmake, meson, ninja | 4.4.4, 1.12.1, 1.13.2 | Build systems of Mesa, LLVM, GTK and others (our own code builds with plain make) | BSD-3-Clause / Apache-2.0 |
 | python (+ mako, markupsafe, packaging, pyyaml, pyparsing) | 3.15.0 (pyparsing 3.3.3) | Mesa's and GLib's build scripts, the Vulkan loader's code generator (needs pyparsing, added 2026-11-13); since kit m38 also built with OpenSSL so pip works | PSF / MIT / BSD |

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define BIN_HDR 4096
@@ -589,4 +590,137 @@ out:
 	free(text);
 	json_free(root);
 	return rc;
+}
+
+/* ---- making a new volume ------------------------------------------------ */
+
+#define FMT_HDR 16384u                  /* one header copy: 4 KiB binary and 12 KiB JSON */
+#define FMT_DATA (16u << 20)            /* the encrypted data starts here */
+#define FMT_STRIPES 4000u
+#define FMT_KEY 64u                     /* two 256-bit AES keys */
+#define FMT_LANES 4u                    /* cryptsetup's most; part of the format, not a number of processors */
+
+static double seconds(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* Argon2's memory: a quarter of the RAM, so that the start screen can always have it, and at most 1 GiB. */
+static unsigned default_memory(void)
+{
+	long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+	uint64_t kib = pages > 0 && size > 0 ? (uint64_t)pages * (uint64_t)size / 1024 / 4 : 262144;
+	if (kib > 1048576) kib = 1048576;
+	if (kib < 65536) kib = 65536;
+	return (unsigned)(kib & ~(uint64_t)1023);
+}
+
+int luks2_format(int fd, uint64_t dev_bytes, const char *pw, size_t pwlen, const char *label,
+		 unsigned memory, unsigned passes, char uuid[40], char *err, size_t errlen)
+{
+	uint8_t key[LUKS2_MAX_KEY] = { 0 }, key2[LUKS2_MAX_KEY] = { 0 }, dk[64] = { 0 }, id[16];
+	uint8_t dsalt[32], digest[32];
+	struct luks2_slot s = { .key_size = FMT_KEY, .kdf = 2, .cpus = FMT_LANES, .salt_len = 32, .stripes = FMT_STRIPES,
+				.area_offset = 2 * FMT_HDR, .area_key_size = FMT_KEY };
+	size_t af_len = (size_t)FMT_KEY * FMT_STRIPES;
+	uint8_t *af = NULL, *zero = NULL, *base = NULL;
+	char *salt64 = NULL, *dsalt64 = NULL, *dig64 = NULL, json[2048];
+	const char *why = "The disk could not be written.";
+	int rc = -1;
+
+	if (!pwlen) return set_err(err, errlen, "The password is empty.");
+	if (dev_bytes < FMT_DATA + (1u << 20)) return set_err(err, errlen, "The disk is too small.");
+	s.area_size = (af_len + 4095) / 4096 * 4096;
+	s.memory = memory ? memory : default_memory();
+	s.time = passes;
+	if (random_bytes(key, sizeof key) || random_bytes(s.salt, s.salt_len) || random_bytes(dsalt, sizeof dsalt) ||
+	    random_bytes(id, sizeof id)) return set_err(err, errlen, "There are no random numbers.");
+
+	/* One pass is timed on this very PC, with the memory it will really use. Too little free memory: try half. */
+	while (!s.time) {
+		double t = seconds();
+		if (argon2_derive(2, (const uint8_t *)"x", 1, s.salt, s.salt_len, 1, s.memory, s.cpus, dk, sizeof dk)) {
+			if (s.memory <= 65536) { why = "There is not enough memory for the encryption."; goto out; }
+			s.memory /= 2;
+			continue;
+		}
+		t = seconds() - t;
+		double n = t > 0 ? 1.0 / t + 0.5 : 4;
+		s.time = n < 4 ? 4 : n > 64 ? 64 : (unsigned)n;
+	}
+
+	id[6] = (id[6] & 0x0f) | 0x40;                 /* a random (version 4) UUID */
+	id[8] = (id[8] & 0x3f) | 0x80;
+	char *u = uuid;
+	for (int i = 0; i < 16; i++) u += sprintf(u, "%s%02x", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", id[i]);
+
+	/* The volume key, split into 4000 parts and encrypted with the key made from the password. */
+	af = malloc(s.area_size);
+	zero = calloc(1, 1 << 20);
+	base = calloc(1, BIN_HDR);
+	if (!af || !zero || !base) { why = "Out of memory."; goto out; }
+	struct xts x;
+	if (slot_kdf(&s, pw, pwlen, dk)) { why = "There is not enough memory for the encryption."; goto out; }
+	if (af_split_sha256(key, af, FMT_KEY, FMT_STRIPES) || random_bytes(af + af_len, s.area_size - af_len) ||
+	    xts_init(&x, dk, sizeof dk)) { why = "The password could not be prepared."; goto out; }
+	int bad = xts_crypt(&x, 1, af, s.area_size, 512, 0, 1);
+	xts_free(&x);
+	unsigned diter = 100000;
+	if (bad || pbkdf2_sha256(key, FMT_KEY, dsalt, sizeof dsalt, diter, digest, sizeof digest)) {
+		why = "The password could not be prepared.";
+		goto out;
+	}
+
+	salt64 = base64_encode(s.salt, s.salt_len);
+	dsalt64 = base64_encode(dsalt, sizeof dsalt);
+	dig64 = base64_encode(digest, sizeof digest);
+	if (!salt64 || !dsalt64 || !dig64) { why = "Out of memory."; goto out; }
+	int n = snprintf(json, sizeof json,
+		"{\"keyslots\":{\"0\":{\"type\":\"luks2\",\"key_size\":%u,"
+		"\"af\":{\"type\":\"luks1\",\"stripes\":%u,\"hash\":\"sha256\"},"
+		"\"area\":{\"type\":\"raw\",\"offset\":\"%llu\",\"size\":\"%llu\",\"encryption\":\"aes-xts-plain64\",\"key_size\":%u},"
+		"\"kdf\":{\"type\":\"argon2id\",\"time\":%u,\"memory\":%u,\"cpus\":%u,\"salt\":\"%s\"}}},"
+		"\"tokens\":{},"
+		"\"segments\":{\"0\":{\"type\":\"crypt\",\"offset\":\"%u\",\"size\":\"dynamic\",\"iv_tweak\":\"0\","
+		"\"encryption\":\"aes-xts-plain64\",\"sector_size\":4096}},"
+		"\"digests\":{\"0\":{\"type\":\"pbkdf2\",\"keyslots\":[\"0\"],\"segments\":[\"0\"],\"hash\":\"sha256\","
+		"\"iterations\":%u,\"salt\":\"%s\",\"digest\":\"%s\"}},"
+		"\"config\":{\"json_size\":\"%u\",\"keyslots_size\":\"%u\"}}",
+		s.key_size, s.stripes, (unsigned long long)s.area_offset, (unsigned long long)s.area_size, s.area_key_size,
+		s.time, s.memory, s.cpus, salt64, FMT_DATA, diter, dsalt64, dig64, FMT_HDR - BIN_HDR, FMT_DATA - 2 * FMT_HDR);
+	if (n < 0 || (size_t)n >= sizeof json) { why = "The header does not fit."; goto out; }
+
+	/* Clear the whole header area first, so that nothing of an older volume (whose second header may lie at another
+	   place) is ever taken for this one's. Then the keyslot, then the headers. */
+	for (uint64_t off = 0; off < FMT_DATA; off += 1 << 20)
+		if (pwrite_all(fd, zero, 1 << 20, off)) goto out;
+	if (pwrite_all(fd, af, s.area_size, s.area_offset) || fsync(fd)) goto out;
+	base[7] = 2;                                   /* version */
+	put_be64(base + 8, FMT_HDR);
+	snprintf((char *)base + 24, 48, "%s", label ? label : "");
+	snprintf((char *)base + 72, 32, "sha256");
+	snprintf((char *)base + 168, 40, "%s", uuid);
+	if (write_headers(fd, base, FMT_HDR, 1, json)) goto out;
+
+	struct luks2 h;
+	int slot = -1;
+	if (luks2_read(fd, &h, err, errlen) || luks2_unlock(fd, &h, pw, pwlen, key2, &slot) != (int)FMT_KEY ||
+	    memcmp(key, key2, FMT_KEY) || strcmp(h.uuid, uuid)) {
+		why = "The encrypted disk did not open again after it was made. The disk may be damaged.";
+		goto out;
+	}
+	rc = 0;
+out:
+	wipe(key, sizeof key);
+	wipe(key2, sizeof key2);
+	wipe(dk, sizeof dk);
+	if (af) { wipe(af, s.area_size); free(af); }
+	free(zero);
+	free(base);
+	free(salt64);
+	free(dsalt64);
+	free(dig64);
+	return rc ? set_err(err, errlen, why) : 0;
 }

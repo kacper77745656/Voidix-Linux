@@ -11,6 +11,7 @@
      vinit launch APP           start an app from /usr/share/apps/APP.app, as the desktop shell does */
 #define _GNU_SOURCE
 #include "vinit.h"
+#include "timezone.h"
 #include "../net/clock.h"
 #include <dirent.h>
 #include <errno.h>
@@ -166,7 +167,7 @@ static void mounts(void)
 	mkdir("/dev/shm", 01777);
 	mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0620,ptmxmode=0666");
 	mount("shm", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
-	mount("run", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");
+	if (access("/run/live", F_OK)) mount("run", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755");   /* the installer stick brings its own */
 	mount("tmp", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	/* efivarfs is not mounted at startup: mounting it lists every UEFI
 	   variable through the firmware, which is slow on some laptops. The
@@ -341,7 +342,7 @@ static void child(struct service *s, int out)
 	snprintf(user, sizeof user, "USER=%s", pw->pw_name);
 	snprintf(shell, sizeof shell, "SHELL=%s", pw->pw_shell);
 	snprintf(gen, sizeof gen, "VOIDIX_GENERATION=%s", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
-	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", "TZ=" TIMEZONE, home, user, shell, gen, "LISTEN_FDS=1", NULL };
+	char *env[] = { "PATH=/usr/bin", "LANG=en_GB.UTF-8", (char *)timezone_env(), home, user, shell, gen, "LISTEN_FDS=1", NULL };
 	if (s->sock_fd < 0) env[7] = NULL;
 	if (pw->pw_uid != 0) {
 		if (s->caps) prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0);
@@ -695,7 +696,7 @@ int main(int argc, char **argv)
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	logmsg("starting (generation %s)\n", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
 	umask(022);
-	setenv("TZ", TIMEZONE, 1);
+	setenv("TZ", timezone_env() + 3, 1);
 	tzset();
 	long long t0 = now_ms();
 	mounts();

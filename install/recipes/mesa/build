@@ -1,0 +1,48 @@
+[ -n "$VX_HOST" ] && { echo "mesa is built in normal mode only"; exit 1; }
+# (2026-11-12, XWayland: X11 apps get OpenGL through GLX with direct rendering, and Vulkan's X11 surfaces; not
+# VK_EXT_acquire_xlib_display, which hands a whole screen to one app.)
+# Build configuration (2026-11-01): Wayland only, no libglvnd,
+# no ray tracing. Every maker's driver: iris and crocus (Intel), radeonsi and r600 (AMD), nouveau and NVK with zink
+# (NVIDIA), softpipe (the picture of a PC whose graphics chip has no driver, drawn by the processor).
+# LLVM and Clang are used only by the build tools mesa_clc and the precompiled
+# shader compiler, which are not installed; the drivers must not link LLVM.
+# Mesa 26.2.5 still links LLVM into libgallium and the dri target whenever LLVM is
+# enabled, although no LLVM code is compiled for an iris-only build (found in round 5:
+# the first package needed libLLVM.so.22.1 at run time).  Keep LLVM's headers and flags
+# for those two targets but not its library.
+P='dep_llvm.partial_dependency(compile_args : true, includes : true)'
+sed -i "s/dep_libdrm, dep_llvm, dep_dl, dep_m,/dep_libdrm, $P, dep_dl, dep_m,/" src/gallium/auxiliary/meson.build
+sed -i "s/dep_libdrm, dep_llvm, dep_thread, idep_xmlconfig,/dep_libdrm, $P, dep_thread, idep_xmlconfig,/" src/gallium/targets/dri/meson.build
+grep -q 'dep_llvm.partial_dependency' src/gallium/auxiliary/meson.build || { echo "mesa: LLVM patch (auxiliary) did not apply"; exit 1; }
+grep -q 'dep_llvm.partial_dependency' src/gallium/targets/dri/meson.build || { echo "mesa: LLVM patch (dri) did not apply"; exit 1; }
+# Mesa asks for LLVM's AMD part even when AMD's drivers are told to do without LLVM.
+sed -i "s/^if with_amd_vk or with_gallium_radeonsi$/if (with_amd_vk or with_gallium_radeonsi) and amd_with_llvm/" meson.build
+grep -q '^if (with_amd_vk or with_gallium_radeonsi) and amd_with_llvm$' meson.build || { echo "mesa: LLVM patch (AMD) did not apply"; exit 1; }
+# ... and its Vulkan driver and shader compiler link LLVM all the same, unused.
+sed -i "s/^    dep_llvm, dep_libdrm_amdgpu, dep_thread, dep_elf,/    $P, dep_libdrm_amdgpu, dep_thread, dep_elf,/" src/amd/vulkan/meson.build
+sed -i "s/^    dep_llvm, dep_thread, dep_valgrind, idep_nir_headers,/    $P, dep_thread, dep_valgrind, idep_nir_headers,/" src/amd/compiler/meson.build
+grep -q 'dep_llvm.partial_dependency' src/amd/vulkan/meson.build && grep -q 'dep_llvm.partial_dependency' src/amd/compiler/meson.build ||
+	{ echo "mesa: LLVM patch (AMD Vulkan) did not apply"; exit 1; }
+# The Rust packages Mesa would download itself.
+mkdir -p subprojects/packagecache
+find .. -maxdepth 2 -name 'syn-2.0.87.crate' -exec cp {} subprojects/packagecache/syn-2.0.87.tar.gz \;
+find .. -maxdepth 2 -name 'quote-1.0.35.crate' -exec cp {} subprojects/packagecache/quote-1.0.35.tar.gz \;
+find .. -maxdepth 2 -name 'proc-macro2-1.0.86.crate' -exec cp {} subprojects/packagecache/proc-macro2-1.0.86.tar.gz \;
+find .. -maxdepth 2 -name 'unicode-ident-1.0.12.crate' -exec cp {} subprojects/packagecache/unicode-ident-1.0.12.tar.gz \;
+find .. -maxdepth 2 -name 'paste-1.0.14.crate' -exec cp {} subprojects/packagecache/paste-1.0.14.tar.gz \;
+find .. -maxdepth 2 -name 'rustc-hash-2.1.1.crate' -exec cp {} subprojects/packagecache/rustc-hash-2.1.1.tar.gz \;
+[ "$(ls subprojects/packagecache | wc -l)" = 6 ] || { echo "mesa: a Rust package is missing"; exit 1; }
+# AMD's drivers compile shaders with Mesa's own compiler (ACO), so nothing needs LLVM at run time.
+meson setup build --prefix=/usr --libdir=lib --buildtype=plain --wrap-mode=nodownload \
+	-Dplatforms=x11,wayland -Dgallium-drivers=${GALLIUM:-iris,crocus,r600,radeonsi,nouveau,zink,softpipe} \
+	-Dvulkan-drivers=${VULKAN:-intel,amd,nouveau} \
+	-Dopengl=true -Dgles1=disabled -Dgles2=enabled -Degl=enabled -Dgbm=enabled -Dglx=dri -Dglx-direct=true -Dxlib-lease=disabled \
+	-Dglvnd=disabled -Dllvm=enabled -Dshared-llvm=enabled -Ddraw-use-llvm=false -Damd-use-llvm=false \
+	-Dmesa-clc=enabled -Dinstall-mesa-clc=false -Dprecomp-compiler=enabled -Dinstall-precomp-compiler=false \
+	-Dspirv-tools=enabled -Dintel-rt=disabled -Dintel-elk=true \
+	-Dgallium-va=enabled -Dvideo-codecs=all -Dgallium-rusticl=false -Dteflon=false -Dvulkan-layers= \
+	-Dzstd=enabled -Dexpat=enabled -Dshader-cache=enabled -Dlibunwind=disabled -Dlmsensors=disabled \
+	-Dvalgrind=disabled -Dperfetto=false -Dbuild-tests=false -Db_ndebug=true
+meson compile -C build -j "$JOBS"
+DESTDIR="$DEST" meson install -C build --no-rebuild
+if readelf -d "$DEST"/usr/lib/libgallium-*.so "$DEST"/usr/lib/libvulkan_*.so | grep NEEDED | grep -i llvm; then echo "mesa: a driver needs LLVM at run time"; exit 1; fi

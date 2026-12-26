@@ -71,3 +71,5 @@ recipes/mistral/mistral-*.tar.gz
 
 # Local diagnostics can contain host identifiers and screenshots.
 /tests/results/
+core/vluks/vluks
+install/recipes/*/*.tar.gz
