@@ -4,7 +4,8 @@ built from.
 
 usage: hardware.py list                    for the Installer app: KIND, NAME, DRIVER, STATE (ok|nodriver), TAB separated
        hardware.py modules [OUT]           the modules this PC uses, in lsmod's format (install/make-config.sh reads it)
-       hardware.py firmware                the firmware files the kernel loaded or asked for since the start
+       hardware.py firmware                the firmware files the kernel loaded since the start
+       hardware.py check                   exits 1 and says why when a graphics card's firmware is not in that list
 SYS and PROC (environment) name other folders than /sys and /proc for tests; KMSG a file with the kernel log.
 
 A module is kept when a device is bound to one of its drivers, when it registers no driver at all but was loaded on request
@@ -87,12 +88,50 @@ def write_modules(out):
     return sorted(keep), sorted(set(mods) - keep)
 
 
+# What the kernel says (drivers/base/firmware_loader/main.c): "amdgpu 0000:03:00.0: Loading firmware from /lib/firmware/amdgpu/x.bin".
+# Until 2026-12-26 this looked for /usr/lib/firmware, found nothing, and the first real PC was installed without its graphics
+# firmware. tests/install/firmware-vm.sh asks the stick's real kernel.
+LOADED = re.compile(r"(\S+) (\S+): Loading firmware from (?:/usr)?/lib/firmware/(?:updates/)?(\S+)")
+ABSENT = re.compile(r"loading (?:/usr)?/lib/firmware/(?!updates/)(\S+) failed for no such file")
+# Graphics drivers that never work without firmware. (nouveau does on old cards, i915 on all.)
+GRAPHICS = {"amdgpu", "radeon", "xe"}
+
+
 def firmware():
+    """(files loaded, files asked for that are not there, the devices that loaded some)"""
     log = open(os.environ["KMSG"], errors="replace").read() if "KMSG" in os.environ else \
         subprocess.run(["dmesg"], stdout=subprocess.PIPE).stdout.decode(errors="replace")
-    got = sorted(set(re.findall(r"Loading firmware from /usr/lib/firmware/(\S+)", log)))
-    missing = sorted(set(re.findall(r"loading /usr/lib/firmware/(?!updates/)(\S+) failed for no such file", log)) - set(got))
-    return got, [m for m in missing if not re.search(r"/7\.\d+\.\d+", m)]
+    lines = LOADED.findall(log)
+    got = {f for _, _, f in lines}
+    missing = {f for f in ABSENT.findall(log) if not re.match(r"7\.\d+\.\d+", f)} - got
+    return got, sorted(missing), {d for _, d, _ in lines}
+
+
+def bound(kinds):
+    """[(device, driver, module)] of the PCI devices whose class starts with one of these"""
+    out = []
+    for d in glob.glob(SYS + "/bus/pci/devices/*"):
+        if read(d + "/class")[2:6].startswith(kinds) and link(d + "/driver"):
+            out.append((os.path.basename(d), link(d + "/driver"), link(d + "/driver/module")))
+    return out
+
+
+def declared(loaders):
+    """Some Wi-Fi drivers load their firmware only when Wi-Fi is switched on. If a card loaded none yet: every file its driver names."""
+    out = set()
+    cards = bound(("0280",))
+    for n in glob.glob(SYS + "/class/net/*/phy80211"):              # USB ones too
+        d = os.path.dirname(n) + "/device"
+        cards.append((os.path.basename(os.path.realpath(d)), link(d + "/driver"), link(d + "/driver/module")))
+    for dev, _, mod in cards:
+        if mod and not any(dev == l or dev.startswith(l + ":") for l in loaders):
+            r = subprocess.run(["modinfo", "-F", "firmware", mod], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            out |= set(r.stdout.decode().split())
+    return out
+
+
+def lost(loaders):
+    return [(dev, drv) for dev, drv, _ in bound(("03",)) if drv in GRAPHICS and dev not in loaders]
 
 
 def ids(name):
@@ -180,8 +219,12 @@ if __name__ == "__main__":
             kept, dropped = write_modules(out)
         print("%d modules used, %d loaded but unused: %s" % (len(kept), len(dropped), " ".join(dropped)), file=sys.stderr)
     elif what == "firmware":
-        got, missing = firmware()
-        print("\n".join(got))
+        got, missing, loaders = firmware()
+        print("\n".join(sorted(got | declared(loaders))))
         print("missing: " + " ".join(missing), file=sys.stderr)
+    elif what == "check":
+        for dev, drv in lost(firmware()[2]):
+            print("The firmware that the graphics card (%s) needs was not found." % drv)
+            sys.exit(1)
     else:
         sys.exit(__doc__)

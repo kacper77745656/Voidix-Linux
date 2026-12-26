@@ -57,7 +57,13 @@ case $(cat /sys/class/dmi/id/product_name 2>/dev/null) in 940XHA*) cat "$REPO/de
 # Firmware: exactly the files the kernel loaded since the start, with the links that lead to them, and the Wi-Fi rules.
 FW=$WORK/firmware/$NAME
 rm -rf "$FW"; mkdir -p "$FW"
-{ $HW firmware 2> "$PROFILE/firmware-missing.txt"; echo regulatory.db; echo regulatory.db.p7s; } | sort -u | while read -r f; do
+$HW check || exit 1
+$HW firmware > "$WORK/firmware.loaded" 2> "$PROFILE/firmware-missing.txt"
+# amdgpu's part for the first GCN cards only where such a card loaded its firmware.
+old() { grep -q -E "^(amdgpu|radeon)/($1)_" "$WORK/firmware.loaded"; }
+old 'tahiti|pitcairn|verde|oland|hainan' || sed -i '/^CONFIG_DRM_AMDGPU_SI=/d' "$PROFILE/kernel.config"
+old 'bonaire|hawaii|kaveri|kabini|mullins' || sed -i '/^CONFIG_DRM_AMDGPU_CIK=/d' "$PROFILE/kernel.config"
+{ cat "$WORK/firmware.loaded"; echo regulatory.db; echo regulatory.db.p7s; } | sort -u | while read -r f; do
 	[ -n "$f" ] && [ -e "$FIRMWARE/$f" ] || continue
 	mkdir -p "$FW/$(dirname "$f")"
 	cp -L "$FIRMWARE/$f" "$FW/$f"            # the file itself, whatever the links in between were called

@@ -45,6 +45,15 @@ sleep 1; mkfs.fat -F 32 "${D}p1" >/dev/null; mkfs.ext4 -q "${D}p4"
 same "$($V disks | grep "^$D	" | cut -f5)" "Windows and Linux, 4 partitions" "what is on it, in words"
 oldguid=$(blkid -p -s PART_ENTRY_UUID -o value "${D}p1")
 python3 -I /run/live/stick/kit/repo/install/bootentry.py --part 1 --guid "$oldguid" --start 2048 --size 532480; ok $? "an older Voidix entry in the boot menu"
+# A graphics card whose driver runs, but whose firmware the kernel log does not name: nothing may be erased.
+mkdir -p /run/sys/bus/pci/devices/0000:03:00.0 /run/sys/bus/pci/drivers/amdgpu; for f in block class devices dev fs firmware kernel; do ln -sfn /sys/$f /run/sys/$f; done
+echo 0x030000 > /run/sys/bus/pci/devices/0000:03:00.0/class; ln -sfn ../../drivers/amdgpu /run/sys/bus/pci/devices/0000:03:00.0/driver
+H="python3 /run/live/stick/kit/repo/install/hardware.py"
+echo "[    4.2] amdgpu 0000:03:00.0: Loading firmware from /lib/firmware/amdgpu/navi10_sos.bin" > /run/kmsg-good; echo "[    4.2] other" > /run/kmsg-bad
+same "$(SYS=/run/sys KMSG=/run/kmsg-good $H check; echo $?)" 0 "a graphics card with its firmware is fine"
+got=$(wish "$D" "$S" "$M" "$PW" Europe/London no | SYS=/run/sys KMSG=/run/kmsg-bad $V install)
+same "$got" "failed The firmware that the graphics card (amdgpu) needs was not found. Nothing was written to the disk." "refused: a graphics card without its firmware"
+same "$(blkid -p -s PART_ENTRY_UUID -o value "${D}p1")" "$oldguid" "and the disk is as it was"
 mkdir -p /run/m && mount "${D}p4" /run/m
 refused "$D" "$S" "$M" "$PW" Europe/London "This disk is in use. Close it in Files first, then try again." "a disk that is open"
 umount /run/m
@@ -124,6 +133,10 @@ same "$(find /run/t -name 'crash-log*' -o -name heat.txt | wc -l)" 0 "no crash l
 umount /run/t; $VLUKS close check
 
 # A kernel that does not build, and an installation that is stopped half-way.
+touch /run/lose-firmware
+wish "$D" "$S" "$M" "$PW" Europe/London keep gb | $V install > $OUT/lines0
+same "$(tail -1 $OUT/lines0)" "failed The kernel for this PC lacks firmware that its devices need. The logs are on the stick, in the folder voidix-logs." "a kernel without the firmware is not accepted"
+rm -rf /run/lose-firmware $LOGS
 touch /run/fail-build; n=0
 wish "$D" "$S" "$M" "$PW" Europe/London keep gb | $V install > $OUT/lines2; same "${PIPESTATUS[1]}" 1 "a kernel that does not build: fails"
 same "$(tail -1 $OUT/lines2)" "failed The kernel for this PC could not be built. The logs are on the stick, in the folder voidix-logs." "and says so"

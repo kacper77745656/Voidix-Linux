@@ -184,6 +184,11 @@ run noscan 1 1024 768 noscan <<E &
 1700 shot SHOTstill.ppm
 1800 quit
 E
+for m in dark ok; do run pc-$m 1 1024 768 $m <<E & done
+900 key 28
+1400 shot SHOTpc.ppm
+1500 quit
+E
 run odd 1 1024 768 odd <<E &
 900 key 28
 1400 key 109
@@ -259,6 +264,7 @@ ok "broken output of a scan is left out" '[ -f "$T/odd/alive" ] && [ "$(calls od
 ok "US: saved for the other programs, Shift and 2 types @, and vinstall gets it" '[ "$(cat "$T/hot/keyboard")" = us ] && [ "$(told hot | grep -E "password|keyboard")" = "password=abcdefg@
 keyboard=us" ] && ! same hot/uk hot/us'
 ok "UK is not saved when nobody chose" '[ ! -e "$T/keys/keyboard" ]'
+ok "no driver for the graphics card: it warns" '[ -s "$T/pc-dark/pc.ppm" ] && ! same pc-dark/pc pc-ok/pc'
 ok "too hot: it says so" '! same hot/warm hot/paused'
 ok "Try Voidix first closes it" '[ ! -f "$T/try/alive" ] && [ "$(cat "$T/try/exit")" = 0 ] && [ ! -f "$T/try/fake/calls" ]'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

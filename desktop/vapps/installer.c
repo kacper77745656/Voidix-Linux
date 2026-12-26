@@ -886,9 +886,15 @@ static void page_pc(void)
 	body_begin(y);
 	if (!pc_known) y += notice(X, y, W, VK_ICON_SEARCH, rescanning ? "Looking for new parts..." : "Looking at the parts of this PC...", C_TEXT2);
 	else {
-		for (int i = 0; i < ndevices; i++) missing += devices[i].missing;
+		int screens = 0, dark = 0;                     /* graphics cards, and those without a driver */
+		for (int i = 0; i < ndevices; i++) {
+			missing += devices[i].missing;
+			if (!strcmp(devices[i].kind, "graphics")) { screens++; dark += devices[i].missing; }
+		}
 		char t[200];
 		if (scan_error[0]) y += notice(X, y, W, VK_ICON_INFO, scan_error, VK_RGB(LOOK_ERROR)) + S(&ui, 13);
+		else if (screens && dark == screens)
+			y += notice(X, y, W, VK_ICON_INFO, "Voidix has no driver for the graphics card of this PC. The picture will be huge and very slow, too slow to use. It is better not to install it here.", VK_RGB(LOOK_ERROR)) + S(&ui, 13);
 		else if (missing) {
 			snprintf(t, sizeof t, "Voidix has no driver for %d of these. You can still install it, but %s will not work.", missing, missing == 1 ? "that part" : "those parts");
 			y += notice(X, y, W, VK_ICON_INFO, t, VK_RGB(LOOK_ERROR)) + S(&ui, 13);

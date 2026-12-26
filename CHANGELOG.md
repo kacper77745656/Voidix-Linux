@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m104 (2026-12-26, installer stick)
+- An installed PC gets the firmware of its graphics and Wi-Fi cards again. The Installer looked for it under a wrong name and kept none, so the first real PC started with a huge, very slow picture and no Wi-Fi [installer].
+- The Installer stops before it erases anything when it cannot find the firmware of the graphics card, and does not accept a kernel without it. It warns when Voidix has no driver for the graphics card.
+- Older AMD graphics cards work: Radeon HD 7000, R7 and R9 200 and 300.
+
 ## m103 (2026-12-26, installer stick)
 - US keyboards: the Installer asks for UK or US on its first page. The choice counts at once, on the installed system and at its password screen [voidix-core, voidix-desktop, mistral].
 - Installing keeps the PC cooler: the kernel is built with half of the processor and without turbo, and waits when the processor is too hot. The Installer shows the temperature.

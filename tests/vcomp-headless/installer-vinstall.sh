@@ -1,7 +1,8 @@
 #!/bin/bash
 # Stands in for /usr/lib/voidix/install/vinstall in installer.sh: touches no disk. FAKE is a folder: every call goes to FAKE/calls
 # (its command line), what `install` was told to FAKE/input. FAKE/mode says how it behaves: ok, fail, crash (ends without a word),
-# noscan (the scans fail), hot (the PC went off last time, and now gets too hot), slow (waits for FAKE/go before it ends), odd (broken output).
+# noscan (the scans fail), hot (the PC went off last time, and now gets too hot), slow (waits for FAKE/go before it ends), odd (broken output),
+# dark (no driver for the graphics card).
 if [ "$1" = last ]; then             # what a record on the stick says; not one of the calls that are counted
 	case $(cat "$FAKE/mode" 2>/dev/null) in
 	hot) printf '57\tBuilding the kernel for this PC\t96\t97\n' ;;
@@ -18,7 +19,7 @@ hardware)
 	[ "$mode" = noscan ] && exit 3
 	t cpu "AMD Ryzen 5 5600X 6-Core Processor" amd-pstate ok
 	t memory "32 GB" "" ok
-	t graphics "NVIDIA GeForce RTX 3060" nouveau ok
+	if [ "$mode" = dark ]; then t graphics "NVIDIA GeForce RTX 3060" "" nodriver; else t graphics "NVIDIA GeForce RTX 3060" nouveau ok; fi
 	t network "Intel Wi-Fi 6 AX200" iwlwifi ok
 	t network "Realtek RTL8125 2.5GbE Controller" r8169 ok
 	t storage "Samsung SSD 980 PRO 1TB" nvme ok

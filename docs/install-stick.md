@@ -28,6 +28,7 @@ After a PC went off, the Installer says on its first page at which percent and t
 
 - The stick's kernel has every PC driver as a module and all firmware. Devices name the driver they want, and `install/live/drivers` loads those.
 - `install/scan.sh` turns the loaded drivers into kernel options (`make-config.sh`, `parents.py`), adds the common options of the processor's maker, and keeps exactly the firmware files the kernel loaded.
+- The kernel's log names those files. `tests/install/firmware-vm.sh` starts the stick's real kernel and checks that `hardware.py` finds them. The first real PC lost all its firmware because older tests used made-up log lines. `vinstall` stops before erasing when the graphics card's firmware is not in the list, and refuses a kernel without every kept file.
 - `install/build-kernel.sh` builds the kernel on the PC, for its own processor, with those drivers built in and no modules.
 - `install/tailor.sh` keeps the graphics programs of the makers whose cards are in the PC.
 - There is no second kernel to fall back on. The stick starts the PC if the new kernel does not, and can install again. After new hardware is added, a new kernel is needed.
@@ -37,7 +38,7 @@ Programs are compiled for x86-64-v3 (`devices/generic/build.conf`).
 ## Making a stick
 
 ```
-python3 install/live-config.py KERNEL-SOURCE OUT kernel/base.config install/live.config ...   the stick's kernel options
+python3 install/live-config.py KERNEL-SOURCE OUT kernel/base.config install/common-intel.config install/live.config   the stick's kernel options
 sh install/build-any.sh RECIPE...                 packages that any PC can run
 sh install/build-graphics.sh                      Mesa for one graphics maker each (tailor.sh)
 sh install/live-firmware.sh ...                   firmware of all PCs

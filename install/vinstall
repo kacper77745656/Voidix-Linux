@@ -513,6 +513,10 @@ build_kernel() {                                  # 34 to 95 percent
 	wait $BUILDER; rc=$?
 	BUILDER=
 	[ $rc = 0 ] && [ -s "$EFI" ] || { tail -40 "$log"; die "The kernel for this PC could not be built. The logs are on the stick, in the folder voidix-logs."; }
+	# Every firmware file that the scan kept has to be inside the kernel: the drivers start before the disk is open.
+	(cd "$W/firmware/thispc" && find . -type f ! -path './*-ucode/*') | while read -r f; do
+		grep -q -F "file /usr/lib/firmware/${f#./} " "$W/out/initramfs/initramfs.list" || { echo "not in the kernel: $f"; exit 1; }
+	done || die "The kernel for this PC lacks firmware that its devices need. The logs are on the stick, in the folder voidix-logs."
 	progress 95
 }
 
@@ -574,6 +578,8 @@ cmd_install() {
 	read_wishes
 	echo "vinstall $(date): $model, $size bytes, $disk; $timezone; Wi-Fi: $wifi"
 	check_wishes
+	# Before anything is erased: an installed system without the graphics card's firmware has a huge, very slow picture.
+	lost=$(python3 "$HERE/hardware.py" check) || die "${lost:-The hardware of this PC could not be read.} Nothing was written to the disk."
 	STARTED=1
 	start_record
 	tell "progress 0"
