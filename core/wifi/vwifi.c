@@ -9,6 +9,9 @@
    - Data is blocked by the kernel until the keys are in and we open the
      port; then the link's operational state goes "up", which vdhcp waits for.
    - Saved networks: /var/lib/voidix/wifi/networks (mode 600, owner vwifi).
+   - The channels where they were last heard: the file `channels` next to it.
+     Connecting listens there first, which takes a fraction of a second and
+     sends nothing; only then are all channels searched (over 3 s).
    - Control: /run/vwifi/control, a line protocol used by the `wifi` command
      and by vpower (`pause sleep|airplane|user`, `resume sleep|airplane|user`: while
      any reason is active the Wi-Fi is disconnected and stays so; "user" is the
@@ -18,6 +21,7 @@
 
    Runs as its own user with only the network-admin capability. */
 #define _GNU_SOURCE
+#include "chans.h"
 #include "eapol.h"
 #include "ie.h"
 #include "nl80211.h"
@@ -40,8 +44,11 @@
 #include <linux/if.h>
 #include <linux/nl80211.h>
 
+#ifndef NET_DIR                         /* (the test sets its own) */
 #define NET_DIR   "/var/lib/voidix/wifi"
+#endif
 #define NET_FILE  NET_DIR "/networks"
+#define CHAN_FILE NET_DIR "/channels"
 #define CTL_PATH  "/run/vwifi/control"
 #define MAX_NETS  64
 #define MAX_BSS   96
@@ -53,6 +60,7 @@ struct net {
 	uint8_t pmk[32];
 	int bad_password;               /* not tried again until re-added */
 	int suspect;                    /* handshakes that died after message 2 */
+	struct chans ch;                /* where it was last heard */
 };
 
 enum { ST_OFF, ST_IDLE, ST_SCAN, ST_AUTH, ST_ASSOC, ST_4WAY, ST_UP, ST_WAIT, ST_PAUSED };
@@ -90,6 +98,9 @@ static struct { uint8_t bssid[6]; long long until; } avoid[16];
 static struct client { int fd; char in[1024]; size_t inlen; int want_scan; int watch; } clients[MAX_CLIENTS];
 static int ctl_fd = -1;
 static int user_scan;                   /* a scan for `wifi scan` is running */
+static int quick;                       /* the search that runs listens on the known channels only */
+static long long scan_at;               /* when it began */
+static int card_on;                     /* the link is up: the card takes a new address while it runs */
 
 static long long now_ms(void)
 {
@@ -184,6 +195,94 @@ static int save_networks(void)
 	return 0;
 }
 
+/* ---- where saved networks were last heard ----------------------------- */
+
+static unsigned used_seq;
+
+/* The file: one line for each network, the one used last first: its name (hex) and its channels in MHz. */
+static char chan_file[MAX_NETS * 90 + 1];       /* as it is on the disk */
+
+static size_t chan_text(char *text, size_t size)
+{
+	size_t n = 0;
+	text[0] = 0;
+	for (unsigned below = ~0u;;) {
+		const struct net *b = NULL;
+		for (int i = 0; i < nnets; i++)
+			if (nets[i].ch.used && nets[i].ch.used < below && (!b || nets[i].ch.used > b->ch.used)) b = &nets[i];
+		if (!b) return n;
+		below = b->ch.used;
+		hexstr(text + n, b->ssid, b->ssid_len);
+		n += 2 * b->ssid_len;
+		for (int i = 0; i < b->ch.n; i++) n += snprintf(text + n, size - n, " %u", b->ch.f[i]);
+		n += snprintf(text + n, size - n, "\n");
+	}
+}
+
+static void load_channels(void)
+{
+	FILE *f = fopen(CHAN_FILE, "r");
+	if (!f) return;
+	char line[160];
+	int order[MAX_NETS], n = 0;
+	while (fgets(line, sizeof line, f) && n < MAX_NETS) {
+		uint8_t ssid[32];
+		char *t = strtok(line, " \n");
+		int sl = t ? unhex(t, ssid, sizeof ssid) : -1, i = sl > 0 ? find_net(ssid, sl) : -1;
+		if (i < 0 || nets[i].ch.n) continue;
+		uint32_t fr[CHANS_NET];
+		int k = 0;
+		while (k < CHANS_NET && (t = strtok(NULL, " \n"))) {
+			unsigned long v = strtoul(t, NULL, 10);
+			if (v >= 2400 && v <= 7200) fr[k++] = v;
+		}
+		if (!k) continue;
+		chans_learn(&nets[i].ch, fr, k);
+		order[n++] = i;
+	}
+	fclose(f);
+	for (int i = n - 1; i >= 0; i--) nets[order[i]].ch.used = ++used_seq;
+	chan_text(chan_file, sizeof chan_file);
+}
+
+/* Written only when something is new: at home that is once. Losing it costs one full search, so it need not reach the disk at once. */
+static void save_channels(void)
+{
+	char text[sizeof chan_file];
+	size_t n = chan_text(text, sizeof text);
+	if (!strcmp(text, chan_file)) return;
+	int fd = open(CHAN_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	int ok = fd >= 0 && write(fd, text, n) == (ssize_t)n;
+	if (fd >= 0) close(fd);
+	if (ok && !rename(CHAN_FILE ".new", CHAN_FILE)) memcpy(chan_file, text, n + 1);
+	else unlink(CHAN_FILE ".new");
+}
+
+/* 5/6 GHz: faster, less crowded. */
+static int score(const struct bss *b)
+{
+	return b->signal + (b->freq >= 4900 ? 10 : 0);
+}
+
+/* Remember the channels on which the saved network was heard in the last search. */
+static void learn(struct net *n)
+{
+	uint32_t f[CHANS_NET];
+	int k = 0;
+	while (k < CHANS_NET) {
+		const struct bss *best = NULL;
+		for (int i = 0; i < nbss; i++) {
+			const struct bss *b = &bsses[i];
+			int have = b->ssid_len != n->ssid_len || memcmp(b->ssid, n->ssid, n->ssid_len);
+			for (int j = 0; j < k; j++) have |= f[j] == b->freq;
+			if (!have && (!best || score(b) > score(best))) best = b;
+		}
+		if (!best) break;
+		f[k++] = best->freq;
+	}
+	chans_learn(&n->ch, f, k);
+}
+
 /* ---- security of a network ------------------------------------------- */
 
 enum { SEC_OPEN, SEC_WPA1, SEC_TKIP, SEC_ENTERPRISE, SEC_WPA2, SEC_WPA2_WPA3, SEC_WPA3, SEC_OTHER };
@@ -249,13 +348,34 @@ static int usable_networks(void)
 	return n;
 }
 
-static void new_mac(void)
+static int ipv6_off(int off)
+{
+	char p[96];
+	snprintf(p, sizeof p, "net/ipv6/conf/%s/disable_ipv6", wl.ifname);
+	return sysctl_write(p, off ? "1" : "0");
+}
+
+/* The new address while the card runs. Switching the card off and on for it restarts the card's firmware, most of a second.
+   What the restart also did, dropping every IPv6 address of the connection before, is done by switching IPv6 off here and on
+   again when the new secret is in. */
+static int live_mac(const uint8_t mac[6])
+{
+	uint8_t now[6] = { 0 };
+	if (!card_on || !wl.live_mac || ipv6_off(1)) return 0;
+	return !rtnl_set_mac(&rt, wl.ifindex, mac) && !rtnl_get_mac(&rt, wl.ifindex, now) && !memcmp(now, mac, 6);
+}
+
+/* quickly: at the first try; when that did not work, the card is restarted. */
+static void new_mac(int quickly)
 {
 	uint8_t mac[6];
 	wc_random(mac, 6);
 	mac[0] = (mac[0] & 0xfc) | 0x02;        /* unicast, locally administered */
-	rtnl_link_up(&rt, wl.ifindex, 0);
-	int r = rtnl_set_mac(&rt, wl.ifindex, mac);
+	int r = 0;
+	if (!quickly || !live_mac(mac)) {
+		rtnl_link_up(&rt, wl.ifindex, 0);
+		r = rtnl_set_mac(&rt, wl.ifindex, mac);
+	}
 	if (r) say("cannot set a random address: %s", strerror(-r));
 	char p[96], v[48];
 	/* IPv6: nothing from the hardware, and nothing that outlives this connection. The kernel makes the link-local address
@@ -278,8 +398,10 @@ static void new_mac(void)
 	wc_wipe(v, sizeof v);
 	snprintf(p, sizeof p, "net/ipv6/conf/%s/use_tempaddr", wl.ifname);
 	sysctl_write(p, "2");
-	r = rtnl_link_up(&rt, wl.ifindex, 1);
+	ipv6_off(0);
+	r = rtnl_link_up(&rt, wl.ifindex, 1);   /* (nothing to do for a card that kept running) */
 	if (r) say("cannot switch Wi-Fi on: %s", r == -ERFKILL ? "switched off (rfkill)" : strerror(-r));
+	card_on = !r;
 	rtnl_get_mac(&rt, wl.ifindex, own_mac);
 }
 
@@ -293,6 +415,31 @@ static void wait_retry(void)
 	deadline = now_ms() + delay[i];
 }
 
+/* Look for saved networks: only on the channels where they were last heard (quick), or on all. */
+static void search(int quickly)
+{
+	uint32_t f[CHANS_QUICK];
+	int n = 0, r = -1;
+	quick = 0;
+	if (quickly) {
+		const struct chans *c[MAX_NETS];
+		int k = 0;
+		for (int i = 0; i < nnets; i++) if (!nets[i].bad_password) c[k++] = &nets[i].ch;
+		n = chans_quick(c, k, f, CHANS_QUICK);
+	}
+	scan_at = now_ms();
+	if (n && !(r = wl_scan(&wl, 1, f, n))) quick = 1;
+	if (r) r = wl_scan(&wl, 1, NULL, 0);
+	if (r) {
+		if (r != -EBUSY) { say("scan failed: %s", strerror(-r)); card_on = 0; }
+		state = ST_WAIT;
+		deadline = now_ms() + 1000;
+		return;
+	}
+	state = ST_SCAN;
+	deadline = scan_at + (quick ? 4000 : 15000);
+}
+
 static void start_attempt(void)
 {
 	note[0] = 0;
@@ -301,16 +448,8 @@ static void start_attempt(void)
 		deadline = 0;
 		return;
 	}
-	new_mac();
-	int r = wl_scan(&wl, 1);
-	if (r) {
-		if (r != -EBUSY) say("scan failed: %s", strerror(-r));
-		state = ST_WAIT;
-		deadline = now_ms() + 1000;
-		return;
-	}
-	state = ST_SCAN;
-	deadline = now_ms() + 15000;
+	new_mac(attempts == 0);
+	search(attempts == 0);
 }
 
 static void fail(const char *why)
@@ -474,26 +613,31 @@ static void start_assoc(void)
 	if (wl_associate(&wl, &cur, supp.own_ie, supp.own_ie_len, cur_akm, cur_pmf)) fail("association request failed");
 }
 
-static void pick_and_join(void)
+/* Join the best saved network heard. After a quick look only one that was heard just now and is good enough: 0 = none, all
+   channels have to be searched. */
+static int pick_and_join(int quickly)
 {
 	int best = -1, best_net = -1, best_akm = 0, best_pmf = 0, best_score = -1000;
+	long long age = now_ms() - scan_at + 100;
 	for (int i = 0; i < nbss; i++) {
 		struct bss *b = &bsses[i];
 		int n = b->ssid_len ? find_net(b->ssid, b->ssid_len) : -1;
 		if (n < 0 || nets[n].bad_password || avoided(b->bssid)) continue;
+		if (quickly && (b->seen_ms_ago > age || !chans_good(&nets[n].ch, b->freq, b->signal))) continue;
 		int akm, pmf;
 		security(b, strlen(nets[n].pass) < 64, &akm, &pmf);
 		if (!akm) continue;
-		int score = b->signal + (b->freq >= 4900 ? 10 : 0);   /* 5/6 GHz: faster, less crowded */
-		if (score > best_score) { best = i; best_net = n; best_akm = akm; best_pmf = pmf; best_score = score; }
+		if (score(b) > best_score) { best = i; best_net = n; best_akm = akm; best_pmf = pmf; best_score = score(b); }
 	}
 	if (best < 0) {
+		if (quickly) return 0;
 		snprintf(note, sizeof note, "no saved network in range");
 		attempts++;
 		wait_retry();
-		return;
+		return 1;
 	}
 	join(&bsses[best], best_net, best_akm, best_pmf);
+	return 1;
 }
 
 /* ---- control clients ---------------------------------------------------- */
@@ -552,6 +696,7 @@ static void apply_pause(void)
 		   While locked or asleep it stays up: waking reconnects at once. */
 		if (pause_mask & (PAUSE_AIRPLANE | PAUSE_USER)) {
 			int r = rtnl_link_up(&rt, wl.ifindex, 0);
+			card_on = 0;
 			if (r) say("cannot switch the Wi-Fi radio off: %s", strerror(-r));
 		}
 		curnet = -1;
@@ -562,11 +707,12 @@ static void apply_pause(void)
 		say("Wi-Fi paused (%s)", pause_why(0));
 	} else if (pause_mask && state == ST_PAUSED && (pause_mask & (PAUSE_AIRPLANE | PAUSE_USER))) {
 		rtnl_link_up(&rt, wl.ifindex, 0);           /* paused for sleep first, then airplane mode or the switch: radio off now */
+		card_on = 0;
 	} else if (!pause_mask && state == ST_PAUSED) {
 		say("Wi-Fi resumed");
 		state = ST_IDLE;
 		attempts = 0;
-		if (!usable_networks()) new_mac();          /* the radio back on (for `wifi scan`) even with nothing to join */
+		if (!usable_networks()) new_mac(1);         /* the radio back on (for `wifi scan`) even with nothing to join */
 		start_attempt();
 	}
 }
@@ -616,7 +762,7 @@ static void command(struct client *c, char *line)
 		if (state >= ST_AUTH && state <= ST_4WAY) { reply(c, "error busy joining a network; try again in a moment\nend\n"); return; }
 		c->want_scan = 1;
 		if (state == ST_SCAN || user_scan) return;          /* results come with the running scan */
-		int r = wl_scan(&wl, state != ST_UP);
+		int r = wl_scan(&wl, state != ST_UP, NULL, 0);
 		if (r) { c->want_scan = 0; reply(c, "error scan failed: %s\nend\n", strerror(-r)); return; }
 		user_scan = 1;
 	} else if ((!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume")) && argc == 2) {
@@ -645,13 +791,16 @@ static void command(struct client *c, char *line)
 			i = nnets++;
 		}
 		struct net *n = &nets[i];
+		struct chans ch = n->ch;
 		memset(n, 0, sizeof *n);
+		n->ch = ch;
 		memcpy(n->ssid, ssid, sl);
 		n->ssid_len = sl;
 		memcpy(n->pass, pass, pl + 1);
 		memcpy(n->pmk, pmk, 32);
 		wc_wipe(pass, sizeof pass);
 		wc_wipe(pmk, sizeof pmk);
+		learn(n);                                       /* (it was in the list the user picked it from) */
 		save_networks();
 		say("network %d saved", i + 1);
 		reply(c, "ok\nend\n");
@@ -674,6 +823,7 @@ static void command(struct client *c, char *line)
 		wc_wipe(&nets[nnets], sizeof nets[0]);
 		if (curnet > i) curnet--;
 		save_networks();
+		save_channels();
 		say("saved network %d forgotten", i + 1);
 		reply(c, "ok\nend\n");
 	} else {
@@ -722,12 +872,16 @@ static void client_accept(void)
 	close(fd);
 }
 
+static void read_results(void)
+{
+	int n = wl_scan_results(&wl, bsses, MAX_BSS);
+	nbss = n > 0 ? n : 0;
+	for (int i = 0; i < nnets; i++) learn(&nets[i]);
+}
+
 static void scan_finished(int ok)
 {
-	if (ok) {
-		int n = wl_scan_results(&wl, bsses, MAX_BSS);
-		nbss = n > 0 ? n : 0;
-	}
+	if (ok) read_results();
 	user_scan = 0;
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		if (clients[i].fd >= 0 && clients[i].want_scan) {
@@ -788,6 +942,8 @@ static void eapol(const struct wl_ev *ev)
 		nets[curnet].suspect = 0;
 		note[0] = 0;
 		say("network %d: connected", curnet + 1);
+		nets[curnet].ch.used = ++used_seq;
+		save_channels();
 	} else if (state == ST_UP) {
 		say("network %d: %s", curnet + 1, o.msg);
 	}
@@ -800,9 +956,16 @@ static void event(const struct wl_ev *ev)
 	case WL_EV_SCAN_DONE:
 	case WL_EV_SCAN_ABORTED: {
 		int ok = ev->type == WL_EV_SCAN_DONE;
+		if (state == ST_SCAN && quick) {
+			int asked = 0;                  /* someone wants the list of networks: that needs all channels */
+			for (int i = 0; i < MAX_CLIENTS; i++) asked |= clients[i].fd >= 0 && clients[i].want_scan;
+			if (ok) read_results();
+			if (!ok || asked || !pick_and_join(1)) search(0);
+			break;
+		}
 		scan_finished(ok);
 		if (state == ST_SCAN) {
-			if (ok) pick_and_join();
+			if (ok) pick_and_join(0);
 			else { state = ST_WAIT; deadline = now_ms() + 1000; }
 		}
 		break;
@@ -876,7 +1039,7 @@ static void timeout(void)
 			if (r) say("setting the country (GB) failed: %s", strerror(-r));
 			state = ST_IDLE;
 			if (pause_mask) { apply_pause(); break; }
-			if (!usable_networks()) new_mac();      /* link up for `wifi scan` even with nothing to join */
+			if (!usable_networks()) new_mac(0);     /* link up for `wifi scan` even with nothing to join */
 			start_attempt();
 		} else {
 			static int looks;
@@ -914,6 +1077,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < MAX_CLIENTS; i++) clients[i].fd = -1;
 	chmod(NET_DIR, 0700);
 	load_networks();
+	load_channels();
 	if (nl_open(&rt, NETLINK_ROUTE)) { say("route netlink: %s", strerror(errno)); return 1; }
 	ctl_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = CTL_PATH };

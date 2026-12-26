@@ -17,7 +17,7 @@ CRYPTO   = -L$(DEPS)/lib -l:libargon2.a -l:libtfpsacrypto.a -pthread
 LIB      = lib/screen.o lib/kbd.o lib/font_spleen16x32.o
 LUKS     = luks/json.o luks/crypto.o luks/luks2.o
 NET      = net/netlink.o net/rtnl.o
-WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o
+WIFI     = wifi/wpa_crypto.o wifi/ie.o wifi/eapol.o wifi/nl80211.o wifi/sae.o wifi/chans.o
 PSA      = -L$(DEPS)/lib -l:libtfpsacrypto.a -pthread
 
 PROGS = vunlock/vunlock vinit/vinit vapp/vapp vlog/vlog vterm/vterm wifi/vwifi tools/wifi net/vdhcp net/vdns net/vtime power/vpower vdiskpw/vdiskpw vluks/vluks vaudio/vaudio vaudio/libasound_module_pcm_voidix.so vaudio/libasound_module_rate_voidix.so

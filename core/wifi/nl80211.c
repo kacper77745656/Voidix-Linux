@@ -46,9 +46,11 @@ static int wiphy_cb(const struct nlmsghdr *h, void *ctx)
 	genl_parse(tb, NL80211_ATTR_MAX, h);
 	if (tb[NL80211_ATTR_FEATURE_FLAGS])
 		w->random_scan = !!(nla_u32(tb[NL80211_ATTR_FEATURE_FLAGS]) & NL80211_FEATURE_SCAN_RANDOM_MAC_ADDR);
-	if (tb[NL80211_ATTR_EXT_FEATURES])
+	if (tb[NL80211_ATTR_EXT_FEATURES]) {
 		w->control_port_nl = ext_feature(tb[NL80211_ATTR_EXT_FEATURES],
 						 NL80211_EXT_FEATURE_CONTROL_PORT_OVER_NL80211);
+		w->live_mac = ext_feature(tb[NL80211_ATTR_EXT_FEATURES], NL80211_EXT_FEATURE_POWERED_ADDR_CHANGE);
+	}
 	if (tb[NL80211_ATTR_CIPHER_SUITES]) {
 		const uint32_t *s = nla_data(tb[NL80211_ATTR_CIPHER_SUITES]);
 		for (size_t i = 0; i < nla_len(tb[NL80211_ATTR_CIPHER_SUITES]) / 4; i++)
@@ -90,13 +92,19 @@ int wl_set_regdom(struct wl *w, const char *alpha2)
 	return nl_request(&w->nl, &m, NULL, NULL);
 }
 
-int wl_scan(struct wl *w, int random_addr)
+int wl_scan(struct wl *w, int random_addr, const uint32_t *freqs, int nfreqs)
 {
 	struct nlmsg m;
 	begin(w, &m, NL80211_CMD_TRIGGER_SCAN, 0);
-	size_t n = nla_nest_start(&m, NL80211_ATTR_SCAN_SSIDS);
-	nla_put(&m, 1, NULL, 0);                /* wildcard only: never name saved networks */
-	nla_nest_end(&m, n);
+	if (nfreqs) {                           /* (no name list at all = the card only listens) */
+		size_t n = nla_nest_start(&m, NL80211_ATTR_SCAN_FREQUENCIES);
+		for (int i = 0; i < nfreqs; i++) nla_put_u32(&m, i + 1, freqs[i]);
+		nla_nest_end(&m, n);
+	} else {
+		size_t n = nla_nest_start(&m, NL80211_ATTR_SCAN_SSIDS);
+		nla_put(&m, 1, NULL, 0);        /* wildcard only: never name saved networks */
+		nla_nest_end(&m, n);
+	}
 	if (random_addr && w->random_scan)
 		nla_put_u32(&m, NL80211_ATTR_SCAN_FLAGS, NL80211_SCAN_FLAG_RANDOM_ADDR);
 	return nl_request(&w->nl, &m, NULL, NULL);

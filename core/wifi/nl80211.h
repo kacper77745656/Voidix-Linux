@@ -18,6 +18,7 @@ struct wl {
 	int random_scan;                /* driver can scan with a random address */
 	int control_port_nl;            /* EAPOL over netlink supported */
 	int have_bip;                   /* BIP-CMAC-128 cipher supported (PMF) */
+	int live_mac;                   /* the address can change while the card runs */
 };
 
 struct bss {
@@ -35,7 +36,9 @@ struct bss {
 /* Open nl80211 and pick the first station interface (or ifname if given). */
 int wl_open(struct wl *w, const char *ifname);
 int wl_set_regdom(struct wl *w, const char *alpha2);
-int wl_scan(struct wl *w, int random_addr);
+/* Look for networks. All channels, asking who is there (never by name); with a list of channels (MHz): only those, and
+   only by listening, so nothing is sent. */
+int wl_scan(struct wl *w, int random_addr, const uint32_t *freqs, int nfreqs);
 /* Fetch scan results (up to max). Returns the count or -errno. */
 int wl_scan_results(struct wl *w, struct bss *out, int max);
 /* Authentication frame body for SAE: transaction + status + data. */
