@@ -13,6 +13,9 @@
  *   CPU per service  utime + stime of the service's processes (its main process and the ones it started, apps excepted)
  *   memory           the sum of the processes' Pss (smaps_rollup): shared libraries are split between their users, so the lines
  *                    add up (the kernel's memory controller is off, 2026-11-12, so there is no per-group count)
+ *                    That is by far the dearest number (the kernel walks all of a process's pages), so it is asked for again
+ *                    only when the process has other pages than before (/proc/PID/statm), and at every fifth look for all of
+ *                    them, because their share of a library also changes when another program starts or ends.
  *   disk             /proc/PID/io read_bytes and write_bytes (CONFIG_TASK_IO_ACCOUNTING, turned on for this, 2026-11-14)
  *   network per app  the byte counters of the cards in the app's own
  *                    network namespaces (/proc/PID/net/dev, every card but lo, each namespace counted once): an app on its
@@ -21,7 +24,8 @@
  *                    whose namespaces have nothing but lo (internet not allowed) shows "off"
  *   totals           /proc/stat, /proc/meminfo (MemTotal - MemAvailable), /proc/diskstats (whole disks), /proc/net/dev (not lo)
  *   GPU              the graphics driver's numbers per open device file (/proc/PID/fdinfo: xe "drm-cycles-*" over
- *                    "drm-total-cycles-*", i915 "drm-engine-*" in ns); the busiest kind of engine is shown
+ *                    "drm-total-cycles-*", i915 "drm-engine-*" in ns); the busiest kind of engine is shown. Which of a
+ *                    process's files are the graphics card is looked up when their number has changed, and at every fifth look
  *   temperature      the thermal zone "x86_pkg_temp" (the processor package)
  *
  *   vactivity --print   two samples 2 s apart, printed as text (for the terminal and the tests); no window.
@@ -31,8 +35,10 @@
  * shared memory = Pss_Shmem, graphics = the GPU buffers its processes' graphics clients hold, fdinfo drm-resident-*, which are
  * not in the line's Memory but in System's Graphics memory), then each process with its CPU, memory and the same split.
  * The CPU tile also shows the fastest core's clock (cpufreq cpuinfo_avg_freq).
+ * While the window cannot be seen (minimised, covered, the screen locked) nothing is read at all: the next look waits until the
+ * last one's numbers have been drawn.
  * For tests: VACTIVITY_APPS_CGROUP (default /sys/fs/cgroup/apps), VACTIVITY_STATUS (/run/vinit/status), VACTIVITY_APPDIR
- * (/usr/share/apps), VACTIVITY_MEMINFO (/proc/meminfo).
+ * (/usr/share/apps), VACTIVITY_MEMINFO (/proc/meminfo), VACTIVITY_INTERVAL_MS (instead of the 2 s between looks).
  */
 #define _GNU_SOURCE
 #include "vui.h"
@@ -40,6 +46,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -110,6 +117,9 @@ struct proc {
 	long long pss, anon, file, shm;       /* kB: Pss and its parts Pss_Anon (own), Pss_File (program files), Pss_Shmem (shared) */
 	long long gpu;                        /* kB: the GPU buffers of the graphics clients it opened (fdinfo drm-resident-*) */
 	double cpu;                           /* % of the whole laptop since the last sample */
+	long pages, shared;                   /* /proc/PID/statm: when they are as before, so is its memory */
+	int nfds, ndri;                       /* its open files (0: this kernel does not say), and which of them are the graphics card */
+	short dri[12];
 };
 
 struct row {
@@ -265,9 +275,11 @@ static int proc_app(int pid)
 	char p[64], text[512];
 	snprintf(p, sizeof p, "/proc/%d/cgroup", pid);
 	if (read_file(p, text, sizeof text) <= 0) return -1;
-	char *a = strstr(text, "/apps/");
+	static char mark[128];                               /* "/apps/": the name of the folder all apps' groups are in */
+	if (!mark[0]) snprintf(mark, sizeof mark, "%s/", strrchr(apps_cg, '/') ? strrchr(apps_cg, '/') : "/apps");
+	char *a = strstr(text, mark);
 	if (!a) return -1;
-	a += 6;
+	a += strlen(mark);
 	char id[64];
 	size_t n = strcspn(a, "/\n");
 	if (!n || n >= sizeof id) return -1;
@@ -314,6 +326,13 @@ static int read_proc(int pid, struct proc *p)
 	return 0;
 }
 
+static void proc_pages(struct proc *p)
+{
+	char path[64], text[256];
+	snprintf(path, sizeof path, "/proc/%d/statm", p->pid);
+	if (read_file(path, text, sizeof text) <= 0 || sscanf(text, "%*s %ld %ld", &p->pages, &p->shared) != 2) p->pages = p->shared = -1;
+}
+
 /* Pss of a process (kB) and its parts: own memory (Pss_Anon), program files (Pss_File), shared memory (Pss_Shmem: memfd, tmpfs
    files mapped in). */
 static void proc_pss(struct proc *p)
@@ -330,84 +349,100 @@ static void proc_pss(struct proc *p)
 
 static double gpu_res_kb, gpu_shr_kb;       /* the GPU buffers of all clients: resident, and the part shared with another client */
 
-static void sample_gpu(struct proc *set, int n)
+static long long gpu_seen[MAX_CLIENTS];    /* the clients of this sample: one can be open in several processes, counted once */
+static int gpu_nseen;
+
+/* A graphics client: file `fd` of the process. */
+static void gpu_client(struct proc *p, const char *fd)
 {
 	int g = cur_set;
-	ngcls[g] = 0;
+	char ip[320], text[4096];
+	snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", p->pid, fd);
+	if (read_file(ip, text, sizeof text) <= 0 || !strstr(text, "drm-client-id")) return;
+	long long id = (long long)field_ull(text, "drm-client-id");
+	/* i915 keeps its buffers in shared memory (counted from /proc/meminfo, system_lines): not again from here */
+	int is_i915 = strstr(text, "drm-driver:\ti915") != NULL || strstr(text, "drm-driver: i915") != NULL;
+	for (int k = 0; k < gpu_nseen; k++) if (gpu_seen[k] == id) return;
+	if (gpu_nseen < MAX_CLIENTS) gpu_seen[gpu_nseen++] = id;
+	for (char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+		if (strncmp(l, "drm-", 4)) continue;
+		const char *pre[3] = { "drm-cycles-", "drm-total-cycles-", "drm-engine-" };
+		for (int k = 0; k < 3; k++) {
+			size_t pl = strlen(pre[k]);
+			if (strncmp(l, pre[k], pl)) continue;
+			if (k == 2 && !strncmp(l, "drm-engine-capacity-", 20)) continue;
+			char cls[16];
+			size_t cl = strcspn(l + pl, ":");
+			if (!cl || cl >= sizeof cls) continue;
+			memcpy(cls, l + pl, cl);
+			cls[cl] = 0;
+			unsigned long long v = strtoull(l + pl + cl + 1, NULL, 10);
+			int c = -1;
+			for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) c = m;
+			if (c < 0 && ngcls[g] < MAX_CLASSES) {
+				c = ngcls[g]++;
+				memset(&gcls[g][c], 0, sizeof gcls[g][c]);
+				snprintf(gcls[g][c].name, sizeof gcls[g][c].name, "%s", cls);
+				gcls[g][c].cap = 1;
+			}
+			if (c < 0) continue;
+			if (k == 0) gcls[g][c].used += v;
+			else if (k == 1) { if (v > gcls[g][c].total) gcls[g][c].total = v; }
+			else { gcls[g][c].used += v; gcls[g][c].ns = 1; }
+		}
+		/* memory the client's GPU buffers take (xe: drm-resident-REGION / drm-shared-REGION with a unit) */
+		int isres = !strncmp(l, "drm-resident-", 13), isshr = !strncmp(l, "drm-shared-", 11);
+		if ((isres || isshr) && !is_i915) {
+			const char *c = strchr(l, ':');
+			if (c) {
+				char *end;
+				double v = strtod(c + 1, &end);
+				while (*end == ' ' || *end == '\t') end++;
+				if (!strncmp(end, "MiB", 3)) v *= 1024; else if (!strncmp(end, "GiB", 3)) v *= 1048576; else if (!strncmp(end, "KiB", 3)) ; else v /= 1024;
+				if (isres) { gpu_res_kb += v; p->gpu += (long long)v; } else gpu_shr_kb += v;
+			}
+		}
+		if (!strncmp(l, "drm-engine-capacity-", 20)) {
+			char cls[16];
+			size_t cl = strcspn(l + 20, ":");
+			if (cl && cl < sizeof cls) {
+				memcpy(cls, l + 20, cl);
+				cls[cl] = 0;
+				for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) gcls[g][m].cap = strtoull(l + 21 + cl, NULL, 10);
+			}
+		}
+	}
+}
+
+/* All graphics clients. `old` is the last sample; all: look through every process's open files again. */
+static void sample_gpu(struct proc *set, int n, struct proc *old, int nold, int all)
+{
+	ngcls[cur_set] = 0;
 	gpu_res_kb = gpu_shr_kb = 0;
-	static long long seen[MAX_CLIENTS];
-	int nseen = 0;
+	gpu_nseen = 0;
 	for (int i = 0; i < n; i++) {
-		char dpath[64];
-		snprintf(dpath, sizeof dpath, "/proc/%d/fd", set[i].pid);
-		DIR *d = opendir(dpath);
+		struct proc *p = &set[i], *o = find_proc(old, nold, p->pid);
+		char path[64], fd[16];
+		struct stat st;
+		snprintf(path, sizeof path, "/proc/%d/fd", p->pid);
+		if (stat(path, &st)) continue;
+		p->nfds = (int)st.st_size;
+		if (!all && o && o->start == p->start && p->nfds && p->nfds == o->nfds) {
+			p->ndri = o->ndri;
+			memcpy(p->dri, o->dri, sizeof p->dri);
+			for (int k = 0; k < p->ndri; k++) { snprintf(fd, sizeof fd, "%d", p->dri[k]); gpu_client(p, fd); }
+			continue;
+		}
+		DIR *d = opendir(path);
 		if (!d) continue;
 		struct dirent *e;
 		while ((e = readdir(d))) {
-			if (e->d_name[0] == '.') continue;
-			char lp[320], target[128];
-			snprintf(lp, sizeof lp, "/proc/%d/fd/%s", set[i].pid, e->d_name);
-			ssize_t tl = readlink(lp, target, sizeof target - 1);
-			if (tl <= 0) continue;
-			target[tl] = 0;
-			if (strncmp(target, "/dev/dri/", 9)) continue;
-			char ip[320], text[4096];
-			snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", set[i].pid, e->d_name);
-			if (read_file(ip, text, sizeof text) <= 0 || !strstr(text, "drm-client-id")) continue;
-			long long id = (long long)field_ull(text, "drm-client-id");
-			/* i915 keeps its buffers in shared memory (counted from /proc/meminfo, system_lines): not again from here */
-			int is_i915 = strstr(text, "drm-driver:\ti915") != NULL || strstr(text, "drm-driver: i915") != NULL;
-			int dup = 0;
-			for (int k = 0; k < nseen; k++) if (seen[k] == id) dup = 1;
-			if (dup) continue;
-			if (nseen < MAX_CLIENTS) seen[nseen++] = id;
-			for (char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
-				const char *pre[3] = { "drm-cycles-", "drm-total-cycles-", "drm-engine-" };
-				for (int k = 0; k < 3; k++) {
-					size_t pl = strlen(pre[k]);
-					if (strncmp(l, pre[k], pl)) continue;
-					if (k == 2 && !strncmp(l, "drm-engine-capacity-", 20)) continue;
-					char cls[16];
-					size_t cl = strcspn(l + pl, ":");
-					if (!cl || cl >= sizeof cls) continue;
-					memcpy(cls, l + pl, cl);
-					cls[cl] = 0;
-					unsigned long long v = strtoull(l + pl + cl + 1, NULL, 10);
-					int c = -1;
-					for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) c = m;
-					if (c < 0 && ngcls[g] < MAX_CLASSES) {
-						c = ngcls[g]++;
-						memset(&gcls[g][c], 0, sizeof gcls[g][c]);
-						snprintf(gcls[g][c].name, sizeof gcls[g][c].name, "%s", cls);
-						gcls[g][c].cap = 1;
-					}
-					if (c < 0) continue;
-					if (k == 0) gcls[g][c].used += v;
-					else if (k == 1) { if (v > gcls[g][c].total) gcls[g][c].total = v; }
-					else { gcls[g][c].used += v; gcls[g][c].ns = 1; }
-				}
-				/* memory the client's GPU buffers take (xe: drm-resident-REGION / drm-shared-REGION with a unit) */
-				int isres = !strncmp(l, "drm-resident-", 13), isshr = !strncmp(l, "drm-shared-", 11);
-				if ((isres || isshr) && !is_i915) {
-					const char *c = strchr(l, ':');
-					if (c) {
-						char *end;
-						double v = strtod(c + 1, &end);
-						while (*end == ' ' || *end == '\t') end++;
-						if (!strncmp(end, "MiB", 3)) v *= 1024; else if (!strncmp(end, "GiB", 3)) v *= 1048576; else if (!strncmp(end, "KiB", 3)) ; else v /= 1024;
-						if (isres) { gpu_res_kb += v; set[i].gpu += (long long)v; } else gpu_shr_kb += v;
-					}
-				}
-				if (!strncmp(l, "drm-engine-capacity-", 20)) {
-					char cls[16];
-					size_t cl = strcspn(l + 20, ":");
-					if (cl && cl < sizeof cls) {
-						memcpy(cls, l + 20, cl);
-						cls[cl] = 0;
-						for (int m = 0; m < ngcls[g]; m++) if (!strcmp(gcls[g][m].name, cls)) gcls[g][m].cap = strtoull(l + 21 + cl, NULL, 10);
-					}
-				}
-			}
+			char target[16];
+			if (e->d_name[0] == '.' || readlinkat(dirfd(d), e->d_name, target, 9) != 9 || memcmp(target, "/dev/dri/", 9)) continue;
+			int number = atoi(e->d_name);
+			if (p->ndri < (int)(sizeof p->dri / sizeof p->dri[0]) && number <= SHRT_MAX) p->dri[p->ndri++] = (short)number;
+			else p->nfds = 0;                              /* (more than fit: looked for again every time) */
+			gpu_client(p, e->d_name);
 		}
 		closedir(d);
 	}
@@ -632,7 +667,7 @@ static void sample_net(const struct proc *cur, int n, double dt, int first)
 static void sample(void)
 {
 	double t = now_s(), dt = samples ? t - last_t : 0;
-	int first = samples == 0;
+	int first = samples == 0, all = samples % 5 == 0;
 	cur_set = !cur_set;
 	struct proc *cur = procs[cur_set], *old = procs[!cur_set];
 	int nold = nprocs[!cur_set], n = 0;
@@ -686,11 +721,14 @@ static void sample(void)
 	}
 	long long rows_kb = 0, pss_shmem_kb = 0;
 	for (int i = 0; i < n; i++) {
-		proc_pss(&cur[i]);
-		long long pss = cur[i].pss;
-		pss_shmem_kb += cur[i].shm;
 		struct proc *o = find_proc(old, nold, cur[i].pid);
 		if (o && o->start != cur[i].start) o = NULL;
+		proc_pages(&cur[i]);
+		if (o && !all && cur[i].pages >= 0 && cur[i].pages == o->pages && cur[i].shared == o->shared) {
+			cur[i].pss = o->pss; cur[i].anon = o->anon; cur[i].file = o->file; cur[i].shm = o->shm;
+		} else proc_pss(&cur[i]);
+		long long pss = cur[i].pss;
+		pss_shmem_kb += cur[i].shm;
 		if (!first && dt > 0) {
 			unsigned long long dtk = o ? (cur[i].ticks >= o->ticks ? cur[i].ticks - o->ticks : 0) : cur[i].ticks;
 			cur[i].cpu = (double)dtk / (double)hz / dt / (double)ncpu * 100;
@@ -727,7 +765,7 @@ static void sample(void)
 	}
 	sample_net(cur, n, dt, first);
 	sample_totals(dt, first);
-	sample_gpu(cur, n);
+	sample_gpu(cur, n, old, nold, all);
 	for (int i = 0; i < n; i++) if (cur[i].row >= 0) rows[cur[i].row].gpu_kb += cur[i].gpu;
 	system_lines(rows_kb, pss_shmem_kb);
 	tot.gpu = first ? -1 : gpu_busy(dt);
@@ -791,14 +829,17 @@ static int list_rows(int service, const int **out)
 
 static char confirm_key[64], note[200];
 static struct vwin *win;
-static long long next_at, quit_at;                            /* the next sample; the end of a timed test run (--secs) */
+static long long next_at, quit_at;                            /* the next sample (0: when the window is seen again); the end of a timed
+                                                                 test run (--secs) */
+static int drawn = 1;                                         /* the last sample's numbers have been drawn: the window can be seen */
+static int interval_ms = INTERVAL_MS;
 static long long note_until;              /* a note that is not a question goes away by itself */
 
 static void schedule_timer(struct vwin *w)
 {
 	long long due = next_at;
-	if (quit_at && quit_at < due) due = quit_at;
-	if (!confirm_key[0] && note[0] && note_until && note_until < due) due = note_until;
+	if (quit_at && (!due || quit_at < due)) due = quit_at;
+	if (!confirm_key[0] && note[0] && note_until && (!due || note_until < due)) due = note_until;
 	vwin_wake_at(w, due);
 }
 
@@ -1027,190 +1068,12 @@ static int draw_list(struct cols c, struct vui_rect area, int w)
 	return ly - area.y + S(&ui, 12);
 }
 
-/* The scroll bar's thumb (window rows ty .. ty + th - 1), 0 high when the list fits. */
-static void thumb_of(struct vui_rect area, int lh, int off, int *ty, int *th)
-{
-	*ty = *th = 0;
-	if (lh <= area.h) return;
-	*th = (int)((long long)area.h * area.h / lh);
-	*ty = area.y + (int)((long long)off * area.h / lh);
-}
-
-static void draw_thumb(struct vk_canvas *cv, struct vui_rect area, int ty, int th)
-{
-	if (th > 0) vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
-}
-
-/* Scrolling the list alone. The list's rows already in the picture are
-   moved (memmove here, and the compositor moves its own copy: vwin_moved, scrolling on the GPU), and only these are drawn
-   again: the rows that came in, the rows around the pointer (the row under it lights up, the one it leaves goes dark) and the
-   scroll bar. Everything else draws the whole window: a new sample (every 2 s), a click, a key, a held button, the focus, a
-   note, another size, the pointer outside the list, a jump of a whole page. */
-static struct { int valid, w, h, off, mx, my, list_h, ty, th, lw; struct vui_rect area; struct cols c; } last;
-static int full_due = 1;
-/* For the tests (tests/vcomp-headless/activity-scroll.sh): VACTIVITY_FULL draws every picture whole (as before);
-   VACTIVITY_CHECK draws the whole window again after every scroll-only picture, into a picture of its own, and says on
-   stderr how many rows differ ("activity check: ..."); VACTIVITY_INTERVAL_MS changes the 2 s between samples. */
-static int force_full, check_scroll, interval_ms = INTERVAL_MS;
-static long fast_pictures, sent_rows, moved_rows;
-
-static int in_rect(struct vui_rect r, int x, int y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
-
-static int scroll_only(struct vwin *wv, struct vk_canvas *cv)
-{
-	struct vui_rect a = last.area;
-	if (force_full || full_due || !last.valid || wv->fresh || cv->w != last.w || cv->h != last.h || a.y + a.h > cv->h) return 0;
-	if (ui.click || ui.rclick || ui.press || ui.nkeys || ui.down || ui.active >= 0) return 0;
-	if ((last.mx >= 0 && !in_rect(a, last.mx, last.my)) || (ui.mx >= 0 && !in_rect(a, ui.mx, ui.my))) return 0;
-	int max = last.list_h > a.h ? last.list_h - a.h : 0, off = last.off;
-	if (ui.recoil.peak) return 0;
-	if (ui.scroll && ui.mx >= 0) {
-		off += ui.scroll;
-		if (max && !wv->scroll_wheel && (off < 0 || off > max)) return 0;
-	}
-	off = off > max ? max : off < 0 ? 0 : off;
-	int d = off - last.off;
-	if (d >= a.h || -d >= a.h) return 0;
-	ui.scroll = 0;
-	size_t stride = (size_t)(cv->stride ? cv->stride : cv->w);
-	if (d > 0) memmove(vk_row(cv, a.y), vk_row(cv, a.y + d), (size_t)(a.h - d) * stride * 4);
-	else if (d < 0) memmove(vk_row(cv, a.y - d), vk_row(cv, a.y), (size_t)(a.h + d) * stride * 4);
-	/* the parts to draw again (window rows), merged and kept inside the list */
-	int band[3][2], nb = 0, R = S(&ui, 44);
-	if (d > 0) { band[nb][0] = a.y + a.h - d; band[nb][1] = a.y + a.h; nb++; }
-	if (d < 0) { band[nb][0] = a.y; band[nb][1] = a.y - d; nb++; }
-	if (last.my >= 0) { band[nb][0] = last.my - d - R; band[nb][1] = last.my - d + R; nb++; }
-	if (ui.my >= 0) { band[nb][0] = ui.my - R; band[nb][1] = ui.my + R; nb++; }
-	for (int i = 0; i < nb; i++) {
-		if (band[i][0] < a.y) band[i][0] = a.y;
-		if (band[i][1] > a.y + a.h) band[i][1] = a.y + a.h;
-	}
-	for (int i = 0; i < nb; i++)                        /* sorted by start (at most three) */
-		for (int j = i + 1; j < nb; j++)
-			if (band[j][0] < band[i][0]) { int t0 = band[i][0], t1 = band[i][1]; band[i][0] = band[j][0]; band[i][1] = band[j][1]; band[j][0] = t0; band[j][1] = t1; }
-	int m = 0;
-	for (int i = 0; i < nb; i++) {
-		if (band[i][1] <= band[i][0]) continue;
-		if (m && band[i][0] <= band[m - 1][1]) { if (band[i][1] > band[m - 1][1]) band[m - 1][1] = band[i][1]; }
-		else { band[m][0] = band[i][0]; band[m][1] = band[i][1]; m++; }
-	}
-	list_off = off;
-	/* the scroll bar: its old place (moved with the rows) and its new one */
-	int ty, th;
-	thumb_of(a, last.list_h, off, &ty, &th);
-	int bx = a.x + a.w - S(&ui, 6), bw = S(&ui, 4), t0 = a.y + a.h, t1 = a.y;
-	if (last.th > 0) { t0 = last.ty - d; t1 = last.ty - d + last.th; }
-	if (th > 0) { if (ty < t0) t0 = ty; if (ty + th > t1) t1 = ty + th; }
-	if (t0 < a.y) t0 = a.y;
-	if (t1 > a.y + a.h) t1 = a.y + a.h;
-	/* What these rows hold now (the moved picture), so that only the rows that really change are sent: most of the rows
-	   around the pointer and of the bar come out the same. */
-	int rng[4][2], nr = 0;
-	for (int i = 0; i < m; i++) { rng[nr][0] = band[i][0]; rng[nr][1] = band[i][1]; nr++; }
-	if (t1 > t0) { rng[nr][0] = t0; rng[nr][1] = t1; nr++; }
-	size_t rows_kept = 0, wpx = (size_t)cv->w;
-	for (int i = 0; i < nr; i++) rows_kept += (size_t)(rng[i][1] - rng[i][0]);
-	uint32_t *was = rows_kept ? malloc(rows_kept * wpx * 4) : NULL;
-	if (was) {
-		size_t o = 0;
-		for (int i = 0; i < nr; i++) for (int y = rng[i][0]; y < rng[i][1]; y++, o++) memcpy(was + o * wpx, vk_row(cv, y), wpx * 4);
-	}
-	for (int i = 0; i < m; i++) {
-		for (int y = band[i][0]; y < band[i][1]; y++) { uint32_t *row = vk_row(cv, y); for (int x = 0; x < cv->w; x++) row[x] = C_BG; }
-		vui_scroll_part(&ui, a, band[i][0], band[i][1], off);
-		draw_list(last.c, a, last.lw);
-		vui_scroll_end(&ui);
-	}
-	if (t1 > t0) {
-		for (int y = t0; y < t1; y++) { uint32_t *row = vk_row(cv, y); for (int x = bx; x < bx + bw && x < cv->w; x++) row[x] = C_BG; }
-		draw_thumb(cv, a, ty, th);
-	}
-	/* the rows to send: those that came in (always: the compositor's copy has nothing there) and those that changed */
-	int in0 = d > 0 ? a.y + a.h - d : a.y, in1 = d > 0 ? a.y + a.h : d < 0 ? a.y - d : a.y;
-	int run0 = -1, runs = 0;
-	for (int y = a.y; y <= a.y + a.h; y++) {
-		int ch = 0;
-		if (y < a.y + a.h) {
-			if (y >= in0 && y < in1) ch = 1;
-			else {
-				size_t o = 0;
-				for (int i = 0; i < nr && !ch; i++) {
-					if (y >= rng[i][0] && y < rng[i][1]) ch = !was || memcmp(was + (o + (size_t)(y - rng[i][0])) * wpx, vk_row(cv, y), wpx * 4) != 0;
-					o += (size_t)(rng[i][1] - rng[i][0]);
-				}
-			}
-		}
-		if (ch && run0 < 0) run0 = y;
-		if (!ch && run0 >= 0) { vwin_touched(wv, run0, y); runs++; sent_rows += y - run0; run0 = -1; }
-	}
-	free(was);
-	if (!runs) vwin_touched(wv, 0, 0);
-	wv->touched_sure = 1;
-	if (d) vwin_moved(wv, a.y, a.h, d);
-	moved_rows += d < 0 ? -d : d;
-	last.off = off; last.ty = ty; last.th = th; last.mx = ui.mx; last.my = ui.my;
-	return 1;
-}
-
-static void draw_whole(struct vk_canvas *cv);
-static void draw_pick(struct vwin *wv, struct vk_canvas *cv);
-
-/* VACTIVITY_DUMP (tests): every picture is also written to this file (binary PPM), to be compared with what the compositor
-   shows. */
-static void dump_picture(const struct vk_canvas *cv)
-{
-	const char *path = getenv("VACTIVITY_DUMP");
-	if (!path) return;
-	char tmp[600];
-	snprintf(tmp, sizeof tmp, "%.580s.new", path);
-	FILE *f = fopen(tmp, "wb");
-	if (!f) return;
-	fprintf(f, "P6\n%d %d\n255\n", cv->w, cv->h);
-	unsigned char *line = malloc((size_t)cv->w * 3);
-	for (int y = 0; line && y < cv->h; y++) {
-		const uint32_t *r = vk_row(cv, y);
-		for (int x = 0; x < cv->w; x++) { line[3 * x] = (unsigned char)(r[x] >> 16); line[3 * x + 1] = (unsigned char)(r[x] >> 8); line[3 * x + 2] = (unsigned char)r[x]; }
-		fwrite(line, 1, (size_t)cv->w * 3, f);
-	}
-	free(line);
-	fclose(f);
-	rename(tmp, path);
-}
-
 static void draw(struct vwin *wv, struct vk_canvas *cv)
 {
-	draw_pick(wv, cv);
-	dump_picture(cv);
-}
-
-static void draw_pick(struct vwin *wv, struct vk_canvas *cv)
-{
+	(void)wv;
+	drawn = 1;
+	if (!next_at) { next_at = vwin_picture_ms(); schedule_timer(win); }
 	vui_begin(&ui, cv);
-	if (scroll_only(wv, cv)) {
-		fast_pictures++;
-		vui_end(&ui);
-		if (check_scroll) {
-			struct vk_canvas t = { cv->w, cv->h, malloc((size_t)cv->w * cv->h * 4), 0 };
-			if (t.pix) {
-				vui_begin(&ui, &t);
-				draw_whole(&t);
-				int bad = 0, first = -1;
-				for (int y = 0; y < cv->h; y++)
-					if (memcmp(vk_row(cv, y), vk_row(&t, y), (size_t)cv->w * 4)) { if (first < 0) first = y; bad++; }
-				fprintf(stderr, "activity check: picture %ld scrolled to %d: %d rows differ%s%d (so far: %ld rows moved in, %ld rows sent)\n",
-				        fast_pictures, list_off, bad, bad ? ", the first " : "", bad ? first : 0, moved_rows, sent_rows);
-				free(t.pix);
-			}
-		}
-		return;
-	}
-	draw_whole(cv);
-}
-
-/* The whole window (vui_begin done). */
-static void draw_whole(struct vk_canvas *cv)
-{
-	int had_input = ui.had_input;
 	vk_fill(cv, C_BG);
 	int pad = S(&ui, LOOK_GROUP), x = pad, w = cv->w - 2 * pad, y = S(&ui, LOOK_TOP + LOOK_INSET);
 	vui_header(&ui, "Activity", 0);
@@ -1240,30 +1103,25 @@ static void draw_whole(struct vk_canvas *cv)
 	vui_scroll_begin(&ui, area, list_h, &list_off);
 	list_h = draw_list(c, area, w);
 	vui_scroll_end(&ui);
-	int ty, th;
-	thumb_of(area, list_h, list_off, &ty, &th);
-	draw_thumb(cv, area, ty, th);
+	if (list_h > area.h) {                                         /* the scroll bar */
+		int th = (int)((long long)area.h * area.h / list_h), ty = area.y + (int)((long long)list_off * area.h / list_h);
+		vk_rrect(cv, (float)(area.x + area.w - S(&ui, 6)), (float)(ty + S(&ui, 2)), (float)S(&ui, 4), (float)(th - S(&ui, 4)), (float)S(&ui, 2), C_OFF);
+	}
 	if (note[0]) vui_text(&ui, x, cv->h - note_h - S(&ui, 4), note_h, note, S(&ui, 13), confirm_key[0] ? C_TEXT : C_LIGHT, VK_REGULAR, w);
 	vui_end(&ui);
-	/* what the next picture may build on (a click may have changed what is shown: the picture after it is drawn whole) */
-	last.valid = 1; last.w = cv->w; last.h = cv->h; last.off = list_off; last.list_h = list_h; last.area = area; last.c = c; last.lw = w;
-	last.ty = ty; last.th = th; last.mx = ui.mx; last.my = ui.my;
-	full_due = had_input;
 }
 
 static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
-/* (not vui_scroll: scroll_only moves the list without telling vui where it is now, and draws next to nothing at its ends) */
-static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)x; (void)y; ui.scroll += dy; vwin_redraw(w); }
+static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 {
 	(void)w;
 	if ((mods & VW_CTRL) && code == KEY_W) { vwin_quit(win); return; }
-	full_due = 1;
 	if (code == KEY_F5 || ((mods & VW_CTRL) && code == KEY_R)) { next_at = vwin_now_ms(); schedule_timer(w); return; }
 	if (code == KEY_ESC && confirm_key[0]) { confirm_key[0] = 0; note[0] = 0; vwin_redraw(win); return; }
 	vui_key(&ui, code, ch, mods);
 }
-static void on_resized(struct vwin *w) { ui.s = w->scale; full_due = 1; }
+static void on_resized(struct vwin *w) { ui.s = w->scale; }
 static void on_timer(struct vwin *w)
 {
 	long long now = vwin_now_ms();
@@ -1271,15 +1129,18 @@ static void on_timer(struct vwin *w)
 	if (!confirm_key[0] && note[0] && note_until && now >= note_until) {
 		note[0] = 0;
 		note_until = 0;
-		full_due = 1;
 		vwin_redraw(w);
 	}
-	if (now >= next_at) {
-		sample();
-		int period = !w->kbd && interval_ms < BACKGROUND_INTERVAL_MS ? BACKGROUND_INTERVAL_MS : interval_ms;
-		next_at = now + period;
-		full_due = 1;                                              /* new numbers everywhere */
-		vwin_redraw(w);
+	if (next_at && now >= next_at) {
+		if (!drawn) next_at = 0;                                    /* nobody sees them: draw() asks for the next ones */
+		else {
+			int period = !w->kbd && interval_ms < BACKGROUND_INTERVAL_MS ? BACKGROUND_INTERVAL_MS : interval_ms;
+			int paused = now - (long long)(last_t * 1000) > 2 * period;
+			sample();
+			drawn = 0;
+			next_at = now + (paused && period > 500 ? 500 : period);                /* (after a pause the rates are of all that time: soon again) */
+			vwin_redraw(w);
+		}
 	}
 	schedule_timer(w);
 }
@@ -1292,7 +1153,6 @@ static void on_focus(struct vwin *w, int has)
 		next_at = earliest > now ? earliest : now;
 		schedule_timer(w);
 	}
-	full_due = 1;
 	vwin_redraw(w);
 }
 
@@ -1353,8 +1213,6 @@ int main(int argc, char **argv)
 	if (getenv("VACTIVITY_APPDIR")) app_dir = getenv("VACTIVITY_APPDIR");
 	if (getenv("VACTIVITY_MEMINFO")) meminfo_file = getenv("VACTIVITY_MEMINFO");
 	if (getenv("VACTIVITY_INTERVAL_MS")) interval_ms = atoi(getenv("VACTIVITY_INTERVAL_MS")) > 0 ? atoi(getenv("VACTIVITY_INTERVAL_MS")) : INTERVAL_MS;
-	force_full = getenv("VACTIVITY_FULL") != NULL;
-	check_scroll = getenv("VACTIVITY_CHECK") != NULL;
 	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
 	if (ncpu < 1) ncpu = 1;
 	hz = sysconf(_SC_CLK_TCK);
@@ -1376,6 +1234,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Activity", "activity", LOOK_WIDTH(640), 640, 620, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	sample();
 	next_at = vwin_now_ms() + 500;                     /* the first rates after half a second, then every 2 s */
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;
