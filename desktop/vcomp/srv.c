@@ -413,7 +413,7 @@ static int panels_show(const struct srv *s, const struct window *w)
 
 static int window_hidden(struct srv *s, struct window *w)
 {
-	if (!w->mapped || w->minimized || !w->surf || !surface_has_picture(w->surf) || srv_client_ours(w->surf->client)) return 0;
+	if (!w->mapped || w->minimized || !w->surf || !surface_has_picture(w->surf)) return 0;
 	int sc = s->out.scale;
 	struct rect c = window_content_rect(w);
 	struct rect left[32] = { { c.x * sc, c.y * sc, c.w * sc, c.h * sc } };
@@ -453,7 +453,10 @@ void srv_covered_tick(struct srv *s)
 		int h = window_hidden(s, w);
 		if (h && !w->covered) w->covered_at = now;
 		w->covered = h;
-		int tell = h && (uint32_t)(now - w->covered_at) >= COVER_SUSPEND_MS;
+		int hid = h && (uint32_t)(now - w->covered_at) >= COVER_SUSPEND_MS;
+		/* Our own apps are not told (they would let their picture go, and draw it whole again): they stop by themselves
+		   when a callback does not come (vwin.c). */
+		int ours = w->surf && srv_client_ours(w->surf->client), tell = hid && !ours;
 		int v6 = w->res && w->xs && wl_resource_get_version(w->res) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION;
 		if (tell != w->cover_suspended) {
 			w->cover_suspended = tell;
@@ -463,7 +466,7 @@ void srv_covered_tick(struct srv *s)
 				if (tell && w->xs->nserials) w->cover_serial = w->xs->serials[w->xs->nserials - 1];
 			}
 		}
-		int quiet = tell && (!v6 || !w->cover_serial || !serial_pending(w->xs, w->cover_serial));
+		int quiet = ours ? hid : tell && (!v6 || !w->cover_serial || !serial_pending(w->xs, w->cover_serial));
 		if (w->cover_quiet && !quiet) w->uncovered_at = now ? now : 1;
 		w->cover_quiet = quiet;
 	}
@@ -475,7 +478,7 @@ long srv_covered_next_ms(struct srv *s, uint32_t now)
 	long best = -1;
 	struct window *w;
 	wl_list_for_each(w, &s->windows, link) {
-		if (!w->covered || w->cover_suspended) continue;
+		if (!w->covered || w->cover_suspended || w->cover_quiet) continue;
 		long d = (long)COVER_SUSPEND_MS - (long)(uint32_t)(now - w->covered_at);
 		if (d < 0) d = 0;
 		if (best < 0 || d < best) best = d;

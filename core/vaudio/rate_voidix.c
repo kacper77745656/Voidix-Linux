@@ -26,6 +26,7 @@
 #define BETA       12.26                 /* Kaiser window for 120 dB */
 
 typedef float vec __attribute__((vector_size(16), aligned(4), may_alias));
+typedef float wide __attribute__((vector_size(32), aligned(4), may_alias));
 
 struct rate {
 	unsigned channels, in, out;          /* the period ratio, reduced */
@@ -116,15 +117,32 @@ static void rate_reset(void *obj)
 	if (r->limited) limit_reset(&r->limit, r->channels, r->rate);
 }
 
-static float filter(const float *h, const float *x, unsigned taps)
+/* The filter h over one channel (y NULL), or over two that go through together. */
+static inline void filter(const float *h, const float *x, const float *y, unsigned taps, float *out)
 {
-	vec a = { 0 }, b = { 0 };
-	for (unsigned k = 0; k < taps; k += 8) {
-		a += *(const vec *)(h + k) * *(const vec *)(x + k);
-		b += *(const vec *)(h + k + 4) * *(const vec *)(x + k + 4);
+#ifdef __AVX__
+	if (y) {
+		wide a = { 0 }, b = { 0 };
+		for (unsigned k = 0; k < taps; k += 8) {
+			wide w = *(const wide *)(h + k);
+			a += w * *(const wide *)(x + k);
+			b += w * *(const wide *)(y + k);
+		}
+		out[0] = a[0] + a[4] + (a[1] + a[5]) + (a[2] + a[6]) + (a[3] + a[7]);
+		out[1] = b[0] + b[4] + (b[1] + b[5]) + (b[2] + b[6]) + (b[3] + b[7]);
+		return;
 	}
-	a += b;
-	return a[0] + a[1] + a[2] + a[3];
+#endif
+	for (int c = 0; c < (y ? 2 : 1); c++) {
+		vec a = { 0 }, b = { 0 };
+		for (unsigned k = 0; k < taps; k += 8) {
+			a += *(const vec *)(h + k) * *(const vec *)(x + k);
+			b += *(const vec *)(h + k + 4) * *(const vec *)(x + k + 4);
+		}
+		a += b;
+		out[c] = a[0] + a[1] + a[2] + a[3];
+		x = y;
+	}
 }
 
 static int32_t whole(double v)
@@ -144,25 +162,31 @@ static void rate_convert(void *obj, const snd_pcm_channel_area_t *dst_areas, snd
 		const snd_pcm_channel_area_t *s = src_areas + c;
 		const char *in = (const char *)s->addr + (s->first + s->step * src_offset) / 8;
 		for (unsigned i = 0; i < src_frames; i++) line[old + i] = (float)*(const int32_t *)(in + (size_t)i * (s->step / 8));
+	}
+	for (unsigned c = 0; c < r->channels; c += 2) {                 /* two channels go through together */
+		float *line = r->line + c * r->stride;
+		int pair = c + 1 < r->channels;
 		unsigned at = 0, phase = 0;                             /* position in the input: at + phase / r->out */
 		for (unsigned i = 0; i < dst_frames; i++) {
-			const float *x = line + (at < src_frames ? at : src_frames - 1);
-			float v;
-			if (!r->between) v = filter(r->table + (size_t)phase * r->taps, x, r->taps);
+			const float *x = line + (at < src_frames ? at : src_frames - 1), *y = pair ? x + r->stride : NULL;
+			float v[2];
+			if (!r->between) filter(r->table + (size_t)phase * r->taps, x, y, r->taps, v);
 			else {
 				double p = (double)phase * r->phases / r->out;
 				unsigned q = (unsigned)p;
 				const float *h = r->table + (size_t)q * r->taps;
-				float lo = filter(h, x, r->taps), hi = filter(h + r->taps, x, r->taps);
-				v = lo + (hi - lo) * (float)(p - q);
+				float hi[2];
+				filter(h, x, y, r->taps, v);
+				filter(h + r->taps, x, y, r->taps, hi);
+				for (int k = 0; k <= pair; k++) v[k] += (hi[k] - v[k]) * (float)(p - q);
 			}
-			r->mix[(size_t)i * r->channels + c] = v * (1 / 2147483648.);
+			for (int k = 0; k <= pair; k++) r->mix[(size_t)i * r->channels + c + k] = v[k] * (1 / 2147483648.);
 			phase += r->in;
 			at += phase / r->out;
 			phase %= r->out;
 		}
-		memmove(line, line + src_frames, sizeof(float) * old);
 	}
+	for (unsigned c = 0; c < r->channels; c++) memmove(r->line + c * r->stride, r->line + c * r->stride + src_frames, sizeof(float) * old);
 	if (r->limited) limit_run(&r->limit, r->mix, dst_frames);
 	for (unsigned c = 0; c < r->channels; c++) {
 		const snd_pcm_channel_area_t *d = dst_areas + c;
