@@ -22,7 +22,7 @@ run() { # NAME APP SCRIPT (with \n between lines; @ is the test folder)
 	rm -f $T/sock/wayland-0*
 	HH_GPU_TEX=1 HH_SCALE=2 $HH $T/sock /usr/share/fonts/inter $T/$1.s 2880 1800 > $T/$1.log 2>&1 & HP=$!
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -S $T/sock/wayland-0 ] && break; sleep 0.1; done
-	env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 HOME=$T/home timeout 20 $VA/v$2 > $T/$1.app.log 2>&1 & AP=$!
+	env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 HOME=$T/home VWIN_CHECK=1 timeout 20 $VA/v$2 > $T/$1.app.log 2>&1 & AP=$!
 	wait $HP; wait $AP 2> /dev/null
 }
 rows() { sed -n "s/^hh: texrows $2 //p" $T/$1.log; }
@@ -61,7 +61,7 @@ few writer2 hover 600
 same writer2 "toolbar hovers"
 
 # ---- Database: hovers, then the search field's caret ------------------------------------------------------------------------
-run database database '2300 move 700 500\n2400 texrows start\n2500 move 220 208\n2600 move 617 95\n2700 move 809 95\n2800 move 220 283\n2900 move 700 500\n3100 texrows hover\n3200 rshot @/database-a.ppm\n3300 key 88\n3500 texrows full\n3600 rshot @/database-b.ppm\n3700 click 935 807\n3900 texrows start2\n4900 texrows blink\n5000 rshot @/database-c.ppm\n5050 key 88\n5200 texrows full2\n5250 rshot @/database-d.ppm\n5300 quit\n'
+run database database '2300 move 700 500\n2400 texrows start\n2500 move 160 221\n2600 move 425 113\n2700 move 573 130\n2800 move 160 299\n2900 move 700 500\n3100 texrows hover\n3200 rshot @/database-a.ppm\n3300 key 88\n3500 texrows full\n3600 rshot @/database-b.ppm\n3700 click 1190 804\n3900 texrows start2\n4900 texrows blink\n5000 rshot @/database-c.ppm\n5050 key 88\n5200 texrows full2\n5250 rshot @/database-d.ppm\n5300 quit\n'
 few database hover 1200
 same database "hovers"
 few database blink 200 2
@@ -69,12 +69,15 @@ r=$(rows database full2)
 [ "$r" = 0 ] && cmp -s $T/database-c.ppm $T/database-d.ppm && ok "database: the search field's blinks: a whole picture is the same as the one made of parts" || bad "database: the search field's blinks: rows sent '$r'"
 
 # ---- Spreadsheet: hovers; the filter field's caret stays lit ----------------------------------------------------------------
-run spreadsheet spreadsheet '2300 move 700 500\n2400 texrows start\n2500 move 341 95\n2600 move 379 95\n2700 move 1084 95\n2800 move 700 500\n3000 texrows hover\n3100 rshot @/spreadsheet-a.ppm\n3200 key 88\n3400 texrows full\n3500 rshot @/spreadsheet-b.ppm\n3600 click 988 95\n3900 texrows start2\n5000 texrows still\n5100 quit\n'
-few spreadsheet hover 600
+run spreadsheet spreadsheet '2300 move 700 500\n2400 texrows start\n2500 move 205 131\n2600 move 205 166\n2700 move 745 131\n2800 move 700 500\n3000 texrows hover\n3100 rshot @/spreadsheet-a.ppm\n3200 key 88\n3400 texrows full\n3500 rshot @/spreadsheet-b.ppm\n3600 click 841 145\n3900 texrows start2\n5000 texrows still\n5100 quit\n'
+few spreadsheet hover 1200
 same spreadsheet "hovers"
 r=$(rows spreadsheet still)
 [ "$r" = 0 ] && ok "spreadsheet: the filter field's caret does not blink (nothing sent for 1.1 s)" || bad "spreadsheet: rows sent while nothing happened: '$r'"
 
+# (2026-12-26: these apps draw by way of vkit/vk_page now, where a key that changes nothing draws nothing: VWIN_CHECK compares every
+# picture with one drawn whole)
+grep -l WRONG $T/*.app.log && bad "a picture made of parts is not the whole one: $(grep -h WRONG $T/*.app.log | head -1)" || ok "every picture is the same as one drawn whole"
 grep -l "ERROR: AddressSanitizer\|runtime error" $T/*.app.log > /dev/null 2>&1 && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]

@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS pinch SCALE" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS clipfile FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS pinch SCALE" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <errno.h>
@@ -319,6 +319,13 @@ static void run_step(struct step *st)
 	if (!strcmp(st->cmd, "shot")) shot(st->arg);
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
+	else if (!strcmp(st->cmd, "clipfile")) {            /* the same with a file's text, for a long one */
+		FILE *f = fopen(st->arg, "r");
+		char *b = calloc(1, 1 << 24);
+		if (f && b && fread(b, 1, (1 << 24) - 1, f) > 0) cliptext(b);
+		if (f) fclose(f);
+		free(b);
+	}
 	else if (!strcmp(st->cmd, "info")) info();
 	else if (!strcmp(st->cmd, "screen")) {
 		int active = atoi(st->arg);

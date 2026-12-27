@@ -63,6 +63,7 @@ struct vwin {
 };
 
 long long vwin_now_ms(void);
+long long vwin_picture_ms(void);  /* the time of the picture being made, the same in all runs of ops->draw for it (else: now) */
 /* Open the window and show it (returns NULL and prints why if the compositor cannot be reached). */
 struct vwin *vwin_create(const char *title, const char *app_id, int logical_w, int logical_h, int min_w, int min_h,
                          const struct vwin_ops *ops, void *user);
@@ -76,6 +77,13 @@ void vwin_drag_deliver(struct vwin *w, uint32_t token, const char *app, const ch
 void vwin_quit(struct vwin *w);
 void vwin_next_frame(struct vwin *w);             /* one redraw at the compositor's pace, called inside draw */
 void vwin_redraw(struct vwin *w);                  /* ask for a new picture (made soon, never more than one per loop turn) */
+/* For an app whose draw call paints its whole picture with vkit's calls every time (2026-12-26): only what changed is drawn,
+   checked and sent (vkit/vk_page.h). ops->draw is run more than once for a picture: first only to see what changed, again when
+   it handled a click or a key and asked for a new picture, and then to draw. So it must draw the same when it is run again
+   (what moves by itself goes by vwin_picture_ms), and pixels it writes itself must be noted (vk_note). Such an app does not use
+   fresh, vwin_touched and vwin_moved. For tests: VWIN_CHECK=1 compares every picture with one drawn whole, 2 also says what was
+   drawn; VWIN_WHOLE=1 draws whole pictures. */
+void vwin_page(struct vwin *w);
 /* Ask for a picture in which only rows y0 .. y1 - 1 (physical px) can look different (a hover, a caret blink): the draw
    call runs as always, but its canvas lets only those rows be drawn into (vk_canvas's clip; the rest still shows the last
    picture), and only they are looked at and sent. Several requests before the picture: the rows from the first to the last
@@ -99,10 +107,16 @@ void vwin_moved(struct vwin *w, int y, int h, int dy);
    When it returns 0, or anything else asked for a picture as well, a whole one is made. */
 void vwin_redraw_moving(struct vwin *w);
 void vwin_touched_box(struct vwin *w, int x, int y, int bw, int bh);
+/* For something that moves over what draw() shows (a playhead). draw() does not draw it but calls vwin_on_top: ops->moving is
+   called once that picture is finished, to put it on top. ops->moving calls vwin_cover for its box before drawing it: what is
+   there now is kept, and is back before the next picture of any kind. The box counts as touched. Two at a time. */
+void vwin_on_top(struct vwin *w);
+void vwin_cover(struct vwin *w, int x, int y, int bw, int bh);
 void vwin_wake_at(struct vwin *w, long long ms);   /* call ops->timer at this time (vwin_now_ms), 0 cancels */
 void vwin_wake_sooner(struct vwin *w, long long ms);   /* the same, unless a time before `ms` is already set */
 int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *w, int fd, void *ud), void *ud);   /* readable */
 void vwin_unwatch_fd(struct vwin *w, int fd);
+void vwin_watch_out(struct vwin *w, int fd, int on);     /* a watched fd: call back also when it can be written to */
 void vwin_set_title(struct vwin *w, const char *title);
 /* The look Settings chose (vcomp/look.h): read when the window is made and again whenever Settings writes it (inotify on its
    folder, LOOK_DIR, or VWIN_LOOK_DIR for tests; a change counts up look_gen and asks for a whole picture). */

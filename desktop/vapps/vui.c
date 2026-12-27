@@ -1,6 +1,7 @@
 /* vui: see vui.h. */
 #define _GNU_SOURCE
 #include "vui.h"
+#include "../vkit/vk_page.h"
 #include "look.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
@@ -213,13 +214,13 @@ void vui_end(struct vui *ui)
 
 int vui_caret_on(long long since)
 {
-	long long e = vwin_now_ms() - since;
+	long long e = vwin_picture_ms() - since;
 	return e < 0 || e >= BLINK_FOR_MS || (e / BLINK_MS) % 2 == 0;
 }
 
 long long vui_caret_next(long long since)
 {
-	long long e = vwin_now_ms() - since;
+	long long e = vwin_picture_ms() - since;
 	if (e < 0 || e >= BLINK_FOR_MS) return 0;
 	return since + (e / BLINK_MS + 1) * BLINK_MS;
 }
@@ -284,7 +285,7 @@ int vui_text(struct vui *ui, int x, int y, int h, const char *text, int px, uint
 	/* Wholly above or below the picture being drawn (a long scrolled list): nothing would land, so the text is not even
 	   shaped (2026-11-22: Activity shaped every row of its list for every picture). A letter stays within its size of its box. */
 	int top = VY(ui, y);
-	if (top + h + px <= vk_top(ui->cv) || top - px >= vk_bottom(ui->cv)) return 0;
+	if (!vk_shows(ui->cv, top - px, top + h + px)) return 0;
 	return vk_text(ui->cv, ui->font, weight, px, VX(ui, x), top, h, text, col, maxw);
 }
 
@@ -722,7 +723,7 @@ static int recoil(struct vui *ui, int excess, int moved)
 		ui->recoil.peak = 0;
 		return 0;
 	}
-	int shift = look_rebound(&ui->recoil, vwin_now_ms(), duration, excess, S(ui, LOOK_INSET));
+	int shift = look_rebound(&ui->recoil, vwin_picture_ms(), duration, excess, S(ui, LOOK_INSET));
 	if (shift) vwin_next_frame(ui->win);
 	return shift;
 }
@@ -746,12 +747,12 @@ void vui_scroll_begin(struct vui *ui, struct vui_rect r, int content_h, int *off
 	int x1 = sx + r.w < x0 ? x0 : sx + r.w > w->w ? w->w : sx + r.w, y1 = sy + r.h < y0 ? y0 : sy + r.h > w->h ? w->h : sy + r.h;
 	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	ui->area = (struct vk_canvas){ x1 - x0, y1 - y0, vk_row(w, y0) + x0, w->stride ? w->stride : w->w,
-	                               w->clip_on, w->clip_y0 - y0, w->clip_y1 - y0 };
+	ui->area = vk_part_of(w, (struct vk_clip){ x0, y0, x1, y1 });
 	ui->cv = &ui->area;
 	ui->ox += x0;
 	ui->oy += y0 - ui->shy;
 	ui->shy = shift - *offset;
+	vk_page_area(&ui->area, -ui->shy);
 	ui->clip = r;
 	ui->clip_on = 1;
 }
@@ -767,8 +768,7 @@ void vui_scroll_part(struct vui *ui, struct vui_rect r, int y0, int y1, int offs
 	if (bot < top) bot = top;
 	ui->saved_ptr = w;
 	ui->saved_ox = ui->ox; ui->saved_oy = ui->oy; ui->saved_shy = ui->shy;
-	ui->area = (struct vk_canvas){ x1 - x0, bot - top, vk_row(w, top) + x0, w->stride ? w->stride : w->w,
-	                               w->clip_on, w->clip_y0 - top, w->clip_y1 - top };
+	ui->area = vk_part_of(w, (struct vk_clip){ x0, top, x1, bot });
 	ui->cv = &ui->area;
 	ui->ox += x0;
 	ui->oy += top - ui->shy;

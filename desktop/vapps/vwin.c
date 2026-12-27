@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "vwin.h"
 #include "../vkit/vk_dmg.h"
+#include "../vkit/vk_page.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -32,7 +33,7 @@ struct buf {
 	struct vk_dmg dmg;              /* numbers for the rows and tiles of the picture last given to the compositor (vkit/vk_dmg.c) */
 };
 
-struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; };
+struct watch { int fd; void (*cb)(struct vwin *, int, void *); void *ud; short out; };      /* out: POLLOUT, or 0 */
 
 struct priv {
 	struct voidix_drop_v1 *drop;
@@ -92,8 +93,21 @@ struct priv {
 	int part, part_y0, part_y1;       /* a picture is asked for in which only these rows change (vwin_redraw_rows); `dirty`
 	                                     (a whole picture) wins */
 	int moving;                       /* a picture by ops->moving is asked for (either of the two above wins) */
+	struct wl_callback *seen;         /* the compositor says when a picture has been on the screen. Until then the window may lie
+	                                     under others, or the screen is off: do_draw waits. Asked for twice a second at most */
+	long long seen_asked;
+	int shown_again;                  /* the compositor let its copy of the picture go: it shows the window when a new one comes */
+	struct vk_page *page;             /* the picture is drawn only where it changed (vwin_page); NULL: as before 2026-12-26 */
+	int once_more;                    /* a run of the app's drawing left something else than the one before it (draw_page) */
+	int check;                        /* VWIN_CHECK: compare such a picture with a whole one (2: also say what was drawn) */
+	int whole;                        /* VWIN_WHOLE, for tests: every picture is drawn, looked at and sent whole */
 	struct vk_box box[16];            /* what it drew (vwin_touched_box) */
 	int nbox;
+	int on_top;                       /* ops->moving comes after this picture (vwin_on_top) */
+	struct { struct vk_box b; uint32_t *pix; size_t room; } cover[2];      /* what lies under the things on top (vwin_cover) */
+	int ncover;
+	struct vk_box bare[4];            /* where the last picture had such things */
+	int nbare;
 	long long part_at;                /* the same at a time (vwin_redraw_rows_at: a caret's next blink), these rows: */
 	int part_at_y0, part_at_y1;
 	struct look look;                 /* vwin_look */
@@ -113,6 +127,9 @@ long long vwin_now_ms(void)
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
+
+static long long picture_ms;
+long long vwin_picture_ms(void) { return picture_ms ? picture_ms : vwin_now_ms(); }
 
 /* ---- pictures ---------------------------------------------------------------------------------------------------------- */
 
@@ -145,6 +162,8 @@ static int buf_make(struct priv *p, struct buf *b, int w, int h)
 	close(fd);
 	wl_buffer_add_listener(b->b, &buf_listener, p);
 	b->map = map; b->size = size; b->w = w; b->h = h; b->busy = 0;
+	if (p->page) vk_page_forget(p->page);
+	p->ncover = p->nbare = 0;
 	return 0;
 }
 
@@ -184,20 +203,66 @@ static void frame_ready(void *data, struct wl_callback *cb, uint32_t time)
 
 void vwin_redraw_moving(struct vwin *w) { struct priv *p = w->priv; p->moving = 1; p->draw_tried = 0; }
 
+/* b added to the n boxes that are sent. vcomp takes 16: after that the last one grows. */
+static int add_box(struct vk_box *box, int n, struct vk_box b)
+{
+	if (n < 16) { box[n] = b; return n + 1; }
+	struct vk_box *l = &box[15];
+	int x1 = l->x + l->w > b.x + b.w ? l->x + l->w : b.x + b.w, y1 = l->y + l->h > b.y + b.h ? l->y + l->h : b.y + b.h;
+	if (b.x < l->x) l->x = b.x;
+	if (b.y < l->y) l->y = b.y;
+	l->w = x1 - l->x; l->h = y1 - l->y;
+	return n;
+}
+
 void vwin_touched_box(struct vwin *w, int x, int y, int bw, int bh)
 {
 	struct priv *p = w->priv;
-	int x1 = x + bw < w->w ? x + bw : w->w, y1 = y + bh < w->h ? y + bh : w->h;
-	if (x < 0) x = 0;
-	if (y < 0) y = 0;
-	if (x1 <= x || y1 <= y) return;
-	if (p->nbox < 16) { p->box[p->nbox++] = (struct vk_box){ x, y, x1 - x, y1 - y }; return; }
-	struct vk_box *b = &p->box[15];                             /* (too many: the last one grows) */
-	int ox1 = b->x + b->w, oy1 = b->y + b->h;
-	if (x < b->x) b->x = x;
-	if (y < b->y) b->y = y;
-	b->w = (x1 > ox1 ? x1 : ox1) - b->x;
-	b->h = (y1 > oy1 ? y1 : oy1) - b->y;
+	struct vk_clip r = vk_cut((struct vk_clip){ x, y, x + bw, y + bh }, (struct vk_clip){ 0, 0, w->w, w->h });
+	if (r.x0 < r.x1 && r.y0 < r.y1) p->nbox = add_box(p->box, p->nbox, (struct vk_box){ r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 });
+}
+
+void vwin_on_top(struct vwin *w) { struct priv *p = w->priv; p->on_top = 1; }
+
+void vwin_cover(struct vwin *w, int x, int y, int bw, int bh)
+{
+	struct priv *p = w->priv;
+	struct vk_clip r = vk_cut((struct vk_clip){ x, y, x + bw, y + bh }, (struct vk_clip){ 0, 0, w->w, w->h });
+	if (r.x0 >= r.x1 || r.y0 >= r.y1) return;
+	size_t cw = (size_t)(r.x1 - r.x0), need = cw * (size_t)(r.y1 - r.y0);
+	uint32_t *to = NULL;
+	if (p->ncover < 2) {
+		if (need > p->cover[p->ncover].room) {
+			uint32_t *n = realloc(p->cover[p->ncover].pix, need * 4);
+			if (n) { p->cover[p->ncover].pix = n; p->cover[p->ncover].room = need; }
+		}
+		if (need <= p->cover[p->ncover].room) to = p->cover[p->ncover].pix;
+	}
+	if (!to) { p->dirty = 1; if (p->page) vk_page_forget(p->page); return; }      /* (not kept: the next picture is a whole one) */
+	const uint32_t *from = p->buf.map;
+	for (int j = r.y0; j < r.y1; j++) memcpy(to + (size_t)(j - r.y0) * cw, from + (size_t)j * (size_t)w->w + r.x0, cw * 4);
+	p->cover[p->ncover++].b = (struct vk_box){ r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 };
+}
+
+/* The picture as the app's drawing left it: what the things on top cover is put back. */
+static void uncover(struct priv *p)
+{
+	uint32_t *to = p->buf.map;
+	while (p->ncover) {                              /* (the last one first: it may lie on another) */
+		p->ncover--;
+		struct vk_box b = p->cover[p->ncover].b;
+		if (p->nbare < 4) p->bare[p->nbare++] = b;
+		for (int j = 0; j < b.h; j++)
+			memcpy(to + (size_t)(b.y + j) * (size_t)p->buf.w + b.x, p->cover[p->ncover].pix + (size_t)j * (size_t)b.w, (size_t)b.w * 4);
+	}
+}
+
+/* Where the things on top were and are. */
+static int add_covers(const struct priv *p, struct vk_box *box, int n)
+{
+	for (int i = 0; i < p->nbare; i++) n = add_box(box, n, p->bare[i]);
+	for (int i = 0; i < p->ncover; i++) n = add_box(box, n, p->cover[i].b);
+	return n;
 }
 
 void vwin_next_frame(struct vwin *w)
@@ -212,6 +277,24 @@ void vwin_next_frame(struct vwin *w)
 	}
 }
 
+static void seen_done(void *data, struct wl_callback *cb, uint32_t time)
+{
+	struct priv *p = data;
+	(void)time;
+	wl_callback_destroy(cb);
+	p->seen = NULL;
+	p->draw_tried = 0;                              /* (what waited for it is drawn now) */
+}
+
+static void ask_seen(struct priv *p)
+{
+	static const struct wl_callback_listener listener = { seen_done };
+	long long now = vwin_now_ms();
+	if (p->seen || now - p->seen_asked < 500 || !(p->seen = wl_surface_frame(p->surf))) return;
+	p->seen_asked = now;
+	wl_callback_add_listener(p->seen, &listener, p);
+}
+
 /* The picture given to the compositor: n boxes of it changed (-1: all of it). */
 static void send_picture(struct priv *p, const struct vk_box *box, int n)
 {
@@ -222,6 +305,7 @@ static void send_picture(struct priv *p, const struct vk_box *box, int n)
 		if (callback) wl_surface_commit(p->surf); /* two frames can round to the same pixel */
 		return;
 	}
+	ask_seen(p);
 	wl_surface_set_buffer_scale(p->surf, w->scale);
 	wl_surface_attach(p->surf, p->buf.b, 0, 0);
 	if (mv) voidix_scroll_v1_moved(p->scroll, p->surf, p->mv_y, p->mv_h, p->mv_dy);
@@ -229,6 +313,7 @@ static void send_picture(struct priv *p, const struct vk_box *box, int n)
 	else for (int i = 0; i < n; i++) wl_surface_damage_buffer(p->surf, box[i].x, box[i].y, box[i].w, box[i].h);
 	wl_surface_commit(p->surf);
 	p->buf.busy = 1;
+	p->shown_again = 0;
 }
 
 /* A picture of only what moves by itself. 0: a whole one is wanted. */
@@ -239,7 +324,12 @@ static int draw_moving(struct priv *p, struct vk_canvas *cv)
 	p->moving = 0;
 	p->nbox = 0;
 	p->mv_set = 0;
-	if (!w->ops->moving || !b->dmg.known || p->highlight || p->clear_highlight || !w->ops->moving(w, cv) || p->dirty) return 0;
+	if (!w->ops->moving || !(p->page ? p->page->known : b->dmg.known) || p->highlight || p->clear_highlight) return 0;
+	int all = w->ops->moving(w, cv);
+	for (int i = 0; p->page && i < p->nbox; i++) vk_page_forget_box(p->page, p->box[i]);
+	if (!all || p->dirty) { uncover(p); return 0; }
+	p->nbox = add_covers(p, p->box, p->nbox);
+	if (p->page) { send_picture(p, p->box, p->nbox); return 1; }
 	int rows[16][2];
 	struct vk_box unused[16];
 	for (int i = 0; i < p->nbox; i++) { rows[i][0] = p->box[i].y; rows[i][1] = p->box[i].y + p->box[i].h; }
@@ -248,11 +338,127 @@ static int draw_moving(struct priv *p, struct vk_canvas *cv)
 	return 1;
 }
 
+static void run_draw(struct priv *p, struct vk_canvas *cv)
+{
+	struct vwin *w = p->pub;
+	p->on_top = 0;
+	if (w->ops->draw) w->ops->draw(w, cv);
+	if (!p->highlight) return;
+	int d = 3 * w->scale;
+	vk_rrect_border(cv, d, d, w->w-2*d, w->h-2*d, 10*w->scale, 2*w->scale, 0, VK_RGB(p->look.accent));
+}
+
+/* What draw() left for ops->moving, on the finished picture. */
+static int put_on_top(struct priv *p, struct vk_canvas *cv)
+{
+	struct vk_canvas plain = *cv;
+	p->nbox = 0;
+	if (!p->on_top || !p->pub->ops->moving) return 0;
+	p->on_top = 0;
+	plain.page = NULL;
+	return p->pub->ops->moving(p->pub, &plain);
+}
+
+static void ask_drop(struct priv *p)
+{
+	struct vwin *w = p->pub;
+	if (!p->drop || !w->ops->drop) return;
+	int empty = w->ops->drop(w, NULL);
+	if (empty != p->drop_empty) voidix_drop_v1_ready(p->drop, empty);
+	p->drop_empty = empty;
+}
+
+/* VWIN_CHECK (tests/vcomp-headless/page.sh): is the picture what the app draws on an empty one? */
+/* Something else may have come in between the two drawings (another thread's result): then it is drawn the page's way again,
+   and only what is still different is wrong. 1: that was so, the whole window is to be sent. */
+static int check_page(struct priv *p, int n, const struct vk_move *mv)
+{
+	struct vwin *w = p->pub;
+	struct vk_canvas cv = { w->w, w->h, calloc((size_t)w->w * w->h, 4) }, own = { w->w, w->h, p->buf.map };
+	int again = 0;
+	while (cv.pix) {
+		run_draw(p, &cv);
+		const uint32_t *a = p->buf.map, *b = cv.pix;
+		int x0 = w->w, y0 = w->h, x1 = 0, y1 = 0;
+		for (int y = 0; y < w->h; y++)
+			for (int x = 0; x < w->w; x++, a++, b++)
+				if ((*a ^ *b) & 0xffffff) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; y1 = y + 1; }
+		struct vk_box box[16];
+		struct vk_move m;
+		if (!y1) break;
+		if (++again < 3 && !vk_page_note(p->page, &own)) {
+			run_draw(p, &own);
+			int k = vk_page_changes(p->page, 0, box, 16, &m);
+			if (k) { vk_page_draw(p->page, &own); run_draw(p, &own); vk_page_end(p->page); continue; }
+		}
+		fprintf(stderr, "vwin check: WRONG at %d,%d %dx%d (%d boxes, moved %d)\n", x0, y0, x1 - x0, y1 - y0, n, mv->dy);
+		break;
+	}
+	free(cv.pix);
+	return again > 0;
+}
+
+/* A picture by way of vkit/vk_page.h: the app's drawing is run to see what changed, and again to draw that. A click or a key
+   that changes what the app shows while it draws (vui handles them there) needs no picture of its own in between: the
+   drawing is run again before anything is drawn. */
+static void draw_page(struct priv *p)
+{
+	struct vwin *w = p->pub;
+	struct vk_page *g = p->page;
+	struct vk_canvas cv = { w->w, w->h, p->buf.map };
+	struct vk_box box[16];
+	struct vk_move mv;
+	if (p->moving && !p->dirty && !p->part && draw_moving(p, &cv)) return;
+	w->fresh = 0;
+	for (int run = 0; run < 3; run++) {
+		p->dirty = p->part = p->moving = 0;
+		p->part_at = 0;
+		picture_ms = vwin_now_ms();
+		if (vk_page_note(g, &cv)) { vk_page_free(g); p->page = NULL; p->dirty = 1; break; }      /* (no memory: the old way) */
+		run_draw(p, &cv);
+		if (!p->dirty || p->quit) break;
+	}
+	p->clear_highlight = 0;
+	ask_drop(p);
+	if (!p->page || p->quit) { picture_ms = 0; return; }
+	int n = vk_page_changes(g, p->scroll != NULL, box, 16, &mv);
+	if (mv.dy) vk_page_move(g, &cv, &mv);
+	if (n) {
+		vk_page_draw(g, &cv);
+		run_draw(p, &cv);
+		int other = vk_page_end(g);
+		if (other && !p->once_more) p->dirty = 1;       /* (it is asked for once, so that a drawing that is never twice the same does not go on for ever) */
+		p->once_more = other;
+	}
+	if (p->check > 1) {
+		long px = 0;
+		for (int i = 0; i < n; i++) px += (long)box[i].w * box[i].h;
+		fprintf(stderr, "vwin check: %d boxes, %ld pixels, moved %d\n", n, px, mv.dy);
+		for (int i = 0; p->check > 2 && i < n; i++) fprintf(stderr, "  %d,%d %dx%d\n", box[i].x, box[i].y, box[i].w, box[i].h);
+	}
+	int on_top = p->on_top;
+	if (p->check && check_page(p, n, &mv)) { box[0] = (struct vk_box){ 0, 0, w->w, w->h }; n = 1; }
+	p->on_top = on_top;
+	picture_ms = 0;
+	p->mv_set = mv.dy != 0;
+	if (mv.dy) {                                    /* vcomp moves whole rows: what lies beside the area is sent again */
+		p->mv_y = mv.r.y0; p->mv_h = mv.r.y1 - mv.r.y0; p->mv_dy = mv.dy;
+		if (mv.r.x0 > 0) box[n++] = (struct vk_box){ 0, p->mv_y, mv.r.x0, p->mv_h };
+		if (mv.r.x1 < w->w) box[n++] = (struct vk_box){ mv.r.x1, p->mv_y, w->w - mv.r.x1, p->mv_h };
+	}
+	if (put_on_top(p, &cv)) for (int i = 0; i < p->nbox; i++) vk_page_forget_box(g, p->box[i]);
+	for (int i = 0; i < p->nbox; i++) n = add_box(box, n, p->box[i]);
+	send_picture(p, box, add_covers(p, box, n));
+}
+
 static void do_draw(struct priv *p)
 {
 	struct vwin *w = p->pub;
 	if (!p->configured || !w->w || !w->h) return;
 	if (p->suspended) return;                       /* (still asked for: made when the window can be seen again) */
+	/* The same while the last one waits to be shown; not for what someone does in the active window, nor for a new size. */
+	if ((p->seen || (p->frame && !p->frame_pending)) && !(w->active && (p->dirty || p->part)) &&
+	    p->buf.b && p->buf.w == w->w && p->buf.h == w->h && !p->shown_again) return;
 	/* One buffer is enough (review 2026-11; there were two, each the size of the window: 21 MB for a full-screen one): the
 	   compositor copies a shared-memory picture when it is committed and gives the buffer back at once, so it is free again
 	   by the time the next picture is due. If it is not (the compositor has not got to the commit yet), the picture is made
@@ -261,8 +467,12 @@ static void do_draw(struct priv *p)
 	if (b->busy) return;
 	if (b->b && (b->w != w->w || b->h != w->h)) buf_free(b);
 	if (!b->b && buf_make(p, b, w->w, w->h)) return;
+	p->nbare = 0;
+	uncover(p);
+	if (p->page) { draw_page(p); return; }
+	if (p->whole) vk_dmg_forget(&b->dmg);
 	struct vk_canvas cv = { w->w, w->h, b->map };
-	if (p->moving && !p->dirty && !p->part && draw_moving(p, &cv)) return;
+	if (!p->whole && p->moving && !p->dirty && !p->part && draw_moving(p, &cv)) return;
 	/* Only some rows (vwin_redraw_rows; review 2026-12-06: a caret blink in Writer drew and checked all 5 million pixels of a
 	   full-screen window twice a second): the buffer still holds the last picture, so the app's drawing is kept to those rows
 	   (the canvas's clip) and only they are looked at and sent. */
@@ -281,18 +491,10 @@ static void do_draw(struct priv *p)
 	w->touched_sure = 0;
 	p->ntouch = -1;
 	p->mv_set = 0;
-	if (w->ops->draw) w->ops->draw(w, &cv);
-	if (p->drop && w->ops->drop) {
-		int empty = w->ops->drop(w, NULL);
-		if (empty != p->drop_empty) voidix_drop_v1_ready(p->drop, empty);
-		p->drop_empty = empty;
-	}
+	run_draw(p, &cv);
+	put_on_top(p, &cv);
+	ask_drop(p);
 	if (p->highlight || p->clear_highlight) {
-		if (p->highlight) {
-			int d = 3 * w->scale;
-			vk_rrect_border(&cv, d, d, w->w-2*d, w->h-2*d, 10*w->scale, 2*w->scale,
-			                0, VK_RGB(p->look.accent));
-		}
 		p->clear_highlight = 0;
 		p->ntouch = -1;
 		p->mv_set = 0;
@@ -393,7 +595,7 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
 	   shows the window when it comes (vcomp/wm.c, wm_wake_tick). If the buffer was still the compositor's when the
 	   suspend came, it may still be here: its rows are then forgotten, which has the same effect as a new one. */
 	if (susp && !p->suspended && !p->buf.busy) buf_free(&p->buf);
-	if (!susp && p->suspended) { vk_dmg_forget(&p->buf.dmg); p->dirty = 1; }
+	if (!susp && p->suspended) { vk_dmg_forget(&p->buf.dmg); if (p->page) vk_page_forget(p->page); p->dirty = p->shown_again = 1; }
 	p->suspended = susp;
 	if (w > 0 && h > 0) set_size(p, w, h);
 }
@@ -871,6 +1073,7 @@ struct vwin *vwin_create(const char *title, const char *app_id, int lw, int lh, 
 	p->own_lw = lw; p->own_lh = lh;
 	p->rep_delay = 400; p->rep_rate = 30;
 	p->look_fd = -1;
+	p->whole = getenv("VWIN_WHOLE") != NULL;
 	p->title = title; p->app_id = app_id;
 	w->font = vk_font_open(getenv("VWIN_FONTS") ? getenv("VWIN_FONTS") : "/usr/share/fonts/inter");
 	if (!w->font) { fprintf(stderr, "%s: cannot open the Inter fonts\n", app_id); return NULL; }
@@ -928,6 +1131,14 @@ void vwin_set_fullscreen(struct vwin *w, int on)
 }
 
 struct wl_display *vwin_display(struct vwin *w) { return ((struct priv *)w->priv)->dpy; }
+
+void vwin_page(struct vwin *w)
+{
+	struct priv *p = w->priv;
+	const char *check = getenv("VWIN_CHECK");
+	if (!p->page && !p->whole) p->page = vk_page_new();                      /* (none: the old way) */
+	p->check = check ? atoi(check) : 0;
+}
 
 /* ---- the look and the window buttons ------------------------------------------------------------------------------- */
 
@@ -1031,9 +1242,15 @@ int vwin_watch_fd(struct vwin *w, int fd, void (*cb)(struct vwin *, int, void *)
 {
 	struct priv *p = w->priv;
 	if (p->nwatch >= MAX_FDS) return -1;
-	p->watches[p->nwatch++] = (struct watch){ fd, cb, ud };
+	p->watches[p->nwatch++] = (struct watch){ fd, cb, ud, 0 };
 	return 0;
 }
+void vwin_watch_out(struct vwin *w, int fd, int on)
+{
+	struct priv *p = w->priv;
+	for (int i = 0; i < p->nwatch; i++) if (p->watches[i].fd == fd) p->watches[i].out = on ? POLLOUT : 0;
+}
+
 void vwin_unwatch_fd(struct vwin *w, int fd)
 {
 	struct priv *p = w->priv;
@@ -1102,7 +1319,7 @@ void vwin_run(struct vwin *w)
 		int nwatch = 0, nready = 0, timeout;
 		if (vwin_loop_prepare(w, &timeout)) {
 			pf[0] = (struct pollfd){ wl_display_get_fd(p->dpy), POLLIN, 0 };
-			for (int i = 0; i < p->nwatch; i++) pf[1 + i] = (struct pollfd){ p->watches[i].fd, POLLIN, 0 };
+			for (int i = 0; i < p->nwatch; i++) pf[1 + i] = (struct pollfd){ p->watches[i].fd, (short)(POLLIN | p->watches[i].out), 0 };
 			nwatch = p->nwatch;
 			nready = poll(pf, (nfds_t)(1 + nwatch), timeout);
 			vwin_loop_read(w, nready > 0 && (pf[0].revents & (POLLIN | POLLERR | POLLHUP)));
@@ -1113,7 +1330,7 @@ void vwin_run(struct vwin *w)
 			struct watch copy[MAX_FDS];
 			memcpy(copy, p->watches, sizeof copy);
 			for (int i = 0; i < nwatch; i++)
-				if (pf[1 + i].revents & (POLLIN | POLLHUP | POLLERR)) copy[i].cb(w, copy[i].fd, copy[i].ud);
+				if (pf[1 + i].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)) copy[i].cb(w, copy[i].fd, copy[i].ud);
 			if (wants_picture(p)) p->draw_tried = 0;
 		}
 	}
@@ -1124,7 +1341,10 @@ void vwin_destroy(struct vwin *w)
 {
 	struct priv *p = w->priv;
 	buf_free(&p->buf);
+	vk_page_free(p->page);
+	free(p->cover[0].pix); free(p->cover[1].pix);
 	if (p->frame) wl_callback_destroy(p->frame);
+	if (p->seen) wl_callback_destroy(p->seen);
 	if (p->drop) voidix_drop_v1_destroy(p->drop);
 	if (p->scroll) voidix_scroll_v1_destroy(p->scroll);
 	if (p->deco) zxdg_toplevel_decoration_v1_destroy(p->deco);

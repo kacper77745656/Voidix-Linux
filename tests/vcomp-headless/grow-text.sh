@@ -3,7 +3,7 @@
 # fields (vui_field_grow, up to VB_VALUE - 1 = 1023 bytes) and Spreadsheet's cell editor (up to VS_MAX_SRC = 4096 bytes); they
 # were fixed buffers of those sizes before. The real apps in the headless compositor (1440x900, scale 1), on files of ours,
 # saved with Ctrl+S and read back:
-#   Database (window at 120,72): a cell retyped ("alice"), 1170 characters typed into another (1023 kept), saved; then the form
+#   Database (window at 69,48): a cell retyped ("alice"), 1170 characters typed into another (1023 kept), saved; then the form
 #   view: its two fields retyped ("carol", 1100 characters: 1023 kept), saved again.
 #   Spreadsheet: "abc" typed into A1, 4290 characters into A2 (4096 kept), saved.
 # The long texts are typed 80 characters at a time, 80 ms apart: hh drops keys when hundreds go out at the same moment.
@@ -19,18 +19,18 @@ typen() {   # CHAR COUNT START-MS: script lines typing COUNT of CHAR, 80 at a ti
 # ---- Database ---------------------------------------------------------------------------------------------------------------
 printf 'VXB1\ntable People\nfield text Name\t\nfield text Note\t\nrecord\tbob\tx\n' > $T/d.vxb
 {
-	echo "1500 click 440 193"                  # the Name cell of the record
+	echo "1500 click 395 243"                  # the Name cell of the record
 	echo "1800 type alice"                     # (the first key starts the typing in place of "bob")
 	echo "2100 key 28"
-	echo "2400 click 610 193"                  # the Note cell
+	echo "2400 click 565 243"                  # the Note cell
 	typen n 1170 2700                          # (to 3820)
 	echo "4100 key 28"
 	echo "4400 chord 29 31"                    # Ctrl+S (copied by the script at 5 s)
-	echo "5300 click 553 94"                   # Form
-	echo "5800 click 790 198"                  # its Name field
+	echo "5300 click 215 130"                   # Form
+	echo "5800 click 740 248"                  # its Name field
 	echo "6000 chord 29 30"                    # Ctrl+A
 	echo "6200 type carol"
-	echo "6500 click 790 270"                  # its Note field
+	echo "6500 click 740 320"                  # its Note field
 	echo "6700 chord 29 30"
 	typen m 1100 6900                          # (to 7940)
 	echo "8300 chord 29 31"
