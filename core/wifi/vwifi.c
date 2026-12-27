@@ -98,7 +98,7 @@ static struct { uint8_t bssid[6]; long long until; } avoid[16];
 static struct client { int fd; char in[1024]; size_t inlen; int want_scan; int watch; } clients[MAX_CLIENTS];
 static int ctl_fd = -1;
 static int user_scan;                   /* a scan for `wifi scan` is running */
-static int quick;                       /* the search that runs listens on the known channels only */
+static int quick;                       /* the search that runs listens on the known channels only (2: for the second time) */
 static long long scan_at;               /* when it began */
 static int card_on;                     /* the link is up: the card takes a new address while it runs */
 
@@ -258,10 +258,11 @@ static void save_channels(void)
 	else unlink(CHAN_FILE ".new");
 }
 
-/* 5/6 GHz: faster, less crowded. */
+/* 5/6 GHz: several times faster and less crowded, so when strong enough it wins however strong 2.4 GHz is (with 10 dB more for
+   it, as until 2026-12-27, the desk next to the router got 2.4 GHz). */
 static int score(const struct bss *b)
 {
-	return b->signal + (b->freq >= 4900 ? 10 : 0);
+	return b->signal + (b->freq < 4900 ? 0 : b->signal >= CHANS_STRONG ? 60 : 10);
 }
 
 /* Remember the channels on which the saved network was heard in the last search. */
@@ -640,6 +641,21 @@ static int pick_and_join(int quickly)
 	return 1;
 }
 
+/* A saved network was heard on 2.4 GHz only, although it has a faster band too. On most 5 GHz channels a router may only be
+   listened for (radar), and one announcement is easily missed. */
+static int missed_fast(void)
+{
+	long long age = now_ms() - scan_at + 100;
+	int missed = 0;
+	for (int i = 0; i < nbss; i++) {
+		int n = bsses[i].ssid_len && bsses[i].seen_ms_ago <= age ? find_net(bsses[i].ssid, bsses[i].ssid_len) : -1;
+		if (n < 0) continue;
+		if (bsses[i].freq >= 4900) return 0;
+		missed |= bsses[i].signal >= CHANS_STRONG && !chans_good(&nets[n].ch, bsses[i].freq, bsses[i].signal);
+	}
+	return missed;
+}
+
 /* ---- control clients ---------------------------------------------------- */
 
 static void reply(struct client *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -960,7 +976,11 @@ static void event(const struct wl_ev *ev)
 			int asked = 0;                  /* someone wants the list of networks: that needs all channels */
 			for (int i = 0; i < MAX_CLIENTS; i++) asked |= clients[i].fd >= 0 && clients[i].want_scan;
 			if (ok) read_results();
-			if (!ok || asked || !pick_and_join(1)) search(0);
+			if (!ok || asked || !pick_and_join(1)) {
+				int again = ok && !asked && quick == 1 && missed_fast();
+				search(again);          /* once more takes 0.2 s, all channels 4 s */
+				if (again && quick) quick = 2;
+			}
 			break;
 		}
 		scan_finished(ok);

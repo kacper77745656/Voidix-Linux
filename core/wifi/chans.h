@@ -19,6 +19,7 @@ void chans_learn(struct chans *c, const uint32_t *heard, int n);
 /* What a quick look listens to: the channels of the network used last, then those of the one before, and so on. */
 int chans_quick(const struct chans *const *c, int n, uint32_t *out, int max);
 /* Good enough to join without searching all channels? Strong, and not on 2.4 GHz when the network also has a faster band. */
+#define CHANS_STRONG (-72)       /* dBm: from here on 5 GHz is faster than 2.4 GHz can be */
 int chans_good(const struct chans *c, uint32_t freq, int signal);
 
 #endif

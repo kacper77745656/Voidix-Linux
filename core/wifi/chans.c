@@ -38,7 +38,7 @@ int chans_quick(const struct chans *const *c, int n, uint32_t *out, int max)
 
 int chans_good(const struct chans *c, uint32_t freq, int signal)
 {
-	if (signal < -72) return 0;
+	if (signal < CHANS_STRONG) return 0;
 	if (freq >= 4900) return 1;
 	for (int i = 0; i < c->n; i++) if (c->f[i] >= 4900) return 0;
 	return 1;
