@@ -10,9 +10,12 @@
  *           is what the user made and is never deleted without asking, the others stay when it is updated), own = UID PATH..., user = UID (of its windows), data = WORDS,
  *           package = NAME (the same app as a system package), system = yes (a part of Voidix), updates = itself,
  *           source = URL SHA256|md5:MD5|- [FILE [BYTES]]    (URL "voidix:PATH": from Voidix's own downloads)
+ *           gpu = MAKER...                                  (it has drivers of its own for the graphics cards of these makers)
+ *           source-amd = ..., source-intel, source-nvidia   (as source, only for a computer with such a card)
  *           check = URL                                     (a page that names the newest version; the script `newest` reads it)
  *   app     the description file
  *   list    a script that prints more source lines after the first ones are there
+ *   fit     when only the drivers of the source-MAKER lines are missing: a script that adds them to a copy of the installed app (/uses)
  *   build   a script that makes the app's folder ($DEST) out of the downloads ($SRC); without it the one archive is unpacked
  * The scripts run in a sandbox of their own: no root, no internet, only the download, the recipe and the new folder in sight.
  */
@@ -32,6 +35,7 @@ struct sc_app {
 	int where;                          /* SC_* */
 	int gone;                           /* a system package that is removed and stays until the restart */
 	int update;                         /* a newer version is there */
+	int fit;                            /* it lacks the drivers for a graphics card of this computer: `update` is set, too */
 	char have[64], newest[64];
 	int running;
 	/* the work on it, from its state file */
@@ -39,7 +43,8 @@ struct sc_app {
 	long long done, total;
 };
 enum { SCK_NAME, SCK_ABOUT, SCK_TEXT, SCK_NOTE, SCK_GROUP, SCK_ICON, SCK_VERSION, SCK_FROM, SCK_USES, SCK_PLACE, SCK_KEEP, SCK_OWN,
-       SCK_DATA, SCK_PACKAGE, SCK_SOURCE, SCK_CHECK, SCK_USER, SCK_N };
+       SCK_DATA, SCK_PACKAGE, SCK_SOURCE, SCK_CHECK, SCK_USER,
+       SCK_GPU, SCK_INTEL, SCK_AMD, SCK_NVIDIA, SCK_N };
 #define SC(a, k) ((a)->text[SCK_##k])
 
 /* Where everything is; tests change it with VSTORE_ROOT (before all of these) and VSTORE_BASE. */
@@ -59,6 +64,8 @@ void sc_free(struct sc_app *a);
 int sc_load(struct sc_app **list, int *cap, int n);
 void sc_state(struct sc_app *a);                    /* reads its state file again */
 int sc_look_running(struct sc_app *list, int n);    /* which of them are open now; 1: something is different */
+/* The makers of this computer's graphics cards that the app has drivers for, with spaces: "amd", "intel nvidia", "". */
+const char *sc_gpus(const struct sc_app *a, char *out, size_t cap);
 struct sc_app *sc_find(struct sc_app *list, int n, const char *id);
 
 int store_command(int argc, char **argv);           /* store_job.c: `vstore COMMAND ...` */

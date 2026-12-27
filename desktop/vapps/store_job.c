@@ -4,6 +4,7 @@
  *   vstore install ID [--close]    download and install it, or a newer version (--close: end it first if it is open)
  *   vstore remove ID [--data]      delete it (--data: and what it keeps in ~/.apps/ID, or its folder in the home folder)
  *   vstore cancel ID               stop the work on it
+ *   vstore fit [--list]            the apps that lack the drivers for a graphics card of this computer get them (--list: only their names)
  *   vstore check                   fetch the newest catalogue and look for newer versions
  *   vstore adopt ID                bring an app that is a system package into /var/apps (its package can then go)
  *   vstore catalog FILE.tar.gz     use this catalogue        (kits; also --from DIR before a command: Voidix's downloads are there,
@@ -170,7 +171,7 @@ static long long clean_at(int dir, const char *name, int depth)
 
 /* ---- the sandbox for work on what comes from outside --------------------------------------------------------------------- */
 
-struct box { int net; const char *src; int src_rw; const char *dest, *recipe, *uses; int out; };
+struct box { int net; const char *src; int src_rw; const char *dest, *recipe, *uses, *gpu; int out; };
 
 static void need(int bad, const char *what) { if (bad) { fprintf(stderr, "vstore: sandbox: %s: %s\n", what, strerror(errno)); _exit(125); } }
 
@@ -236,7 +237,9 @@ static void box_inside(const struct box *b, char *const argv[])
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
 	umask(022);
 	if (b->dest) (void)!chdir("/dest");
-	char *env[] = { "PATH=/usr/bin", "HOME=/tmp", "LANG=C.UTF-8", "SRC=/src", "DEST=/dest", "HERE=/recipe", "CC=gcc", "CFLAGS=-O2", "LDFLAGS=",
+	char gpu[60];
+	snprintf(gpu, sizeof gpu, "GPU=%s", b->gpu ? b->gpu : "");
+	char *env[] = { gpu, "PATH=/usr/bin", "HOME=/tmp", "LANG=C.UTF-8", "SRC=/src", "DEST=/dest", "HERE=/recipe", "CC=gcc", "CFLAGS=-O2", "LDFLAGS=",
 	                "SSL_CERT_FILE=/usr/lib/ssl/cert.pem", NULL };
 	execve(argv[0], argv, env);
 	need(1, argv[0]);
@@ -627,7 +630,9 @@ static void put_in_place(const struct sc_app *a, const char *work, const char *v
 		place_home(a, home, old);
 		rm_tree(old);
 	}
-	snprintf(rec, sizeof rec, "version = %s\ndate = %s\nsize = %lld\n", ver, stamp(), size);
+	int rn = snprintf(rec, sizeof rec, "version = %s\ndate = %s\nsize = %lld\n", ver, stamp(), size);
+	char gpus[40];
+	if (SC(a, GPU)[0]) snprintf(rec + rn, sizeof rec - (size_t)rn, "gpu = %s\n", sc_gpus(a, gpus, sizeof gpus)[0] ? gpus : "-");
 	snprintf(p, sizeof p, "%s/.store", dest);
 	if (sc_write(p, rec, 0644)) die("cannot write in the new folder: %s", strerror(errno));
 	sync();
@@ -736,19 +741,25 @@ static int install(const char *id, int close_it)
 	char common[700];
 	snprintf(common, sizeof common, "%s/common.sh", recipe);
 	copy_plain(sc_path(SC_STORE "/catalog/common.sh"), common);
-	doing("Downloading", a->download);
-	each_line(SC(a, SOURCE), src);
+	/* Only the drivers for a graphics card are missing: `fit` adds them to a copy of the app that is there (/uses). */
+	int only_fit = a->fit && !sc_vercmp(a->have, a->newest) && !SC(a, PLACE)[0] && !access(sc_path(WORK "/%s/recipe/fit", id), F_OK);
+	doing("Downloading", only_fit ? 0 : a->download);
+	if (!only_fit) each_line(SC(a, SOURCE), src);
+	char gpus[40], *sv = NULL;
+	snprintf(more, sizeof more, "%s", sc_gpus(a, gpus, sizeof gpus));
+	for (char *w = strtok_r(more, " ", &sv); w; w = strtok_r(NULL, " ", &sv))
+		each_line(!strcmp(w, "amd") ? SC(a, AMD) : !strcmp(w, "nvidia") ? SC(a, NVIDIA) : SC(a, INTEL), src);
 	char *sh[] = { "/usr/bin/sh", "-e", "/recipe/list", NULL };
-	if (!access(sc_path(WORK "/%s/recipe/list", id), F_OK)) {
+	if (!only_fit && !access(sc_path(WORK "/%s/recipe/list", id), F_OK)) {
 		struct box b = { .src = src, .recipe = recipe };
 		if (box_text(&b, sh, more, sizeof more)) die("the maker's list of downloads cannot be read");
 		each_line(more, src);
 	}
 	doing("Unpacking", 0);
 	const char *dest = new_dest();
-	const char *uses = SC(a, USES)[0] && sc_valid_id(SC(a, USES)) ? sc_path(SC_APPS "/%s", SC(a, USES)) : NULL;
-	struct box b = { .src = src, .dest = dest, .recipe = recipe, .uses = uses, .out = -1 };
-	sh[2] = access(sc_path(WORK "/%s/recipe/build", id), F_OK) ? "/recipe/common.sh" : "/recipe/build";
+	const char *uses = only_fit ? sc_path(SC_APPS "/%s", id) : SC(a, USES)[0] && sc_valid_id(SC(a, USES)) ? sc_path(SC_APPS "/%s", SC(a, USES)) : NULL;
+	struct box b = { .src = src, .dest = dest, .recipe = recipe, .uses = uses, .gpu = gpus, .out = -1 };
+	sh[2] = only_fit ? "/recipe/fit" : access(sc_path(WORK "/%s/recipe/build", id), F_OK) ? "/recipe/common.sh" : "/recipe/build";
 	int c = box_wait(box_start(&b, sh));
 	if (c == 9) die("%s needs a newer Voidix. Install the newest kit first", SC(a, NAME));
 	if (c) die("%s could not be unpacked (%d). Nothing was changed", SC(a, NAME), c);
@@ -977,6 +988,24 @@ static int adopt(const char *id)
 	return 0;
 }
 
+/* For vupdate: a graphics card was changed, so the apps with drivers of their own are made again for the one that is there now. */
+static int fit_apps(int only_list)
+{
+	struct sc_app *list = NULL;
+	int cap = 0, n = sc_load(&list, &cap, 0), bad = 0;
+	for (int i = 0; i < n; i++) {
+		if (!list[i].fit) continue;
+		if (only_list) { printf("%s\n", list[i].id); continue; }
+		fflush(NULL);
+		pid_t p = fork();
+		int st = -1;
+		if (!p) { execl("/proc/self/exe", "vstore", "install", list[i].id, (char *)NULL); _exit(127); }
+		if (p > 0) waitpid(p, &st, 0);
+		if (st) bad = 1;
+	}
+	return bad;
+}
+
 static int list_apps(void)
 {
 	struct sc_app *list = NULL;
@@ -1032,6 +1061,7 @@ static int usage(void)
 	                "       vstore install ID [--close]\n"
 	                "       vstore remove ID [--data]   (--data: also what you made in it)\n"
 	                "       vstore cancel ID\n"
+	                "       vstore fit [--list]         (drivers for this computer's graphics card)\n"
 	                "       vstore [--from DIR] adopt ID | catalog FILE.tar.gz\n"
 	                "       vstore fetch URL FILE MOST-BYTES   (for vupdate: goes on where an earlier try stopped)\n");
 	return 2;
@@ -1059,21 +1089,24 @@ int store_command(int argc, char **argv)
 		mkdirs(sc_path(SC_RUN), 0755);
 		return fetch_only(argv[2], argv[3], atoll(argv[4]));
 	}
-	int flag_close = 0, flag_data = 0, n = 0;
+	int flag_close = 0, flag_data = 0, flag_list = 0, n = 0;
 	const char *w[2] = { NULL, NULL };
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--from") && i + 1 < argc) from_dir = argv[++i];
 		else if (!strcmp(argv[i], "--close")) flag_close = 1;
 		else if (!strcmp(argv[i], "--data")) flag_data = 1;
+		else if (!strcmp(argv[i], "--list")) flag_list = 1;
 		else if (argv[i][0] == '-' || n == 2) return usage();
 		else w[n++] = argv[i];
 	}
 	if (!n) return usage();
 	if (!strcmp(w[0], "list")) return list_apps();
+	if (!strcmp(w[0], "fit") && flag_list) return fit_apps(1);
 	if (geteuid()) { fprintf(stderr, "vstore: only root can do that\n"); return 1; }
 	signal(SIGPIPE, SIG_IGN);
 	umask(022);
 	if (!strcmp(w[0], "check")) { own_group(".check"); return check(); }
+	if (!strcmp(w[0], "fit")) return fit_apps(0);
 	if (!w[1]) return usage();
 	if (!strcmp(w[0], "cancel")) return cancel(w[1]);
 	if (!strcmp(w[0], "catalog")) return use_catalog(w[1], 1) < 0;

@@ -727,7 +727,7 @@ static void mkd(const char *p, mode_t m, uid_t u)
 	if (u) (void)!chown(p, u, u);
 }
 
-static void make_dev(const char *R)
+static void make_dev(const char *R, int is_game)
 {
 	char d[600], s[400];
 	snprintf(d, sizeof d, "%s/dev", R);
@@ -740,6 +740,9 @@ static void make_dev(const char *R)
 		snprintf(d, sizeof d, "%s/dev/%s", R, plain[i]);
 		bind_node(s, d);
 	}
+	/* Windows games wait with it (Proton); it is there from the kernel with CONFIG_NTSYNC on. Nothing but a game has a use for it. */
+	snprintf(d, sizeof d, "%s/dev/ntsync", R);
+	if (is_game) bind_node("/dev/ntsync", d);
 	snprintf(d, sizeof d, "%s/dev/dri", R);
 	mkd(d, 0755, 0);
 	DIR *dir = opendir("/dev/dri");
@@ -913,7 +916,7 @@ static void make_root(const char *R, const char *id, uid_t uid, const struct whe
 	static const char *links[] = { "bin", "sbin", "lib", "lib64" };
 	for (size_t i = 0; i < 4; i++) host_link(R, links[i]);
 	make_etc(R, id, uid, x11, a->addon);
-	make_dev(R);
+	make_dev(R, a->game);
 	snprintf(d, sizeof d, "%s/sys", R);
 	if (own_net) {
 		/* The app has a network of its own (empty, or the one pasta fills): a fresh sysfs shows only ITS cards. The bind mount of the

@@ -12,6 +12,12 @@ updates = itself
 internet = yes
 download = 332000000
 size = 760000000
+# The 32-bit Vulkan drivers: only those for the makers of this computer's graphics cards. (Intel's is also with the others below: a vstore
+# from before 2026-12-27 knows no other lines.) After a change of cards only these are downloaded, and `fit` adds them. The OpenGL drivers of all makers are in lib32-mesa.
+gpu = intel amd nvidia
+source-intel = https://archive.archlinux.org/packages/l/lib32-vulkan-intel/lib32-vulkan-intel-1%3A26.3.3-1-x86_64.pkg.tar.zst d049ddbfa0700f510d3d15619b9ba90037db8f3654ef8f520a6c4be965cda732 lib32-vulkan-intel.pkg.tar.zst 5401174
+source-amd = https://archive.archlinux.org/packages/l/lib32-vulkan-radeon/lib32-vulkan-radeon-1%3A26.3.3-1-x86_64.pkg.tar.zst effcf359d1e9354aefa0df93b87b29aa29461644a3e9f0dbe80508ec45ad2b90 lib32-vulkan-radeon.pkg.tar.zst 3692791
+source-nvidia = https://archive.archlinux.org/packages/l/lib32-vulkan-nouveau/lib32-vulkan-nouveau-1%3A26.3.3-1-x86_64.pkg.tar.zst e107a3ae8a7ec0d87590cd35e5fcc70aceffe858232b08d8b19edbf055217426 lib32-vulkan-nouveau.pkg.tar.zst 2927765
 data = Its games, saves and sign-in
 # Valve's list of the parts of the 64-bit client; `list` picks the four that a first start needs, with their checksums.
 source = https://client-update.steamstatic.com/steam_client_steamrt64 - parts

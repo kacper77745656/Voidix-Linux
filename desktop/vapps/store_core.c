@@ -119,7 +119,7 @@ static void trim(char *s)
 static char *text_of(const char *s) { char *d = strdup(s); if (!d) abort(); return d; }
 
 static const char *const keys[SCK_N] = { "name", "about", "text", "note", "group", "icon", "version", "from", "uses", "place", "keep", "own",
-                                         "data", "package", "source", "check", "user" };
+                                         "data", "package", "source", "check", "user", "gpu", "source-intel", "source-amd", "source-nvidia" };
 
 int sc_read_info(const char *path, struct sc_app *a)
 {
@@ -229,13 +229,68 @@ static void from_app_file(struct sc_app *a, const char *path)
 	sc_free(&t);
 }
 
+/* Bit 0: a card by Intel, 1: AMD, 2: NVIDIA. By the card itself, not by its driver: a new card may have none yet. */
+static const char *const gpu_makers[3] = { "intel", "amd", "nvidia" };
+
+static int gpu_cards(void)
+{
+	static int have = -1;
+	if (have >= 0) return have;
+	have = 0;
+	DIR *d = opendir(sc_path("/sys/bus/pci/devices"));
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		char *class = sc_read(sc_path("/sys/bus/pci/devices/%.40s/class", e->d_name), 20), *maker = NULL;
+		if (class && !strncmp(class, "0x03", 4) && (maker = sc_read(sc_path("/sys/bus/pci/devices/%.40s/vendor", e->d_name), 20))) {
+			long v = strtol(maker, NULL, 16);
+			have |= v == 0x8086 ? 1 : v == 0x1002 ? 2 : v == 0x10de ? 4 : 0;
+		}
+		free(class);
+		free(maker);
+	}
+	if (d) closedir(d);
+	return have;
+}
+
+static int word_in(const char *words, const char *w)
+{
+	size_t n = strlen(w);
+	for (const char *p = words; (p = strstr(p, w)); p += n)
+		if ((p == words || isspace((unsigned char)p[-1])) && (!p[n] || isspace((unsigned char)p[n]))) return 1;
+	return 0;
+}
+
+const char *sc_gpus(const struct sc_app *a, char *out, size_t cap)
+{
+	size_t n = 0;
+	out[0] = 0;
+	if (!SC(a, GPU)[0]) return out;
+	int have = gpu_cards();
+	for (int i = 0; i < 3; i++)
+		if (have >> i & 1 && word_in(SC(a, GPU), gpu_makers[i]) && n < cap) n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? " " : "", gpu_makers[i]);
+	return out;
+}
+
+/* Was the installed app made (its .store: gpu = MAKER...) for the graphics cards that are in this computer now? */
+static int lacks_drivers(const struct sc_app *a, const char *store)
+{
+	char now[40], made[80] = "", *sv = NULL;
+	if (!sc_gpus(a, now, sizeof now)[0]) return 0;
+	const char *v = strstr(store, "gpu = ");
+	if (v) sscanf(v + 6, "%79[^\n]", made);
+	else snprintf(made, sizeof made, "intel");      /* (before 2026-12-27 Steam had only Intel's) */
+	for (char *w = strtok_r(now, " ", &sv); w; w = strtok_r(NULL, " ", &sv)) if (!word_in(made, w)) return 1;
+	return 0;
+}
+
 /* gen: next_system(); newer: what the last look for updates found, a line for each app. */
 static void installed(struct sc_app *a, int gen, const char *newer)
 {
 	char *n = NULL;
 	a->where = SC_NONE;
 	a->have[0] = a->newest[0] = 0;
-	a->gone = a->update = 0;
+	a->gone = a->update = a->fit = 0;
 	const char *sys = sc_path("/usr/share/apps/%s.app", a->id), *add = sc_path(SC_APPS "/%s.app", a->id);
 	if (!access(sys, F_OK)) { a->where = SC_SYSTEM; a->gone = gone_next(a->id, gen); }
 	if (!access(add, F_OK) && (a->where == SC_NONE || a->gone)) { a->where = SC_ADDON; a->gone = 0; }     /* (a kit moved it here: from the restart on) */
@@ -244,6 +299,7 @@ static void installed(struct sc_app *a, int gen, const char *newer)
 		char *v = strstr(n, "version = ");
 		if (v) sscanf(v + 10, "%63[^\n]", a->have);
 		if ((v = strstr(n, "size = "))) a->size = atoll(v + 7);
+		a->fit = lacks_drivers(a, n);
 	}
 	free(n);
 	if (a->where == SC_SYSTEM && !a->system) {
@@ -262,6 +318,7 @@ static void installed(struct sc_app *a, int gen, const char *newer)
 	}
 	/* (an app that updates itself: `version` counts what Voidix adds to it, and an update is only that) */
 	a->update = a->where == SC_ADDON && a->have[0] && a->newest[0] && sc_vercmp(a->have, a->newest) < 0;
+	a->update |= a->fit;
 	a->running = group_running(a->id);
 }
 

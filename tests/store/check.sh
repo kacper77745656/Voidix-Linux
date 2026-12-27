@@ -131,6 +131,30 @@ v remove own; ok "removed: only the projects stay" '[ ! -e $O/start ] && [ ! -e 
 v install own; ok "installed again: the projects are there" '[ "$(cat $O/App/Projects/game)" = game ] && [ "$(cat $O/start)" = v3 ]'
 v remove own --data; ok "removed with the projects" '[ ! -e $O ]'
 
+# drivers for the maker of the graphics card, and what happens when the card is changed
+card() { rm -rf "$R/sys/bus"; for c; do mkdir -p "$R/sys/bus/pci/devices/$c"; echo 0x030000 > "$R/sys/bus/pci/devices/$c/class"; echo "0x$c" > "$R/sys/bus/pci/devices/$c/vendor"; done; }
+mkdir -p "$T/base" "$T/cat/drv"; echo base > "$T/base/base"; pack base; for m in intel amd nvidia; do echo $m > "$W/$m.drv"; done
+drv() { info drv <<< "name = Drv
+version = 1
+updates = itself
+source = voidix:base.tar.zst $(sum "$W/base.tar.zst")
+source = voidix:intel.drv $(sum "$W/intel.drv")
+$1"; printf 'name = Drv\ncommand = /var/apps/drv/x\n' > "$T/cat/drv/app"; printf 'echo "$GPU" > "$DEST/gpu"; cd "$SRC"; ls *.drv > "$DEST/got"\n' > "$T/cat/drv/build"; publish; v check; }
+D=$R/var/apps/drv
+card 8086 10ec; drv; v install drv; v list; cp "$T/out" "$T/list1"; ok "a recipe without drivers per maker is as before" '[ "$(cat $D/got)" = intel.drv ] && ! grep -q "^gpu" $D/.store && ! grep -q "^drv .*newer" $T/list1'
+drv "gpu = intel amd nvidia
+source-amd = voidix:amd.drv $(sum "$W/amd.drv")
+source-nvidia = voidix:nvidia.drv $(sum "$W/nvidia.drv")"
+v fit --list; ok "a computer with an Intel card has everything already" '[ ! -s $T/out ]'
+card 1002; v fit --list; cp "$T/out" "$T/fit1"; v list; ok "a new AMD card: the app needs its drivers" '[ "$(cat $T/fit1)" = drv ] && grep -q "^drv .*newer: 1" $T/out'
+v fit; ok "it gets AMD's, and no others" '[ "$(cat $D/gpu)" = amd ] && [ "$(tr "\n" " " < $D/got)" = "amd.drv intel.drv " ] && grep -qx "gpu = amd" $D/.store'
+v fit --list; ok "and that is all" '[ ! -s $T/out ]'
+card 8086 10de; v fit; ok "Intel and NVIDIA together" '[ "$(cat $D/gpu)" = "intel nvidia" ] && [ "$(tr "\n" " " < $D/got)" = "intel.drv nvidia.drv " ]'
+card 8086; v fit --list; ok "a card less is no reason for a download" '[ ! -s $T/out ]'
+printf 'cp -a /uses/. "$DEST/"; echo "$GPU" > "$DEST/gpu"; cd "$SRC"; ls *.drv > "$DEST/got"\n' > "$T/cat/drv/fit"; publish; v check; mkdir "$D/keep"; ln -s ../gpu "$D/keep/link"; echo 1 > "$D/keep/.hidden"
+card 1002; v fit; ok "with a script for it, only the driver is downloaded and the rest stays" '[ "$(cat $D/gpu)" = amd ] && [ "$(cat $D/got)" = amd.drv ] && [ -L $D/keep/link ] && [ -f $D/keep/.hidden ] && [ "$(stat -c %u $D/keep/.hidden)" = 0 ] && grep -qx "gpu = amd" $D/.store'
+card 1234; v remove drv; v install drv; v fit --list; ok "a card by nobody we know" '[ ! -s $T/out ] && grep -qx "gpu = -" $D/.store && [ -z "$(cat $D/gpu)" ]'
+
 # a system package is taken over; no internet
 mkdir -p $R/usr/lib/vx/db/sys $R/usr/share/sys; printf 'version = 4\n' > $R/usr/lib/vx/db/sys/meta; printf 'name = Sys\ncommand = /usr/share/sys/run\n' > $R/usr/share/apps/sys.app; echo sys > $R/usr/share/sys/run
 printf 'f\t0644\tusr/share/apps/sys.app\nf\t0755\tusr/share/sys/run\n' > $R/usr/lib/vx/db/sys/files

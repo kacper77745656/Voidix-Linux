@@ -1,0 +1,7 @@
+# This computer has another graphics card: a copy of the installed Steam (/uses) gets the drivers for it.
+. /recipe/common.sh
+cp -a /uses/. "$DEST/"
+mkdir /tmp/x32
+arch /tmp/x32 'usr/lib32/libvulkan_*.so'
+cd /tmp/x32/usr/lib32
+. /recipe/drivers.sh
