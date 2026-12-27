@@ -1,5 +1,5 @@
-/* The first program of the virtual PC in kernel-vm.sh, instead of vunlock: writes what the kernel says about itself onto the NVMe disk
- * and switches the PC off. Lines: "NAME<tab>TEXT". */
+/* The first program of the virtual PC in kernel-vm.sh, instead of vunlock: writes what the kernel says about itself onto a disk that the
+ * kernel has a driver for, and switches the PC off. Lines: "NAME<tab>TEXT". */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>
@@ -54,8 +54,12 @@ int main(void)
 	int disk = -1;
 	mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/dev", 0755);
 	mount("proc", "/proc", "proc", 0, NULL); mount("sysfs", "/sys", "sysfs", 0, NULL); mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
-	for (int i = 0; i < 600 && disk < 0; i++) { disk = open("/dev/nvme0n1", O_RDWR); if (disk < 0) usleep(100000); }
-	sleep(1);                                             /* the SATA disk */
+	for (int i = 0; i < 300 && disk < 0; i++) {
+		disk = open("/dev/nvme0n1", O_RDWR);
+		if (disk < 0) disk = open("/dev/sda", O_RDWR);
+		if (disk < 0) usleep(100000);
+	}
+	sleep(1);                                             /* the other disk */
 	add("REPORT", "1");
 	file("version", "/proc/version"); file("cmdline", "/proc/cmdline"); file("uptime", "/proc/uptime");
 	folder("bug ", "/sys/devices/system/cpu/vulnerabilities", "");
