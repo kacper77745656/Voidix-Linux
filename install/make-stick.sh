@@ -146,6 +146,7 @@ cmd_kit() {
 	[ ! -d "$S/system" ] || du -sk "$S/system" | cut -f1 > "$S/system.kb"                                     # vinstall's progress
 	for d in install kernel image devices; do cp -a "$R/$d" "$K/repo/"; done
 	rm -rf "$K/repo/install/recipes" "$K/repo/install/__pycache__"
+	cp "$R/core/update/parts.py" "$K/repo/install/"                         # scan.sh writes down the parts with it
 	sh "$R/kernel/name.sh" > "$K/NAME"; mv "$K/NAME" "$K/repo/kernel/NAME"
 	cp "$KB/sources/$LINUX.tar.xz" "$K/work/sources/"
 	for d in bin include lib share; do cp -a "$KB/tools/$d" "$K/tools/"; done

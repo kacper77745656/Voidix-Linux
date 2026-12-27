@@ -17,6 +17,7 @@ it start 32-bit programs.
 | `app` | the description file, as in `desktop/apps/`, with `/var/apps/ID/...` as the command. `cpu = game` gives it all of the processor instead of half, except in Power Saver |
 | `list` | optional script: prints more `source` lines once the first downloads are there (`$SRC`) |
 | `build` | optional script: makes the app's folder `$DEST` out of the downloads `$SRC`; `$HERE` is this folder. Without it the one archive is unpacked |
+| `fit` | optional script: like `build`, but only for the drivers of a graphics card that came later (`gpu` below); the installed app is in `/uses` |
 | `newest` | optional script: prints the newest version from the page named by `check` (`$SRC/page`) |
 | `adopt` | optional script: like `build`, for an app that is on this computer already, as a system package or a folder |
 
@@ -26,6 +27,10 @@ it start 32-bit programs.
 
 - `name`, `about` (one line), `text` and `note` (each line is a paragraph), `from`, `icon`, `group` (`games create internet voidix`)
 - `version`, `download` and `size` in bytes, `check = URL`, `updates = itself` for an app that updates itself (its `version` then counts what Voidix adds: raise it when the recipe changes, and Apps offers an update)
+- `gpu = intel amd nvidia`, with `source-intel`, `source-amd` and `source-nvidia`: files that an app needs only for the graphics cards of one
+  maker (Steam's 32-bit Vulkan drivers). A computer downloads those for its own cards; the recipe gets the makers in `$GPU`, and the
+  installed app has them in its `.store` file. When a card by another maker comes in, `vstore fit` (Apps, or `vupdate`) runs the recipe's
+  script `fit` instead of `build`: it starts with a copy of the installed app in `/uses` and only adds the drivers.
 - `source = URL CHECKSUM [FILE [BYTES]]`. The checksum is a SHA-256, `sha512:...`, `md5:...`, or `-`: no checksum, only HTTPS. That is for
   lists that `list` reads and for files that their maker replaces without a new name. `voidix:PATH` is Voidix's own download: from `/usr/share/voidix/store` when it is the right version, else from the
   `artifacts` branch

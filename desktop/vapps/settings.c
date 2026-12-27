@@ -2115,8 +2115,9 @@ static void draw_about(int x, int y, int w)
 
 static struct {
 	char state[16], name[48], date[24], kernel[32], step[80], heat[24], note[240], error[240], news[12][160];
+	char fits[160];                              /* new parts of the PC that Voidix gets fitted to */
 	long long size;
-	int programs, percent, pid, nnews;
+	int programs, percent, pid, nnews, only_fits; /* only_fits: there is no newer Voidix, only that */
 } up;
 static long long up_asked, up_read;                  /* when this window last started vupdate, and read its status */
 static pid_t up_child;
@@ -2135,10 +2136,11 @@ static void up_load(void)
 		if (!v) continue;
 		*v++ = 0;
 #define TEXT(k) if (!strcmp(l, #k)) { snprintf(up.k, sizeof up.k, "%s", v); continue; }
-		TEXT(state) TEXT(name) TEXT(date) TEXT(kernel) TEXT(step) TEXT(heat) TEXT(note) TEXT(error)
+		TEXT(state) TEXT(name) TEXT(date) TEXT(kernel) TEXT(step) TEXT(heat) TEXT(note) TEXT(error) TEXT(fits)
 #undef TEXT
 		if (!strcmp(l, "size")) up.size = atoll(v);
 		else if (!strcmp(l, "programs")) up.programs = atoi(v);
+		else if (!strcmp(l, "only-fits")) up.only_fits = 1;
 		else if (!strcmp(l, "progress")) up.percent = atoi(v);
 		else if (!strcmp(l, "pid")) up.pid = atoi(v);
 		else if (!strcmp(l, "news") && up.nnews < 12) snprintf(up.news[up.nnews++], sizeof up.news[0], "%s", v);
@@ -2190,15 +2192,21 @@ static void draw_updates(int x, int y, int w)
 	if (live) {
 		snprintf(head, sizeof head, "Voidix from the USB stick");
 		snprintf(line, sizeof line, "Updates are for an installed Voidix.");
+	} else if (!strcmp(up.state, "available") && up.only_fits) {
+		snprintf(head, sizeof head, "New in your computer");
+		snprintf(line, sizeof line, "%s    ·    %s to download", up.fits, up_bytes(b, sizeof b, up.size));
+		button = "Fit Voidix"; what = "install"; kind = 1;
 	} else if (!strcmp(up.state, "available")) {
 		snprintf(head, sizeof head, "Voidix %s is ready", up.name);
 		snprintf(line, sizeof line, "%s to download", up_bytes(b, sizeof b, up.size));
 		button = "Update now"; what = "install"; kind = 1;
 	} else if (work) {
-		snprintf(head, sizeof head, up.name[0] ? "Updating to Voidix %s" : "Updating", up.name);
+		if (up.only_fits) snprintf(head, sizeof head, "Fitting Voidix to your computer");
+		else snprintf(head, sizeof head, up.name[0] ? "Updating to Voidix %s" : "Updating", up.name);
 		snprintf(line, sizeof line, "%s", up.step[0] ? up.step : "Starting");
 	} else if (!strcmp(up.state, "restart")) {
-		snprintf(head, sizeof head, "Voidix %s is installed", up.name);
+		if (up.only_fits) snprintf(head, sizeof head, "Voidix fits your computer again");
+		else snprintf(head, sizeof head, "Voidix %s is installed", up.name);
 		snprintf(line, sizeof line, "It starts at the next restart.");
 		button = "Restart"; what = NULL; kind = 1;
 	} else if (!strcmp(up.state, "failed")) {
@@ -2251,12 +2259,15 @@ static void draw_updates(int x, int y, int w)
 		y += nh + S(&ui, 14);
 	}
 	if (!strcmp(up.state, "available") && up.kernel[0] && strcmp(up.kernel, "no")) {
-		char t[260];
-		snprintf(t, sizeof t, "This update has a new kernel, Linux %s. Your computer builds it for its own hardware, which takes about 10 to 30 minutes. "
-		                      "If it does not start, switch the computer off and on: Voidix then goes back to the old one.", up.kernel);
+		char t[300];
+		snprintf(t, sizeof t, up.only_fits ? "Your computer builds its kernel again, with the drivers for the new part. That takes about 10 to 30 minutes. "
+		                                     "If it does not start, switch the computer off and on: Voidix then goes back to the old one."
+		                                   : "This update has a new kernel, Linux %s. Your computer builds it for its own hardware, which takes about 10 to 30 minutes. "
+		                                     "If it does not start, switch the computer off and on: Voidix then goes back to the old one.", up.kernel);
 		y += para(x + S(&ui, 2), y, w - S(&ui, 4), t, S(&ui, 13), C_TEXT2, VK_REGULAR, 1) + S(&ui, 14);
 	}
-	if (!live && !work) y += para(x + S(&ui, 2), y, w - S(&ui, 4), "Voidix looks for updates only on this page, or when you type vupdate in Terminal. The version from before "
+	if (!live && !work) y += para(x + S(&ui, 2), y, w - S(&ui, 4), "Voidix looks for updates only on this page, or when you type vupdate in Terminal. It also looks whether you changed "
+	                              "a part of your computer, such as the graphics card or the processor, and gets what fits it. The version from before "
 	                              "stays, and comes back by itself if a new one does not start.", S(&ui, 13), C_TEXT2, VK_REGULAR, 1) + S(&ui, 14);
 	page_h[PG_UPDATES] = y + S(&ui, 10);
 	if (up_busy() || up_child > 0) vwin_wake_sooner(win, now + 300);

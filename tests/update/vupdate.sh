@@ -1,8 +1,13 @@
 #!/bin/bash
 # vupdate (core/update) from the list to the restart, on a made-up system with small packages, a made-up server, boot partition and boot menu.
-# Nothing of this computer is changed. About 40 seconds.
-#   usage (root): VSTORE=FILE VX=FILE bash tests/update/vupdate.sh      the built desktop/vapps/vstore and vx/vx (0.7 or newer)
+# Nothing of this computer is changed. About 45 seconds.
+#   usage (root): VSTORE=FILE VX=FILE bash tests/update/vupdate.sh [update|parts]     the built desktop/vapps/vstore and vx/vx (0.7 or newer);
+#                                                                  one half of it only (parts: what happens when a part of the PC was changed)
 set -u
+if [ $# = 0 ]; then
+	bash "$0" parts > "/run/vupdate-test.$$" 2>&1 & bash "$0" update; a=$?
+	wait $!; b=$?; cat "/run/vupdate-test.$$"; rm -f "/run/vupdate-test.$$"; exit $((a + b))
+fi
 R0=$(cd "$(dirname "$0")/../.." && pwd); VSTORE=${VSTORE:-/usr/bin/vstore} VX=${VX:-/usr/bin/vx}
 T=$(mktemp -d /var/tmp/vupdate-test.XXXXXX); chmod 755 "$T"
 SERVER=
@@ -24,9 +29,10 @@ b() {
 	vx build "$d" --bootstrap "$T/boot" --flags "$T/$3.conf" --out "$T/p/$3" --work "$T/w-$1-$2-$3" --cache "$T/c-$1-$2-$3" > "$d.log" 2>&1 || { echo "build $1: $(tail -3 "$d.log")"; exit 1; }
 }
 unlock='mkdir -p "$DEST/usr/lib/voidix"; echo unlock > "$DEST/usr/lib/voidix/vunlock"'
-b base 1 generic "$unlock" & b mesa 1 generic & b mine 1 generic & b old 1 generic & b quick 1 generic & b quick 1 zen9 &
-b base 2 generic "$unlock 2" & b mesa 2 generic & b mesa 2 amdonly & b added 1 generic & b other 5 generic & b base 3 generic "$unlock 3" & b quick 1 galaxybook5pro & wait
-[ "$(find "$T/p" -name '*.vx' | wc -l)" = 13 ] || { echo "packages missing"; exit 1; }
+icd() { echo 'mkdir -p "$DEST/usr/share/vulkan/icd.d"'; for m; do echo "echo x > \"\$DEST/usr/share/vulkan/icd.d/${m}_icd.x86_64.json\""; done; }      # (makers in Mesa)
+b base 1 generic "$unlock" & b mesa 1 generic "$(icd intel radeon nouveau)" & b mine 1 generic & b old 1 generic & b quick 1 generic & b quick 1 zen9 &
+b base 2 generic "$unlock 2" & b mesa 2 generic "$(icd intel radeon nouveau)" & b mesa 2 amdonly "$(icd radeon)" & b mesa 2 nvidiaonly "$(icd nouveau)" & b decoder 1 generic & b added 1 generic & b other 5 generic & b base 3 generic "$unlock 3" & b quick 1 galaxybook5pro & wait
+[ "$(find "$T/p" -name '*.vx' | wc -l)" = 15 ] || { echo "packages missing"; exit 1; }
 
 # ---- the made-up computer
 S=$T/root; G=$S/var/lib/vx/generations
@@ -43,10 +49,11 @@ system() {
 }
 A=11111111-2222-3333-4444-555555555555; PART="--guid $A --part 1 --start 2048 --size 2097152"
 mkdir -p "$T"/sys/bus/pci/devices/{0,1} "$T"/sys/bus/pci/drivers/{amdgpu,snd_hda_intel} "$T/lib"
-echo 0x030000 > "$T/sys/bus/pci/devices/0/class"; ln -s ../../drivers/amdgpu "$T/sys/bus/pci/devices/0/driver"
+echo 0x030000 > "$T/sys/bus/pci/devices/0/class"; echo 0x1002 > "$T/sys/bus/pci/devices/0/vendor"; ln -s ../../drivers/amdgpu "$T/sys/bus/pci/devices/0/driver"
 echo 0x040300 > "$T/sys/bus/pci/devices/1/class"; ln -s ../../drivers/snd_hda_intel "$T/sys/bus/pci/devices/1/driver"
 openssl genpkey -algorithm ed25519 -out "$T/key" 2>/dev/null; openssl pkey -in "$T/key" -pubout -out "$T/lib/update.pub"; openssl genpkey -algorithm ed25519 -out "$T/other" 2>/dev/null
-cp "$R0/core/update/bootentry.py" "$T/lib/"
+cp "$R0/core/update/bootentry.py" "$R0/core/update/parts.py" "$T/lib/"
+printf '#!/bin/sh\n[ -f "%s/lacks" ] || exit 0\nif [ "$1" = --list ]; then echo steam; else rm "%s/lacks"; fi\n' "$T" "$T" > "$T/bin/fitapps"; printf '#!/bin/sh\necho "$1" >> "%s/told"\n' "$T" > "$T/bin/tell"; chmod 755 "$T"/bin/fitapps "$T"/bin/tell
 
 # ---- the server: files with ranges, and /cut/ breaks off after half of the file the first time
 W=$T/www; mkdir -p "$W/latest/download" "$W/download/u"
@@ -76,7 +83,7 @@ index() {          # SERIAL [KEY]: the lines on the input, signed
 	{ printf 'voidix-update\nformat = 1\nname = m%s\nserial = %s\ndate = 2026-12-27\nnews = Something new\nnews = And more\n' "$1" "$1"; cat; } > "$W/latest/download/index"
 	openssl pkeyutl -sign -inkey "${2:-$T/key}" -rawin -in "$W/latest/download/index" -out "$W/latest/download/index.sig"
 }
-v() { env VUPDATE_ROOT="$S" VUPDATE_BASE="http://127.0.0.1:$(cat "$T/port")" VUPDATE_LIB="$T/lib" VUPDATE_FETCH="$VSTORE fetch" VUPDATE_CPU="${CPU:-zen9}" SYS="$T/sys" VUPDATE_PATH="$T/bin:/usr/bin" \
+v() { env VUPDATE_ROOT="$S" VUPDATE_BASE="http://127.0.0.1:$(cat "$T/port")" VUPDATE_LIB="$T/lib" VUPDATE_FETCH="$VSTORE fetch" VUPDATE_CPU="${CPU:-zen9}" SYS="$T/sys" PROC="$T/proc" VUPDATE_FITAPPS="$T/bin/fitapps" VUPDATE_NOTIFY="$T/bin/tell" VUPDATE_PATH="${VP:-$T/bin:/usr/bin}" \
 	VUPDATE_ESP="$T/esp" VUPDATE_PART="$PART" VUPDATE_EFIVARS="$T/vars" CMDLINE="${CMD:-quiet voidix.disk=0-0 voidix.esp=1234-ABCD}" HOT="${HOT:-88}" VUPDATE_WAIT=2 VUPDATE_HOLD="${HOLD:-0.2}" sh "$R0/core/update/vupdate" "$@" 2>&1; }
 st() { sed -n "s/^$1 //p" "$S/run/vupdate/status"; }
 cur() { sed -n 's/^current = //p' "$S/var/lib/vx/boot"; }
@@ -93,6 +100,37 @@ base() {
 	echo "package = base 9-1 cpu:zen8 5 0 u/none.vx"
 	echo "add = added"; echo "remove = old"
 }
+# ---- a new kernel. The real update-kernel.sh, with a compiler that only pretends.
+K=$T/kit; mkdir -p "$K/repo/install" "$K/repo/kernel" "$K/firmware/amd-ucode" "$K/tools/bin"
+cp "$R0/install/update-kernel.sh" "$R0/install/cool.sh" "$R0"/install/common*.config "$K/repo/install/"; echo LINUX=linux-9.9 > "$K/repo/kernel/build.sh"; echo u > "$K/firmware/amd-ucode/u.bin"
+cat > "$K/repo/install/build-kernel.sh" <<'B'
+[ "$(cat "$2")" = "unlock 2" ] || [ "$(cat "$2")" = unlock ] || exit 1
+[ "$3 $5" = "0-0 1234-ABCD" ] && [ -f "$WORK/firmware/thispc/amd-ucode/u.bin" ] && [ -s "$WORK/sources/linux-9.9.tar.xz" ] || exit 1
+[ ! -e "$WORK/../../fail" ] || { echo no; exit 1; }
+mkdir -p "$(dirname "$4")/initramfs"; echo "file /usr/lib/firmware/amdgpu/navi10_sos.bin x 0644 0 0" > "$(dirname "$4")/initramfs/initramfs.list"
+for i in 1 2 3; do echo "  CC      x$i.o"; sleep 0.4; done > "$(dirname "$4")/kernel-build.log"
+echo "second kernel: $(tr '\n' ' ' < "$1/cmdline")" > "$4"
+cp "$1/kernel.config" "$WORK/../../built.config"; cp "$1/firmware.list" "$WORK/../../built.firmware"
+B
+cat > "$K/repo/install/options.sh" <<'B'
+[ "$(cat "$1/modules")" = "Module amdgpu" ] && [ "$(cat "$3")" = amdgpu/navi10_sos.bin ] && [ "$(cat "$4")" = "all drivers" ] && [ "$TOOLS" ] && [ -s "$2/sources/linux-9.9.tar.xz" ] || exit 1
+echo CONFIG_FRESH=y > "$1/kernel.config"; printf 'ucode amd-ucode/u.bin\nucode amd-ucode/not-there.bin\n' > "$1/firmware.list"
+B
+echo "all drivers" > "$K/stick.config"
+tar -C "$K" -cf "$T/kernel-kit.tar" .; echo source > "$W/download/u/linux-9.9.tar.xz"
+kernel() {
+	cp "$T/kernel-kit.tar" "$W/download/u/"
+	echo "kernel = $1 9.9 $(stat -c %s "$T/kernel-kit.tar") $(sha256sum < "$T/kernel-kit.tar" | cut -c1-64) u/kernel-kit.tar"
+	echo "kernel-source = 7 $(printf 'source\n' | sha256sum | cut -c1-64) http://127.0.0.1:$(cat "$T/port")/download/u/linux-9.9.tar.xz"
+}
+menu() { python3 -I - "$T/vars" "$R0/core/update" <<'P'
+import struct, sys
+sys.path.insert(0, sys.argv[2]); import bootentry as b
+v = b.Vars(sys.argv[1]); name = lambda n: b.parse(v.read("Boot%04X" % n))[0]; l = lambda r: struct.unpack("<%dH" % (len(r) // 2), r)
+print(", ".join(name(n) for n in l(v.read("BootOrder"))) + " / " + ", ".join(name(n) for n in l(v.read("BootNext") or b"")))
+P
+}
+if [ "$1" = update ]; then
 system
 same "$(line "$T/p/generic/base-1-1.vx" b1.vx "base 1-1 -" | index 1; v check | tail -1)" "Voidix is up to date (m1)." "nothing new"
 base | index 2
@@ -140,36 +178,6 @@ same "$(cur)" 1 "and still nothing"
 same "$(t base)" "2-generic" "a download that breaks off is finished"
 same "$(grep -c 'cut-base.vx bytes=[1-9]' "$W.log")" 1 "from where it stopped"
 
-# ---- a new kernel. The real update-kernel.sh, with a compiler that only pretends.
-K=$T/kit; mkdir -p "$K/repo/install" "$K/repo/kernel" "$K/firmware/amd-ucode" "$K/tools/bin"
-cp "$R0/install/update-kernel.sh" "$R0/install/cool.sh" "$R0"/install/common*.config "$K/repo/install/"; echo LINUX=linux-9.9 > "$K/repo/kernel/build.sh"; echo u > "$K/firmware/amd-ucode/u.bin"
-cat > "$K/repo/install/build-kernel.sh" <<'B'
-[ "$(cat "$2")" = "unlock 2" ] || [ "$(cat "$2")" = unlock ] || exit 1
-[ "$3 $5" = "0-0 1234-ABCD" ] && [ -f "$WORK/firmware/thispc/amd-ucode/u.bin" ] && [ -s "$WORK/sources/linux-9.9.tar.xz" ] || exit 1
-[ ! -e /run/vupdate-test-fail ] || { echo no; exit 1; }
-mkdir -p "$(dirname "$4")/initramfs"; echo "file /usr/lib/firmware/amdgpu/navi10_sos.bin x 0644 0 0" > "$(dirname "$4")/initramfs/initramfs.list"
-for i in 1 2 3; do echo "  CC      x$i.o"; sleep 0.4; done > "$(dirname "$4")/kernel-build.log"
-echo "second kernel: $(tr '\n' ' ' < "$1/cmdline")" > "$4"
-cp "$1/kernel.config" "$WORK/../../built.config"; cp "$1/firmware.list" "$WORK/../../built.firmware"
-B
-cat > "$K/repo/install/options.sh" <<'B'
-[ "$(cat "$1/modules")" = "Module amdgpu" ] && [ "$(cat "$3")" = amdgpu/navi10_sos.bin ] && [ "$(cat "$4")" = "all drivers" ] && [ "$TOOLS" ] && [ -s "$2/sources/linux-9.9.tar.xz" ] || exit 1
-echo CONFIG_FRESH=y > "$1/kernel.config"; printf 'ucode amd-ucode/u.bin\nucode amd-ucode/not-there.bin\n' > "$1/firmware.list"
-B
-echo "all drivers" > "$K/stick.config"
-tar -C "$K" -cf "$T/kernel-kit.tar" .; echo source > "$W/download/u/linux-9.9.tar.xz"
-kernel() {
-	cp "$T/kernel-kit.tar" "$W/download/u/"
-	echo "kernel = $1 9.9 $(stat -c %s "$T/kernel-kit.tar") $(sha256sum < "$T/kernel-kit.tar" | cut -c1-64) u/kernel-kit.tar"
-	echo "kernel-source = 7 $(printf 'source\n' | sha256sum | cut -c1-64) http://127.0.0.1:$(cat "$T/port")/download/u/linux-9.9.tar.xz"
-}
-menu() { python3 -I - "$T/vars" "$R0/core/update" <<'P'
-import struct, sys
-sys.path.insert(0, sys.argv[2]); import bootentry as b
-v = b.Vars(sys.argv[1]); name = lambda n: b.parse(v.read("Boot%04X" % n))[0]; l = lambda r: struct.unpack("<%dH" % (len(r) // 2), r)
-print(", ".join(name(n) for n in l(v.read("BootOrder"))) + " / " + ", ".join(name(n) for n in l(v.read("BootNext") or b"")))
-P
-}
 rm -rf "$R0/core/update/__pycache__"
 system; { base; kernel k9; } | index 10
 out=$(v check); has "$out" "4 programs and a new kernel, 9.9." "a new kernel is announced"
@@ -209,7 +217,7 @@ system; echo "Module amdgpu" > "$S/var/lib/voidix/pc/modules"; echo 9.9-20261226
 same "$(built) $(cat "$S/var/cache/voidix-update/built.firmware")" "CONFIG_FRESH=y ucode amd-ucode/u.bin" "with options that are worked out afresh, and the processor updates that there are"
 system; echo "Module other" > "$S/var/lib/voidix/pc/modules"; { base; kernel k9; } | index 11; v install > /dev/null
 same "$(built | head -1)" "CONFIG_DRM_AMDGPU=y" "if that does not work: the options of the installation"
-system; { base; kernel k9; } | index 11; touch /run/vupdate-test-fail; out=$(v install); rm -f /run/vupdate-test-fail
+system; { base; kernel k9; } | index 11; mkdir -p "$S/var/cache/voidix-update"; touch "$S/var/cache/voidix-update/fail"; out=$(v install)
 has "$out" "could not be built. The old one stays. The programs are updated." "a kernel that cannot be built"
 same "$(t base) $(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(ls "$T/esp/EFI") $(menu)" "2-generic first kernel BOOT Voidix / " "the boot partition was not touched"
 rm "$S/var/lib/voidix/pc/kernel.config"; same "$(v check | tail -1)" "Voidix m11 is installed. It starts at the next restart." "a computer without a record of its hardware gets only the programs"
@@ -219,4 +227,76 @@ system; base | index 12; v start install; for _ in $(seq 100); do [ "$(st state)
 same "$(st state) $(t base)" "restart 2-generic" "in the background"
 system; base | index 13; exec 8> /dev/null; mkdir -p "$S/run/vupdate"; ( flock 9; sleep 3 ) 9> "$S/run/vupdate/lock" & sleep 0.3
 has "$(v install)" "running already" "only one at a time"; wait $!
-echo "vupdate: $pass passed, $bad failed"; [ $bad = 0 ]
+fi
+
+if [ "$1" = parts ]; then
+# ---- a part of the PC was changed. The table of drivers, the firmware package and the parts are small ones; tests/update/parts.py has the real table.
+cat > "$K/repo/install/options.sh" <<'B'
+[ ! -e "$2/../../fail" ] || exit 1
+cp "$1/modules" "$2/../../built.modules"; cp "$3" "$2/../../built.names"
+echo CONFIG_FRESH=y > "$1/kernel.config"; printf 'ucode amd-ucode/u.bin\n' > "$1/firmware.list"
+B
+sed -i 's,^mkdir -p "$(dirname "$4")/initramfs".*,mkdir -p "$(dirname "$4")/initramfs"; (cd "$WORK/firmware/thispc" \&\& find . -type f | sed "s#^\\.\\(.*\\)#file /usr/lib/firmware\\1 x 0644 0 0#") > "$(dirname "$4")/initramfs/initramfs.list",' "$K/repo/install/build-kernel.sh"
+tar -C "$K" -cf "$T/kernel-kit.tar" .
+mkdir -p "$T/fw/usr/lib/firmware/amdgpu"; echo new | zstd -q > "$T/fw/usr/lib/firmware/amdgpu/navy_ce.bin.zst"; echo no | zstd -q > "$T/fw/usr/lib/firmware/amdgpu/other_ce.bin.zst"; tar -C "$T/fw" --zstd -cf "$W/download/u/fw.pkg.tar.zst" usr
+printf '%s\t' kernel 9.9 | sed 's/\t$/\n/' > "$T/table"
+{ printf 'module\tamdgpu\tgraphics\t-\nmodule\tnouveau\tgraphics\t-\nmodule\tsnd_hda_intel\tsound\t-\nalias\tamdgpu\tpci:v00001002d*sv*sd*bc03sc*i*\nalias\tnouveau\tpci:v000010DEd*sv*sd*bc03sc*i*\nalias\tsnd_hda_intel\tpci:v*d*sv*sd*bc04sc03i00*\n'
+  printf 'firmware\tamdgpu\tamdgpu/navi10_ce.bin\tamdgpu/navy_ce.bin\tamdgpu/other_ce.bin\nchip\tamdgpu\t731f\tamdgpu/navi10_\nchip\tamdgpu\t73df\tamdgpu/navy_\n'
+  printf 'package\t%s\t%s\t%s\tamdgpu/\n' "$(stat -c %s "$W/download/u/fw.pkg.tar.zst")" "$(sha256sum < "$W/download/u/fw.pkg.tar.zst" | cut -c1-64)" "http://127.0.0.1:$(cat "$T/port")/download/u/fw.pkg.tar.zst"; } >> "$T/table"
+zstd -q -f "$T/table" -o "$W/download/u/drivers.zst"
+table() { echo "drivers = $(stat -c %s "$W/download/u/drivers.zst") $(sha256sum < "$W/download/u/drivers.zst" | cut -c1-64) u/drivers.zst"; }
+card() {          # VENDOR DEVICE DRIVER (- none)
+	local d=$T/sys/bus/pci/devices/0; echo "0x$1" > "$d/vendor"; echo "0x$2" > "$d/device"; echo "pci:v0000${1^^}d0000${2^^}sv00000000sd00000000bc03sc00i00" > "$d/modalias"
+	rm -f "$d/driver"; [ "$3" = - ] || ln -s "../../drivers/$3" "$d/driver"
+}
+cpu() { mkdir -p "$T/proc"; printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: %s\nmodel\t\t: %s\nmodel name\t: %s\nstepping\t: 0\n\nprocessor\t: 1\n' "$1" "$2" "$3" > "$T/proc/cpuinfo"; }
+echo "pci:v00001022d00001487sv00000000sd00000000bc04sc03i00" > "$T/sys/bus/pci/devices/1/modalias"; echo 0x1022 > "$T/sys/bus/pci/devices/1/vendor"; echo 0x1487 > "$T/sys/bus/pci/devices/1/device"
+home() {          # a PC that is up to date, with an AMD card, and knows its parts
+	card 1002 731f amdgpu; cpu 23 113 "AMD Ryzen 5 3600 6-Core Processor"; system; rm -f "$T/told" "$T/lacks"
+	printf 'Module Size\namdgpu 1 0 - bound\nsnd_hda_intel 1 0 - bound\n' > "$S/var/lib/voidix/pc/modules"; printf 'cpu\tAMD Ryzen 5 3600 6-Core, 12 threads\t\tok\n' > "$S/var/lib/voidix/pc/hardware.txt"
+	echo 9.9-202612270000 > "$S/var/lib/voidix/kernel"; base | index 20; v install > /dev/null; restart; v started > /dev/null
+	same_kernel | index 21
+}
+same_kernel() {          # the list of the version that the PC has, for a PC with other parts, too
+	{ base; kernel 9.9-202612270000; table; line "$T/p/amdonly/mesa-2-1.vx" fit.amd.vx "mesa 2-1 gpu:amd" | sed 's/^package/fit/'; line "$T/p/nvidiaonly/mesa-2-1.vx" fit.nvidia.vx "mesa 2-1 gpu:nvidia" | sed 's/^package/fit/'
+	  line "$T/p/generic/mesa-2-1.vx" fit.all.vx "mesa 2-1 -" | sed 's/^package/fit/'; line "$T/p/generic/decoder-1-1.vx" fit.decoder.vx "decoder 1-1 card:nvidia" | sed 's/^package/fit/'; }
+}
+restart() { ln -sfn "var/lib/vx/generations/$(cur)" "$S/usr"; }
+pc=$S/var/lib/voidix/pc
+home; same "$(VP=/nowhere v started; echo $?)" 0 "a start with the same parts needs no other program"
+same "$(cut -f1,2 "$pc/parts" | head -1) $(wc -l < "$pc/parts")" "$(printf 'cpu\tzen9') 3" "the first start writes down the parts"
+same "$(v check | tail -1) $(cat "$T/told" 2>/dev/null)" "Voidix is up to date (m21). " "the same parts: nothing to do, and nobody is told anything"
+card 1002 73df -; v started > /dev/null; v started > /dev/null; same "$(cat "$T/told")" "download|New: AMD graphics card|Open Settings, Updates to fit Voidix to your computer" "another card of the same maker: the person is told, once"
+out=$(v check); has "$out" "Voidix can be fitted to your computer: AMD graphics card." "it is offered, although Voidix itself is the newest"
+same "$(st state) $(st fits), $(st only-fits), $(st programs), $(st news)" "available AMD graphics card, yes, 0, " "Settings gets that"
+v install > /dev/null; same "$(cat "$T/esp/EFI/voidix/next.efi") $(cut -d' ' -f1 "$S/var/cache/voidix-update/built.modules" | tr '\n' ' ')" "second kernel: quiet voidix.kernel=9.9-202612270000.1  Module amdgpu snd_hda_intel " "the kernel is built again, with a name of its own"
+same "$(sort "$S/var/cache/voidix-update/built.names" | tr '\n' ' ')" "amdgpu/navi10_sos.bin amdgpu/navy_ce.bin " "with the firmware of the new chip, and of no other"
+same "$(v check | tail -1)" "Voidix m21 is installed. It starts at the next restart." "it is not offered twice"
+cp -a "$S" "$T/root4"; cp -a "$T/esp" "$T/esp4"; cp -a "$T/vars" "$T/vars4"
+card 1002 73df amdgpu; CMD="quiet voidix.kernel=9.9-202612270000.1" v started > /dev/null
+same "$(cat "$S/var/lib/voidix/kernel") $(ls "$S/var/lib/voidix" | grep -c 'pc\.') $(grep -c 73DF "$pc/parts") $(cat "$G/$(cur)/lib/firmware/amdgpu/navy_ce.bin")" "9.9-202612270000.1 0 1 new" "it works: the record and the system have the new part"
+same "$(v check | tail -1)" "Voidix is up to date (m21)." "and nothing is left to do"
+{ base; kernel 9.9-202612270001; table; } | index 22; has "$(v install)" "It starts at the next restart" "a newer kernel comes as always"
+same "$(sort "$S/var/cache/voidix-update/built.names" | tr '\n' ' ')" "amdgpu/navi10_sos.bin amdgpu/navy_ce.bin " "with the firmware of the part that came later"
+rm -rf "$S" "$T/esp" "$T/vars"; mv "$T/root4" "$S"; mv "$T/esp4" "$T/esp"; mv "$T/vars4" "$T/vars"
+card 1002 73df -; CMD="quiet voidix.kernel=9.9-202612270000.1" v started > /dev/null
+same "$(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(ls "$S/var/lib/voidix" | grep -c 'pc\.')" "first kernel 0" "the new card has no driver with it, too: the old kernel stays"
+same_kernel | index 22; out=$(v check); has "$out" "but it had no driver for the graphics card" "it says so"; has "$out" "up to date" "and does not try the same again"
+{ base; kernel 9.9-202612270002; table; } | index 23; has "$(v check)" "a new kernel, 9.9" "with a newer kernel it does"
+home; card 10de 2484 -; touch "$T/lacks"; out=$(v install); has "$out" "Voidix can be fitted to your computer: NVIDIA graphics card." "a card by another maker"
+same "$(t mesa) $(t decoder) $(ls "$T/lacks" 2>/dev/null)" "2-nvidiaonly 1-generic " "the graphics programs for it, of the same version, what comes with them, and the drivers of apps"
+same "$(cut -d' ' -f1 "$S/var/cache/voidix-update/built.modules" | tr '\n' ' ')" "Module snd_hda_intel nouveau " "its driver comes, and the old one goes"
+home; mkdir -p "$T/sys/bus/pci/devices/2"; cp "$T"/sys/bus/pci/devices/0/{class,vendor,device,modalias} "$T/sys/bus/pci/devices/2/"; ln -s ../../drivers/amdgpu "$T/sys/bus/pci/devices/2/driver"; card 10de 2484 -; v install > /dev/null
+same "$(t mesa) $(t decoder)" "2-generic 1-generic" "cards by two makers: the programs for all"; rm -r "$T/sys/bus/pci/devices/2"
+home; card 10de 2484 nouveau; rm "$S/var/lib/voidix/pc/modules"; out=$(v install); has "$out" "Voidix can be fitted to your computer: graphics programs for NVIDIA." "a PC without a list of its drivers still gets the programs"
+{ base; line "$T/p/generic/decoder-1-1.vx" fit.decoder.vx "decoder 1-1 card:amd" | sed 's/^package/fit/'; } | index 25; card 1002 731f amdgpu; system; v install > /dev/null; restart; { base; line "$T/p/generic/decoder-1-1.vx" fit.decoder.vx "decoder 1-1 card:amd" | sed 's/^package/fit/'; } | index 26
+same "$(t decoder) $(v check | tail -1)" "1-generic Voidix is up to date (m26)." "what a maker's cards need besides Mesa comes also when Mesa fits"
+home; cpu 25 33 "AMD Ryzen 7 5800X 8-Core Processor"; CPU=zen10 v started > /dev/null; same "$(cat "$T/told")" "download|New: AMD Ryzen 7 5800X 8-Core|Open Settings, Updates to fit Voidix to your computer" "another processor: the person is told"
+{ base; kernel 9.9-202612270000; table; line "$T/p/galaxybook5pro/quick-1-1.vx" quick-1.zen10.vx "quick 1-1 cpu:zen10"; } | index 24; out=$(CPU=zen10 v install); has "$out" "Voidix can be fitted to your computer: AMD Ryzen 7 5800X 8-Core." "it is offered"
+same "$(t quick) $(cat "$T/esp/EFI/voidix/next.efi")" "1-galaxybook5pro second kernel: quiet voidix.kernel=9.9-202612270000.1 " "programs and a kernel for that processor"
+home; card 10de 2484 -; mkdir -p "$S/var/cache/voidix-update"; touch "$S/var/cache/voidix-update/fail"; out=$(v install); has "$out" "The drivers for the new parts could not be worked out" "options that cannot be worked out: no kernel without the new drivers"
+same "$(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(ls "$S/var/lib/voidix" | grep -c 'pc\.')" "first kernel 0" "and everything is as it was"
+home; touch "$T/lacks"; mkdir -p "$S/var/apps"; echo "name = Steam" > "$S/var/apps/steam.app"; g=$(cur); out=$(v install); has "$out" "fitted to your computer: Steam's graphics driver." "only an app lacks its driver"
+has "$out" "Nothing has to be restarted" "it gets it"; same "$(cur) $(st state)" "$g uptodate" "without a new system version"
+fi
+echo "vupdate $1: $pass passed, $bad failed"; [ $bad = 0 ]

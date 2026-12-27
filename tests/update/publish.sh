@@ -15,7 +15,7 @@ b() {          # NAME VERSION DEVICE
 	printf 'DEVICE = %s\nCFLAGS = -O2\n' "$3" > "$T/$1-$2-$3.conf"
 	vx build "$d" --bootstrap "$T/boot" --flags "$T/$1-$2-$3.conf" --out "$T/$3" --work "$T/w-$1-$2-$3" --cache "$T/c-$1-$2-$3" > "$d.log" 2>&1 || { tail -3 "$d.log"; exit 1; }
 }
-b base 1 generic & b base 2 generic & b base 2 laptop9 & b tool 1 generic & b tool 1 laptop9 & b base 2 kind1 & b base 2 kind2 & wait
+b base 1 generic & b base 2 generic & b base 2 laptop9 & b tool 1 generic & b mesa 3 generic & b tool 1 laptop9 & b base 2 kind1 & b base 2 kind2 & wait
 mkdir "$T/tuned"; mv "$T/kind1" "$T/kind2" "$T/tuned/"; printf '# kinds\nkind1 kind1b kind1c\nkind2\n' > "$T/processors"
 openssl genpkey -algorithm ed25519 -out "$T/key" 2>/dev/null; openssl pkey -in "$T/key" -pubout -out "$T/pub"; openssl genpkey -algorithm ed25519 -out "$T/other" 2>/dev/null
 p() { env KEY="${K:-$T/key}" PUB="$T/pub" OUT="$T/out" ME=laptop9 PROCESSORS="$T/processors" bash "$R0/kit/publish-update.sh" "$@" 2>&1; }
@@ -42,9 +42,18 @@ has "$(K=$T/other l "packages = - $T/generic tool")" "the key does not belong" "
 kit() { mkdir -p "$T/kk/repo/kernel"; echo "$1" > "$T/kk/repo/kernel/NAME"; echo "LINUX=linux-$2" > "$T/kk/repo/kernel/build.sh"; tar -C "$T/kk" --zstd -cf "$T/kk.tar.zst" repo; }
 two="packages = - $T/generic base"; three="packages = dev:laptop9 $T/laptop9 base"
 kit 9.9-202612262130 9.9; echo source > "$T/linux-9.9.tar.xz"
-out=$(l "$two" "$three" "kernel = $T/kk.tar.zst" "kernel-source = $T/linux-9.9.tar.xz https://example.org/linux-9.9.tar.xz")
+src=("kernel = $T/kk.tar.zst" "kernel-source = $T/linux-9.9.tar.xz https://example.org/linux-9.9.tar.xz"); printf 'kernel\t9.9\nmodule\ta\tsound\t-\n' | zstd -q > "$T/drv.zst"; printf 'kernel\t9.8\n' | zstd -q > "$T/old.zst"
+fit=("fit = - $T/generic mesa" "fit = gpu:intel $T/generic mesa" "fit = gpu:amd $T/generic mesa" "fit = gpu:nvidia $T/generic mesa")
+out=$(l "$two" "$three" "${src[@]}" "drivers = $T/drv.zst" "${fit[@]}")
 has "$out" "2 packages, kernel 9.9-202612262130 (9.9)" "a kernel with the name out of its kit"
 has "$(cat "$T/out/u1/index")" "u1/kernel-9.9-202612262130.tar.zst" "and a file name of its own"
+has "$(cat "$T/out/u1/index")" "u1/drivers-9.9.zst" "with the table of its drivers"
+has "$(cat "$T/out/u1/index")" "fit = mesa 3-1 gpu:nvidia " "and Mesa for a card by another maker"
+cp -a "$T/out/u1" "$T/out/u4"; echo x >> "$T/out/u4/mesa-3-1.gpu-amd.vx"; has "$(p check u4)" "does not match the list" "a file of a fit line that changed after signing"
+has "$(l "$two" "$three" "${src[@]}" "${fit[@]}")" "a kernel needs the table of its drivers" "a kernel without the table"
+has "$(l "$two" "$three" "${src[@]}" "drivers = $T/old.zst" "${fit[@]}")" "a kernel needs the table of its drivers" "the table of another kernel"
+has "$(l "$two" "$three" "${src[@]}" "drivers = $T/linux-9.9.tar.xz" "${fit[@]}")" "is not a table of drivers" "something else"
+has "$(l "$two" "$three" "${src[@]}" "drivers = $T/drv.zst" "${fit[@]:0:3}")" "fit = gpu:nvidia FOLDER mesa" "no maker is forgotten"
 has "$(l "$two" "$three" "kernel = $T/kk.tar.zst")" "a kernel needs its kernel-source" "a kernel without Linux itself"
 kit 9.8-202612262130 9.9; has "$(l "$two" "$three" "kernel = $T/kk.tar.zst")" "is not a kernel kit" "a name that does not fit the Linux inside"
 eval "$(sed -n '/^die() /p; /^newer_kernel() {/,/^}/p' "$R0/kit/publish-update.sh")"

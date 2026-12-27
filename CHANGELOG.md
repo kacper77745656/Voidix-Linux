@@ -3,6 +3,9 @@
 Settings → About displays the kit name. Package versions track individual components.
 
 ## Next kit (not released yet)
+- Updates also look at the parts of the PC. After you put in another graphics card, processor, Wi-Fi card, sound card or SSD, Voidix says so once, and Settings, Updates offers "Fit Voidix": a kernel with the right drivers and firmware, the graphics programs for the card, and the programs tuned for the processor. The old kernel stays if the new one does not work with the part. See `docs/updates.md` [voidix-core, voidix-desktop].
+- Steam gets the 32-bit graphics drivers for the PC's own card: AMD or NVIDIA, and not only Intel. Windows games that are 32-bit, and Steam's own 32-bit programs, need them. A PC downloads only those for its cards [voidix-apps].
+- Windows games in Proton use the kernel's own version of Windows' locks (NTSYNC), and those that call Windows' kernel directly work (syscall user dispatch). Only games see `/dev/ntsync` [kernel, voidix-core].
 - Installed PCs are protected against the Retbleed processor flaw, which AMD Ryzen up to the 3000 series and Intel's 6th to 10th generation have. The kernels built for PCs said "Vulnerable" until now [installer, kernel].
 - The kernel fits the PC better: USB headsets, memory cards and screens on USB-C work also when nothing was plugged in during the installation. Older USB ports, Thunderbolt, several memory nodes, the processor's caches and a battery are taken into account [installer].
 - An update works out the options of its kernel afresh from what the PC has, so that improvements reach PCs that were installed earlier. A PC builds only a kernel that is newer than its own, and keeps it only if its sound cards still work, too [voidix-core].

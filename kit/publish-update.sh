@@ -11,6 +11,10 @@
 #   add = NAME                       a package that computers do not have yet
 #   remove = NAME                    a package that goes
 #   kernel = FILE                    a new kernel: the kit of kit/make-kernel-kit.sh. Once an update had one, every later list has it too
+#   drivers = FILE                   the table of all drivers of that kernel (kit/make-drivers.sh): a computer whose parts were changed
+#                                    finds its new drivers in it. Every list with a kernel needs it
+#   fit = FOR FOLDER NAME...         like packages, but only for a computer that got a graphics card by another maker: Mesa for each maker
+#                                    (gpu:intel, gpu:amd, gpu:nvidia), the complete one (-), and intel-media-driver (card:intel)
 #   kernel-source = FILE URL         Linux itself: the file here (for its checksum) and where computers get it
 # A computer with an older version gets only this list, so a list has every package that changed since the first one (m104).
 # ME: the device whose own versions must be in the list (default: this computer's, if its packages are made for it).
@@ -24,13 +28,13 @@ PUB=${PUB:-$R/core/update/update.pub}
 PROCESSORS=${PROCESSORS:-$R/devices/generic/processors}
 die() { echo "STOPPED: $*" >&2; exit 1; }
 sum() { sha256sum < "$1" | cut -c1-64; }
-[ $# -ge 2 ] || { sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,22s/^# \{0,1\}//p' "$0"; exit 2; }
 DO=$1 NAME=$2 D=$OUT/$2
 case $NAME in *[!A-Za-z0-9._-]*) die "bad name: $NAME" ;; esac
 
-# Copies packages and writes their lines: FOR FOLDER NAME...
+# Copies packages and writes their lines: package|fit FOR FOLDER NAME...
 packages() {
-	local for=$1 from=$2 p f meta v made file; shift 2
+	local key=$1 for=$2 from=$3 p f meta v made file; shift 3
 	for p in "$@"; do
 		f=$(find "$from" -maxdepth 1 -name "$p-[0-9]*.vx" 2>/dev/null | sort -V | tail -1 || :)
 		[ -f "$f" ] || die "no package $p in $from"
@@ -39,13 +43,13 @@ packages() {
 		[ "$p-$v.vx" = "$(basename "$f")" ] || die "$f says it is version $v"
 		made=$(awk '$1 == "device" { print $2; exit }' <<< "$meta")
 		case ,$for, in
-		,-,|*,gpu:*) [ "$made" = generic ] || [ "$p" = voidix-release ] || die "$f is made for $made, not for every computer" ;;
+		,-,|*,gpu:*|*,card:*) [ "$made" = generic ] || [ "$p" = voidix-release ] || die "$f is made for $made, not for every computer" ;;
 		*",cpu:$made,"*|*",dev:$made,"*) ;;
 		*) die "$f is made for $made, but listed for $for" ;;
 		esac
 		file=$p-$v$([ "$for" = - ] || echo ".$for" | tr ':,' '-.').vx
 		cp "$f" "$D/$file"
-		echo "package = $p $v $for $(stat -c %s "$f") $(sum "$f") $NAME/$file" >> "$D/index"
+		echo "$key = $p $v $for $(stat -c %s "$f") $(sum "$f") $NAME/$file" >> "$D/index"
 	done
 }
 
@@ -65,23 +69,36 @@ make_update() {
 		case $key in
 		news) ;;
 		add|remove) echo "$key = $1" >> "$D/index" ;;
-		packages) packages "$@" ;;
+		packages) packages package "$@" ;;
+		fit) packages fit "$@" ;;
 		tuned)
 			from=$1; shift
 			while read -r cpu others; do
 				[ -z "$others" ] || echo "processor = $cpu $others" >> "$D/index"
-				packages "cpu:$cpu" "$from/$cpu" "$@"
+				packages package "cpu:$cpu" "$from/$cpu" "$@"
 			done < <(grep -v '^#' "$PROCESSORS") ;;
 		kernel)
 			kname=$(tar --zstd -xOf "$1" repo/kernel/NAME) version=$(tar --zstd -xOf "$1" repo/kernel/build.sh | sed -n 's/^LINUX=linux-//p')
 			[ -n "$version" ] && [ "${kname%-*}" = "$version" ] || die "$1 is not a kernel kit"
 			file=kernel-$kname.tar.zst; cp "$1" "$D/$file"
 			echo "kernel = $kname $version $(stat -c %s "$1") $(sum "$1") $NAME/$file" >> "$D/index" ;;
+		drivers)
+			file=drivers-$(zstd -q -dc "$1" 2>/dev/null | sed -n '1s/^kernel	//p' || :).zst
+			[[ $file =~ ^drivers-[0-9.]+\.zst$ ]] || die "$1 is not a table of drivers"
+			cp "$1" "$D/$file"
+			echo "drivers = $(stat -c %s "$1") $(sum "$1") $NAME/$file" >> "$D/index" ;;
 		kernel-source) echo "kernel-source = $(stat -c %s "$1") $(sum "$1") $2" >> "$D/index" ;;
 		*) die "$list: what is $key?" ;;
 		esac
 	done < "$list"
-	grep -q '^kernel = ' "$D/index" && ! grep -q '^kernel-source = ' "$D/index" && die "a kernel needs its kernel-source"
+	version=$(sed -n 's/^kernel = [^ ]* \([^ ]*\) .*/\1/p' "$D/index")
+	if [ -n "$version" ]; then
+		grep -q '^kernel-source = ' "$D/index" || die "a kernel needs its kernel-source"
+		grep -q "^drivers = .*/drivers-$version\.zst\$" "$D/index" || die "a kernel needs the table of its drivers (kit/make-drivers.sh)"
+		for m in gpu:intel gpu:amd gpu:nvidia -; do
+			grep -q "^fit = mesa [^ ]* $m " "$D/index" || die "no Mesa for a computer that gets another graphics card: fit = $m FOLDER mesa"
+		done
+	fi
 	openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$D/index" -out "$D/index.sig"
 	first_update > "$D/first"
 	echo "made $D: $(ls "$D" | wc -l) files, $(du -sm "$D" | cut -f1) MB"
@@ -99,6 +116,7 @@ D=/run/vupdate-first; rm -rf "$D"; mkdir -p "$D/lib"
 F
 	echo "base64 -d > \"\$D/vupdate\" <<'X'"; base64 "$R/core/update/vupdate"; echo X
 	echo "base64 -d > \"\$D/lib/bootentry.py\" <<'X'"; base64 "$R/core/update/bootentry.py"; echo X
+	echo "base64 -d > \"\$D/lib/parts.py\" <<'X'"; base64 "$R/core/update/parts.py"; echo X
 	echo "cat > \"\$D/lib/update.pub\" <<'X'"; cat "$PUB"; echo X
 	cat <<'F'
 cat > "$D/fetch" <<'X'
@@ -115,7 +133,7 @@ check_update() {
 	while read -r p v for size want path; do
 		f=$D/${path##*/}
 		[ "$(stat -c %s "$f")" = "$size" ] && [ "$(sum "$f")" = "$want" ] || die "$f does not match the list"
-	done < <(sed -n 's/^package = //p; s/^kernel = \([^ ]*\) \([^ ]*\)/\1 \2 -/p' "$D/index")
+	done < <(sed -n 's/^package = //p; s/^fit = //p; s/^kernel = \([^ ]*\) \([^ ]*\)/\1 \2 -/p; s/^drivers = /drivers - - /p' "$D/index")
 	# Every package that this computer has in a version of its own must come in that version, or an update would make it slower.
 	me=${ME-$(sed -n 's/^device = //p' /var/lib/vx/generations/*/lib/vx/db/voidix-core/meta 2>/dev/null | sort -u | grep -v generic | head -1 || :)}
 	if [ -n "$me" ]; then

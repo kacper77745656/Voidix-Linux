@@ -538,10 +538,11 @@ static void forward_output(struct service *s, int final)
 	}
 }
 
-/* This start had a new kernel on trial, or should have had: vupdate keeps it or drops it, once. */
+/* This start had a new kernel on trial, or should have had: vupdate keeps it or drops it, once. And on a PC, whose kernel has only the
+ * drivers of its own parts, it looks whether a part was changed while the PC was off (a few ms, then it ends). */
 static void check_kernel(void)
 {
-	if (access("/var/lib/voidix/kernel-trial", F_OK)) return;
+	if (access("/var/lib/voidix/kernel-trial", F_OK) && access("/var/lib/voidix/pc/modules", F_OK)) return;
 	pid_t pid = fork();
 	if (pid) return;                                 /* (its end is collected like that of every process without a parent) */
 	sigset_t none;

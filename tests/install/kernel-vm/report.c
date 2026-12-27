@@ -1,5 +1,5 @@
 /* The first program of the virtual PC in kernel-vm.sh, instead of vunlock: writes what the kernel says about itself onto a disk that the
- * kernel has a driver for, and switches the PC off. Lines: "NAME<tab>TEXT". */
+ * kernel has a driver for, and switches the PC off. Lines: "NAME<tab>TEXT". kernel-vm/pc.py makes folders like /sys and /proc of them. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>
@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/klog.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -48,8 +49,42 @@ static void folder(const char *prefix, const char *dir, const char *sub)
 	if (d) closedir(d);
 }
 
+/* every device of a bus: "device BUS NAME FILE", and its driver, if it has one */
+static void devices(const char *bus)
+{
+	static const char *files[] = {"modalias", "class", "vendor", "device", "vendor_id"};
+	char dir[64], path[600], name[600], to[600];
+	snprintf(dir, sizeof dir, "/sys/bus/%s/devices", bus);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+			snprintf(path, sizeof path, "%s/%.200s/%s", dir, e->d_name, files[i]);
+			snprintf(name, sizeof name, "device %s %.200s %s", bus, e->d_name, files[i]);
+			if (!access(path, R_OK)) file(name, path);
+		}
+		snprintf(path, sizeof path, "%s/%.200s/driver", dir, e->d_name);
+		ssize_t r = readlink(path, to, sizeof to - 1);
+		if (r <= 0) continue;
+		to[r] = 0;
+		snprintf(name, sizeof name, "device %s %.200s driver", bus, e->d_name);
+		add(name, strrchr(to, '/') ? strrchr(to, '/') + 1 : to);
+	}
+	if (d) closedir(d);
+}
+
+static void cpuinfo(void)                                  /* the whole file: "cpuinfo LINE" */
+{
+	char l[8192];
+	FILE *f = fopen("/proc/cpuinfo", "r");
+	while (f && fgets(l, sizeof l, f)) { l[strcspn(l, "\n")] = 0; add("cpuinfo", l); }
+	if (f) fclose(f);
+}
+
 int main(void)
 {
+	static char switch_off;
 	static char log[2 << 20];
 	int disk = -1;
 	mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/dev", 0755);
@@ -65,6 +100,12 @@ int main(void)
 	folder("bug ", "/sys/devices/system/cpu/vulnerabilities", "");
 	folder("scheduler ", "/sys/block", "/queue/scheduler");
 	file("compaction", "/proc/sys/vm/compaction_proactiveness");
+	devices("pci"); devices("hdaudio"); devices("usb"); cpuinfo();
+	file("cpu modalias", "/sys/devices/system/cpu/modalias");
+	/* what Proton uses for Windows games (kernel/base.config) */
+	add("ntsync", access("/dev/ntsync", R_OK) ? "no" : "yes");
+	add("dispatch", prctl(59 /* PR_SET_SYSCALL_USER_DISPATCH */, 1, 0, 0, &switch_off) ? "no" : "yes");
+	prctl(59, 0, 0, 0, 0);                                /* off again */
 	int r = klogctl(3, log, sizeof log - 1);
 	for (char *l = strtok(r > 0 ? log : NULL, "\n"); l; l = strtok(NULL, "\n")) add("log", l);
 	add("END", "1");

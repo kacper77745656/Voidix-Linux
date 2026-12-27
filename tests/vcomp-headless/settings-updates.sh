@@ -11,11 +11,14 @@ cat > "$T/vupdate" <<'V'
 D=$(dirname "$0")/$NAME; S=$D/root/run/vupdate/status; echo "$*" >> "$D/calls"
 put() { printf '%s\n' "$@" > "$S.new"; mv "$S.new" "$S"; }
 N=("name m105" "date 2026-12-27" "size 14300000" "programs 5" "news The desktop starts faster." "news Wi-Fi finds networks again after sleep, also when the computer slept for a long time and the network has moved to another channel in between.")
+P=("name m105" "date 2026-12-27" "size 281000000" "programs 1" "kernel 7.3.11" "fits NVIDIA graphics card" "only-fits yes")
+[ $NAME != parts ] || N=("${P[@]}")
 ( exec < /dev/null > /dev/null 2>&1
 if [ "$2" = check ]; then put "state checking" "pid $BASHPID"; sleep 0.2
 	case $NAME in
 	uptodate) put "state uptodate" "name m104" ;;
 	failed) put "state failed" "error The internet could not be reached, or there is no list of updates there. Try again later." ;;
+	parts) put "state available" "${P[@]}" ;;
 	*) put "state available" "${N[@]}" "kernel 7.3.11" ;;
 	esac
 else
@@ -64,6 +67,15 @@ for m in uptodate failed; do run $m 1036 640 <<E & done
 1000 click 930 132
 1600 quit
 E
+run parts 1036 640 <<E &
+300 move 5 5
+900 shot SHOTready.ppm
+1000 click 930 132
+1500 move 5 5
+1700 shot SHOTworking.ppm
+2900 shot SHOTrestart.ppm
+3300 quit
+E
 run died 640 420 <<E &
 300 move 5 5
 900 shot SHOTready.ppm
@@ -77,6 +89,7 @@ wait
 ok "it looks when the page is opened, installs with the button" '[ "$(calls all)" = "start check,start install," ]'
 ok "new, working and done look different" '! same all/ready all/working && ! same all/working all/restart'
 ok "Restart asks for the restart" 'grep -q "ask reboot" "$T/all/power.log"'
+ok "new parts: offered, fitted, done, and it looks different from an update" '[ "$(calls parts)" = "start check,start install," ] && ! same parts/ready all/ready && ! same parts/working all/working && ! same parts/restart all/restart'
 ok "up to date: Look again" '[ "$(calls uptodate)" = "start check,start check," ]'
 ok "failed: Try again" '[ "$(calls failed)" = "start check,start check," ] && ! same failed/page uptodate/page'
 ok "a vupdate that was stopped is noticed (small window)" '[ "$(calls died)" = "start check,start install," ] && ! same died/working died/died'

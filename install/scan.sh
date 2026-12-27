@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installer: looks at this PC and makes the profile its kernel is built from (install/build-kernel.sh). Runs on the live system.
 #   usage: sh install/scan.sh PROFILE-FOLDER WORK
-# PROFILE-FOLDER gets hardware.txt and modules (what the PC has and uses; the installed system keeps them for the next kernels), and
+# PROFILE-FOLDER gets hardware.txt, parts and modules (what the PC has and uses; the installed system keeps them for the next kernels), and
 # kernel.config, cmdline and firmware.list, which are made from that (install/options.sh).
 # WORK needs sources/linux-VERSION.tar.xz (unpacked here to kernel-src/, as kernel/build.sh wants it) and gets
 # firmware/NAME/: the firmware files the kernel loaded here, and the processor's update.
@@ -18,6 +18,11 @@ $HW check || exit 1
 $HW list > "$PROFILE/hardware.txt"
 $HW modules "$PROFILE/modules" 2> "$PROFILE/unused.txt"
 $HW firmware > "$WORK/firmware.loaded" 2> "$PROFILE/firmware-missing.txt"
+
+# The parts themselves: an update that finds others later knows by this that something was changed (core/update/parts.py).
+P=$REPO/install/parts.py; [ -f "$P" ] || P=$REPO/core/update/parts.py
+CPU=${CPU:-$(gcc -march=native -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p' | tr -d ' \t' | head -1)}
+python3 "$P" now "${CPU:--}" > "$PROFILE/parts"
 
 LIVE=${LIVE_CONFIG:-}
 if [ -z "$LIVE" ]; then LIVE=$WORK/stick.config; gzip -dc /proc/config.gz > "$LIVE"; fi

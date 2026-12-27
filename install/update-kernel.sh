@@ -5,6 +5,8 @@
 # Prints on descriptor 3 what vupdate shows: progress PERCENT (FROM to TO), heat DEGREES [paused], failed TEXT.
 # Which options it gets is worked out afresh from the drivers that the installer saw at work (install/options.sh), so what Voidix has
 # learned since then reaches this PC too.
+# VUPDATE_PC: the record to build for, when it is not the PC's own: vupdate made one for the parts that the PC has now. Its folder firmware/
+# has what the new ones need. VUPDATE_NEW_PARTS=yes: the old options are no way out then, because they have no drivers for these parts.
 # The kernel is for the disk and the boot partition of the running system. NAME is on its command line (voidix.kernel=), so that vupdate
 # can tell after the restart whether it is this one that runs.
 set -u
@@ -13,7 +15,7 @@ umask 022
 W=${1:?usage: see the top of this file} VUNLOCK=$2 SOURCE=$3 NAME=$4 FROM=$5 TO=$6
 KIT=$(cd "$(dirname "$0")/../.." && pwd)
 R=${VUPDATE_ROOT:-}
-SYS=${SYS:-/sys} PC=$R/var/lib/voidix/pc CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
+SYS=${SYS:-/sys} PC=${VUPDATE_PC:-$R/var/lib/voidix/pc} CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
 tell() { printf '%s\n' "$*" >&3; }
 percent=0
 progress() { [ "$1" -gt "$percent" ] || return 0; percent=$1; tell "progress $1"; }
@@ -33,13 +35,16 @@ UUID=$(arg voidix.disk) ESPID=$(arg voidix.esp)
 [ -n "$UUID" ] && [ -n "$ESPID" ] || die "This Voidix was not started from its own disk."
 PROFILE=$W/profile/thispc FW=$W/firmware/thispc
 mkdir -p "$PROFILE" "$FW" "$W/out" "$W/sources" "$W/tmp"
-cp "$PC"/* "$PROFILE/" || die "The record of this computer's hardware could not be read."
+find "$PC" -maxdepth 1 -type f -exec cp {} "$PROFILE/" \; || die "The record of this computer's hardware could not be read."
+[ -f "$PROFILE/cmdline" ] || die "The record of this computer's hardware is not complete."
 grep -v '^voidix\.kernel=' "$PC/cmdline" > "$PROFILE/cmdline"
 echo "voidix.kernel=$NAME" >> "$PROFILE/cmdline"
 ln -sfn "$SOURCE" "$W/sources/$(sed -n 's/^LINUX=//p' "$KIT/repo/kernel/build.sh").tar.xz"
 export TMPDIR="$W/tmp" TOOLS="$KIT/tools"
-# Its firmware: the files that the installer kept in the system, and the processor's own update out of the kit.
-[ ! -d "$R/usr/lib/firmware" ] || cp -a "$R/usr/lib/firmware/." "$FW/" || die "The firmware could not be copied. Is the disk full?"
+# Its firmware: the files that the installer kept in the system, those of new parts, and the processor's own update out of the kit.
+for f in "$R/usr/lib/firmware" "$PC/firmware"; do
+	[ ! -d "$f" ] || cp -a "$f/." "$FW/" || die "The firmware could not be copied. Is the disk full?"
+done
 (cd "$FW" && find . -type f) | sed 's/^\.\///' > "$W/firmware.names"
 
 fresh() {
@@ -56,6 +61,7 @@ if fresh; then
 	grep '=y$' "$PROFILE/kernel.config" | sort > "$W/now"
 	echo "options that go: $(comm -23 "$W/before" "$W/now" | tr '\n' ' ')"
 	echo "options that come: $(comm -13 "$W/before" "$W/now" | tr '\n' ' ')"
+elif [ -n "${VUPDATE_NEW_PARTS:-}" ]; then die "The drivers for the new parts could not be worked out. The old kernel stays."
 elif [ -s "$PC/kernel.config" ]; then
 	echo "the options could not be worked out afresh, so they are the ones from the installation and what every PC gets now"
 	vendor=intel; ! grep -q -E 'AuthenticAMD|HygonGenuine' "${PROC:-/proc}/cpuinfo" || vendor=amd

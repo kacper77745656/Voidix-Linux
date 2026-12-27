@@ -131,6 +131,7 @@ install: all
 	install -Dm644 services/vaudio $(DESTDIR)/usr/lib/voidix/services/vaudio
 	install -Dm755 update/vupdate $(DESTDIR)/usr/bin/vupdate
 	install -Dm644 update/bootentry.py $(DESTDIR)/usr/lib/voidix/update/bootentry.py
+	install -Dm644 update/parts.py $(DESTDIR)/usr/lib/voidix/update/parts.py
 	install -Dm644 update/update.pub $(DESTDIR)/usr/lib/voidix/update/update.pub
 	mkdir -p $(DESTDIR)/usr/share/terminfo
 	tic -x -o $(DESTDIR)/usr/share/terminfo vterm/voidix.ti

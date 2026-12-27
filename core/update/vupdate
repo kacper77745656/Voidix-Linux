@@ -6,11 +6,13 @@
 #   vupdate install      looks and installs without a question
 #   vupdate undo         the version from before starts at the next restart
 #   vupdate start check|install     the same in the background, for Settings (it goes on when the window is closed)
-#   vupdate started      for vinit, after a start with a new kernel (keep_kernel below)
+#   vupdate started      for vinit, once after every start on a PC: a new kernel on trial (keep_kernel below), and changed parts
 #
 # Nothing here runs or contacts the internet by itself. How it works, and how an update is made: docs/updates.md.
 # What is installed starts at the next restart, as a new system version beside the running one. A version that does not start twice
 # is left again by itself (core/vunlock). A new kernel is started once on trial, and kept only when the desktop came up with it.
+# When a part of the PC was changed (another graphics card, another processor), an update also brings what fits it: parts.py finds out what
+# is missing, and then this PC builds a kernel with the new drivers and firmware, and gets the graphics programs and Steam's drivers for it.
 #
 # Trust: the list of an update (index) is signed. The public key is part of the system; everything else is known by its checksum in the
 # list. Downloads are made by a user of its own that can write nowhere (vstore fetch).
@@ -18,27 +20,57 @@
 set -u
 export LC_ALL=C PATH="${VUPDATE_PATH:-/usr/bin}"
 umask 022
-ME=$(readlink -f "$0")
 R=${VUPDATE_ROOT:-}
-BASE=${VUPDATE_BASE:-https://github.com/kacper77745656/Voidix-Linux/releases}
 LIB=${VUPDATE_LIB:-/usr/lib/voidix/update}
-RUN=$R/run/vupdate STORE=$R/var/lib/voidix WORK=$R/var/cache/voidix-update
-SYS=${SYS:-/sys} CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
-FETCH=${VUPDATE_FETCH:-vstore fetch}
+STORE=$R/var/lib/voidix
+PC=$STORE/pc                                      # what this PC is made of, from the Installer: drivers, options, parts
+SYS=${SYS:-/sys}
+T='	'
+
+# Are the parts of the PC those of its record, or was the person told about the new ones already? This runs at every start, so it asks
+# nobody but the shell itself. (Without a record there is nothing to compare: the reference laptop.)
+same_parts() {
+	[ -s "$PC/modules" ] && [ -f "$LIB/parts.py" ] || return 0
+	known=' '
+	if [ -f "$PC/parts" ]; then while IFS=$T read -r bus alias rest; do known="$known$alias $rest$T"; done < "$PC/parts"; fi
+	new=
+	for d in "$SYS"/bus/pci/devices/*; do
+		read -r alias < "$d/modalias" || continue
+		case $known in *"$alias"*) ;; *) new="$new $alias" ;; esac
+	done 2>/dev/null
+	id=
+	while IFS=: read -r k v; do
+		case $k in vendor_id*) id=${v# } ;; "cpu family"*|model$T*|stepping*) id=$id-${v# } ;; '') break ;; esac
+	done < "${PROC:-/proc}/cpuinfo"
+	case $known in *" $id$T"*) ;; *) new="$new $id" ;; esac
+	new=${new# } gen= told= told_gen=
+	for g in "$R"/var/lib/vx/generations/*/; do [ ! "$g" -ef "$R/usr" ] || { gen=${g%/}; gen=${gen##*/}; }; done
+	if [ -f "$STORE/parts-told" ]; then { read -r told_gen; read -r told; } < "$STORE/parts-told"; fi
+	[ "$told" = "$new" ] && [ "$told_gen" = "$gen" ]
+}
+if [ "${1:-}" = started ] && [ ! -f "$STORE/kernel-trial" ] && same_parts; then exit 0; fi
+
+ME=$(readlink -f "$0")
+BASE=${VUPDATE_BASE:-https://github.com/kacper77745656/Voidix-Linux/releases}
+RUN=$R/run/vupdate WORK=$R/var/cache/voidix-update
+CMDLINE=${CMDLINE:-$(cat /proc/cmdline)}
+FETCH=${VUPDATE_FETCH:-vstore fetch} FITAPPS=${VUPDATE_FITAPPS:-vstore fit} NOTIFY=${VUPDATE_NOTIFY:-vshell --notify}
 FORMAT=1                                          # the lists this program understands
 MODE=lines
-T=$(printf '\t')
 
 # ---- what the person sees ------------------------------------------------
 
 # $RUN/status always holds everything that is known: state (checking, uptodate, available, working, restart, failed), and then what
-# belongs to it: name date size programs kernel news... step progress heat error note
-state= name= date= size=0 programs=0 kernel=no step= percent=0 heat= error= note=
+# belongs to it: name date size programs kernel news... step progress heat error note; fits: the new parts that Voidix gets fitted to,
+# and only-fits: there is no newer Voidix, only that
+state= name= date= size=0 programs=0 kernel=no fits= only_fits= step= percent=0 heat= error= note=
 show() {
 	{
 		echo "state $state"
 		echo "pid $$"
 		[ -z "$name" ] || printf 'name %s\ndate %s\nsize %s\nprograms %s\nkernel %s\n' "$name" "$date" "$size" "$programs" "$kernel"
+		[ -z "$fits" ] || echo "fits $fits"
+		[ -z "$only_fits" ] || echo "only-fits yes"
 		[ ! -s "$RUN/news" ] || sed 's/^/news /' "$RUN/news"
 		[ -z "$step" ] || printf 'step %s\nprogress %s\n' "$step" "$percent"
 		[ -z "$heat" ] || echo "heat $heat"
@@ -78,10 +110,13 @@ running_gen() {
 	done | tail -1
 }
 
-# What this computer is, as words that a line of the list can ask for: cpu:znver3 gpu:amd dev:NAME. The list says which processors get
-# the same programs: processor = alderlake raptorlake ... (a Raptor Lake is cpu:alderlake too).
+march() { echo "${VUPDATE_CPU:-$(gcc -march=native -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p' | tr -d ' \t' | head -1)}"; }      # gcc's name for the processor
+
+# What this computer is, as words that a line of the list can ask for: cpu:znver3 gpu:amd dev:NAME. gpu: is there when all graphics cards
+# are by one maker, card:amd for every maker that has one. They count by the card itself: a new one has no driver yet. The list says which
+# processors get the same programs: processor = alderlake raptorlake ... (a Raptor Lake is cpu:alderlake too).
 hardware() {
-	cpu=${VUPDATE_CPU:-$(gcc -march=native -Q --help=target 2>/dev/null | sed -n 's/^ *-march= *//p' | tr -d ' \t' | head -1)}
+	cpu=$(march)
 	if [ -n "$cpu" ]; then
 		echo "cpu:$cpu"
 		key processor | while read -r kind others; do
@@ -92,8 +127,9 @@ hardware() {
 	if cat "$SYS/class/dmi/id/product_name" "$SYS/firmware/dmi/tables/DMI" 2>/dev/null | grep -aq 940XHA; then echo dev:galaxybook5pro; fi
 	for d in "$SYS"/bus/pci/devices/*; do
 		read -r class 2>/dev/null < "$d/class" || continue
-		case $class in 0x03*) basename "$(readlink "$d/driver" 2>/dev/null)" ;; esac
-	done | sed 's/^i915$/intel/;s/^xe$/intel/;s/^amdgpu$/amd/;s/^radeon$/amd/;s/^nouveau$/nvidia/' | grep -E '^(intel|amd|nvidia)$' | sort -u > "$RUN/gpus"
+		case $class in 0x03*) cat "$d/vendor" ;; esac
+	done 2>/dev/null | sed -n 's/^0x8086$/intel/p;s/^0x1002$/amd/p;s/^0x10de$/nvidia/p' | sort -u > "$RUN/gpus"
+	sed 's/^/card:/' "$RUN/gpus"
 	[ "$(wc -l < "$RUN/gpus")" != 1 ] || echo "gpu:$(cat "$RUN/gpus")"        # cards of two makers need the Mesa for all
 }
 
@@ -126,16 +162,11 @@ get_index() {
 	echo "$serial" > "$STORE/update-serial.new" && mv "$STORE/update-serial.new" "$STORE/update-serial"
 }
 
-# Compares the list with the system version that starts next. $RUN/plan gets a line for each package to install: SIZE SHA256 PATH NAME.
-# A line of the list: package = NAME VERSION-RELEASE FOR SIZE SHA256 PATH. FOR is - (every computer) or words of hardware(), with commas:
-# all of them have to fit, and the line with the most words counts; one for this very computer (dev:) comes before all others. The same version counts as new when it is made for this processor and
-# the installed one is not.
-make_plan() {
-	DB=$R/var/lib/vx/generations/$(next_gen)/lib/vx/db
-	[ -d "$DB" ] || fail "This Voidix has no system versions, so it cannot be updated this way."
-	hardware > "$RUN/hardware"
-	: > "$RUN/plan"
-	key package | while read -r n v for bytes sum path; do
+# The lines `$1 = NAME VERSION-RELEASE FOR SIZE SHA256 PATH` of the list that are for this computer, one for each package. FOR is - (every
+# computer) or words of hardware(), with commas: all of them have to fit, and the line with the most words counts; one for this very
+# computer (dev:) comes before all others.
+fitting() {
+	key "$1" | while read -r n v for bytes sum path; do
 		words=0
 		if [ "$for" != - ]; then
 			for w in $(echo "$for" | tr , ' '); do
@@ -144,52 +175,151 @@ make_plan() {
 			done
 		fi
 		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" $words "$v" "$for" "$bytes" "$sum" "$path"
-	done | sort -t "$T" -k1,1 -k2,2nr | awk -F "$T" '$1 != last { print; last = $1 }' > "$RUN/fits"
+	done | sort -t "$T" -k1,1 -k2,2nr | awk -F "$T" '$1 != last { print; last = $1 }'
+}
+
+# Compares the list with the system version that starts next. $RUN/plan gets a line for each package to install: SIZE SHA256 PATH NAME.
+# The same version counts as new when it is made for this processor and the installed one is not.
+make_plan() {
+	# (the power went away in the middle of keep_kernel)
+	[ -d "$PC" ] || mv "$PC.new" "$PC" 2>/dev/null || mv "$PC.old" "$PC" 2>/dev/null
+	GEN=$R/var/lib/vx/generations/$(next_gen)
+	DB=$GEN/lib/vx/db
+	[ -d "$DB" ] || fail "This Voidix has no system versions, so it cannot be updated this way."
+	hardware > "$RUN/hardware"
+	: > "$RUN/plan"
+	news=0                                        # how much of it is there because it is newer, and not because it fits better
+	fitting package > "$RUN/lines"
 	while IFS=$T read -r n words v for bytes sum path; do
 		case $path in *..*|/*|*[!A-Za-z0-9._/-]*|'') fail "The list of updates cannot be read." ;; esac
 		m=$DB/$n/meta
 		if [ -f "$m" ]; then
 			have=$(sed -n 's/^version = //p' "$m")-$(sed -n 's/^release = //p' "$m") made=$(sed -n 's/^device = //p' "$m")
 			case $(vx vercmp "$v" "$have") in
-			newer) ;;
+			newer) news=$((news + 1)) ;;
 			same) case ,$for, in *",cpu:$made,"*|*",dev:$made,"*) continue ;; *,cpu:*|*,dev:*) ;; *) continue ;; esac ;;
 			*) continue ;;
 			esac
-		elif ! grep -q "^add = $n\$" "$WORK/index"; then continue      # not on this computer, and not new in this update
+		elif grep -q "^add = $n\$" "$WORK/index"; then news=$((news + 1))
+		else continue                                                  # not on this computer, and not new in this update
 		fi
 		printf '%s\t%s\t%s\t%s\n' "$bytes" "$sum" "$path" "$n" >> "$RUN/plan"
-	done < "$RUN/fits"
+	done < "$RUN/lines"
 	key remove | while read -r n; do [ -d "$DB/$n" ] && echo "$n"; done > "$RUN/gone"
+	[ ! -s "$RUN/gone" ] || news=$((news + 1))
+	fit_graphics
 	programs=$(wc -l < "$RUN/plan")
 	size=$(awk -F "$T" '{ s += $1 } END { print s + 0 }' "$RUN/plan")
-	# kernel = NAME VERSION SIZE SHA256 PATH     the kernel kit;     kernel-source = SIZE SHA256 URL     Linux itself
-	# NAME tells how new it is (kernel/name.sh). A stick may have brought a newer kernel than the one in the list.
-	kernel=no
+	fit_apps
+	plan_kernel
+	[ -z "$fits" ] || [ "$news" != 0 ] || only_fits=yes
+}
+
+# The PC has Mesa for the makers of its graphics cards (install/tailor.sh). With a card by another maker it needs another one, of the same
+# version, too:  fit = NAME VERSION-RELEASE FOR SIZE SHA256 PATH   (Mesa, and what else only the PCs with one maker's cards have)
+fit_graphics() {
+	[ -f "$DB/mesa/files" ] || return 0
+	lacks=
+	while read -r maker; do
+		case $maker in intel) icd=intel_icd ;; amd) icd=radeon_icd ;; nvidia) icd=nouveau_icd ;; esac
+		grep -q "/vulkan/icd.d/$icd" "$DB/mesa/files" || lacks="$lacks $maker"
+	done < "$RUN/gpus"
+	others=
+	fitting fit > "$RUN/lines"
+	while IFS=$T read -r n words v for bytes sum path; do
+		case $path in *..*|/*|*[!A-Za-z0-9._/-]*|'') fail "The list of updates cannot be read." ;; esac
+		grep -q "$T$n\$" "$RUN/plan" && continue                      # the newer version is for the right card already
+		if [ "$n" = mesa ]; then [ -n "$lacks" ] || continue; elif [ -d "$DB/$n" ]; then continue; else others=yes; fi
+		printf '%s\t%s\t%s\t%s\n' "$bytes" "$sum" "$path" "$n" >> "$RUN/plan"
+	done < "$RUN/lines"
+	if [ -n "$lacks" ] && grep -q "${T}mesa\$" "$RUN/plan"; then add_fit "graphics programs for$(maker_names $lacks)"
+	elif [ -n "$others" ]; then add_fit "programs for your graphics card"; fi
+}
+maker_names() { for m; do case $m in intel) printf ' Intel' ;; amd) printf ' AMD' ;; nvidia) printf ' NVIDIA' ;; esac; done; }
+add_fit() { fits=$fits${fits:+, }$1; }
+
+# Apps with graphics drivers of their own (Steam's for 32-bit games) that lack those for a card of this computer.
+fit_apps() {
+	: > "$RUN/apps"
+	[ -s "$RUN/gpus" ] || return 0
+	VSTORE_ROOT=$R $FITAPPS --list 2>/dev/null | grep -E '^[a-z0-9._-]+$' > "$RUN/apps" || return 0
+	while read -r a; do
+		add_fit "$(sed -n 's/^name = //p' "$R/var/apps/$a.app" | head -1)'s graphics driver"
+	done < "$RUN/apps"
+}
+
+# kernel = NAME VERSION SIZE SHA256 PATH     the kernel kit;     kernel-source = SIZE SHA256 URL     Linux itself
+# drivers = SIZE SHA256 PATH                 the table of all drivers that belongs to it (kit/make-drivers.sh)
+# This PC builds a kernel when the one in the list is newer (NAME tells, kernel/name.sh; a stick may have brought a newer one), or when a
+# part was changed and its kernel has nothing for the new one. That kernel has the same name with a number: NAME.1
+plan_kernel() {
+	kernel=no parts=
+	: > "$RUN/packages"
 	key kernel > "$RUN/kernel"
-	if [ -s "$RUN/kernel" ] && [ -s "$R/var/lib/voidix/pc/kernel.config" ]; then
-		read -r kname kversion kbytes ksum kpath < "$RUN/kernel"
-		have=$(cat "$STORE/kernel" 2>/dev/null)
-		if { [ -z "$have" ] || [ "$(vx vercmp "$kname" "$have")" = newer ]; } && [ "$kname" != "$(sed -n 's/^name = //p' "$STORE/kernel-trial" 2>/dev/null)" ]; then
-			if [ "$kname" = "$(sed -n 's/^name = //p' "$STORE/kernel-failed" 2>/dev/null)" ]; then
-				note="The new kernel ($kversion) was tried on this computer, but $(sed -n 's/^why = //p' "$STORE/kernel-failed"). The old one stays."
-			else
-				kernel=$kversion
-				key kernel-source > "$RUN/source"
-				read -r sbytes ssum surl < "$RUN/source"
-				size=$((size + kbytes + sbytes))
-			fi
-		fi
+	[ -s "$RUN/kernel" ] && [ -s "$PC/kernel.config" ] || return 0
+	read -r kname kversion kbytes ksum kpath < "$RUN/kernel"
+	have=$(cat "$STORE/kernel" 2>/dev/null)
+	failed=$(said name kernel-failed) trial=$(said name kernel-trial)
+	new= wants= parts_text=
+	{ [ -n "$have" ] && [ "$(vx vercmp "$kname" "$have")" != newer ]; } || new=yes
+	if look_parts; then
+		parts=$(sed -n "s/^parts$T//p" "$RUN/look") graphics=$(sed -n "s/^graphics$T//p" "$RUN/look")
+		parts_text=$(sed -n "s/^new$T//p" "$RUN/look" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+		grep -qx "kernel${T}yes" "$RUN/look" && wants=yes
 	fi
+	[ -n "$new$wants" ] || return 0
+	# The one that waits for its first start, or did not work: not again, unless the parts are others by now.
+	case $trial in "$kname"|"$kname".*) [ "$parts" != "$(said parts kernel-trial)" ] || return 0 ;; esac
+	case $failed in "$kname"|"$kname".*)
+		if [ "$parts" = "$(said parts kernel-failed)" ]; then
+			note="The new kernel ($kversion) was tried on this computer, but $(said why kernel-failed). The old one stays."
+			return 0
+		fi
+		new= ;;
+	esac
+	if [ -z "$new" ]; then                                                 # the same kernel once more, so it needs another name
+		n=1
+		for old in "$have" "$failed" "$trial"; do
+			case $old in "$kname".*) [ "${old##*.}" -lt "$n" ] || n=$((${old##*.} + 1)) ;; esac
+		done
+		kname=$kname.$n
+	else news=$((news + 1))
+	fi
+	[ -z "$wants" ] || fits=$parts_text                                   # (the rest of what fits is there because of these parts)
+	kernel=$kversion
+	key kernel-source > "$RUN/source"
+	read -r sbytes ssum surl < "$RUN/source"
+	sed -n "s/^package$T//p" "$RUN/look" > "$RUN/packages"
+	size=$((size + kbytes + sbytes + $(awk '{ s += $1 } END { print s + 0 }' "$RUN/packages")))
+}
+
+said() { sed -n "s/^$1 = //p" "$STORE/$2" 2>/dev/null; }                   # KEY FILE
+
+# What the parts of this PC need: $RUN/look, from parts.py. Nothing without a record of its drivers, or with a list without the table.
+look_parts() {
+	: > "$RUN/look"
+	key drivers > "$RUN/drivers"
+	[ -s "$RUN/drivers" ] && [ -s "$PC/modules" ] && [ -f "$LIB/parts.py" ] || return 1
+	read -r tbytes tsum tpath < "$RUN/drivers"
+	if ! right "$WORK/drivers.zst" "$tbytes" "$tsum"; then
+		rm -f "$WORK/drivers.zst"
+		fetch "$BASE/download/$tpath" "$WORK/drivers.zst" "$tbytes" && right "$WORK/drivers.zst" "$tbytes" "$tsum" ||
+			fail "The internet could not be reached, or a download was damaged on the way. Try again later."
+	fi
+	zstd -q -dc "$WORK/drivers.zst" > "$RUN/table" 2>> "$RUN/log" &&
+		SYS=$SYS python3 -I "$LIB/parts.py" look "$RUN/table" "$PC" "$GEN/lib/firmware" "${cpu:--}" > "$RUN/look" 2>> "$RUN/log"
 }
 
 look() {
 	state=checking; show
 	say "Looking for updates..."
 	get_index
-	make_plan
 	name=$(key name) date=$(key date)
+	make_plan
 	key news > "$RUN/news"
-	if [ "$programs" -gt 0 ] || [ "$kernel" != no ] || [ -s "$RUN/gone" ]; then state=available
+	[ -z "$only_fits" ] || : > "$RUN/news"
+	[ -z "$fits" ] || [ -n "$only_fits" ] || echo "Fitted to your computer: $fits." >> "$RUN/news"
+	if [ "$programs" -gt 0 ] || [ "$kernel" != no ] || [ -s "$RUN/gone" ] || [ -s "$RUN/apps" ]; then state=available
 	elif [ -n "$(running_gen)" ] && [ "$(running_gen)" != "$(next_gen)" ] || [ -f "$STORE/kernel-trial" ]; then state=restart
 	else state=uptodate; fi
 	show
@@ -199,7 +329,8 @@ look() {
 	available)
 		case $programs in 0) what_new= ;; 1) what_new="1 program" ;; *) what_new="$programs programs" ;; esac
 		[ "$kernel" = no ] || what_new="$what_new${what_new:+ and }a new kernel, $kernel"
-		say "Voidix $name ($date): $(mb "$size") to download, ${what_new:-only old programs go}."
+		if [ -n "$only_fits" ]; then say "Voidix can be fitted to your computer: $fits. $(mb "$size") to download${what_new:+, $what_new}."
+		else say "Voidix $name ($date): $(mb "$size") to download, ${what_new:-only old programs go}."; fi
 		sed 's/^/  - /' "$RUN/news"
 		[ "$kernel" = no ] || say "  This computer builds its own kernel. That takes about 10 to 30 minutes." ;;
 	esac
@@ -242,18 +373,26 @@ install_all() {
 	if [ "$kernel" != no ]; then
 		download "$BASE/download/$kpath" "$WORK/files/${kpath##*/}" "$kbytes" "$ksum"
 		download "$surl" "$WORK/files/${surl##*/}" "$sbytes" "$ssum"
+		while read -r bytes sum url; do download "$url" "$WORK/files/${url##*/}" "$bytes" "$sum"; done < "$RUN/packages"
 	fi
 	progress $dl
 
 	if [ -s "$RUN/plan" ] || [ -s "$RUN/gone" ]; then install_programs; fi
+	if [ -s "$RUN/apps" ]; then
+		step "Installing the graphics drivers of your apps"
+		VSTORE_ROOT=$R $FITAPPS >> "$RUN/log" 2>&1 || note="An app could not get its graphics driver. Close it, then open Apps, Updates."
+	fi
 	progress $at
 	[ "$kernel" = no ] || install_kernel
 	rm -rf "${WORK:?}/files" "${WORK:?}/kernel"
 	step=; percent=100
 	state=restart
+	if [ ! -s "$RUN/plan" ] && [ ! -s "$RUN/gone" ] && [ "$kernel" = no ]; then state=uptodate; fi       # (only an app got its driver)
 	show
 	endlive
-	say "Voidix $name is installed. It starts at the next restart: type  reboot"
+	[ -z "$note" ] || say "$note"
+	if [ $state = uptodate ]; then say "Done. Nothing has to be restarted."
+	else say "Voidix $name is installed. It starts at the next restart: type  reboot"; fi
 }
 
 install_programs() {
@@ -322,8 +461,16 @@ install_kernel() {
 	K=$WORK/kernel
 	rm -rf "$K"; mkdir -p "$K/kit"
 	tar -C "$K/kit" --no-same-owner -xf "$WORK/files/${kpath##*/}" >> "$RUN/log" 2>&1 || fail "The kernel kit could not be unpacked. The programs are updated, the kernel is not."
+	# The record of the PC as it is now, with the firmware of new parts. It becomes the record when its kernel becomes the normal one.
+	rm -rf "$PC.new"
+	if [ -s "$RUN/look" ]; then
+		set --
+		while read -r bytes sum url; do set -- "$@" "$WORK/files/${url##*/}"; done < "$RUN/packages"
+		SYS=$SYS python3 -I "$LIB/parts.py" fit "$RUN/table" "$PC" "$GEN/lib/firmware" "${cpu:--}" "$PC.new" "$@" >> "$RUN/log" 2>&1 ||
+			fail "The drivers for the new parts could not be prepared. The programs are updated, the kernel is not."
+	fi
 	mkfifo "$K/lines"
-	VUPDATE_ROOT=$R sh "$K/kit/repo/install/update-kernel.sh" "$K/work" "$R/var/lib/vx/generations/$(next_gen)/lib/voidix/vunlock" \
+	VUPDATE_ROOT=$R VUPDATE_PC=$([ ! -d "$PC.new" ] || echo "$PC.new") VUPDATE_NEW_PARTS=$wants sh "$K/kit/repo/install/update-kernel.sh" "$K/work" "$R/var/lib/vx/generations/$(next_gen)/lib/voidix/vunlock" \
 		"$WORK/files/${surl##*/}" "$kname" $at 96 3> "$K/lines" >> "$RUN/log" 2>&1 &
 	KERNEL_JOB=$!
 	why=
@@ -347,8 +494,9 @@ install_kernel() {
 		rm -f "$ESP/EFI/voidix/next.efi"; esp_close
 		fail "The new kernel could not be set up for the next start. The programs are updated, the kernel is not."
 	}
-	printf 'name = %s\nversion = %s\nsum = %s\ngraphics = %s\nnetwork = %s\nsound = %s\n' "$kname" "$kversion" "$(sha256sum < "$new" | cut -c1-64)" \
-		"$(cards 0x03)" "$(cards 0x02)" "$(cards 0x04)" > "$STORE/kernel-trial"
+	[ -n "$wants" ] || graphics=$(cards 0x03)                              # (with a new card: that one, too, has to have a driver)
+	printf 'name = %s\nversion = %s\nsum = %s\ngraphics = %s\nnetwork = %s\nsound = %s\nparts = %s\n' "$kname" "$kversion" \
+		"$(sha256sum < "$new" | cut -c1-64)" "$graphics" "$(cards 0x02)" "$(cards 0x04)" "$parts" > "$STORE/kernel-trial"
 	sync -f "$STORE/kernel-trial"
 	esp_close
 }
@@ -397,9 +545,18 @@ keep_kernel() {
 		boot_menu --label "Voidix (previous kernel)" --loader '\EFI\voidix\previous.efi' --last
 		echo "$kname" > "$STORE/kernel"
 		rm -f "$STORE/kernel-failed"
+		if [ -d "$PC.new" ]; then
+			rm -rf "$PC.old"; mv "$PC" "$PC.old"; mv "$PC.new" "$PC"; rm -rf "$PC.old"
+			# The system versions get the firmware of new parts, too: a driver may ask for it again after sleep.
+			for g in $(next_gen) $(running_gen); do
+				[ ! -d "$PC/firmware" ] || cp -alf "$PC/firmware/." "$R/var/lib/vx/generations/$g/lib/firmware/" 2>/dev/null ||
+					{ mkdir -p "$R/var/lib/vx/generations/$g/lib/firmware"; cp -a "$PC/firmware/." "$R/var/lib/vx/generations/$g/lib/firmware/"; }
+			done
+		fi
 		echo "vupdate: kernel $kname works and is the normal one now"
 	else
-		printf 'name = %s\nwhy = %s\n' "$kname" "$why" > "$STORE/kernel-failed"
+		printf 'name = %s\nwhy = %s\nparts = %s\n' "$kname" "$why" "$(said parts kernel-trial)" > "$STORE/kernel-failed"
+		rm -rf "$PC.new"
 		echo "vupdate: kernel $kname: $why; the old one stays"
 	fi
 	boot_menu --label "Voidix (new kernel)" --loader '\EFI\voidix\next.efi' --remove
@@ -407,12 +564,32 @@ keep_kernel() {
 	esp_close
 }
 
+# ---- after a start -----------------------------------------------------------------------
+
+# A part was changed while the PC was off (same_parts, above): the person is told, once. The update page does the rest: nothing is
+# downloaded or changed here.
+look_at_parts() {
+	same_parts && return 0
+	march=$(march)
+	text=$(python3 -I "$LIB/parts.py" start "$PC" "${march:--}" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+	if [ "$told" = "$new" ]; then text=; fi                             # (only a new system version: its apps may lack something)
+	[ -n "$text" ] || [ -z "$(VSTORE_ROOT=$R $FITAPPS --list 2>/dev/null)" ] || text="Drivers for your graphics card"
+	[ "$known" != ' ' ] || new=                                            # (the list of parts was written just now)
+	printf '%s\n%s\n' "$gen" "$new" > "$STORE/parts-told"
+	[ -n "$text" ] && desktop_up || return 0
+	$NOTIFY "download|New: $text|Open Settings, Updates to fit Voidix to your computer"
+}
+
 # ---- starting ------------------------------------------------------------------------
 
 [ "$(id -u)" = 0 ] || { echo "vupdate: only root can do that" >&2; exit 1; }
 what=${1:-ask}
 KERNEL_JOB=
-clean() { [ -z "$KERNEL_JOB" ] || kill $KERNEL_JOB 2>/dev/null; esp_close; }
+clean() {
+	[ -z "$KERNEL_JOB" ] || kill $KERNEL_JOB 2>/dev/null
+	[ -f "$STORE/kernel-trial" ] || rm -rf "$PC.new"
+	esp_close
+}
 
 mkdir -p "$RUN" "$STORE"
 install -d -m 700 "$WORK"
@@ -423,7 +600,7 @@ start)
 	if [ -z "$R" ] && mkdir -p /sys/fs/cgroup/update 2>/dev/null; then echo $$ > /sys/fs/cgroup/update/cgroup.procs; fi
 	VUPDATE_QUIET=1 setsid sh "$ME" "$2" < /dev/null > /dev/null 2>&1 &
 	exit 0 ;;
-started) keep_kernel; exit ;;
+started) keep_kernel; rc=$?; look_at_parts; exit $rc ;;
 undo)
 	vx ${R:+--root "$R"} gen previous || exit 1
 	echo "Type  reboot  to start it."

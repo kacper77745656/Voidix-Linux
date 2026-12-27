@@ -1,0 +1,11 @@
+# Where an installed PC gets the firmware for a new part (install/driver-table.py): Arch Linux's packages of linux-firmware, from its
+# permanent archive. SIZE SHA256 URL PREFIX... (files whose names start with PREFIX). They are only read for the files that the part's
+# driver asks for. Newer ones: take them from archive.archlinux.org/packages/l/linux-firmware-*/ and compare with its core.db.
+29698181 6411c8828da5562440ac549c28d0d49ea2be4ef323cbb4f8d273e7d13f33c88e https://archive.archlinux.org/packages/l/linux-firmware-amdgpu/linux-firmware-amdgpu-20261224-1-any.pkg.tar.zst amdgpu/
+2419530 de4bfa8f0e29c51aeba23dce3a929936b983a789a8d76924baa39163393183f5 https://archive.archlinux.org/packages/l/linux-firmware-radeon/linux-firmware-radeon-20261224-1-any.pkg.tar.zst radeon/
+104188825 8739ff1170e7ae209f9585d63591df5c49c90093974f895587e7e6fb86f8198c https://archive.archlinux.org/packages/l/linux-firmware-nvidia/linux-firmware-nvidia-20261224-1-any.pkg.tar.zst nvidia/
+98570703 8bf584b165f87649c3c415afb521c38c09c5b97efc206fc5881dd42b797c2b75 https://archive.archlinux.org/packages/l/linux-firmware-intel/linux-firmware-intel-20261224-1-any.pkg.tar.zst i915/ xe/ intel/ iwlwifi-
+8532936 443f88ffa49be5b0f8b959299fd97778a8846667b0c2e12e569dc7bd37625cbb https://archive.archlinux.org/packages/l/linux-firmware-realtek/linux-firmware-realtek-20261224-1-any.pkg.tar.zst rtl_nic/ rtlwifi/ rtw88/ rtw89/
+40101421 55b4872540d265b549edf1d216173c367d12622379bcc56605eadd9efd32e6f7 https://archive.archlinux.org/packages/l/linux-firmware-mediatek/linux-firmware-mediatek-20261224-1-any.pkg.tar.zst mediatek/ mt76
+60215332 ba4ce58f120d2ecf481e14b50d466ef100f4546b929b9e670145761068532085 https://archive.archlinux.org/packages/l/linux-firmware-atheros/linux-firmware-atheros-20261224-1-any.pkg.tar.zst ath
+13495420 dac7f19877ac02375fd5c4c82062c2b59bb37d93723d91e6f714003ae77ad65c https://archive.archlinux.org/packages/l/linux-firmware-broadcom/linux-firmware-broadcom-20261224-1-any.pkg.tar.zst brcm/ cypress/ bnx2 tigon/
