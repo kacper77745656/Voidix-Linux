@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <math.h>
@@ -119,17 +120,19 @@ static char *read_all(const char *p)
 	return b;
 }
 
-/* In a file of lines "ID WORD" (network): the last word for ID, or NULL. */
-static int net_state(const char *id)         /* 1 allowed, 2 local only (2026-11-27), 0 denied, -1 never asked */
+/* What the text of the network file (lines "ID WORD") says of ID, its last line for it: 1 allowed, 2 local only (2026-11-27), 0 denied,
+   -1 never asked. */
+static int net_in(const char *text, const char *id)
 {
-	char *t = read_all(path("/etc/voidix/network"));
+	size_t n = strlen(id);
 	int d = -1;
-	if (!t) return -1;
-	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
-		char a[64], b[16];
-		if (sscanf(l, "%63s %15s", a, b) == 2 && !strcmp(a, id)) d = !strcmp(b, "allow") ? 1 : !strcmp(b, "local") ? 2 : 0;
+	for (const char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+		const char *w = l + strspn(l, " \t"), *v = w + strcspn(w, " \t\r\n");
+		if ((size_t)(v - w) != n || memcmp(w, id, n)) continue;
+		v += strspn(v, " \t");
+		size_t m = strcspn(v, " \t\r\n");
+		if (m) d = m == 5 && !memcmp(v, "allow", 5) ? 1 : m == 5 && !memcmp(v, "local", 5) ? 2 : 0;
 	}
-	free(t);
 	return d;
 }
 
@@ -159,21 +162,17 @@ static int net_set(const char *id, int allow)                 /* allow: 1 allow,
 	return r;
 }
 
-/* A list of words (background, trusted): is ID in it? */
-static int list_has(const char *file, const char *id)
+/* The text of a list of words (background, trusted; # begins a comment): is ID in it? */
+static int list_in(const char *text, const char *id)
 {
-	char *t = read_all(file);
-	int yes = 0;
-	if (!t) return 0;
-	for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
-		char *h = strchr(l, '#');
-		if (h) *h = 0;
-		char *save = NULL;
-		for (char *w = strtok_r(l, " \t\r", &save); w; w = strtok_r(NULL, " \t\r", &save))
-			if (!strcmp(w, id)) yes = 1;
+	size_t n = strlen(id);
+	for (const char *w = text; w && *w; w += strspn(w, " \t\r\n")) {
+		size_t l = strcspn(w, " \t\r\n#");
+		if (l && l == n && !memcmp(w, id, n)) return 1;
+		w += l;
+		if (*w == '#') w += strcspn(w, "\n");
 	}
-	free(t);
-	return yes;
+	return 0;
 }
 
 /* Put ID in the list or take it out, keeping comments and the other words. */
@@ -278,28 +277,33 @@ static void trim(char *s)
 	if (p != s) memmove(s, p, strlen(p) + 1);
 }
 
-static int pkg_trusted(const char *id)
-{
-	DIR *d = opendir(path("/usr/share/voidix/trusted.d"));
-	int yes = 0;
-	if (!d) return 0;
-	struct dirent *e;
-	while (!yes && (e = readdir(d))) {
-		if (e->d_name[0] == '.') continue;
-		if (list_has(path("/usr/share/voidix/trusted.d/%s", e->d_name), id)) yes = 1;
-	}
-	closedir(d);
-	return yes;
-}
+/* The files are read when the Apps page is shown for the first time, again after the window got the focus, and after a change made here;
+   each once for all apps. */
+static int apps_known;
 
 static void load_states(void)
 {
+	char *trusted = read_all(path("/etc/voidix/trusted")), *net = read_all(path("/etc/voidix/network")), *bg = read_all(path("/etc/voidix/background"));
 	for (int i = 0; i < napps; i++) {
 		struct app *a = &apps[i];
-		a->trusted = a->pkg_trusted || list_has(path("/etc/voidix/trusted"), a->id);
-		a->net = net_state(a->id);
-		a->bg = list_has(path("/etc/voidix/background"), a->id);
+		a->trusted = a->pkg_trusted || list_in(trusted, a->id);
+		a->net = net_in(net, a->id);
+		a->bg = list_in(bg, a->id);
 	}
+	free(trusted); free(net); free(bg);
+}
+
+/* The apps trusted by a package. */
+static void load_pkg_trusted(void)
+{
+	DIR *d = opendir(path("/usr/share/voidix/trusted.d"));
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		char *t = e->d_name[0] == '.' ? NULL : read_all(path("/usr/share/voidix/trusted.d/%s", e->d_name));
+		for (int i = 0; t && i < napps; i++) if (list_in(t, apps[i].id)) apps[i].pkg_trusted = 1;
+		free(t);
+	}
+	if (d) closedir(d);
 }
 
 static int by_name(const void *x, const void *y) { return strcasecmp(((const struct app *)x)->name, ((const struct app *)y)->name); }
@@ -348,7 +352,6 @@ static void load_apps_in(const char *dir)
 			a->name[il] = 0;
 		}
 		if (!strncmp(a->icon, "vk:", 3)) a->vk_icon = vk_icon_by_name(a->icon + 3);
-		a->pkg_trusted = pkg_trusted(a->id);
 		napps++;
 	}
 	closedir(d);
@@ -356,10 +359,12 @@ static void load_apps_in(const char *dir)
 
 static void load_apps(void)
 {
+	apps_known = 1;
 	napps = 0;
 	load_apps_in("/usr/share/apps");
 	load_apps_in("/var/apps");                         /* what the Apps app installed (2026-12-24) */
 	if (napps > 1) qsort(apps, (size_t)napps, sizeof apps[0], by_name);
+	load_pkg_trusted();
 	load_states();
 }
 
@@ -383,6 +388,17 @@ static int unix_connect(const char *p)
 	return fd;
 }
 
+/* The power service is gone: what needs it turns grey now, and it is looked for again in 2 seconds. */
+static void power_lost(void)
+{
+	vwin_unwatch_fd(win, power_fd);
+	close(power_fd);
+	power_fd = -1;
+	power_retry = vwin_now_ms() + 2000;
+	vwin_wake_sooner(win, power_retry);
+	vwin_redraw(win);
+}
+
 static void power_send(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void power_send(const char *fmt, ...)
 {
@@ -394,7 +410,7 @@ static void power_send(const char *fmt, ...)
 	va_end(ap);
 	if (n <= 0) return;
 	b[n++] = '\n';
-	if (send(power_fd, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) { close(power_fd); power_fd = -1; }
+	if (send(power_fd, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) power_lost();
 }
 
 static void power_line(char *line)
@@ -422,7 +438,7 @@ static void power_read(struct vwin *w, int fd, void *ud)
 {
 	(void)w; (void)ud;
 	ssize_t n = recv(fd, power_in + power_inlen, sizeof power_in - 1 - power_inlen, MSG_DONTWAIT);
-	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { vwin_unwatch_fd(win, fd); close(fd); power_fd = -1; power_retry = vwin_now_ms() + 2000; vwin_wake_at(win, power_retry); return; }
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { power_lost(); return; }
 	if (n < 0) return;
 	power_inlen += (size_t)n;
 	power_in[power_inlen] = 0;
@@ -756,6 +772,7 @@ static void card(int x, int y, int w, int h) { vui_card(&ui, R(x, y, w, h)); }
 
 static void draw_apps(int x, int y, int w)
 {
+	if (!apps_known) load_apps();
 	vui_text(&ui, x, y, S(&ui, 20), "Local means home network only. Applies next launch.", S(&ui, 13), C_TEXT2, VK_REGULAR, w);
 	y += S(&ui, 34);
 	mark_setting("App permissions", y);
@@ -1119,7 +1136,7 @@ static void look_flush(void)
 {
 	if (!look_dirty) return;
 	int r = look_write(path(LOOK_DIR), &look);
-	if (r) snprintf(prep_msg, sizeof prep_msg, "Cannot save the look: %s", strerror(-r)), prep_ok = 0;
+	if (r) snprintf(prep_msg, sizeof prep_msg, "Cannot save the look: %s", strerror(-r)), prep_ok = 0, vwin_redraw(win);
 	look_dirty = 0;
 	look_written = vwin_now_ms();
 }
@@ -1273,6 +1290,12 @@ static void thumbs_make(int tw)
 	}
 	free(fit);
 	round_thumb(thumbs[WP_COUNT]);
+}
+
+static void thumbs_free(void)
+{
+	for (int i = 0; i <= WP_COUNT; i++) { free(thumbs[i]); thumbs[i] = NULL; }
+	thumb_w = thumb_h = 0;
 }
 
 static void put_thumb(const uint32_t *t, int x, int y)
@@ -1789,6 +1812,54 @@ static void draw_look(int x, int y, int w)
 	page_h[PG_LOOK] = y;
 }
 
+/* The battery. The laptop's controller takes up to 100 ms to answer, so a short-lived thread asks it (until 2026-12-27 every picture of
+   this page did, at most once a second: the pointer stood still meanwhile). The page shows the last answer, and is drawn again when
+   there is another one. */
+static struct battery { int percent; char state[32]; } battery = { -2, "" };     /* percent -1: there is none; -2: not known yet */
+static int battery_fd = -1;
+static long long battery_asked;
+
+static void *battery_thread(void *out)
+{
+	int fd = (int)(intptr_t)out;
+	struct battery b = { -1, "" };
+	for (int i = 0; i < 2 && b.percent < 0; i++) {
+		char p[600];                                 /* (not path(): its room is the drawing's) */
+		snprintf(p, sizeof p, "%.500s/sys/class/power_supply/BAT%d/capacity", root, i);
+		b.percent = read_int(p, -1);
+		snprintf(p, sizeof p, "%.500s/sys/class/power_supply/BAT%d/status", root, i);
+		char *t = b.percent < 0 ? NULL : read_all(p);
+		if (t) snprintf(b.state, sizeof b.state, "%.*s", (int)strcspn(t, "\n"), t);
+		free(t);
+	}
+	ssize_t r = write(fd, &b, sizeof b);
+	(void)r;
+	close(fd);
+	return NULL;
+}
+
+static void battery_answer(struct vwin *w, int fd, void *ud)
+{
+	(void)w; (void)ud;
+	struct battery b;
+	if (read(fd, &b, sizeof b) == sizeof b && (b.percent != battery.percent || strcmp(b.state, battery.state))) { battery = b; vwin_redraw(win); }
+	vwin_unwatch_fd(win, fd);
+	close(fd);
+	battery_fd = -1;
+}
+
+static void battery_ask(void)                   /* (by a picture of the page, at most once a second) */
+{
+	int p[2];
+	pthread_t t;
+	if (battery_fd >= 0 || (battery_asked && vwin_picture_ms() - battery_asked < 1000) || pipe2(p, O_CLOEXEC)) return;
+	battery_asked = vwin_picture_ms();
+	if (pthread_create(&t, NULL, battery_thread, (void *)(intptr_t)p[1])) { close(p[0]); close(p[1]); return; }
+	pthread_detach(t);
+	battery_fd = p[0];
+	vwin_watch_fd(win, battery_fd, battery_answer, NULL);
+}
+
 static void draw_power(int x, int y, int w)
 {
 	if (task[PG_POWER] == 0) {
@@ -1796,27 +1867,14 @@ static void draw_power(int x, int y, int w)
 		/* battery */
 		y = section(x, y, w, "Battery");
 		card(x, y, w, rowh);
-		static int cap = -1;                       /* read at most once a second, not for every picture */
-		static char st[32];
-		static long long read_at;
-		long long now = vwin_now_ms();
-		if (!read_at || now - read_at >= 1000) {
-			int bat = 0;
-			read_at = now;
-			cap = read_int(path("/sys/class/power_supply/BAT0/capacity"), -1);
-			if (cap < 0) { bat = 1; cap = read_int(path("/sys/class/power_supply/BAT1/capacity"), -1); }
-			char *t = read_all(path("/sys/class/power_supply/BAT%d/status", bat));
-			st[0] = 0;
-			if (t) { t[strcspn(t, "\n")] = 0; snprintf(st, sizeof st, "%s", t); free(t); }
-		}
-		int found = cap >= 0;
-		if (found) {
+		battery_ask();
+		if (battery.percent >= 0) {
 			char t[80];
-			snprintf(t, sizeof t, "%d%%", cap);
-			vk_battery(ui.cv, VX(&ui, x + S(&ui, 16)), VY(&ui, y + (rowh - S(&ui, 28)) / 2), S(&ui, 28), cap, C_TEXT);
+			snprintf(t, sizeof t, "%d%%", battery.percent);
+			vk_battery(ui.cv, VX(&ui, x + S(&ui, 16)), VY(&ui, y + (rowh - S(&ui, 28)) / 2), S(&ui, 28), battery.percent, C_TEXT);
 			vui_text(&ui, x + S(&ui, 60), y + S(&ui, 12), S(&ui, 26), t, S(&ui, 18), C_TEXT, VK_SEMIBOLD, w);
-			vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), st, S(&ui, 12), C_TEXT2, VK_REGULAR, w);
-		} else vui_text(&ui, x + S(&ui, 16), y, rowh, "No battery found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w);
+			vui_text(&ui, x + S(&ui, 60), y + S(&ui, 38), S(&ui, 20), battery.state, S(&ui, 12), C_TEXT2, VK_REGULAR, w);
+		} else if (battery.percent == -1) vui_text(&ui, x + S(&ui, 16), y, rowh, "No battery found.", S(&ui, 14), C_TEXT2, VK_REGULAR, w);
 		y += rowh + S(&ui, 24);
 		/* Power Saver */
 		y = section(x, y, w, "Power saver");
@@ -1878,7 +1936,7 @@ static void draw_power(int x, int y, int w)
 
 struct svc { char name[32], pkg[48], ver[48], state[24]; };
 static struct svc *svc;                     /* grows as needed (before 2026-12-06, 32: more were not shown) */
-static int nsvc, svc_cap, about_loaded, run_gen = -1;
+static int nsvc, svc_cap, kit_known, services_known, run_gen = -1;
 static char kit_name[48], kit_date[24], kernel_ver[96], core_ver[48], desk_ver[48];
 
 static void pkg_version(const char *pkg, char *out, size_t n)          /* "0.30-1", or "" when not installed */
@@ -1897,9 +1955,10 @@ static void pkg_version(const char *pkg, char *out, size_t n)          /* "0.30-
 
 static int svc_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
-static void about_load(void)
+static void kit_load(void)                      /* the running system: its kernel, packages, generation and kit */
 {
-	about_loaded = 1;
+	if (kit_known) return;
+	kit_known = 1;
 	struct utsname u;
 	snprintf(kernel_ver, sizeof kernel_ver, "%s", uname(&u) == 0 ? u.release : "unknown");
 	pkg_version("voidix-core", core_ver, sizeof core_ver);
@@ -1928,8 +1987,12 @@ static void about_load(void)
 		}
 		free(k);
 	}
-	/* the services and the package each comes from */
-	nsvc = 0;
+}
+
+static void services_load(void)                 /* the services and the package each comes from */
+{
+	if (services_known) return;
+	services_known = 1;
 	DIR *d = opendir(path(SVC_DIR));
 	struct dirent *e;
 	while (d && (e = readdir(d))) {
@@ -1948,16 +2011,15 @@ static void about_load(void)
 		if (e->d_name[0] == '.') continue;
 		char *f = read_all(path(VX_DB "/%s/files", e->d_name));
 		if (!f) continue;
-		for (int i = 0; i < nsvc; i++) {
-			if (svc[i].pkg[0]) continue;
-			char want[80];
-			int wl = snprintf(want, sizeof want, "\tusr/lib/voidix/services/%s", svc[i].name);
-			for (char *q = strstr(f, want); q; q = strstr(q + 1, want))
-				if (q[wl] == '\n' || q[wl] == 0) {
-					snprintf(svc[i].pkg, sizeof svc[0].pkg, "%.47s", e->d_name);
-					pkg_version(e->d_name, svc[i].ver, sizeof svc[0].ver);
-					break;
-				}
+		static const char in[] = "\tusr/lib/voidix/services/";
+		for (char *q = f; (q = strstr(q, in)); ) {
+			q += sizeof in - 1;
+			size_t l = strcspn(q, "\n");
+			for (int i = 0; i < nsvc; i++) {
+				if (svc[i].pkg[0] || strlen(svc[i].name) != l || memcmp(svc[i].name, q, l)) continue;
+				snprintf(svc[i].pkg, sizeof svc[0].pkg, "%.47s", e->d_name);
+				pkg_version(e->d_name, svc[i].ver, sizeof svc[0].ver);
+			}
 		}
 		free(f);
 		int missing = 0;
@@ -1991,7 +2053,8 @@ static void about_states(void)                  /* vinit's status file: "NAME ST
 
 static void draw_about(int x, int y, int w)
 {
-	if (!about_loaded) about_load();
+	kit_load();
+	services_load();
 	about_states();
 	char t[160];
 	/* the system */
@@ -2116,7 +2179,7 @@ static const char *up_bytes(char *b, size_t n, long long v)
 static void draw_updates(int x, int y, int w)
 {
 	long long now = vwin_now_ms();
-	if (!about_loaded) about_load();
+	kit_load();
 	int live = access(LIVE_FILE, F_OK) == 0;
 	if (!up_read || (up_busy() && now - up_read >= 250) || (up_child > 0 && now - up_read >= 250)) up_load();
 	if (!live && !up_asked && !up_busy() && strcmp(up.state, "restart")) up_start("check");
@@ -2235,6 +2298,7 @@ static void navigate(int dest, int tab, const char *label)
 		free(bar_art.pix);
 		bar_art = (struct vk_canvas){0};
 	}
+	if (dest != PG_LOOK || tab != 3) thumbs_free();
 	if (task[dest] != tab) scroll_off[dest] = page_h[dest] = 0;
 	reveal = 1;
 	page = dest;
@@ -2426,16 +2490,17 @@ static void on_timer(struct vwin *w)
 	long long now = vwin_now_ms();
 	if (quit_at && now >= quit_at) { look_flush(); vwin_quit(win); return; }
 	if (look_dirty && now - look_written >= 150) look_flush();
-	if (power_fd < 0 && now >= power_retry) power_connect();
-	if (wifi_fd < 0 && now >= wifi_retry) wifi_connect();
+	int power = power_fd >= 0, wifi = wifi_fd >= 0;
+	if (!power && now >= power_retry) power_connect();
+	if (!wifi && now >= wifi_retry) wifi_connect();
+	if (power != (power_fd >= 0) || wifi != (wifi_fd >= 0) || page == PG_UPDATES) vwin_redraw(win);
 	long long next = quit_at;
 	if (power_fd < 0 && (!next || power_retry < next)) next = power_retry;
 	if (wifi_fd < 0 && (!next || wifi_retry < next)) next = wifi_retry;
 	if (look_dirty && (!next || look_written + 150 < next)) next = look_written + 150;
 	if (next) vwin_wake_at(win, next);
-	vwin_redraw(win);
 }
-static void on_focus(struct vwin *w, int has) { (void)w; if (has) { load_apps(); if (look_loaded && page == PG_LOOK && task[PG_LOOK] == 3) pics_scan(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
+static void on_focus(struct vwin *w, int has) { (void)w; if (has) { apps_known = 0; if (look_loaded && page == PG_LOOK && task[PG_LOOK] == 3) pics_scan(); ui.blink0 = vwin_now_ms(); } vwin_redraw(win); }
 
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus };
@@ -2453,8 +2518,8 @@ int main(int argc, char **argv)
 	win = vwin_create("Settings", "settings", LOOK_WIDTH(640), 640, 640, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
-	load_apps();
 	power_connect();
 	wifi_connect();
 	if (shot) { quit_at = vwin_now_ms() + shot * 1000L; vwin_wake_at(win, quit_at); }

@@ -827,7 +827,7 @@ static void job_finish(void);
 static void job_cb(struct vwin *w, int fd, void *ud);
 static void launch_request(const char *id, const char *file);
 
-static int job_visible(void) { return job.active && vwin_now_ms() - job.start >= 400; }
+static int job_visible(void) { return job.active && vwin_picture_ms() - job.start >= 400; }
 
 static int job_start(struct jobspec *js, const char *launch_id, int launch_cls)
 {
@@ -1886,13 +1886,13 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		int edge = S(&ui, 28);
 		if (smy < area.y + edge && smy >= area.y - S(&ui, 40)) drag_scroll = -1;
 		else if (smy >= area.y + area.h - edge && smy < area.y + area.h + stat_h) drag_scroll = 1;
-		scroll_off += drag_scroll * S(&ui, 10);
 	} else if (box_on) {                            /* a box: held near or past the top/bottom edge */
 		int edge = S(&ui, 28);
 		if (smy < area.y + edge) drag_scroll = -1;
 		else if (smy >= area.y + area.h - edge) drag_scroll = 1;
-		scroll_off += drag_scroll * S(&ui, 10);
 	}
+	static long long moved_in;                      /* (one step for a picture, however often this runs for it: vwin_page) */
+	if (drag_scroll && moved_in != vwin_picture_ms()) { moved_in = vwin_picture_ms(); scroll_off += drag_scroll * S(&ui, 10); }
 	vui_scroll_begin(&ui, area, content_h, &scroll_off);
 	if (box_on) {
 		if (smx != -1 || smy != -1) box_update(area, smx, smy);   /* (-1, -1: the pointer left) */
@@ -2024,7 +2024,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 			int fwid = (int)((long long)br.w * (job.done > job.total ? job.total : job.done) / (long long)job.total);
 			vk_rrect(c, (float)br.x, (float)br.y, (float)fwid, (float)br.h, (float)S(&ui, 4), C_ACCENT);
 		} else {
-			int seg = br.w / 4, pos = (int)((vwin_now_ms() / 6) % (br.w - seg));
+			int seg = br.w / 4, pos = (int)((vwin_picture_ms() / 6) % (br.w - seg));
 			vk_rrect(c, (float)(br.x + pos), (float)br.y, (float)seg, (float)br.h, (float)S(&ui, 4), C_ACCENT);
 		}
 		if (vui_button(&ui, R(cr.x + cr.w - S(&ui, 24) - S(&ui, 100), cr.y + ch - S(&ui, 56), S(&ui, 100), S(&ui, 36)), "Cancel", 0, !job.cancelled)) job_cancel();
@@ -2142,10 +2142,10 @@ static void on_timer(struct vwin *w)
 	(void)w;
 	long long now = vwin_now_ms();
 	if (quit_at && now >= quit_at) { vwin_quit(win); return; }
-	if (search_due && now >= search_due) apply_search();
-	step_search();
-	if (status_until && now >= status_until) { status[0] = 0; status_until = 0; }
-	vwin_redraw(win);
+	if (search_due && now >= search_due) { apply_search(); vwin_redraw(win); }
+	step_search();                                  /* (asks for a picture itself when it has found something) */
+	if (status_until && now >= status_until) { status[0] = 0; status_until = 0; vwin_redraw(win); }
+	if (job.active || drag_scroll) vwin_redraw(win);
 	rearm();
 }
 
@@ -2328,6 +2328,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Files", "files", LOOK_WIDTH(680), 680, 700, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	load_apps();
 	vk_set(&cwd, "%s", home);
@@ -2337,11 +2338,6 @@ int main(int argc, char **argv)
 		media_scan();
 	}
 	if (start && enter_folder(start, 0)) vk_set(&cwd, "%s", home);
-	if (!root[0]) {
-		media_fd = media_watch();
-		if (media_fd >= 0) vwin_watch_fd(win, media_fd, on_media, NULL);
-		media_scan();
-	}
 	if (start_trash && !pick_sock[0]) enter_trash(0);
 	else if (!start) load_folder();
 	if (shot) quit_at = vwin_now_ms() + shot * 1000L;

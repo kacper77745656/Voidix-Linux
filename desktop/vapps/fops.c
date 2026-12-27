@@ -329,9 +329,9 @@ int fops_measure(const char *path, uint64_t *bytes, uint64_t *items)
 
 static int remove_at(int d, const char *name, struct run *run, int depth)
 {
-	struct stat st;
-	if (at_lstat(d, name, &st)) return errno == ENOENT ? 0 : -1;
-	if (S_ISDIR(st.st_mode)) {
+	if (unlinkat(d, name, 0)) {
+		if (errno == ENOENT) return 0;
+		if (errno != EISDIR) return -1;
 		if (depth > MAX_DEPTH) { errno = ELOOP; return -1; }
 		DIR *dir = open_folder(d, name);
 		if (!dir) return -1;
@@ -341,7 +341,7 @@ static int remove_at(int d, const char *name, struct run *run, int depth)
 		close_folder(dir);
 		if (r) return r;
 		if (unlinkat(d, name, AT_REMOVEDIR)) return -1;
-	} else if (unlinkat(d, name, 0)) return -1;
+	}
 	return report(run, 1, 0);
 }
 
@@ -916,15 +916,17 @@ int fsearch_step(struct fsearch *s, int max_ms)
 		if (base + strlen(e->d_name) + 2 >= sizeof s->rel) continue;
 		if (base) s->rel[base++] = '/';
 		strcpy(s->rel + base, e->d_name);
-		struct stat st;
-		if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW)) { s->rel[base ? base - 1 : 0] = 0; continue; }
-		if (strcasestr(e->d_name, s->needle) && add_hit(s, s->rel, &st)) {
-			if (s->truncated) {                              /* the limit: stop looking */
+		int hit = strcasestr(e->d_name, s->needle) != NULL, folder = e->d_type == DT_DIR;
+		if (hit || e->d_type == DT_UNKNOWN) {                /* (most entries are only a name that does not match: not looked at) */
+			struct stat st;
+			if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW)) { s->rel[base ? base - 1 : 0] = 0; continue; }
+			folder = S_ISDIR(st.st_mode);
+			if (hit && add_hit(s, s->rel, &st) && s->truncated) {    /* the limit: stop looking */
 				while (s->depth > 0) closedir(s->dir[--s->depth]);
 				return 0;
 			}
 		}
-		if (S_ISDIR(st.st_mode) && s->depth < MAX_DEPTH) {          /* links are not followed */
+		if (folder && s->depth < MAX_DEPTH) {                        /* links are not followed */
 			int fd = openat(dirfd(d), e->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 			DIR *sub = fd >= 0 ? fdopendir(fd) : NULL;
 			if (sub) {
