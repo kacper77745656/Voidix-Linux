@@ -2,6 +2,16 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Next kit (not released yet)
+- Installed PCs are protected against the Retbleed processor flaw, which AMD Ryzen up to the 3000 series and Intel's 6th to 10th generation have. The kernels built for PCs said "Vulnerable" until now [installer, kernel].
+- The kernel fits the PC better: USB headsets, memory cards and screens on USB-C work also when nothing was plugged in during the installation. Older USB ports, Thunderbolt, several memory nodes, the processor's caches and a battery are taken into account [installer].
+- An update works out the options of its kernel afresh from what the PC has, so that improvements reach PCs that were installed earlier. A PC builds only a kernel that is newer than its own, and keeps it only if its sound cards still work, too [voidix-core].
+- Voidix's own programs are on the stick tuned for each kind of processor, so a new PC has the right ones from the start.
+- The stick knows more hardware: touchpads (Elan, Sentelic, Synaptics), Broadcom Wi-Fi, common USB Wi-Fi sticks, and Thunderbolt in laptops from before 2019.
+- Installer: the bar shows how far it really is. SSDs, hard disks and memory cards have their names. It says so when the PC's RAID mode hides an SSD. Large disks have more room for files.
+- Memory is put together when a graphics driver needs a large piece. Until now files were thrown out of memory instead [kernel].
+- The reference laptop gets its own programs in updates, not the general ones for its processor [voidix-core].
+
 ## m106 (2026-12-26)
 - Updates install on PCs without Intel graphics. The desktop and the apps said that they need Intel's video driver, which the Installer rightly removes from a PC with an AMD or NVIDIA card, so m105 was refused there [voidix-desktop, voidix-apps].
 - An update that cannot be installed says why, and not only where the log is [voidix-core].
