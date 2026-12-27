@@ -500,6 +500,8 @@ int main(void)
 		if (draw_hold_until) { long long d = draw_hold_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
 		if (pwr_fd < 0 && (timeout < 0 || timeout > 1000)) timeout = 1000;
 		if (osd_until) { long long d = osd_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
+		lock_prepare(&lk, now);
+		if (lk.memory_until) { long long d = lk.memory_until - now; if (d < 0) d = 0; if (timeout < 0 || d < timeout) timeout = (int)d; }
 		if (shake_start) timeout = 16;
 		poll(p, n, timeout);
 		if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) pwr_read();

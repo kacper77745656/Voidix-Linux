@@ -1,6 +1,6 @@
 /* Argon2 in core/luks/crypto.c, with its own memory: helper threads fetch the pages and wipe them afterwards. The keys must be those of
    the plain library; whatever is given back must be wiped; there is never more than one memory; no thread or no memory to be had must
-   not matter; the processors that the program may use stay the same. Built and run by argon-memory.sh. "exit": a program that ends
+   not matter; the processors that the program may use stay the same. Memory fetched beforehand (argon2_prepare) is used, or given back. Built and run by argon-memory.sh. "exit": a program that ends
    right after the check has wiped everything too (run as a child of its own). */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -16,7 +16,12 @@
 #include <unistd.h>
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static uint8_t *base; static size_t size, mapped; static int maps, two, dirty, no_threads, no_memory, used;
+static uint8_t *base; static size_t size, mapped; static int maps, two, dirty, no_threads, no_memory, used, little;
+static FILE *test_fopen(const char *path, const char *mode)          /* (a computer with little memory left) */
+{
+	static char text[] = "MemTotal: 9999999 kB\nMemAvailable: 100000 kB\n";
+	return little && !strcmp(path, "/proc/meminfo") ? fmemopen(text, sizeof text - 1, "r") : fopen(path, mode);
+}
 static void *test_mmap(void *a, size_t n, int pr, int fl, int fd, off_t off)
 {
 	if (no_memory) { errno = ENOMEM; return MAP_FAILED; }
@@ -35,10 +40,12 @@ static int test_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn
 #define mmap test_mmap
 #define munmap test_munmap
 #define pthread_create test_pthread_create
+#define fopen test_fopen
 #include "../../core/luks/crypto.c"
 #undef mmap
 #undef munmap
 #undef pthread_create
+#undef fopen
 
 static int fails;
 static void ok(const char *what, int good) { printf("%s  %s\n", good ? "PASS" : "FAIL", what); fails += !good; }
@@ -91,6 +98,50 @@ int main(int argc, char **argv)
 	r = argon2_derive(2, pw, sizeof pw - 1, salt, 4, 1, 8, 4, out, 64);        /* too little memory and salt: Argon2 refuses before it asks for any */
 	argon2_wait();
 	ok("settings that Argon2 refuses: refused, nothing left", r == -1 && !mapped && !dirty);
+
+	/* Fetched beforehand. */
+	int got = maps;
+	size_t in = 0, pages = 65536 / 4;
+	static unsigned char there[65536 / 4];
+	argon2_prepare(65536);
+	join_parts(fetching);
+	if (memory && !mincore(memory, 65536 * 1024, there)) for (size_t i = 0; i < pages; i++) in += there[i] & 1;
+	argon2_prepare(65536);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	argon2_wait();
+	ok("memory fetched beforehand: all there, used, the same key, wiped", in == pages && maps == got + 1 && !r && !memcmp(out, want, 64) && !mapped && !dirty);
+	argon2_prepare(65536);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	ok("... without waiting until it is there", !r && !memcmp(out, want, 64));
+	got = maps;
+	argon2_prepare(4096);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	argon2_wait();
+	ok("... too little of it: given back, and new", maps == got + 2 && !r && !memcmp(out, want, 64) && !mapped && !dirty && !two);
+	argon2_prepare(131072);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	argon2_wait();
+	ok("... more than needed: used, wiped", maps == got + 3 && !r && !memcmp(out, want, 64) && !mapped && !dirty);
+	argon2_prepare(65536);
+	argon2_forget();
+	argon2_forget();
+	argon2_wait();
+	ok("... not needed after all: given back", !memory && !mapped);
+	argon2_prepare(0);
+	argon2_prepare(4 * 1024 * 1024 + 4);
+	little = 1;
+	argon2_prepare(65536);
+	ok("little memory left: none is fetched beforehand", !memory && !mapped);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	little = 0;
+	ok("... and the check works all the same", !r && !memcmp(out, want, 64));
+	no_threads = 1;
+	argon2_prepare(65536);
+	argon2_forget();
+	argon2_prepare(65536);
+	r = argon2_derive(2, pw, sizeof pw - 1, salt, 32, 4, 65536, 4, out, 64);
+	no_threads = 0;
+	ok("... no helper threads: given back, and the check works", !r && !memcmp(out, want, 64) && !mapped && !dirty);
 
 	sched_getaffinity(0, sizeof after, &after);
 	ok("the program may use the same processors as before, and has the priority it had", CPU_EQUAL(&before, &after) && getpriority(PRIO_PROCESS, 0) == 3);

@@ -69,6 +69,13 @@ static void *fetch_part(void *arg)
 	return NULL;
 }
 
+static void *drop_part(void *arg)
+{
+	struct part *h = arg;
+	munmap(h->p, h->n);
+	return NULL;
+}
+
 static void *wipe_part(void *arg)
 {
 	struct part *h = arg;
@@ -93,7 +100,7 @@ static void start_parts(struct part *h, void *(*work)(void *))
 		h[i] = (struct part){ .p = memory + at, .n = n };
 		at += n;
 		if (n) h[i].running = !pthread_create(&h[i].t, NULL, work, &h[i]);
-		if (n && !h[i].running && work == wipe_part) work(&h[i]);     /* no thread to be had: here, then */
+		if (n && !h[i].running && work != fetch_part) work(&h[i]);    /* no thread to be had: here, then */
 	}
 }
 
@@ -112,13 +119,31 @@ static int get_memory(size_t n)
 }
 
 /* Wiped even if Argon2 never got to it. */
-static void put_memory(void)
+static void put_memory(void *(*work)(void *))
 {
 	if (!memory) return;
 	join_parts(fetching);
-	start_parts(wiping, wipe_part);
+	start_parts(wiping, work);
 	memory = NULL;
 }
+
+static unsigned long long available_kib(void)
+{
+	unsigned long long kib = 0;
+	char line[128];
+	FILE *f = fopen("/proc/meminfo", "re");
+	while (f && !kib && fgets(line, sizeof line, f)) sscanf(line, "MemAvailable: %llu kB", &kib);
+	if (f) fclose(f);
+	return kib;
+}
+
+void argon2_prepare(unsigned m)
+{
+	if (memory || !m || m > 4 * 1024 * 1024 || available_kib() < 2ULL * m) return;
+	get_memory((size_t)m * 1024);
+}
+
+void argon2_forget(void) { put_memory(drop_part); }      /* (nothing was written into it yet) */
 
 /* What Argon2 calls for its memory: it is there already. (It wipes nothing itself when there is a free function: recipes/argon2.) */
 static int memory_for_argon2(uint8_t **p, size_t n) { *p = n <= memory_size ? memory : NULL; return 0; }
@@ -161,7 +186,9 @@ int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt
 		.allocate_cbk = memory_for_argon2, .free_cbk = memory_from_argon2,
 		.flags = ARGON2_DEFAULT_FLAGS,
 	};
-	if (m > 4 * 1024 * 1024 || get_memory((size_t)m * 1024)) return -1;
+	size_t need = (size_t)m * 1024;
+	if (memory_size < need) argon2_forget();
+	if (m > 4 * 1024 * 1024 || (!memory && get_memory(need))) return -1;
 	/* Its threads wait for each other again and again, so one on a slow core holds up all: only fast cores, if there is one for each.
 	   And before everything else that may be running there: a person is waiting. (The helper threads were started before: they may use
 	   all processors, and take their turn.) */
@@ -172,7 +199,7 @@ int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt
 	int r = argon2_ctx(&c, type == 1 ? Argon2_i : Argon2_id) == ARGON2_OK ? 0 : -1;
 	setpriority(PRIO_PROCESS, 0, was);
 	if (moved) sched_setaffinity(0, sizeof all, &all);
-	put_memory();
+	put_memory(wipe_part);
 	return r;
 }
 

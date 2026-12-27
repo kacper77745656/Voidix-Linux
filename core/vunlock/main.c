@@ -405,8 +405,10 @@ int main(void)
 	if (!uuid[0]) fatal_screen(&u, "No disk given (voidix.disk= missing)");
 
 	long long submit_at = 0, scan_ms = 0;
-	int scans = 0;
+	int scans = 0, prepared = 0;
 	for (;;) {
+		/* (after the first letter is drawn: its dot must not wait) */
+		if (u.pwlen && !prepared && disk[0] && !u.submit && !u.shake_start) { luks2_prepare(disk); prepared = 1; }
 		struct pollfd p[KBD_MAX + 1];
 		int n = kbd_pollfds(&u.kbd, p, KBD_MAX + 1);
 		int timeout = u.shake_start ? 16 :
@@ -453,7 +455,7 @@ int main(void)
 			u.msg = u.rollback ? "Starting the previous version" : NULL;
 			draw(&u, 0);
 			int r = unlock(&u, disk, dmpath, sizeof dmpath);
-			u.busy = 0;
+			u.busy = prepared = 0;
 			if (r == 1) break;
 			if (r == 0) { u.msg = NULL; u.shake_start = now_ms(); continue; }
 			clear_pw(&u);

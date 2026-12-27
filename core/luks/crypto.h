@@ -16,6 +16,10 @@ int pbkdf2_sha256(const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t s
 int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t saltlen,
 		  unsigned t, unsigned m, unsigned p, uint8_t *out, size_t outlen);
 void argon2_wait(void);
+/* The memory for the next argon2_derive (KiB), fetched beforehand while the person is still typing: a gibibyte takes the kernel a tenth
+   of a second. Does nothing when half of the free memory would not do. argon2_forget: it is not needed after all. */
+void argon2_prepare(unsigned m);
+void argon2_forget(void);
 
 /* AES-XTS ("aes-xts-plain64"): key is two AES keys (32 or 64 bytes in total). */
 struct xts { psa_key_id_t k1, k2; uint8_t *tmp; size_t tmpsize; };

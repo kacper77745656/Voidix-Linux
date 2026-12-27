@@ -29,6 +29,7 @@ void lock_show(struct lockscreen *l)
 void lock_key(struct lockscreen *l, const struct kbd_event *e)
 {
 	if (l->busy || l->shake_start) return;
+	l->typed = 1;
 	if (e->key == KEY_ENTER || e->key == KEY_KPENTER) {
 		if (l->pwlen) l->submit = 1;
 		return;
@@ -58,20 +59,33 @@ void lock_draw(struct lockscreen *l, struct screen *s, const struct kbd *kb, int
 
 /* ---- checking the password --------------------------------------------- */
 
+/* What stands in the way of a check (NULL: nothing). */
+static const char *ready(struct lockscreen *l)
+{
+	char uuid[64];
+	if (!l->crypto_ready && crypto_init()) return "Cannot check the password";
+	l->crypto_ready = 1;
+	if (l->disk[0]) return NULL;
+	luks2_boot_option("voidix.disk", uuid, sizeof uuid);
+	return uuid[0] && !luks2_find(uuid, l->disk, sizeof l->disk) ? NULL : "Cannot find the Voidix disk";
+}
+
+void lock_prepare(struct lockscreen *l, long long now)
+{
+	if (l->typed && l->active && l->pwlen && !l->submit) {
+		if (!l->memory_until && !ready(l)) luks2_prepare(l->disk);
+		l->memory_until = now + 10000;
+	} else if (l->memory_until && now >= l->memory_until) {
+		argon2_forget();
+		l->memory_until = 0;
+	}
+	l->typed = 0;
+}
+
 int lock_check(struct lockscreen *l)
 {
-	if (!l->crypto_ready) {
-		if (crypto_init()) { l->msg = "Cannot check the password"; return 0; }
-		l->crypto_ready = 1;
-	}
-	if (!l->disk[0]) {
-		char uuid[64];
-		luks2_boot_option("voidix.disk", uuid, sizeof uuid);
-		if (!uuid[0] || luks2_find(uuid, l->disk, sizeof l->disk)) {
-			l->msg = "Cannot find the Voidix disk";
-			return 0;
-		}
-	}
+	const char *why = ready(l);
+	if (why) { l->msg = why; return 0; }
 	int fd = open(l->disk, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) { l->msg = "Cannot open the disk"; return 0; }
 	static char err[160];
@@ -85,6 +99,7 @@ int lock_check(struct lockscreen *l)
 	uint8_t key[LUKS2_MAX_KEY];
 	int slot = -1;
 	int kl = luks2_unlock(fd, &h, l->pw, l->pwlen, key, &slot);
+	l->memory_until = 0;                          /* (used up) */
 	close(fd);
 	wipe(key, sizeof key);
 	if (kl < 0) { l->msg = "Not enough memory to check the password"; return 0; }
