@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "viewer.h"
+#include <cairo.h>
 #include "vk.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -44,8 +45,9 @@ static int load(void)
 	return pdf.open_fd && pdf.count && pdf.page && pdf.size && pdf.render && pdf.unref ? 0 : -1;
 }
 
-int view_open(struct view_document *doc, const char *file, char *error, size_t cap)
+int view_open(struct view_document *doc, const char *file, double room_w, double room_h, char *error, size_t cap)
 {
+	(void)room_w; (void)room_h;
 	if (load()) {
 		snprintf(error, cap, "The PDF rendering library is unavailable.");
 		return -1;
@@ -88,13 +90,21 @@ int view_page(struct view_document *doc, int page)
 	return 0;
 }
 
-void view_paint(const struct view_document *doc, cairo_t *cr, double scale)
+void view_paint(struct view_document *doc, struct vk_canvas *c, int x, int y, double scale)
 {
+	/* The window's own pixels are what is drawn into: the page never gets a picture of its full size. */
+	cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)c->pix, CAIRO_FORMAT_RGB24, c->w, c->h,
+		(c->stride ? c->stride : c->w) * 4);
+	cairo_t *cr = cairo_create(surface);
+	cairo_translate(cr, x, y);
 	cairo_scale(cr, scale, scale);
 	cairo_rectangle(cr, 0, 0, doc->width, doc->height);
+	cairo_clip(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
-	cairo_fill(cr);
+	cairo_paint(cr);
 	pdf.render(pdf.current, cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
 }
 
 void view_close(struct view_document *doc)

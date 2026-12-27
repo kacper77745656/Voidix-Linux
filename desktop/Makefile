@@ -293,11 +293,11 @@ vapps/viewimage.o: CPPFLAGS += -DVIEWER_LCMS
 IMAGE_COLOR_LIB = -llcms2
 endif
 vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: vapps/viewer.h
-vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: CPPFLAGS += $(CAIRO_CFLAGS)
+vapps/viewpdf.o: CPPFLAGS += $(CAIRO_CFLAGS)
 vapps/viewimage.o: CPPFLAGS += $(JPEG_CFLAGS)
 VIEWER_LIB = vapps/viewer.o $(VWIN_LIB) vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_text.o vkit/vk_key.o vkit/vk_dmg.o vkit/vk_page.o vkit/vk_scale.o vcomp/text.o vcomp/ttf.o
 vapps/vimage: vapps/viewimage.o $(VIEWER_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lcairo -lpng $(JPEG_LIBS) -lwebpdemux -lwebp $(IMAGE_COLOR_LIB) -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lpng $(JPEG_LIBS) -lwebpdemux -lwebp $(IMAGE_COLOR_LIB) -lm
 vapps/vpdf: vapps/viewpdf.o $(VIEWER_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lcairo -ldl -lm
 vapps/terminal.o: vapps/terminal.c $(VAPPS_GEN) vcomp/look.h $(wildcard vapps/*.h vkit/*.h) $(TERMDIR)/term.h

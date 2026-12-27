@@ -1,9 +1,11 @@
 #include "viewer.h"
+#include "../vkit/vk_page.h"
 #include "vwin.h"
 #include "look.h"
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { PREV, NEXT, SMALLER, LARGER, FIT, ACTUAL, BUTTONS };
@@ -88,11 +90,42 @@ static void middle(struct vwin *w, struct vk_canvas *c, const char *s, int x, in
 
 static void draw_bar(struct vwin *w, struct vk_canvas *c, struct layout g);
 
+/* The page in x0 .. x1 - 1, y0 .. y1 - 1 of the window. */
+static void paint(struct viewer *v, struct vk_canvas *c, struct layout g, int x0, int y0, int x1, int y1)
+{
+	if (x0 >= x1 || y0 >= y1) return;
+	struct vk_canvas part = vk_part_of(c, (struct vk_clip){ x0, y0, x1, y1 });
+	vk_fill(&part, VK_RGB(LOOK_BG));
+	view_paint(&v->doc, &part, (int)g.x - x0, (int)g.y - y0, g.scale);
+}
+
+/* Only panned, by dx, dy: the page's pixels in the window are moved, and only what came in at the edges is drawn. */
+static void moved(struct vwin *w, struct vk_canvas *c, struct layout g, int dx, int dy)
+{
+	int top = g.top, x0 = dx > 0 ? dx : 0, x1 = c->w + (dx < 0 ? dx : 0), y0 = top + (dy > 0 ? dy : 0), y1 = c->h + (dy < 0 ? dy : 0);
+	size_t row = (size_t)(x1 - x0) * 4;
+	for (int i = 0; i < y1 - y0; i++) {
+		int y = dy > 0 ? y1 - 1 - i : y0 + i;
+		memmove(vk_row(c, y) + x0, vk_row(c, y - dy) + x0 - dx, row);
+	}
+	paint(w->user, c, g, 0, top, c->w, y0);
+	paint(w->user, c, g, 0, y1, c->w, c->h);
+	paint(w->user, c, g, 0, y0, x0, y1);
+	paint(w->user, c, g, x1, y0, c->w, y1);
+	if (dx) vwin_touched(w, top, c->h);
+	else {                                              /* (straight up or down: the compositor moves its own copy) */
+		vwin_moved(w, top, c->h - top, -dy);
+		vwin_touched(w, 0, 0);
+	}
+	w->touched_sure = 1;
+}
+
 static void draw(struct vwin *w, struct vk_canvas *c)
 {
 	struct viewer *v = w->user;
 	struct layout g = layout(w, v);
 	struct layout old = v->drawn;
+	int dx = (int)(g.x - old.x), dy = (int)(g.y - old.y);
 	int bar = v->btn_hover != v->drawn_btn_hover || v->btn_down != v->drawn_btn_down ||
 	          v->dot_hover != v->drawn_hover || v->dot_down != v->drawn_down || w->look_gen != v->drawn_gen ||
 	          w->active != v->drawn_active;
@@ -105,28 +138,18 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 		return;
 	}
 	v->drawn = g;
+	if (!w->fresh && !bar && g.top == old.top && g.scale == old.scale && v->fit == v->drawn_fit && v->page == v->drawn_page &&
+	    v->doc.backend && !v->message[0] && !v->drawn_error && abs(dx) < c->w / 2 && abs(dy) < (c->h - g.top) / 2) {
+		moved(w, c, g, dx, dy);
+		return;
+	}
 	v->drawn_fit = v->fit;
 	v->drawn_page = v->page;
 	v->drawn_error = !!v->message[0];
 	int s = w->scale;
-	vk_fill(c, VK_RGB(LOOK_BG));
-	if (v->doc.backend && !v->message[0]) {
-		/* The window's existing pixels are the render target. The page never gets its own full-size bitmap. */
-		int stride = c->stride ? c->stride : c->w;
-		cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)c->pix,
-			CAIRO_FORMAT_RGB24, c->w, c->h, stride * 4);
-		cairo_t *cr = cairo_create(surface);
-		int top = vk_top(c) > g.top ? vk_top(c) : g.top;
-		cairo_rectangle(cr, 0, top, c->w, vk_bottom(c) - top);
-		cairo_clip(cr);
-		cairo_rectangle(cr, g.x, g.y, g.width, g.height);
-		cairo_clip(cr);
-		cairo_translate(cr, g.x, g.y);
-		view_paint(&v->doc, cr, g.scale);
-		cairo_destroy(cr);
-		cairo_surface_flush(surface);
-		cairo_surface_destroy(surface);
-	} else {
+	if (v->doc.backend && !v->message[0]) paint(v, c, g, 0, g.top, c->w, c->h);
+	else {
+		vk_fill(c, VK_RGB(LOOK_BG));
 		const char *message = v->message[0] ? v->message : viewer_empty;
 		int width = vk_text_width(w->font, VK_REGULAR, 13 * s, message);
 		if (width > w->w - 48 * s) width = w->w - 48 * s;
@@ -318,13 +341,17 @@ static void key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	else if (code == KEY_RIGHT) pan(w, step, 0);
 }
 
-static void load_file(struct viewer *v, const char *file, char *title, size_t size)
+static void load_file(struct vwin *w, const char *file)
 {
+	struct viewer *v = w->user;
+	char title[300];
 	const char *base = strrchr(file, '/');
 	snprintf(v->name, sizeof v->name, "%s", base ? base + 1 : file);
-	snprintf(title, size, "%s — %s", v->name, viewer_name);
+	snprintf(title, sizeof title, "%s — %s", v->name, viewer_name);
+	vwin_set_title(w, title);
 	v->message[0] = 0;
-	if (view_open(&v->doc, file, v->message, sizeof v->message))
+	int margin = 24 * w->scale;
+	if (view_open(&v->doc, file, fmax(1, w->w - margin), fmax(1, w->h - LOOK_TOP * w->scale - margin), v->message, sizeof v->message))
 		view_close(&v->doc);   /* release a failed PDF load before another drop */
 }
 
@@ -332,22 +359,17 @@ static int drop_file(struct vwin *w, const char *path)
 {
 	struct viewer *v = w->user;
 	if (!path || v->doc.backend) return !v->doc.backend;
-	char title[300];
-	load_file(v, path, title, sizeof title);
-	vwin_set_title(w, title);
+	load_file(w, path);
 	return 0;
 }
 
 int main(int argc, char **argv)
 {
 	struct viewer v = { .fit = 1, .scale = 1, .dot_hover = -1, .dot_down = -1, .btn_hover = -1, .btn_down = -1, .drawn_hover = -1, .drawn_down = -1 };
-	const char *file = argc == 2 ? argv[1] : NULL;
-	char title[300];
-	if (file) load_file(&v, file, title, sizeof title);
-	else snprintf(title, sizeof title, "%s", viewer_name);
 	static const struct vwin_ops ops = { .drop = drop_file, .draw = draw, .pointer = pointer, .scroll = scroll, .key = key };
-	struct vwin *w = vwin_create(title, viewer_id, LOOK_WIDTH(620), 620, 444, 270, &ops, &v);
+	struct vwin *w = vwin_create(viewer_name, viewer_id, LOOK_WIDTH(620), 620, 444, 270, &ops, &v);
 	if (w) {
+		if (argc == 2) load_file(w, argv[1]);           /* (now that the size of the window is known) */
 		vwin_run(w);
 		vwin_destroy(w);
 	}
