@@ -60,6 +60,8 @@ int luks2_find(const char *uuid, char *path, size_t n);
    returns its length; returns 0 for a wrong password, -1 on errors. */
 int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
 		 uint8_t key[LUKS2_MAX_KEY], int *slot_used);
+/* A person begins to type the password: fetch the memory that checking it will need (argon2_prepare). */
+void luks2_prepare(const char *disk);
 /* Change a password: the keyslot that the old password opens is replaced by one
    for the new password (fd must be open for writing). Crash-safe: the new
    keyslot is added and proven first, then the old one is removed, and at every

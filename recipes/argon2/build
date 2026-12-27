@@ -1,6 +1,10 @@
 # Static library only (vunlock is a static program in the boot file).
 # Our flags replace upstream's (which use -O3 and -march=native); the
 # optimised code path (opt.c) is chosen because OPTTARGET compiles.
+# Argon2 wipes its memory with one thread before it returns. Not when the caller has a free function of its own: ours
+# (core/luks/crypto.c) wipes it with several threads while the caller goes on with the key.
+sed -i 's/^    clear_internal_memory(memory, memory_size);$/    if (!context->free_cbk) clear_internal_memory(memory, memory_size);/' src/core.c
+grep -q '^    if (!context->free_cbk) clear_internal_memory(memory, memory_size);$' src/core.c
 make libargon2.a OPTTARGET=lunarlake CC="$CC" \
 	CFLAGS="$CFLAGS -std=c89 -Wall -Iinclude -Isrc -pthread"
 install -Dm644 include/argon2.h "$DEST/usr/include/argon2.h"

@@ -324,6 +324,16 @@ int luks2_unlock(int fd, const struct luks2 *h, const char *pw, size_t pwlen,
 	return errors == h->nslots ? -1 : 0;
 }
 
+void luks2_prepare(const char *disk)
+{
+	struct luks2 h;
+	char err[160];
+	int fd = open(disk, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return;
+	if (!luks2_read(fd, &h, err, sizeof err) && h.slot[0].kdf != 3) argon2_prepare(h.slot[0].memory);
+	close(fd);
+}
+
 int luks2_dm_table(const struct luks2 *h, const uint8_t *key, unsigned keylen, const char *device,
 		   uint64_t dev_bytes, int allow_discards, char *out, size_t outlen, uint64_t *sectors)
 {

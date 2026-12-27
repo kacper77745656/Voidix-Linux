@@ -1,9 +1,15 @@
 /* See crypto.h. */
+#define _GNU_SOURCE
 #include "crypto.h"
 #include <argon2.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <sys/mman.h>
 #include <sys/random.h>
+#include <sys/resource.h>
 #include <string.h>
 
 void wipe(void *p, size_t n)
@@ -47,6 +53,127 @@ out:
 	return r;
 }
 
+/* Argon2's memory, usually a gibibyte. The kernel hands it out page by page, and afterwards it must be wiped: together a third of the
+   time that a person waited after Enter (2026-12-27). So helper threads fetch the pages while Argon2 is at work already, and wipe
+   them when the key is known. There is never more than one such memory: the next one waits until the last is gone. */
+#define HELPERS 4
+struct part { pthread_t t; uint8_t *p; size_t n; int running; };
+static struct part fetching[HELPERS], wiping[HELPERS];
+static uint8_t *memory;
+static size_t memory_size;
+
+static void *fetch_part(void *arg)
+{
+	struct part *h = arg;
+	madvise(h->p, h->n, MADV_POPULATE_WRITE);     /* (changes nothing in it. No memory left: Argon2 finds out itself) */
+	return NULL;
+}
+
+static void *drop_part(void *arg)
+{
+	struct part *h = arg;
+	munmap(h->p, h->n);
+	return NULL;
+}
+
+static void *wipe_part(void *arg)
+{
+	struct part *h = arg;
+	explicit_bzero(h->p, h->n);
+	munmap(h->p, h->n);
+	return NULL;
+}
+
+static void join_parts(struct part *h)
+{
+	for (int i = 0; i < HELPERS; i++) {
+		if (h[i].running) pthread_join(h[i].t, NULL);
+		h[i].running = 0;
+	}
+}
+
+static void start_parts(struct part *h, void *(*work)(void *))
+{
+	size_t each = (memory_size / HELPERS + 4095) & ~(size_t)4095, at = 0;
+	for (int i = 0; i < HELPERS; i++) {
+		size_t n = memory_size - at < each ? memory_size - at : each;
+		h[i] = (struct part){ .p = memory + at, .n = n };
+		at += n;
+		if (n) h[i].running = !pthread_create(&h[i].t, NULL, work, &h[i]);
+		if (n && !h[i].running && work != fetch_part) work(&h[i]);    /* no thread to be had: here, then */
+	}
+}
+
+void argon2_wait(void) { join_parts(wiping); }
+
+static int get_memory(size_t n)
+{
+	static int once;
+	if (!once++) atexit(argon2_wait);
+	argon2_wait();
+	memory = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (memory == MAP_FAILED) { memory = NULL; return -1; }
+	memory_size = n;
+	start_parts(fetching, fetch_part);
+	return 0;
+}
+
+/* Wiped even if Argon2 never got to it. */
+static void put_memory(void *(*work)(void *))
+{
+	if (!memory) return;
+	join_parts(fetching);
+	start_parts(wiping, work);
+	memory = NULL;
+}
+
+static unsigned long long available_kib(void)
+{
+	unsigned long long kib = 0;
+	char line[128];
+	FILE *f = fopen("/proc/meminfo", "re");
+	while (f && !kib && fgets(line, sizeof line, f)) sscanf(line, "MemAvailable: %llu kB", &kib);
+	if (f) fclose(f);
+	return kib;
+}
+
+void argon2_prepare(unsigned m)
+{
+	if (memory || !m || m > 4 * 1024 * 1024 || available_kib() < 2ULL * m) return;
+	get_memory((size_t)m * 1024);
+}
+
+void argon2_forget(void) { put_memory(drop_part); }      /* (nothing was written into it yet) */
+
+/* What Argon2 calls for its memory: it is there already. (It wipes nothing itself when there is a free function: recipes/argon2.) */
+static int memory_for_argon2(uint8_t **p, size_t n) { *p = n <= memory_size ? memory : NULL; return 0; }
+static void memory_from_argon2(uint8_t *p, size_t n) { (void)p; (void)n; }
+
+/* One processor of each fast core, where a processor has fast and slow ones (Intel's hybrid ones), and only those that this program may
+   use. Returns how many. */
+static int fast_cores(cpu_set_t *set, const cpu_set_t *allowed)
+{
+	char list[256] = "";
+	CPU_ZERO(set);
+	FILE *f = fopen("/sys/devices/cpu_core/cpus", "re");
+	if (!f) return 0;
+	if (!fgets(list, sizeof list, f)) list[0] = 0;
+	fclose(f);
+	for (char *s = list; *s >= '0' && *s <= '9';) {
+		long from = strtol(s, &s, 10), to = from;
+		if (*s == '-') to = strtol(s + 1, &s, 10);
+		if (*s == ',') s++;
+		for (long c = from; c <= to && c < CPU_SETSIZE; c++) {
+			char path[96];
+			int first = -1;
+			snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/topology/thread_siblings_list", c);
+			if ((f = fopen(path, "re"))) { if (fscanf(f, "%d", &first) != 1) first = -1; fclose(f); }
+			if (first == c && CPU_ISSET(c, allowed)) CPU_SET(c, set);
+		}
+	}
+	return CPU_COUNT(set);
+}
+
 int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t saltlen,
 		  unsigned t, unsigned m, unsigned p, uint8_t *out, size_t outlen)
 {
@@ -56,9 +183,24 @@ int argon2_derive(int type, const uint8_t *pw, size_t pwlen, const uint8_t *salt
 		.salt = (uint8_t *)salt, .saltlen = saltlen,
 		.t_cost = t, .m_cost = m, .lanes = p, .threads = p > 8 ? 8 : p,   /* (lanes decide the result; threads only the speed) */
 		.version = ARGON2_VERSION_13,
+		.allocate_cbk = memory_for_argon2, .free_cbk = memory_from_argon2,
 		.flags = ARGON2_DEFAULT_FLAGS,
 	};
-	return argon2_ctx(&c, type == 1 ? Argon2_i : Argon2_id) == ARGON2_OK ? 0 : -1;
+	size_t need = (size_t)m * 1024;
+	if (memory_size < need) argon2_forget();
+	if (m > 4 * 1024 * 1024 || (!memory && get_memory(need))) return -1;
+	/* Its threads wait for each other again and again, so one on a slow core holds up all: only fast cores, if there is one for each.
+	   And before everything else that may be running there: a person is waiting. (The helper threads were started before: they may use
+	   all processors, and take their turn.) */
+	cpu_set_t all, fast;
+	int moved = !sched_getaffinity(0, sizeof all, &all) && fast_cores(&fast, &all) >= (int)c.threads && !sched_setaffinity(0, sizeof fast, &fast);
+	int was = getpriority(PRIO_PROCESS, 0);
+	setpriority(PRIO_PROCESS, 0, -20);
+	int r = argon2_ctx(&c, type == 1 ? Argon2_i : Argon2_id) == ARGON2_OK ? 0 : -1;
+	setpriority(PRIO_PROCESS, 0, was);
+	if (moved) sched_setaffinity(0, sizeof all, &all);
+	put_memory(wipe_part);
+	return r;
 }
 
 static int import_aes(const uint8_t *k, size_t len, psa_key_id_t *id)
