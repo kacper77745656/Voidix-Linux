@@ -57,6 +57,8 @@ struct tab {
 	int master;                               /* the pseudo-terminal (our end) */
 	pid_t pid;                                /* its shell */
 	int num;                                  /* "Terminal num" */
+	char *out;                                /* what the programs in it have not taken yet (send) */
+	size_t out_n;
 	int gone;                                 /* the shell ended: the tab is closed at the next turn */
 };
 
@@ -80,16 +82,46 @@ static uint32_t rgb(uint32_t c) { return 0xff000000u | c; }
 
 /* ---- the tabs and their shells ------------------------------------------------------------------------------------------ */
 
+/* As much as the terminal takes now; how many bytes. */
+static size_t give(struct tab *tb, const char *s, size_t n)
+{
+	size_t done = 0;
+	while (done < n) {
+		ssize_t w = write(tb->master, s + done, n - done);
+		if (w < 0 && errno == EINTR) continue;
+		if (w < 0 && errno == EAGAIN) break;
+		if (w <= 0) return n;                     /* (nobody is there any more: gone) */
+		done += (size_t)w;
+	}
+	return done;
+}
+
+/* Keys and pasted text for the programs in a tab. What they do not take at once waits here, and the window goes on. (Until
+   2026-12-27 the window itself waited: with a program that did not read, or that wrote as much as it read, for ever.) */
 static void send(struct tab *tb, const char *s, size_t n)
 {
-	while (n) {
-		ssize_t w = write(tb->master, s, n);
-		if (w < 0 && errno == EINTR) continue;
-		if (w < 0 && errno == EAGAIN) { usleep(1000); continue; }
-		if (w <= 0) return;
-		s += w;
-		n -= (size_t)w;
+	if (!tb->out_n) {
+		size_t k = give(tb, s, n);
+		s += k;
+		n -= k;
 	}
+	if (!n) return;
+	char *b = realloc(tb->out, tb->out_n + n);
+	if (!b) return;
+	memcpy(b + tb->out_n, s, n);
+	tb->out = b;
+	tb->out_n += n;
+	vwin_watch_out(win, tb->master, 1);
+}
+
+static void send_rest(struct tab *tb)
+{
+	size_t k = give(tb, tb->out, tb->out_n);
+	tb->out_n -= k;
+	if (tb->out_n) { memmove(tb->out, tb->out + k, tb->out_n); return; }
+	free(tb->out);
+	tb->out = NULL;
+	vwin_watch_out(win, tb->master, 0);
 }
 
 static void ask_redraw(void)
@@ -105,9 +137,12 @@ static void on_pty(struct vwin *w, int fd, void *ud)
 	(void)w; (void)fd;
 	struct tab *tb = ud;
 	static char buf[65536];
+	int news = 0;
+	if (tb->out_n) send_rest(tb);
 	for (int rounds = 0; rounds < 16; rounds++) {
 		ssize_t n = read(tb->master, buf, sizeof buf);
 		if (n > 0) {
+			news = 1;
 			term_write(&tb->t, buf, (size_t)n);
 			if (tb->t.replylen) { send(tb, tb->t.reply, tb->t.replylen); tb->t.replylen = 0; }
 			if (tabs[cur] == tb) sel = 0;
@@ -115,12 +150,12 @@ static void on_pty(struct vwin *w, int fd, void *ud)
 		}
 		if (n < 0 && errno == EINTR) continue;
 		if (n < 0 && errno == EAGAIN) break;
-		tb->gone = 1;                             /* EIO: the shell and everything on its terminal have ended */
+		news = tb->gone = 1;                             /* EIO: the shell and everything on its terminal have ended */
 		vwin_unwatch_fd(win, tb->master);
 		vwin_wake_sooner(win, vwin_now_ms());
 		break;
 	}
-	if (tabs[cur] == tb) ask_redraw();
+	if (news && tabs[cur] == tb) ask_redraw();
 }
 
 static void set_size(struct tab *tb)
@@ -201,6 +236,7 @@ static void close_tab(int i)
 	for (int k = 0; k < 20 && waitpid(tb->pid, &st, WNOHANG) == 0; k++) usleep(5000);
 	if (waitpid(tb->pid, &st, WNOHANG) == 0) { kill(-tb->pid, SIGKILL); waitpid(tb->pid, &st, 0); }
 	term_free(&tb->t);
+	free(tb->out);
 	free(tb);
 	memmove(&tabs[i], &tabs[i + 1], sizeof tabs[0] * (size_t)(ntabs - i - 1));
 	ntabs--;
@@ -287,7 +323,7 @@ struct seen { uint32_t ch, fg, bg; uint16_t attr; uint8_t outline, pad; };
 
 static void cell_look(const struct cell *ce, int cursor, int focused, int is_sel, struct seen *o)
 {
-	uint32_t fg = colour(ce->fg, 1), bg = colour(ce->bg, 0);
+	uint32_t fg = ce->fg == COL_DEFAULT ? FG : colour(ce->fg, 1), bg = ce->bg == COL_DEFAULT ? BG : colour(ce->bg, 0);
 	if (ce->attr & A_REVERSE) { uint32_t s = fg; fg = bg; bg = s; }
 	if (ce->attr & A_DIM) fg = ((fg >> 1) & 0x7f7f7f) + ((bg >> 1) & 0x7f7f7f);
 	if (ce->attr & A_HIDDEN) fg = bg;
@@ -306,12 +342,16 @@ static void draw_cell(struct vk_canvas *c, int px, int py, const struct seen *lk
 	const uint16_t *g = font_glyph(lk->ch);
 	int bold = (lk->attr & A_BOLD) != 0;
 	uint32_t fg = rgb(lk->fg), bg = rgb(lk->bg);
+	typedef uint32_t four __attribute__((vector_size(16), aligned(4), may_alias));
+	_Static_assert(FONT_W == 16, "four times four pixels");
+	static const four bit[4] = { { 0x8000, 0x4000, 0x2000, 0x1000 }, { 0x800, 0x400, 0x200, 0x100 }, { 0x80, 0x40, 0x20, 0x10 }, { 8, 4, 2, 1 } };
+	four back = { bg, bg, bg, bg }, other = { fg ^ bg, fg ^ bg, fg ^ bg, fg ^ bg };
 	for (int r = 0; r < FONT_H; r++) {
 		if (py + r < 0 || py + r >= c->h) continue;
-		uint32_t *row = vk_row(c, py + r) + px;
-		uint16_t bits = g[r];
+		four *row = (four *)(void *)(vk_row(c, py + r) + px);
+		uint32_t bits = g[r];
 		if (bold) bits |= bits >> 1;
-		for (int i = 0; i < FONT_W; i++) row[i] = (bits & (0x8000u >> i)) ? fg : bg;
+		for (int i = 0; i < 4; i++) row[i] = back ^ (other & (four)((bits & bit[i]) != 0));
 	}
 	if (lk->attr & A_UNDERLINE) fill(c, px, py + FONT_H - 4, FONT_W, 2, lk->fg);
 	if (lk->attr & A_STRIKE) fill(c, px, py + FONT_H / 2, FONT_W, 2, lk->fg);

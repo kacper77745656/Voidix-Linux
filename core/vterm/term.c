@@ -18,14 +18,14 @@ static struct cell blank(const struct term *t)
 
 static struct cell *at(struct term *t, int x, int y)
 {
-	return &t->grid[(size_t)y * t->cols + x];
+	return t->grid[y] + x;
 }
 
 static void mark(struct term *t, int y0, int y1)
 {
 	if (y0 < 0) y0 = 0;
 	if (y1 >= t->rows) y1 = t->rows - 1;
-	for (int y = y0; y <= y1; y++) t->dirty[y] = 1;
+	if (y0 <= y1) memset(t->dirty + y0, 1, (size_t)(y1 - y0 + 1));
 }
 
 void term_mark_all(struct term *t)
@@ -38,7 +38,8 @@ static void clear_cells(struct term *t, int x0, int y, int x1)
 	struct cell b = blank(t);
 	if (x0 < 0) x0 = 0;
 	if (x1 > t->cols) x1 = t->cols;
-	for (int x = x0; x < x1; x++) *at(t, x, y) = b;
+	struct cell *row = t->grid[y];
+	for (int x = x0; x < x1; x++) row[x] = b;
 	mark(t, y, y);
 }
 
@@ -65,13 +66,22 @@ static void reset(struct term *t)
 	t->state = ST_GROUND;
 }
 
+/* A screen: the pointers to its rows, and behind them the cells. NULL: no memory. */
+static struct cell **new_screen(int cols, int rows)
+{
+	size_t head = ((size_t)rows * sizeof(struct cell *) + 15) / 16 * 16;
+	struct cell **r = calloc(1, head + (size_t)cols * (size_t)rows * sizeof **r);
+	if (r) for (int y = 0; y < rows; y++) r[y] = (struct cell *)(void *)((char *)r + head) + (size_t)y * (size_t)cols;
+	return r;
+}
+
 int term_init(struct term *t, int cols, int rows, int scrollback)
 {
 	memset(t, 0, sizeof *t);
 	t->cols = cols;
 	t->rows = rows;
-	t->main = calloc((size_t)cols * rows, sizeof(struct cell));
-	t->alt = calloc((size_t)cols * rows, sizeof(struct cell));
+	t->main = new_screen(cols, rows);
+	t->alt = new_screen(cols, rows);
 	t->tabs = calloc(cols, 1);
 	t->dirty = calloc(rows, 1);
 	t->sb_max = scrollback;
@@ -102,12 +112,33 @@ void term_free(struct term *t)
 
 static int sb_blank(const struct cell *c) { return c->ch == ' ' && c->fg == COL_DEFAULT && c->bg == COL_DEFAULT && !c->attr; }
 
+/* Does cell x of a row look like the one before it? (A stretch is counted in 16 bits.) */
+static int same_run(const struct cell *c, int x) { return c->fg == c[-1].fg && c->bg == c[-1].bg && c->attr == c[-1].attr && x % 65535; }
+
 /* A row of `w` cells onto the scroll-back, its blank end left off (out of memory: kept as an empty line). */
 static void sb_put(struct term *t, const struct cell *row, int w)
 {
 	while (w > 0 && sb_blank(&row[w - 1])) w--;
-	struct sbline *l = w > 0 ? malloc(sizeof *l + (size_t)w * sizeof *row) : NULL;
-	if (l) { l->n = w; memcpy(l->c, row, (size_t)w * sizeof *row); }
+	struct sbline *l = NULL;
+	if (w > 0) {
+		int runs = 1;
+		uint32_t all = row[0].ch;
+		for (int x = 1; x < w; x++) { all |= row[x].ch; runs += !same_run(&row[x], x); }
+		int wide = all > 255;
+		if ((l = malloc(sizeof *l + (size_t)runs * sizeof *l->run + (size_t)w * (wide ? 4 : 1)))) {
+			l->runs = runs;
+			l->wide = wide;
+			struct sbrun *r = l->run;
+			uint8_t *text = (uint8_t *)(l->run + runs);
+			uint32_t *text4 = (uint32_t *)(void *)text;
+			for (int x = 0, from = 0; x < w; x++) {
+				if (wide) text4[x] = row[x].ch; else text[x] = (uint8_t)row[x].ch;
+				if (x + 1 < w && same_run(&row[x + 1], x + 1)) continue;
+				*r++ = (struct sbrun){ row[x].fg, row[x].bg, row[x].attr, (uint16_t)(x + 1 - from) };
+				from = x + 1;
+			}
+		}
+	}
 	free(t->sb[t->sb_head]);                         /* (the oldest line, when the ring is full) */
 	t->sb[t->sb_head] = l;
 	t->sb_head = (t->sb_head + 1) % t->sb_max;
@@ -121,13 +152,25 @@ static void push_scrollback(struct term *t, int y)
 	if (t->view && t->view < t->sb_count) t->view++;     /* keep the view still */
 }
 
+static void flip(struct cell **r, int n) { for (int i = 0, j = n - 1; i < j; i++, j--) { struct cell *k = r[i]; r[i] = r[j]; r[j] = k; } }
+
+/* The first k of n rows go behind the others. */
+static void turn(struct cell **r, int n, int k)
+{
+	if (k == 1) {
+		struct cell *first = r[0];
+		memmove(r, r + 1, (size_t)(n - 1) * sizeof *r);
+		r[n - 1] = first;
+	} else { flip(r, k); flip(r + k, n - k); flip(r, n); }
+}
+
 static void scroll_up(struct term *t, int top, int bot, int n)
 {
 	if (n <= 0) return;
 	if (n > bot - top + 1) n = bot - top + 1;
 	if (top == 0 && bot == t->rows - 1)
 		for (int i = 0; i < n; i++) push_scrollback(t, i);
-	memmove(at(t, 0, top), at(t, 0, top + n), sizeof(struct cell) * t->cols * (bot - top + 1 - n));
+	turn(t->grid + top, bot - top + 1, n);
 	for (int y = bot - n + 1; y <= bot; y++) clear_cells(t, 0, y, t->cols);
 	mark(t, top, bot);
 }
@@ -136,7 +179,7 @@ static void scroll_down(struct term *t, int top, int bot, int n)
 {
 	if (n <= 0) return;
 	if (n > bot - top + 1) n = bot - top + 1;
-	memmove(at(t, 0, top + n), at(t, 0, top), sizeof(struct cell) * t->cols * (bot - top + 1 - n));
+	turn(t->grid + top, bot - top + 1, bot - top + 1 - n);
 	for (int y = top; y < top + n; y++) clear_cells(t, 0, y, t->cols);
 	mark(t, top, bot);
 }
@@ -235,6 +278,30 @@ static void put(struct term *t, uint32_t c)
 	t->last_ch = c;
 	if (t->x == t->cols - 1) t->wrapnext = 1;
 	else t->x++;
+}
+
+/* n plain letters (0x20 .. 0x7e): the same as put() for each, a row at a time. */
+static void put_run(struct term *t, const unsigned char *s, size_t n)
+{
+	if (t->g[t->gl] == 1 || t->insert) { while (n--) put(t, *s++); return; }
+	while (n) {
+		if (t->wrapnext) {
+			if (t->autowrap) { t->x = 0; index_down(t); }
+			t->wrapnext = 0;
+		}
+		size_t k = (size_t)(t->cols - t->x);
+		if (k > n) k = n;
+		struct cell *to = at(t, t->x, t->y);
+		uint32_t fg = t->pen.fg, bg = t->pen.bg;
+		uint16_t attr = t->pen.attr;
+		for (size_t i = 0; i < k; i++) { to[i].ch = s[i]; to[i].fg = fg; to[i].bg = bg; to[i].attr = attr; }
+		mark(t, t->y, t->y);
+		s += k;
+		n -= k;
+		t->last_ch = s[-1];
+		t->x += (int)k;
+		if (t->x == t->cols) { t->x = t->cols - 1; t->wrapnext = 1; }
+	}
 }
 
 /* ---- control sequences -------------------------------------------------- */
@@ -495,6 +562,13 @@ void term_write(struct term *t, const char *buf, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
 		unsigned char b = buf[i];
+		if (b >= 0x20 && b < 0x7f && t->state == ST_GROUND && !t->uneed) {
+			size_t k = i + 1;
+			while (k < n && (unsigned char)buf[k] >= 0x20 && (unsigned char)buf[k] < 0x7f) k++;
+			put_run(t, (const unsigned char *)buf + i, k - i);
+			i = k - 1;
+			continue;
+		}
 		if (t->uneed) {
 			if ((b & 0xc0) == 0x80) {
 				t->ucp = (t->ucp << 6) | (b & 0x3f);
@@ -518,14 +592,18 @@ const struct cell *term_row(const struct term *t, int y)
 		int back = t->view - y;                 /* lines above the live screen */
 		if (back > 0) {
 			const struct sbline *l = t->sb[(t->sb_head - back + t->sb_max) % t->sb_max];
-			int n = l ? (l->n < t->cols ? l->n : t->cols) : 0;
-			if (n) memcpy(t->sb_row, l->c, (size_t)n * sizeof *t->sb_row);
-			for (int x = n; x < t->cols; x++) t->sb_row[x] = (struct cell){ ' ', COL_DEFAULT, COL_DEFAULT, 0 };
+			int x = 0;
+			const uint8_t *text = l ? (const uint8_t *)(l->run + l->runs) : NULL;
+			const uint32_t *text4 = (const uint32_t *)(const void *)text;
+			for (int k = 0; l && k < l->runs; k++)
+				for (int i = 0; i < l->run[k].n && x < t->cols; i++, x++)
+					t->sb_row[x] = (struct cell){ l->wide ? text4[x] : text[x], l->run[k].fg, l->run[k].bg, l->run[k].attr };
+			for (; x < t->cols; x++) t->sb_row[x] = (struct cell){ ' ', COL_DEFAULT, COL_DEFAULT, 0 };
 			return t->sb_row;
 		}
 		y -= t->view;
 	}
-	return &t->grid[(size_t)y * t->cols];
+	return t->grid[y];
 }
 
 /* A new size (the terminal app's window was resized, 2026-11-14). The text stays at the top left; when the screen gets lower
@@ -537,11 +615,11 @@ int term_resize(struct term *t, int cols, int rows)
 	if (cols < 1 || rows < 1) return -1;
 	if (cols == t->cols && rows == t->rows) return 0;
 	struct cell b = { ' ', COL_DEFAULT, COL_DEFAULT, 0 };
-	struct cell *nm = malloc((size_t)cols * rows * sizeof *nm), *na = malloc((size_t)cols * rows * sizeof *na);
+	struct cell **nm = new_screen(cols, rows), **na = new_screen(cols, rows);
 	uint8_t *ntabs = calloc((size_t)cols, 1), *ndirty = calloc((size_t)rows, 1);
 	struct cell *nrow = t->sb_max ? malloc((size_t)cols * sizeof *nrow) : NULL;
 	if (!nm || !na || !ntabs || !ndirty || (t->sb_max && !nrow)) { free(nm); free(na); free(ntabs); free(ndirty); free(nrow); return -1; }
-	for (size_t i = 0; i < (size_t)cols * rows; i++) nm[i] = na[i] = b;
+	for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) nm[y][x] = na[y][x] = b;
 	int w = cols < t->cols ? cols : t->cols;
 	/* lines that leave the top of the main screen: those above the cursor's line when it would fall off (only on the main
 	   screen does the cursor count: on the other one the program redraws anyway) */
@@ -550,11 +628,11 @@ int term_resize(struct term *t, int cols, int rows)
 	if (shift < 0) shift = 0;
 	if (shift > t->rows) shift = t->rows;
 	/* the lines that move up go onto the scroll-back */
-	for (int y = 0; y < shift && t->sb_max; y++) sb_put(t, &t->main[(size_t)y * t->cols], t->cols);
+	for (int y = 0; y < shift && t->sb_max; y++) sb_put(t, t->main[y], t->cols);
 	for (int y = 0; y < rows; y++) {
 		int sy = y + shift;
-		if (sy < t->rows) for (int x = 0; x < w; x++) nm[(size_t)y * cols + x] = t->main[(size_t)sy * t->cols + x];
-		if (y < t->rows) for (int x = 0; x < w; x++) na[(size_t)y * cols + x] = t->alt[(size_t)y * t->cols + x];
+		if (sy < t->rows) for (int x = 0; x < w; x++) nm[y][x] = t->main[sy][x];
+		if (y < t->rows) for (int x = 0; x < w; x++) na[y][x] = t->alt[y][x];
 	}
 	free(t->main); free(t->alt); free(t->tabs); free(t->dirty); free(t->sb_row);
 	t->main = nm; t->alt = na; t->tabs = ntabs; t->dirty = ndirty; t->sb_row = nrow;

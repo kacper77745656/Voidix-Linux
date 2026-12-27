@@ -20,10 +20,13 @@ struct cell {
 	uint16_t attr;
 };
 
-/* A line of the scroll-back: its cells up to the last one that is not blank (an erased cell in the default colours). */
+/* A line of the scroll-back, up to its last cell that is not blank (an erased cell in the default colours): the stretches of
+   one look, and behind them the letters, a byte each if all are below 256 and else four. Most lines are one stretch of plain
+   letters: about 60 bytes, and as cells it was 700 (2026-12-27). */
+struct sbrun { uint32_t fg, bg; uint16_t attr, n; };
 struct sbline {
-	int n;
-	struct cell c[];
+	int runs, wide;
+	struct sbrun run[];
 };
 
 struct saved_cursor {
@@ -34,7 +37,8 @@ struct saved_cursor {
 
 struct term {
 	int cols, rows;
-	struct cell *main, *alt, *grid;  /* grid = the screen in use */
+	struct cell **main, **alt, **grid;  /* the rows of each screen, one block with their cells: scrolling moves the pointers.
+	                                    grid = the screen in use */
 	int using_alt;
 	int x, y, wrapnext;
 	struct cell pen;
