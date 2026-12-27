@@ -178,5 +178,5 @@ individual terms before distributing any library or derivative samples.
 
 ## m88 audio tools
 
-- VoidEngine in V-Music and V-Media uses [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) at 7bb1c8f3 for FFTs. The offline m88 comparison uses [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) at 88061fd4. Both use the MIT licence.
+- VoidEngine used [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) at 7bb1c8f3 for FFTs up to m106. The apps have their own since (`desktop/vapps/void_fft.h`); the offline lab still uses it. The offline m88 comparison uses [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) at 88061fd4. Both use the MIT licence.
 - V-Music uses [TagLib 2.1.1](https://taglib.org/) for tags and cover art under MPL 1.1 or LGPL 2.1 or later.

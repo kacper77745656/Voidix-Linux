@@ -1225,6 +1225,8 @@ estimate and a gated loudness meter. Neither is a certified conformance test.
 Dependency pins and licences are in [NOT-OURS.md](NOT-OURS.md),
 [Signalsmith Linear 7bb1c8f3](recipes/signalsmith-linear/info) and
 [Signalsmith Stretch 88061fd4](recipes/signalsmith-stretch/info).
-The spectral implementation uses the Linear FFT. Stretch supplies the
+The apps have their own FFT since 2026-12-27 (`desktop/vapps/void_fft.h`):
+the output agrees with the one before to rounding, for a third of the
+processor time. The offline lab uses the Linear FFT. Stretch supplies the
 m88 comparator. Rubber Band was discussed as an optional comparison.
 It has no measured result here and is not required to resume.

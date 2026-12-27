@@ -11,6 +11,12 @@ Settings → About displays the kit name. Package versions track individual comp
 - Installer: the bar shows how far it really is. SSDs, hard disks and memory cards have their names. It says so when the PC's RAID mode hides an SSD. Large disks have more room for files.
 - Memory is put together when a graphics driver needs a large piece. Until now files were thrown out of memory instead [kernel].
 - The reference laptop gets its own programs in updates, not the general ones for its processor [voidix-core].
+- Every app was gone through for its use of the processor and memory. An app draws only what changed on screen, and nothing while its window cannot be seen. Most apps start with a quarter of the work, and a click costs a tenth or less [voidix-desktop].
+- V-Music needs a third less of the processor in "Now playing", less than half while the pointer moves over it, and rests between refills when it is covered. Pausing no longer loses a moment of the song.
+- V-Media plays with half the work, and a long undo history takes a small part of the memory. Echo and room that only automation turns up are in exports, too; they were missing.
+- Terminal: pasting a large text no longer hangs the window. Output is taken in up to five times faster, and the scroll-back takes a sixth of the memory.
+- Large Spreadsheet, Database and Writer files open, scroll and save faster. A chart in Spreadsheet follows its cells when rows or columns are added or removed.
+- Choosing an area for a screenshot costs a fortieth of the work, and pictures are written in under half of the time.
 
 ## m106 (2026-12-26)
 - Updates install on PCs without Intel graphics. The desktop and the apps said that they need Intel's video driver, which the Installer rightly removes from a PC with an AMD or NVIDIA card, so m105 was refused there [voidix-desktop, voidix-apps].

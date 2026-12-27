@@ -97,6 +97,15 @@ for scale in 1 2; do
 done
 ```
 
+After a change to vkit, vwin or an app's drawing, compare every picture with one drawn whole. After making vkit's drawing, the
+text or the terminal's grid faster, compare them with the commit before:
+
+```sh
+sh tests/vcomp-headless/page.sh
+sh tests/same/run.sh origin/main
+sh tests/terminal/paste.sh
+```
+
 For m77, add the arrangement, project and input checks. Set VA to the staged
 vaudio executable to exercise the packaged microphone policy. The recording
 tests run a private vaudio with a generated capture source and output sink.
