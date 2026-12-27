@@ -39,12 +39,27 @@ static void forget(const char *path)               /* out of the memory: read fr
 	if (fd >= 0) { posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED); close(fd); }
 }
 
+/* A picture of the user's. */
+static void own_picture(int w, int h, uint32_t step)
+{
+	char p[80], tmp[90];
+	snprintf(p, sizeof p, "%s/wallpaper", dir);
+	snprintf(tmp, sizeof tmp, "%s.new", p);
+	uint32_t hd[2] = { (uint32_t)w, (uint32_t)h }, *x = malloc((size_t)w * h * 4);
+	for (int k = 0; k < w * h; k++) x[k] = 0xff000000u | (uint32_t)k * step;
+	FILE *f = fopen(tmp, "w");
+	fwrite("VXWP", 1, 4, f); fwrite(hd, 4, 2, f); fwrite(x, 4, (size_t)w * h, f);
+	fclose(f); free(x);
+	rename(tmp, p);
+}
+
 /* Starts the drawing code and makes the wallpaper; the picture as drawn. */
+static int changed;                                /* Settings puts another picture there in the meantime */
 static uint32_t *start(int W, int H, int beside, double *ms, int *packed)
 {
 	struct vcomp *v = calloc(1, sizeof *v);
 	static struct wp_file first;
-	char key[600], err[256];
+	char err[256];
 	pthread_t t;
 	int reading = 0;
 	memset(&first, 0, sizeof first);
@@ -54,13 +69,14 @@ static uint32_t *start(int W, int H, int beside, double *ms, int *packed)
 	v->kms.height = H;
 	struct look l;
 	look_read(dir, &l);
-	wp_which(v, &l, &first, key, sizeof key);
+	wp_which(v, &l, &first);
 	forget(first.path);
 	double a = mono_us();
 	if (beside) reading = !pthread_create(&t, NULL, wp_read, &first);
 	v->kms.fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
 	if (v->kms.fd < 0 || gpu_open(&v->gpu, &v->kms, err, sizeof err)) { fprintf(stderr, "no GPU: %s\n", v->kms.fd < 0 ? "no render node" : err); exit(77); }
 	if (reading) pthread_join(t, NULL);
+	if (changed) own_picture(1000, 700, 104729);
 	bg_make(v, 1, reading ? &first : NULL);
 	*ms = (mono_us() - a) / 1000;
 	*packed = v->background.palette != 0;
@@ -87,15 +103,7 @@ int main(void)
 	freopen("/dev/null", "w", stderr);
 	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
 		size_t n = (size_t)t[i].w * t[i].h;
-		if (!strcmp(t[i].name, "picture")) {            /* a picture of the user's, of another size */
-			char p[80];
-			snprintf(p, sizeof p, "%s/wallpaper", dir);
-			uint32_t hd[2] = { 1000, 700 }, *x = malloc(1000 * 700 * 4);
-			for (int k = 0; k < 1000 * 700; k++) x[k] = 0xff000000u | (uint32_t)k * 7919u;
-			FILE *f = fopen(p, "w");
-			fwrite("VXWP", 1, 4, f); fwrite(hd, 4, 2, f); fwrite(x, 4, 1000 * 700, f);
-			fclose(f); free(x);
-		}
+		if (!strcmp(t[i].name, "picture")) own_picture(1000, 700, 7919);      /* (of another size than the screen) */
 		look(t[i].name);
 		double ma = 0, mb = 0, m;
 		int pa = 0, pb = 0, same = 1;
@@ -117,6 +125,19 @@ int main(void)
 		int ok = same && pa == pb && (t[i].packed < 0 || pa == t[i].packed);
 		bad |= !ok;
 		printf("%s  %-10s %dx%d%s: one after the other %.0f ms, side by side %.0f ms\n", ok ? "PASS" : "FAIL", t[i].name, t[i].w, t[i].h, pa ? " packed" : "", ma, mb);
+	}
+	{
+		double m;
+		int k;
+		uint32_t *old = start(2880, 1800, 0, &m, &k);
+		changed = 1;
+		uint32_t *b = start(2880, 1800, 1, &m, &k);
+		changed = 0;
+		uint32_t *a = start(2880, 1800, 0, &m, &k);
+		int ok = !memcmp(a, b, 2880u * 1800 * 4) && memcmp(a, old, 2880u * 1800 * 4);
+		bad |= !ok;
+		printf("%s  another picture chosen while the desktop starts: the new one is shown\n", ok ? "PASS" : "FAIL");
+		free(a); free(b); free(old);
 	}
 	char p[80];
 	snprintf(p, sizeof p, "%s/look", dir); unlink(p);

@@ -576,7 +576,7 @@ static const struct srv_recorder recorder = { rec_import, rec_drop, rec_render, 
 
 /* A wallpaper file in memory, ready for the graphics card. Reading it needs no card: at start it runs beside gpu_open. */
 struct wp_file {
-	char path[600];
+	char path[600], key[600];      /* the key changes when the picture does */
 	int smoke;                     /* this one has few colours: packed, it takes half the graphics memory */
 	uint32_t *pix;                 /* NULL: it could not be read */
 	int w, h;
@@ -601,20 +601,28 @@ static void *wp_read(void *arg)
 	return NULL;
 }
 
-/* Which wallpaper the look wants: its file, and a key that changes when the picture does. */
-static void wp_which(struct vcomp *v, const struct look *l, struct wp_file *f, char *key, size_t size)
+static void wp_drop(struct wp_file *f)
+{
+	free(f->pix);
+	free(f->ix.index);
+	f->pix = NULL;
+	f->ix.index = NULL;
+}
+
+/* Which wallpaper the look wants. */
+static void wp_which(struct vcomp *v, const struct look *l, struct wp_file *f)
 {
 	if (!strcmp(l->wallpaper, "picture")) {
 		struct stat st;
 		snprintf(f->path, sizeof f->path, "%s/wallpaper", v->look_dir);
 		if (stat(f->path, &st) == 0) {
-			snprintf(key, size, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
+			snprintf(f->key, sizeof f->key, "picture %lld.%09ld %lld", (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (long long)st.st_size);
 			return;
 		}
 	}
 	int index = look_wallpaper_kind(l->wallpaper);
 	const char *id = look_wallpapers[index < 0 ? 0 : index].id;
-	snprintf(key, size, "%s", id);
+	snprintf(f->key, sizeof f->key, "%s", id);
 	snprintf(f->path, sizeof f->path, LOOK_ART_DIR "/%s", id);
 	f->smoke = !strcmp(id, "smoke");
 }
@@ -626,15 +634,18 @@ static void bg_make(struct vcomp *v, int force, struct wp_file *ready)
 	struct look l;
 	look_read(v->look_dir, &l);
 	if (v->srv) srv_set_look(v->srv, &l);          /* the windows' dots, corners and maximise style */
-	char key[600];
 	struct wp_file now = { 0 }, *f = &now;
-	wp_which(v, &l, f, key, sizeof key);
+	wp_which(v, &l, f);
+	const char *key = now.key;
 	if (!force && v->background.texture && !strcmp(key, v->wp_key)) return;
 	double t0 = mono_us();
 	struct gpu_wallpaper bg = { 0 };
 	const char *what = key;
-	if (ready && !strcmp(ready->path, now.path)) f = ready;
-	else wp_read(f);
+	if (ready && !strcmp(ready->key, key)) f = ready;
+	else {
+		if (ready) wp_drop(ready);             /* (another one was chosen in this very moment) */
+		wp_read(f);
+	}
 	{
 		int w = f->w, h = f->h, pw = f->w, ph = f->h;
 		uint32_t *fit = f->pix;
@@ -643,17 +654,15 @@ static void bg_make(struct vcomp *v, int force, struct wp_file *ready)
 		if (fit && !draw_fill_is_same(pw, ph, v->kms.width, v->kms.height)) {
 			fit = draw_fill_picture(f->pix, pw, ph, v->kms.width, v->kms.height, &w, &h);
 			free(f->pix);
+			f->pix = fit;
 			if (fit && f->smoke) wp_pack(&f->ix, fit, (size_t)w * h);
 		}
 		if (fit) {
 			/* (packed pictures are drawn point for point: only when the size is the screen's) */
 			bg = gpu_wallpaper_new(&v->gpu, w, h, fit, w == v->kms.width && h == v->kms.height ? &f->ix : NULL);
 			gpu_log("gpu: wallpaper: a picture of %dx%d, cut and made %dx%d", pw, ph, w, h);
-			free(fit);
 		} else fprintf(stderr, "vcomp: wallpaper not available: using fallback\n");
-		free(f->ix.index);
-		f->pix = NULL;
-		f->ix.index = NULL;
+		wp_drop(f);
 		malloc_trim(0);                                /* the 20 MB back to the system at once */
 	}
 	if (!bg.texture) {
@@ -859,9 +868,8 @@ int main(int argc, char **argv)
 	int reading;
 	{
 		struct look l;
-		char key[600];
 		look_read(v->look_dir, &l);
-		wp_which(v, &l, &first, key, sizeof key);
+		wp_which(v, &l, &first);
 		reading = !pthread_create(&reader, NULL, wp_read, &first);
 	}
 
