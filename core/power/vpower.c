@@ -49,6 +49,7 @@
  *               and nothing real is touched; for the test bench.
  */
 #define _GNU_SOURCE
+#include "cpu_budget.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -944,19 +945,40 @@ static void dim_input(void)
 static void cpu_epp(const char *value, int *done, int *failed);
 static int sys_put(const char *rel, const char *value);
 
-/* The processor's top speed in normal mode: 85 %. Turbo boost stays on, it only
-   stops short of the hottest part. Power Saver does not touch this (it switches turbo off on top). */
+/* The processor's top speed in normal mode: 85 % on a computer with a battery. Turbo boost stays on, it only
+   stops short of the hottest part. Power Saver does not touch this (it switches turbo off on top). A computer without a
+   battery has a bigger cooler and no battery to spare: all of it. */
 #define NORMAL_MAX_PERF "85"
+
+static int has_battery(void)
+{
+	char dir[300];
+	snprintf(dir, sizeof dir, "%s/class/power_supply", p_sys);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	int found = 0;
+	while (d && !found && (e = readdir(d))) {
+		char p[600], type[32] = "", scope[32] = "";
+		if (e->d_name[0] == '.') continue;
+		snprintf(p, sizeof p, "%s/%s/type", dir, e->d_name);
+		FILE *f = fopen(p, "re");
+		if (f) { if (!fgets(type, sizeof type, f)) type[0] = 0; fclose(f); }
+		snprintf(p, sizeof p, "%s/%s/scope", dir, e->d_name);
+		if ((f = fopen(p, "re"))) { if (!fgets(scope, sizeof scope, f)) scope[0] = 0; fclose(f); }
+		found = !strncmp(type, "Battery", 7) && strncmp(scope, "Device", 6);     /* ("Device": a wireless mouse's battery) */
+	}
+	if (d) closedir(d);
+	return found;
+}
 
 static void cpu_energy(void)
 {
 	int done, failed;
 	cpu_epp("balance_performance", &done, &failed);
 	if (done || failed) say("processor energy preference: balanced on %d cores%s", done, failed ? " (some refused)" : "");
-	if (!sys_put("devices/system/cpu/intel_pstate/max_perf_pct", NORMAL_MAX_PERF))
-		say("processor top speed: %s %%", NORMAL_MAX_PERF);
-	else
-		say("processor top speed: could not be set (no intel_pstate max_perf_pct)");
+	const char *top = has_battery() ? NORMAL_MAX_PERF : "100";
+	if (!sys_put("devices/system/cpu/intel_pstate/max_perf_pct", top)) say("processor top speed: %s %%", top);
+	else say("processor top speed: could not be set (no intel_pstate max_perf_pct)");
 }
 
 /* USB devices that no driver serves may sleep. The kernel keeps every USB
@@ -1013,8 +1035,8 @@ static void usb_sleep_unused(void)
 /* a mode that selected manually (the quick panel tile or Settings) and that stays selected.
    What it changes (supported features):
      - the processor's energy preference "power" instead of "balance_performance" (what power-profiles-daemon uses too);
-     - turbo boost off (intel_pstate no_turbo);
-     - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4, or of all for a game); vapp gives the lower budget to apps
+     - turbo boost off (intel_pstate no_turbo; cpufreq/boost with AMD's and the older drivers);
+     - the processor budget of every app halved (cpu.max: 2 cores' worth instead of 4 of the 8, or of all for a game); vapp gives the lower budget to apps
        that start while the flag file exists;
      - the PCIe links and the disk saving as much as they can: the ASPM policy "powersupersave", and runtime power
        management "auto" for the PCI devices that had it "on".
@@ -1022,9 +1044,8 @@ static void usb_sleep_unused(void)
    down what was there in a file under /run (it survives a restart of vpower, not a reboot); switching Power Saver off puts
    exactly that back. Every part is tried on its own, and a part the machine refuses is only noted in the log. */
 
-#define SAVER_BUDGET  "200000 100000"
-#define NORMAL_BUDGET "400000 100000"       /* the same as CPU_MAX in vapp */
-#define GAME_BUDGET   "max 100000"
+#define GAME_BUDGET   "max 100000"          /* (the others: lib/cpu_budget.h, the same as in vapp) */
+static long threads;                        /* the processor's; a test may say how many */
 
 static void saver_path(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", p_sock_dir, name); }
 
@@ -1076,6 +1097,9 @@ static void saver_note_before(void)
 	snprintf(p, sizeof p, "%s/devices/system/cpu/intel_pstate/no_turbo", p_sys);
 	long t = read_long(p, -1);
 	if (t == 0 || t == 1) fprintf(f, "turbo %ld\n", t);
+	snprintf(p, sizeof p, "%s/devices/system/cpu/cpufreq/boost", p_sys);
+	t = read_long(p, -1);
+	if (t == 0 || t == 1) fprintf(f, "boost %ld\n", t);
 	char dir[400];
 	snprintf(dir, sizeof dir, "%s/bus/pci/devices", p_sys);
 	DIR *d = opendir(dir);
@@ -1131,7 +1155,7 @@ static int saver_budgets(int saver)
 		if (kind == CPU_UNLIMITED) continue;
 		char p[800];
 		snprintf(p, sizeof p, "%s/%s/cpu.max", dir, e->d_name);
-		if (!write_file(p, saver ? SAVER_BUDGET : kind == CPU_GAME ? GAME_BUDGET : NORMAL_BUDGET)) n++;
+		if (!write_file(p, kind == CPU_GAME && !saver ? GAME_BUDGET : cpu_budget_text(threads, saver))) n++;
 	}
 	closedir(d);
 	return n;
@@ -1171,6 +1195,7 @@ static void saver_restore_note(const char *key, const char *val, void *arg)
 		if (!sys_put(rel, "on")) (*n)++;
 	} else if (!strcmp(key, "aspm")) sys_put("module/pcie_aspm/parameters/policy", val);
 	else if (!strcmp(key, "turbo")) sys_put("devices/system/cpu/intel_pstate/no_turbo", val);
+	else if (!strcmp(key, "boost")) sys_put("devices/system/cpu/cpufreq/boost", val);
 }
 
 static void saver_enter(void)
@@ -1183,6 +1208,7 @@ static void saver_enter(void)
 	int done, failed;
 	cpu_epp("power", &done, &failed);
 	int turbo = !sys_put("devices/system/cpu/intel_pstate/no_turbo", "1");
+	turbo |= !sys_put("devices/system/cpu/cpufreq/boost", "0");
 	int apps = saver_budgets(1);
 	int aspm = !sys_put("module/pcie_aspm/parameters/policy", "powersupersave");
 	int pci = 0;
@@ -1202,7 +1228,7 @@ static void saver_leave(void)
 	int had_note = !access(np, F_OK);
 	int pci = 0;
 	saver_each_note(saver_restore_note, &pci);
-	if (!had_note) sys_put("devices/system/cpu/intel_pstate/no_turbo", "0");
+	if (!had_note) { sys_put("devices/system/cpu/intel_pstate/no_turbo", "0"); sys_put("devices/system/cpu/cpufreq/boost", "1"); }
 	int apps = saver_budgets(0);
 	unlink(np);
 	say("power saver off: processor balanced on %d cores%s, %d apps back to the normal budget, %d PCI devices back on", done,
@@ -2162,11 +2188,13 @@ int main(int argc, char **argv)
 		idle_recheck_ms = 1000;
 		if (getenv("VPOWER_WIFI_SEARCH_S")) wifi_search_s = atoi(getenv("VPOWER_WIFI_SEARCH_S"));
 		if (getenv("VPOWER_DIM_IDLE_MS")) dim_test_ms = atoi(getenv("VPOWER_DIM_IDLE_MS"));
+		if (getenv("VPOWER_THREADS")) threads = atol(getenv("VPOWER_THREADS"));
 		set_paths(argv[2]);
 	} else if (argc != 1) {
 		fprintf(stderr, "usage: vpower [--test DIR]\n");
 		return 2;
 	}
+	if (threads <= 0) threads = cpu_threads();
 	live = access(p_live, F_OK) == 0;
 	mkdir(p_state_dir, 0700);
 	mkdir(p_sock_dir, 0700);

@@ -9,7 +9,7 @@ Every part has a folder and a vpower of its own; without PART all of them run at
 import os, select, shutil, socket, subprocess, sys, tempfile, threading, time
 
 VPOWER = os.path.abspath(sys.argv[1])
-PARTS = ("basics", "saver", "busy", "handover", "crash", "stuck", "wifi", "light", "dimming", "unsaved")
+PARTS = ("basics", "saver", "busy", "handover", "crash", "stuck", "wifi", "light", "dimming", "unsaved", "otherpc")
 if len(sys.argv) < 3:
     runs = [(n, subprocess.Popen([sys.executable, "-I", __file__, VPOWER, n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for n in PARTS]
     total = [0, 0]
@@ -70,7 +70,10 @@ w(f"{ROOT}/sys/class/backlight/acpi_video0/brightness", "5\n")
 w(f"{ROOT}/sys/class/backlight/acpi_video0/max_brightness", "10\n")
 w(f"{ROOT}/sys/class/backlight/acpi_video0/type", "firmware\n")
 w(f"{ROOT}/sys/class/power_supply/BAT1/charge_control_end_threshold", "80\n")
+w(f"{ROOT}/sys/class/power_supply/BAT1/type", "Battery\n")
 w(f"{ROOT}/sys/class/power_supply/AC/online", "1\n")
+w(f"{ROOT}/sys/class/power_supply/AC/type", "Mains\n")
+os.environ["VPOWER_THREADS"] = "8"
 # Power Saver: a fake processor, turbo switch, PCIe policy, PCI devices and two apps' cgroups
 for c in range(2):
     w(f"{ROOT}/sys/devices/system/cpu/cpu{c}/cpufreq/energy_performance_preference", "performance\n")
@@ -556,6 +559,52 @@ if PART == "basics":
     ev(fifo, "key volumeup")
     o = lines(v)
     ok("without a shell the keys still work", has(o, "osd Volume"), o)
+    sh.close()
+    proc.terminate()
+    proc.wait()
+
+if PART == "otherpc":
+    # a PC without a battery, with an AMD processor of 24 threads and a wireless mouse (which has a battery of its own)
+    shutil.rmtree(f"{ROOT}/sys/class/power_supply/BAT1")
+    w(f"{ROOT}/sys/class/power_supply/hidpp_battery_0/type", "Battery\n")
+    w(f"{ROOT}/sys/class/power_supply/hidpp_battery_0/scope", "Device\n")
+    w(f"{ROOT}/sys/devices/system/cpu/cpufreq/boost", "1\n")
+    os.unlink(f"{ROOT}/sys/devices/system/cpu/intel_pstate/no_turbo")
+    os.environ["VPOWER_THREADS"] = "24"
+    g = lambda rel: r(f"{ROOT}/sys/{rel}")
+    boost, alpha, game = "devices/system/cpu/cpufreq/boost", "fs/cgroup/apps/alpha/cpu.max", "fs/cgroup/apps/game/cpu.max"
+    proc, fifo = start()
+    v = vterm_connect()
+    time.sleep(0.5)
+    ok("no battery: the processor may use its full speed (the mouse's battery does not count)", g("devices/system/cpu/intel_pstate/max_perf_pct") == "100")
+    sh = shell_connect()
+    lines(sh, 0.6)
+    sh.sendall(b"powersaver 1\n")
+    lines(sh, 0.8)
+    ok("Power Saver on: AMD's boost is off", g(boost) == "0", g(boost))
+    ok("24 threads: an app has 6 cores in Power Saver, a game too", g(alpha) == "600000 100000" and g(game) == "600000 100000", (g(alpha), g(game)))
+    ok("no file is made up that this processor does not have", not os.path.exists(f"{ROOT}/sys/devices/system/cpu/intel_pstate/no_turbo"))
+    sh.sendall(b"powersaver 0\n")
+    lines(sh, 0.8)
+    ok("Power Saver off: boost is on again", g(boost) == "1", g(boost))
+    ok("24 threads: an app has 12 cores, a game all", g(alpha) == "1200000 100000" and g(game) == "max 100000", (g(alpha), g(game)))
+    sh.close()
+    proc.terminate()
+    proc.wait()
+    # few threads: never less than four cores, and two in Power Saver
+    os.environ["VPOWER_THREADS"] = "4"
+    w(f"{ROOT}/sys/{boost}", "0\n")                          # switched off by the user in the firmware, say
+    proc, fifo = start()
+    v = vterm_connect()
+    sh = shell_connect()
+    lines(sh, 0.6)
+    sh.sendall(b"powersaver 1\n")
+    lines(sh, 0.8)
+    two = g(alpha)
+    sh.sendall(b"powersaver 0\n")
+    lines(sh, 0.8)
+    ok("4 threads: two cores in Power Saver, four otherwise", two == "200000 100000" and g(alpha) == "400000 100000", (two, g(alpha)))
+    ok("a boost that was off before Power Saver stays off", g(boost) == "0", g(boost))
     sh.close()
     proc.terminate()
     proc.wait()

@@ -3,7 +3,7 @@
 
    Every app:
      - runs as its own user (one user number per app, kept in /var/lib/voidix/apps/uids), never as root;
-     - runs in its own control group /sys/fs/cgroup/apps/ID: at most half the processor (cpu.max 4 of 8 cores; none for one of
+     - runs in its own control group /sys/fs/cgroup/apps/ID: at most half the processor (cpu.max 4 of 8 cores, lib/cpu_budget.h; none for one of
        Voidix's own root apps whose .app file says `cpu = all`: the Terminal app, 2026-11-14; none for a game, `cpu = game`, except in
        Power Saver, 2026-12-25); the
        compositor freezes the group while all its windows are minimised (or the screen is away) and ends the whole group 5 s after its last window closed;
@@ -66,6 +66,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "cpu_budget.h"
 #include "timezone.h"
 
 #define APPS_GID 20000                  /* the group that owns ~/Downloads (shared by all apps) */
@@ -74,9 +75,7 @@
 #define X11_SOCKET "/run/xwayland/X0"
 #define UID_FIRST 20001
 #define UID_LAST 29999
-#define CPU_MAX "400000 100000"         /* 4 cores' worth of time per 100 ms: half of the 8 */
 #define CPU_ALL "max 100000"
-#define CPU_MAX_SAVER "200000 100000"   /* while Power Saver is on (vpower keeps the flag file): 2 cores' worth */
 #define PIDS_MAX "4096"                 /* processes and threads per app: far above what a browser uses, stops a fork bomb */
 #define LOG_MAX (4 * 1024 * 1024)       /* an app's log in /run (memory) is started again when it reaches this */
 #define LOG_PIPE_FD 100                 /* where a sandbox's first process keeps the writing end of its log pipe (for joiners) */
@@ -607,7 +606,11 @@ static void folders(const char *id, uid_t uid, struct where *w)
    A game (`cpu = game`) has the whole processor too, but only while Power Saver is off. The screen, the sound and the shell do not
    suffer: they are not in the group `apps`, whose weight is that of one program however many threads its apps have. */
 static int unlimited, game;
-static const char *cpu_budget(void) { return unlimited ? CPU_ALL : access(saver_flag, F_OK) == 0 ? CPU_MAX_SAVER : game ? CPU_ALL : CPU_MAX; }
+static const char *cpu_budget(void)
+{
+	int saver = access(saver_flag, F_OK) == 0;
+	return unlimited || (game && !saver) ? CPU_ALL : cpu_budget_text(cpu_threads(), saver);
+}
 
 /* The limits of an app's group: its processor budget and how many processes and threads it may have. */
 static int cg_limits(const char *cg)
