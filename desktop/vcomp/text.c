@@ -169,12 +169,34 @@ static void blit_glyph(struct canvas *c, const struct glyph *g, int x, int basel
 	}
 }
 
-/* A pixel's four channels times `a`, divided by 255 to the nearest whole number (as vkit's vk_blend; vcomp has no vkit). */
-static inline uint32_t scale4(uint32_t v, unsigned a)
+typedef uint32_t eight __attribute__((vector_size(32), aligned(4), may_alias));        /* 8 pixels */
+typedef uint16_t half8 __attribute__((vector_size(32), aligned(4), may_alias));        /* the same, two channels a number */
+typedef uint8_t b8 __attribute__((vector_size(8)));
+
+static inline half8 scale8(half8 v, half8 a)         /* times `a`, divided by 255 to the nearest whole number (as vkit's vk_blend; vcomp has no vkit) */
 {
-	uint32_t x = (v & 0xff00ff) * a + 0x7f007f, y = ((v >> 8) & 0xff00ff) * a + 0x7f007f;
-	x = ((x + 0x10001 + ((x >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
-	return x | ((y + 0x10001 + ((y >> 8) & 0xff00ff)) & 0xff00ff00u);
+	half8 x = (v & 255) * a + 127, y = (v >> 8) * a + 127;
+	return ((x + 1 + (x >> 8)) >> 8) + ((y + 1 + (y >> 8)) & 0xff00);
+}
+
+/* A row of a glyph over a row of pixels, eight at a time: where the glyph covers nothing the pixel comes out as it was, so the
+   last eight may reach past it; `room`: how many pixels there are to the picture's right edge. */
+static void blend_row(uint32_t *row, int room, const uint8_t *cov, int n, uint32_t col, unsigned alpha)
+{
+	const half8 c = (half8)((eight){ 0 } + col), al = (half8){ 0 } + (uint16_t)alpha;
+	for (; n > 0; n -= 8, room -= 8, row += 8, cov += 8) {
+		uint64_t some = 0;
+		if (n >= 8) memcpy(&some, cov, 8);
+		else for (int i = 0; i < n; i++) some |= (uint64_t)cov[i] << 8 * i;      /* (x86: the first byte is the lowest) */
+		if (!some) continue;
+		b8 v = (b8)some;
+		half8 a = (half8)(__builtin_convertvector(v, eight) * 0x10001) * al + 127;
+		a = (a + 1 + (a >> 8)) >> 8;
+		uint32_t edge[8] = { 0 }, *p = room < 8 ? edge : row;
+		if (room < 8) memcpy(edge, row, (size_t)room * 4);
+		*(half8 *)p = scale8(c, a) + scale8(*(half8 *)p, 255 - a);
+		if (room < 8) memcpy(row, edge, (size_t)room * 4);
+	}
 }
 
 /* The same into a picture with transparency (premultiplied 0xAARRGGBB, `w` x `h` pixels, `stride` pixels from row to row). */
@@ -184,18 +206,10 @@ static void blit_glyph_argb(uint32_t *pix, int w, int h, int stride, const struc
 	int x0 = x + g->left, y0 = baseline - g->top;
 	int left = clip.x > 0 ? clip.x : 0, right = clip.x + clip.w < w ? clip.x + clip.w : w;
 	int i0 = left > x0 ? left - x0 : 0, i1 = right - x0 < g->w ? right - x0 : g->w;
-	uint32_t col = rgb | 0xff000000u;
-	for (int j = 0; j < g->h; j++) {
-		int y = y0 + j;
-		if (y < clip.y || y >= clip.y + clip.h || y < 0 || y >= h) continue;
-		uint32_t *row = pix + (size_t)y * (size_t)stride;
-		const uint8_t *cov = g->cov + (size_t)j * g->w;
-		for (int i = i0; i < i1; i++) {
-			if (!cov[i]) continue;
-			unsigned a = (cov[i] * alpha + 127) / 255;
-			row[x0 + i] = a == 255 ? col : scale4(col, a) + scale4(row[x0 + i], 255 - a);
-		}
-	}
+	int above = clip.y > 0 ? clip.y : 0, below = clip.y + clip.h < h ? clip.y + clip.h : h;
+	int j0 = above > y0 ? above - y0 : 0, j1 = below - y0 < g->h ? below - y0 : g->h;
+	for (int j = j0; j < j1 && i0 < i1; j++)
+		blend_row(pix + (size_t)(y0 + j) * (size_t)stride + x0 + i0, w - x0 - i0, g->cov + (size_t)j * g->w + i0, i1 - i0, rgb | 0xff000000u, alpha);
 }
 
 /* The glyphs of one line, cut to `maxw` pixels with "…" (then *ell is the ellipsis glyph and 1 is returned). */

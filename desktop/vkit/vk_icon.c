@@ -1,8 +1,9 @@
 /* Icons drawn from path data, see vk.h. The drawings are the mock-up's own (24 x 24 units, a stroke 1.7 or 1.8 units wide
    with round ends and corners); the ones the mock-up did not draw (muted speaker, generic app) are Claude's own and marked.
    An icon is turned into a picture of coverage values once for each size, and kept: the strokes are line pieces, and each
-   pixel's coverage is how near the nearest piece is. */
+   pixel's coverage is how near the nearest piece is. A piece is only compared with the pixels it can reach. */
 #include "vk.h"
+#include "vk_page.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -337,58 +338,80 @@ struct cached { int icon, size; uint8_t *cov; };
 static struct cached cache[CACHE];
 static int cache_next;
 
+/* The square of the distance to a line piece (ql: one part of the length squared; 0 for a point). */
+static inline float seg_d2(float qx, float qy, float dx, float dy, float ql)
+{
+	float t = (qx * dx + qy * dy) * ql;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	float ex = qx - t * dx, ey = qy - t * dy;
+	return ex * ex + ey * ey;
+}
+
+/* The pixels from A to B, with REACH around them, inside 0..SIZE. */
+static void reached(float a, float b, float reach, int size, int *from, int *to)
+{
+	float l = fminf(a, b) - reach - 0.5f, h = fmaxf(a, b) + reach + 0.5f;
+	*from = l <= 0 ? 0 : l >= (float)size ? size : (int)l;
+	*to = h <= 0 ? 0 : h >= (float)size ? size : (int)h;
+}
+
 static uint8_t *make_coverage(int icon, int size)
 {
-	uint8_t *cov = calloc((size_t)size * (size_t)size, 1);
+	size_t n = (size_t)size * (size_t)size;
+	uint8_t *cov = malloc(n);
+	float *near = malloc(n * sizeof *near);                      /* for each pixel: the nearest line piece, squared; then the coverage */
 	struct work *w = calloc(1, sizeof *w);
-	if (!cov || !w) { free(cov); free(w); return NULL; }
+	if (!cov || !near || !w) { free(cov); free(near); free(w); return NULL; }
 	w->k = (float)size / 24.0f;
 	parse_ops(w, defs[icon].ops);
-	float hw = defs[icon].stroke * w->k / 2;
-	for (int py = 0; py < size; py++) {
-		for (int px = 0; px < size; px++) {
-			float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
-			float best = 1e9f;
-			for (int i = 0; i < w->nseg; i++) {
-				const struct seg *s = &w->seg[i];
-				float dx = s->x1 - s->x0, dy = s->y1 - s->y0, qx = fx - s->x0, qy = fy - s->y0;
-				float l2 = dx * dx + dy * dy, t = l2 > 0 ? (qx * dx + qy * dy) / l2 : 0;
-				t = t < 0 ? 0 : t > 1 ? 1 : t;
-				float ex = qx - t * dx, ey = qy - t * dy, d2 = ex * ex + ey * ey;
-				if (d2 < best) best = d2;
+	float reach = defs[icon].stroke * w->k / 2 + 0.5f;           /* a pixel this far from every piece has nothing of the stroke */
+	for (size_t i = 0; i < n; i++) near[i] = 1e9f;
+	for (int i = 0; i < w->nseg; i++) {                          /* each piece only where it reaches */
+		const struct seg *s = &w->seg[i];
+		float dx = s->x1 - s->x0, dy = s->y1 - s->y0, l2 = dx * dx + dy * dy, ql = l2 > 0 ? 1 / l2 : 0;
+		int x0, x1, y0, y1;
+		reached(s->x0, s->x1, reach, size, &x0, &x1);
+		reached(s->y0, s->y1, reach, size, &y0, &y1);
+		for (int y = y0; y < y1; y++) {
+			float *row = near + (size_t)y * (size_t)size, qy = (float)y + 0.5f - s->y0;
+			for (int x = x0; x < x1; x++) {
+				float d2 = seg_d2((float)x + 0.5f - s->x0, qy, dx, dy, ql);
+				row[x] = d2 < row[x] ? d2 : row[x];
 			}
-			float c = w->nseg ? 0.5f - (sqrtf(best) - hw) : 0;
-			for (int i = 0; i < w->nsh; i++) {
-				const struct shape *s = &w->sh[i];
-				float d;
-				if (s->kind == 'D') d = hypotf(fx - s->a * w->k, fy - s->b * w->k) - s->c * w->k;
-				else {
-					float hx = s->c * w->k / 2, hy = s->d * w->k / 2, r = fminf(s->r * w->k, fminf(hx, hy));
-					float qx = fabsf(fx - (s->a * w->k + hx)) - (hx - r), qy = fabsf(fy - (s->b * w->k + hy)) - (hy - r);
-					d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
-				}
-				float cc = 0.5f - d;
-				if (cc > c) c = cc;
-			}
-			if (w->npoly >= 3) {                     /* the polygon: inside by crossings, soft edge by the distance to it */
-				int in = 0;
-				float d2 = 1e9f;
-				for (int i = 0, j = w->npoly - 1; i < w->npoly; j = i++) {
-					float x0 = w->poly[j][0], y0 = w->poly[j][1], x1 = w->poly[i][0], y1 = w->poly[i][1];
-					if ((y1 > fy) != (y0 > fy) && fx < (x0 - x1) * (fy - y1) / (y0 - y1) + x1) in = !in;
-					float dx = x1 - x0, dy = y1 - y0, qx = fx - x0, qy = fy - y0, l2 = dx * dx + dy * dy;
-					float t = l2 > 0 ? (qx * dx + qy * dy) / l2 : 0;
-					t = t < 0 ? 0 : t > 1 ? 1 : t;
-					float ex = qx - t * dx, ey = qy - t * dy;
-					if (ex * ex + ey * ey < d2) d2 = ex * ex + ey * ey;
-				}
-				float cc = in ? 0.5f + sqrtf(d2) : 0.5f - sqrtf(d2);
-				if (cc > c) c = cc;
-			}
-			c = c < 0 ? 0 : c > 1 ? 1 : c;
-			cov[(size_t)py * (size_t)size + (size_t)px] = (uint8_t)(c * 255.0f + 0.5f);
 		}
 	}
+	for (size_t i = 0; i < n; i++) near[i] = near[i] < reach * reach ? reach - sqrtf(near[i]) : 0;
+	for (int i = 0; i < w->nsh; i++) {
+		const struct shape *s = &w->sh[i];
+		float k = w->k, hx = s->c * k / 2, hy = s->d * k / 2, r = fminf(s->r * k, fminf(hx, hy));
+		int disc = s->kind == 'D', x0, x1, y0, y1;
+		reached((s->a - (disc ? s->c : 0)) * k, (s->a + s->c) * k, 0.5f, size, &x0, &x1);
+		reached((s->b - (disc ? s->c : 0)) * k, (s->b + (disc ? s->c : s->d)) * k, 0.5f, size, &y0, &y1);
+		for (int y = y0; y < y1; y++)
+			for (int x = x0; x < x1; x++) {
+				float *at = near + (size_t)y * (size_t)size + x, fx = (float)x + 0.5f, fy = (float)y + 0.5f, d;
+				if (disc) d = hypotf(fx - s->a * k, fy - s->b * k) - s->c * k;
+				else {
+					float qx = fabsf(fx - (s->a * k + hx)) - (hx - r), qy = fabsf(fy - (s->b * k + hy)) - (hy - r);
+					d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
+				}
+				if (0.5f - d > *at) *at = 0.5f - d;
+			}
+	}
+	for (int y = 0; w->npoly >= 3 && y < size; y++)              /* the polygon: inside by crossings, soft edge by the distance to it */
+		for (int x = 0; x < size; x++) {
+			float *at = near + (size_t)y * (size_t)size + x, fx = (float)x + 0.5f, fy = (float)y + 0.5f, d2 = 1e9f;
+			int in = 0;
+			for (int i = 0, j = w->npoly - 1; i < w->npoly; j = i++) {
+				float x0 = w->poly[j][0], y0 = w->poly[j][1], x1 = w->poly[i][0], y1 = w->poly[i][1];
+				if ((y1 > fy) != (y0 > fy) && fx < (x0 - x1) * (fy - y1) / (y0 - y1) + x1) in = !in;
+				float dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
+				d2 = fminf(d2, seg_d2(fx - x0, fy - y0, dx, dy, l2 > 0 ? 1 / l2 : 0));
+			}
+			*at = fmaxf(*at, in ? 0.5f + sqrtf(d2) : 0.5f - sqrtf(d2));
+		}
+	for (size_t i = 0; i < n; i++) cov[i] = (uint8_t)((near[i] < 1 ? near[i] : 1) * 255.0f + 0.5f);
+	free(near);
 	free(w);
 	return cov;
 }
@@ -396,15 +419,18 @@ static uint8_t *make_coverage(int icon, int size)
 void vk_icon(struct vk_canvas *c, int icon, int x, int y, int size, uint32_t col)
 {
 	if (icon < 0 || icon >= VK_ICON_COUNT || !defs[icon].ops || size < 4 || size > 512) return;
+	struct vk_clip b = { x, y, x + size, y + size }, k;
+	if (c->page && vk_note(c, vk_mix(8, vk_two(icon, size)), b, (struct vk_clip){ 0 }, col)) return;
+	if (!vk_next(c, &(int){ 0 }, b, &k)) return;                 /* nothing of it is to be seen: its drawing is not made */
 	for (int i = 0; i < CACHE; i++)
-		if (cache[i].cov && cache[i].icon == icon && cache[i].size == size) { vk_mask(c, cache[i].cov, size, size, x, y, col); return; }
+		if (cache[i].cov && cache[i].icon == icon && cache[i].size == size) { vk_mask_put(c, cache[i].cov, size, size, x, y, col); return; }
 	uint8_t *cov = make_coverage(icon, size);
 	if (!cov) return;
 	struct cached *slot = &cache[cache_next];
 	cache_next = (cache_next + 1) % CACHE;
 	free(slot->cov);
 	*slot = (struct cached){ icon, size, cov };
-	vk_mask(c, cov, size, size, x, y, col);
+	vk_mask_put(c, cov, size, size, x, y, col);
 }
 
 void vk_battery(struct vk_canvas *c, int x, int y, int size, int percent, uint32_t col)

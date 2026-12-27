@@ -4,10 +4,12 @@
    whose size is worked out from the header first, so a file can never make this code use more memory than that size
    (at most 2048 x 2048 pixels). Chunk checksums are checked. See vk.h. */
 #include "vk.h"
-#include <math.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "vk_z.h"
 
 #define MAX_SIDE 2048
@@ -22,10 +24,76 @@ static void fail(char *err, size_t n, const char *why)
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
-static int paeth(int a, int b, int c)
+/* ---- rows ---- */
+
+typedef uint8_t b4 __attribute__((vector_size(4)));
+typedef int16_t w4 __attribute__((vector_size(8)));
+typedef uint8_t b16 __attribute__((vector_size(16)));
+typedef uint32_t p4 __attribute__((vector_size(16)));
+typedef uint16_t w16 __attribute__((vector_size(32)));
+
+/* W pixels of a row as the file has them (BPP bytes each: grey, grey and alpha, RGB, RGBA) as pixels of ours, with ALPHA for
+   those that have none. Four at a time, which reads up to 12 bytes past the row. */
+static void spread(uint32_t *d, const uint8_t *s, int w, int bpp, uint32_t alpha)
 {
-	int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
-	return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+	static const b16 order[5] = { [1] = { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3 }, [2] = { 0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7 },
+	                              [3] = { 2, 1, 0, 0, 5, 4, 3, 3, 8, 7, 6, 6, 11, 10, 9, 9 }, [4] = { 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15 } };
+	uint32_t keep = bpp & 1 ? 0xFFFFFF : 0xFFFFFFFF;
+	for (int i = 0; i < w; i += 4, s += 4 * bpp) {
+		b16 v;
+		memcpy(&v, s, 16);
+		p4 p = ((p4)__builtin_shuffle(v, order[bpp]) & keep) | alpha;
+		memcpy(d + i, &p, (size_t)(w - i < 4 ? w - i : 4) * 4);
+	}
+}
+
+static inline w4 wide(uint32_t v) { return __builtin_convertvector((b4)v, w4); }
+static inline w4 size_of(w4 v) { w4 below = v >> 15; return (v ^ below) - below; }
+
+/* A row's pixels are the difference from what its filter expects of those left of them, above, and above left (0 outside; or
+   EDGE, whose alpha is 255 in a picture that has none, so that it stays 255). */
+static int undo(int filter, uint32_t *row, const uint32_t *up, int w, uint32_t edge)
+{
+	if (filter == 1) {                                   /* like the one left of it */
+		b4 a = (b4)edge;
+		for (int i = 0; i < w; i++) row[i] = (uint32_t)(a += (b4)row[i]);
+	} else if (filter == 2) {                            /* like the one above */
+		int i = 0;
+		for (b16 v, u; i + 4 <= w; i += 4) { memcpy(&v, row + i, 16); memcpy(&u, up + i, 16); v += u; memcpy(row + i, &v, 16); }
+		for (; i < w; i++) row[i] = (uint32_t)((b4)row[i] + (b4)up[i]);
+	} else if (filter == 3) {                            /* halfway between these two */
+		w4 a = wide(edge);
+		for (int i = 0; i < w; i++) {
+			a = (wide(row[i]) + ((a + wide(up[i])) >> 1)) & 255;
+			row[i] = (uint32_t)__builtin_convertvector(a, b4);
+		}
+	} else if (filter == 4) {                            /* whichever of the three is nearest to left + above - above left */
+		w4 a = wide(edge), c = a;
+		for (int i = 0; i < w; i++) {
+			w4 b = wide(up[i]), da = b - c, db = a - c, dc = size_of(da + db);
+			da = size_of(da);
+			db = size_of(db);
+			w4 take_a = (da <= db) & (da <= dc), take_b = db <= dc;
+			a = (wide(row[i]) + ((a & take_a) | (((b & take_b) | (c & ~take_b)) & ~take_a))) & 255;
+			c = b;
+			row[i] = (uint32_t)__builtin_convertvector(a, b4);
+		}
+	}
+	return filter <= 4;
+}
+
+static void premultiply(uint32_t *d, const uint32_t *s, int w)
+{
+	for (int i = 0; i < w; i += 4) {
+		size_t n = (size_t)(w - i < 4 ? w - i : 4) * 4;
+		b16 v = { 0 };
+		memcpy(&v, s + i, n);
+		w16 x = __builtin_convertvector(v, w16);
+		w16 a = __builtin_shuffle(x, (w16){ 3, 3, 3, 0, 7, 7, 7, 0, 11, 11, 11, 0, 15, 15, 15, 0 }) | (w16){ 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255 };
+		x = x * a + 127;
+		v = __builtin_convertvector((x + 1 + (x >> 8)) >> 8, b16);      /* divided by 255 */
+		memcpy(d + i, &v, n);
+	}
 }
 
 static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max_side, size_t max_file, char *err, size_t errlen)
@@ -35,10 +103,11 @@ static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max
 	size_t pos = 8;
 	uint32_t w = 0, h = 0;
 	int ctype = -1, have_hdr = 0, seen_idat = 0, ended = 0;
-	uint8_t *idat = NULL;
-	size_t idat_len = 0, idat_cap = 0;
+	const uint8_t *idat = NULL;                          /* the picture's data: in the file, or if it is in pieces, put together */
+	size_t idat_len = 0;
 	struct vk_image *im = NULL;
-	uint8_t *raw = NULL;
+	uint8_t *joined = NULL, *room = NULL;
+	uint32_t *lines = NULL;
 
 	while (pos + 12 <= len) {
 		uint32_t n = be32(data + pos);
@@ -58,13 +127,14 @@ static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max
 		} else if (!memcmp(type, "IDAT", 4)) {
 			if (!have_hdr) { fail(err, errlen, "data before the header"); goto bad; }
 			if (idat_len + n > max_file) { fail(err, errlen, "too much data"); goto bad; }
-			if (idat_len + n > idat_cap) {
-				size_t cap = (idat_len + n) * 2;
-				uint8_t *g = realloc(idat, cap);
-				if (!g) { fail(err, errlen, "out of memory"); goto bad; }
-				idat = g; idat_cap = cap;
-			}
-			memcpy(idat + idat_len, body, n);
+			if (seen_idat) {
+				if (!joined) {
+					joined = malloc(idat_len + (len - pos));      /* (no more than that can follow) */
+					if (!joined) { fail(err, errlen, "out of memory"); goto bad; }
+					idat = memcpy(joined, idat, idat_len);
+				}
+				memcpy(joined + idat_len, body, n);
+			} else idat = body;
 			idat_len += n;
 			seen_idat = 1;
 		} else if (!memcmp(type, "IEND", 4)) {
@@ -78,45 +148,37 @@ static struct vk_image *png_decode(const uint8_t *data, size_t len, uint32_t max
 	}
 	if (!have_hdr || !seen_idat || !ended) { fail(err, errlen, "the file is incomplete"); goto bad; }
 
-	int bpp = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 4 ? 2 : 4;
-	size_t stride = (size_t)w * (size_t)bpp, want = (stride + 1) * h;
-	raw = malloc(want);
-	if (!raw) { fail(err, errlen, "out of memory"); goto bad; }
-	if (vk_inflate(idat, idat_len, raw, want, 1) != (long)want) { fail(err, errlen, "the picture data is damaged or the wrong size"); goto bad; }
-
-	/* Undo the row filters in place. */
-	for (uint32_t y = 0; y < h; y++) {
-		uint8_t *row = raw + (size_t)y * (stride + 1);
-		int f = row[0];
-		uint8_t *cur = row + 1, *up = y ? raw + (size_t)(y - 1) * (stride + 1) + 1 : NULL;
-		if (f > 4) { fail(err, errlen, "unknown row filter"); goto bad; }
-		for (size_t i = 0; i < stride; i++) {
-			int a = i >= (size_t)bpp ? cur[i - (size_t)bpp] : 0, b = up ? up[i] : 0, c = (up && i >= (size_t)bpp) ? up[i - (size_t)bpp] : 0;
-			int add = f == 0 ? 0 : f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) / 2 : paeth(a, b, c);
-			cur[i] = (uint8_t)(cur[i] + add);
-		}
-	}
-
+	/* The rows are inflated to the end of the picture's own memory, and become pixels from the front: they stay ahead of those
+	   (a pixel has as many bytes as in the file, or more). Rows with alpha take the way over `lines`. */
+	int bpp = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 4 ? 2 : 4, soft = !(bpp & 1), iw = (int)w;
+	size_t stride = (size_t)w * (size_t)bpp + 1, want = stride * h, px = (size_t)w * h, ahead = (size_t)(4 - bpp) * px + 16;
+	room = malloc(ahead + want + 16);
+	lines = malloc((size_t)w * (soft ? 8 : 4));
 	im = malloc(sizeof *im);
-	if (!im) { fail(err, errlen, "out of memory"); goto bad; }
-	im->w = (int)w; im->h = (int)h;
-	im->pix = malloc((size_t)w * h * 4);
-	if (!im->pix) { fail(err, errlen, "out of memory"); free(im); im = NULL; goto bad; }
-	for (uint32_t y = 0; y < h; y++) {
-		const uint8_t *s = raw + (size_t)y * (stride + 1) + 1;
-		uint32_t *d = im->pix + (size_t)y * w;
-		for (uint32_t x = 0; x < w; x++, s += bpp) {
-			unsigned r, g, b, a = 255;
-			if (ctype == 0) r = g = b = s[0];
-			else if (ctype == 4) { r = g = b = s[0]; a = s[1]; }
-			else { r = s[0]; g = s[1]; b = s[2]; if (ctype == 6) a = s[3]; }
-			d[x] = (uint32_t)a << 24 | ((r * a + 127) / 255) << 16 | ((g * a + 127) / 255) << 8 | ((b * a + 127) / 255);
-		}
+	if (!room || !lines || !im) { fail(err, errlen, "out of memory"); goto bad; }
+	uint8_t *raw = room + ahead;
+	if (vk_inflate(idat, idat_len, raw, want, 1) != (long)want) { fail(err, errlen, "the picture data is damaged or the wrong size"); goto bad; }
+	uint32_t *pix = (uint32_t *)room, edge = soft ? 0 : 0xFF000000;
+	const uint32_t *up = lines;
+	for (uint32_t x = 0; x < w; x++) lines[x] = edge;
+	for (uint32_t y = 0; y < h; y++, raw += stride, pix += w) {
+		uint32_t *row = soft ? lines + (y & 1 ? 0 : w) : pix;
+		int f = raw[0];
+		spread(row, raw + 1, iw, bpp, f ? 0 : edge);
+		if (!undo(f, row, up, iw, edge)) { fail(err, errlen, "unknown row filter"); goto bad; }
+		if (soft) premultiply(pix, row, iw);
+		up = row;
 	}
-bad:
-	free(idat);
-	free(raw);
+	*im = (struct vk_image){ .w = iw, .h = (int)h, .pix = (uint32_t *)room };
+	free(joined);
+	free(lines);
 	return im;
+bad:
+	free(joined);
+	free(room);
+	free(lines);
+	free(im);
+	return NULL;
 }
 
 struct vk_image *vk_png_decode(const uint8_t *data, size_t len, char *err, size_t errlen)
@@ -131,90 +193,19 @@ struct vk_image *vk_png_decode_big(const uint8_t *data, size_t len, char *err, s
 
 struct vk_image *vk_png_load(const char *path, char *err, size_t errlen)
 {
-	FILE *f = fopen(path, "rb");
-	if (!f) { fail(err, errlen, "cannot open the file"); return NULL; }
-	uint8_t *buf = NULL;
-	size_t used = 0, cap = 0;
-	for (;;) {
-		if (used == cap) {
-			if (cap >= MAX_FILE) { fclose(f); free(buf); fail(err, errlen, "the file is too big"); return NULL; }
-			cap = cap ? cap * 2 : 16384;
-			uint8_t *g = realloc(buf, cap);
-			if (!g) { fclose(f); free(buf); fail(err, errlen, "out of memory"); return NULL; }
-			buf = g;
-		}
-		size_t n = fread(buf + used, 1, cap - used, f);
-		if (n == 0) break;
-		used += n;
+	struct stat st;
+	struct vk_image *im = NULL;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode)) fail(err, errlen, "cannot open the file");
+	else if (st.st_size > MAX_FILE) fail(err, errlen, "the file is too big");
+	else {
+		size_t used = 0, size = (size_t)st.st_size;
+		uint8_t *buf = malloc(size + 1);
+		if (!buf) fail(err, errlen, "out of memory");
+		for (ssize_t n; buf && used < size && (n = read(fd, buf + used, size - used)) > 0;) used += (size_t)n;
+		if (buf) im = vk_png_decode(buf, used, err, errlen);
+		free(buf);
 	}
-	fclose(f);
-	struct vk_image *im = vk_png_decode(buf, used, err, errlen);
-	free(buf);
+	if (fd >= 0) close(fd);
 	return im;
-}
-
-void vk_image_free(struct vk_image *im)
-{
-	if (!im) return;
-	free(im->pix);
-	free(im);
-}
-
-/* Scale: area average when making smaller (every source pixel counts by the part of it that lies in the new pixel),
-   straight-line mixing of the four nearest pixels when making bigger. Works on premultiplied pixels. */
-struct vk_image *vk_image_scaled(const struct vk_image *im, int w, int h)
-{
-	if (!im || w <= 0 || h <= 0 || w > 4096 || h > 4096) return NULL;
-	struct vk_image *out = malloc(sizeof *out);
-	if (!out) return NULL;
-	out->w = w; out->h = h;
-	out->pix = malloc((size_t)w * (size_t)h * 4);
-	if (!out->pix) { free(out); return NULL; }
-	float sx = (float)im->w / (float)w, sy = (float)im->h / (float)h;
-	int up = w >= im->w && h >= im->h;
-	for (int y = 0; y < h; y++) {
-		for (int x = 0; x < w; x++) {
-			float acc[4] = { 0, 0, 0, 0 };
-			if (up) {
-				float fx = ((float)x + 0.5f) * sx - 0.5f, fy = ((float)y + 0.5f) * sy - 0.5f;
-				int x0 = (int)(fx < 0 ? 0 : fx), y0 = (int)(fy < 0 ? 0 : fy);
-				int x1 = x0 + 1 < im->w ? x0 + 1 : x0, y1 = y0 + 1 < im->h ? y0 + 1 : y0;
-				float tx = fx < 0 ? 0 : fx - (float)x0, ty = fy < 0 ? 0 : fy - (float)y0;
-				const uint32_t *p[4] = { im->pix + (size_t)y0 * im->w + x0, im->pix + (size_t)y0 * im->w + x1,
-				                         im->pix + (size_t)y1 * im->w + x0, im->pix + (size_t)y1 * im->w + x1 };
-				float wt[4] = { (1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty };
-				for (int k = 0; k < 4; k++)
-					for (int c = 0; c < 4; c++) acc[c] += wt[k] * (float)((*p[k] >> (8 * c)) & 255);
-			} else {
-				float xa = (float)x * sx, xb = xa + sx, ya = (float)y * sy, yb = ya + sy, tot = 0;
-				for (int j = (int)ya; j < im->h && (float)j < yb; j++) {
-					float wy = fminf(yb, (float)j + 1) - fmaxf(ya, (float)j);
-					for (int i = (int)xa; i < im->w && (float)i < xb; i++) {
-						float wx = fminf(xb, (float)i + 1) - fmaxf(xa, (float)i), wt = wx * wy;
-						uint32_t px = im->pix[(size_t)j * im->w + i];
-						for (int c = 0; c < 4; c++) acc[c] += wt * (float)((px >> (8 * c)) & 255);
-						tot += wt;
-					}
-				}
-				if (tot > 0) for (int c = 0; c < 4; c++) acc[c] /= tot;
-			}
-			uint32_t o = 0;
-			for (int c = 0; c < 4; c++) {
-				int v = (int)(acc[c] + 0.5f);
-				o |= (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) << (8 * c);
-			}
-			/* premultiplied: no channel may exceed the alpha */
-			unsigned a = o >> 24;
-			for (int sh = 0; sh <= 16; sh += 8) if (((o >> sh) & 255) > a) o = (o & ~(255u << sh)) | (a << sh);
-			out->pix[(size_t)y * (size_t)w + (size_t)x] = o;
-		}
-	}
-	return out;
-}
-
-void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y)
-{
-	if (!im) return;
-	struct vk_canvas src = { im->w, im->h, im->pix, 0 };
-	vk_blit(c, &src, x, y);
 }

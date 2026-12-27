@@ -3,61 +3,59 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* CRC-32 (polynomial 0xEDB88320, as PNG and zip), one entry per byte value: entry i is i shifted out 8 times, xor-ing the
-   polynomial after each 1 bit. Written out rather than filled in at the first call, so it is part of the program file that
-   every running copy shares, not 1 KB of each app's own memory (2026-12-06). */
-static const uint32_t crc_table[256] = {
-	0x00000000u, 0x77073096u, 0xee0e612cu, 0x990951bau, 0x076dc419u, 0x706af48fu, 0xe963a535u, 0x9e6495a3u,
-	0x0edb8832u, 0x79dcb8a4u, 0xe0d5e91eu, 0x97d2d988u, 0x09b64c2bu, 0x7eb17cbdu, 0xe7b82d07u, 0x90bf1d91u,
-	0x1db71064u, 0x6ab020f2u, 0xf3b97148u, 0x84be41deu, 0x1adad47du, 0x6ddde4ebu, 0xf4d4b551u, 0x83d385c7u,
-	0x136c9856u, 0x646ba8c0u, 0xfd62f97au, 0x8a65c9ecu, 0x14015c4fu, 0x63066cd9u, 0xfa0f3d63u, 0x8d080df5u,
-	0x3b6e20c8u, 0x4c69105eu, 0xd56041e4u, 0xa2677172u, 0x3c03e4d1u, 0x4b04d447u, 0xd20d85fdu, 0xa50ab56bu,
-	0x35b5a8fau, 0x42b2986cu, 0xdbbbc9d6u, 0xacbcf940u, 0x32d86ce3u, 0x45df5c75u, 0xdcd60dcfu, 0xabd13d59u,
-	0x26d930acu, 0x51de003au, 0xc8d75180u, 0xbfd06116u, 0x21b4f4b5u, 0x56b3c423u, 0xcfba9599u, 0xb8bda50fu,
-	0x2802b89eu, 0x5f058808u, 0xc60cd9b2u, 0xb10be924u, 0x2f6f7c87u, 0x58684c11u, 0xc1611dabu, 0xb6662d3du,
-	0x76dc4190u, 0x01db7106u, 0x98d220bcu, 0xefd5102au, 0x71b18589u, 0x06b6b51fu, 0x9fbfe4a5u, 0xe8b8d433u,
-	0x7807c9a2u, 0x0f00f934u, 0x9609a88eu, 0xe10e9818u, 0x7f6a0dbbu, 0x086d3d2du, 0x91646c97u, 0xe6635c01u,
-	0x6b6b51f4u, 0x1c6c6162u, 0x856530d8u, 0xf262004eu, 0x6c0695edu, 0x1b01a57bu, 0x8208f4c1u, 0xf50fc457u,
-	0x65b0d9c6u, 0x12b7e950u, 0x8bbeb8eau, 0xfcb9887cu, 0x62dd1ddfu, 0x15da2d49u, 0x8cd37cf3u, 0xfbd44c65u,
-	0x4db26158u, 0x3ab551ceu, 0xa3bc0074u, 0xd4bb30e2u, 0x4adfa541u, 0x3dd895d7u, 0xa4d1c46du, 0xd3d6f4fbu,
-	0x4369e96au, 0x346ed9fcu, 0xad678846u, 0xda60b8d0u, 0x44042d73u, 0x33031de5u, 0xaa0a4c5fu, 0xdd0d7cc9u,
-	0x5005713cu, 0x270241aau, 0xbe0b1010u, 0xc90c2086u, 0x5768b525u, 0x206f85b3u, 0xb966d409u, 0xce61e49fu,
-	0x5edef90eu, 0x29d9c998u, 0xb0d09822u, 0xc7d7a8b4u, 0x59b33d17u, 0x2eb40d81u, 0xb7bd5c3bu, 0xc0ba6cadu,
-	0xedb88320u, 0x9abfb3b6u, 0x03b6e20cu, 0x74b1d29au, 0xead54739u, 0x9dd277afu, 0x04db2615u, 0x73dc1683u,
-	0xe3630b12u, 0x94643b84u, 0x0d6d6a3eu, 0x7a6a5aa8u, 0xe40ecf0bu, 0x9309ff9du, 0x0a00ae27u, 0x7d079eb1u,
-	0xf00f9344u, 0x8708a3d2u, 0x1e01f268u, 0x6906c2feu, 0xf762575du, 0x806567cbu, 0x196c3671u, 0x6e6b06e7u,
-	0xfed41b76u, 0x89d32be0u, 0x10da7a5au, 0x67dd4accu, 0xf9b9df6fu, 0x8ebeeff9u, 0x17b7be43u, 0x60b08ed5u,
-	0xd6d6a3e8u, 0xa1d1937eu, 0x38d8c2c4u, 0x4fdff252u, 0xd1bb67f1u, 0xa6bc5767u, 0x3fb506ddu, 0x48b2364bu,
-	0xd80d2bdau, 0xaf0a1b4cu, 0x36034af6u, 0x41047a60u, 0xdf60efc3u, 0xa867df55u, 0x316e8eefu, 0x4669be79u,
-	0xcb61b38cu, 0xbc66831au, 0x256fd2a0u, 0x5268e236u, 0xcc0c7795u, 0xbb0b4703u, 0x220216b9u, 0x5505262fu,
-	0xc5ba3bbeu, 0xb2bd0b28u, 0x2bb45a92u, 0x5cb36a04u, 0xc2d7ffa7u, 0xb5d0cf31u, 0x2cd99e8bu, 0x5bdeae1du,
-	0x9b64c2b0u, 0xec63f226u, 0x756aa39cu, 0x026d930au, 0x9c0906a9u, 0xeb0e363fu, 0x72076785u, 0x05005713u,
-	0x95bf4a82u, 0xe2b87a14u, 0x7bb12baeu, 0x0cb61b38u, 0x92d28e9bu, 0xe5d5be0du, 0x7cdcefb7u, 0x0bdbdf21u,
-	0x86d3d2d4u, 0xf1d4e242u, 0x68ddb3f8u, 0x1fda836eu, 0x81be16cdu, 0xf6b9265bu, 0x6fb077e1u, 0x18b74777u,
-	0x88085ae6u, 0xff0f6a70u, 0x66063bcau, 0x11010b5cu, 0x8f659effu, 0xf862ae69u, 0x616bffd3u, 0x166ccf45u,
-	0xa00ae278u, 0xd70dd2eeu, 0x4e048354u, 0x3903b3c2u, 0xa7672661u, 0xd06016f7u, 0x4969474du, 0x3e6e77dbu,
-	0xaed16a4au, 0xd9d65adcu, 0x40df0b66u, 0x37d83bf0u, 0xa9bcae53u, 0xdebb9ec5u, 0x47b2cf7fu, 0x30b5ffe9u,
-	0xbdbdf21cu, 0xcabac28au, 0x53b39330u, 0x24b4a3a6u, 0xbad03605u, 0xcdd70693u, 0x54de5729u, 0x23d967bfu,
-	0xb3667a2eu, 0xc4614ab8u, 0x5d681b02u, 0x2a6f2b94u, 0xb40bbe37u, 0xc30c8ea1u, 0x5a05df1bu, 0x2d02ef8du,
+/* CRC-32 (polynomial 0xEDB88320, as PNG and zip), eight bytes at a step: ALL is a table of what a byte does to the checksum
+   when 0 ... 7 more bytes follow it in the step, made of what each of its bits does (the numbers). The compiler works them
+   out, so they are part of the program file that every running copy shares, not of each app's own memory. */
+#define BITS(i, a, b, c, d, e, f, g, h) (((i) & 1 ? a : 0) ^ ((i) & 2 ? b : 0) ^ ((i) & 4 ? c : 0) ^ ((i) & 8 ? d : 0) ^ \
+	((i) & 16 ? e : 0) ^ ((i) & 32 ? f : 0) ^ ((i) & 64 ? g : 0) ^ ((i) & 128 ? h : 0))
+#define FOUR(i, ...) BITS(i, __VA_ARGS__), BITS(i + 1, __VA_ARGS__), BITS(i + 2, __VA_ARGS__), BITS(i + 3, __VA_ARGS__)
+#define SIXTEEN(i, ...) FOUR(i, __VA_ARGS__), FOUR(i + 4, __VA_ARGS__), FOUR(i + 8, __VA_ARGS__), FOUR(i + 12, __VA_ARGS__)
+#define SIXTYFOUR(i, ...) SIXTEEN(i, __VA_ARGS__), SIXTEEN(i + 16, __VA_ARGS__), SIXTEEN(i + 32, __VA_ARGS__), SIXTEEN(i + 48, __VA_ARGS__)
+#define ALL(...) SIXTYFOUR(0, __VA_ARGS__), SIXTYFOUR(64, __VA_ARGS__), SIXTYFOUR(128, __VA_ARGS__), SIXTYFOUR(192, __VA_ARGS__)
+static const uint32_t crc_table[8][256] = {
+	{ ALL(0x77073096u, 0xee0e612cu, 0x076dc419u, 0x0edb8832u, 0x1db71064u, 0x3b6e20c8u, 0x76dc4190u, 0xedb88320u) },
+	{ ALL(0x191b3141u, 0x32366282u, 0x646cc504u, 0xc8d98a08u, 0x4ac21251u, 0x958424a2u, 0xf0794f05u, 0x3b83984bu) },
+	{ ALL(0x01c26a37u, 0x0384d46eu, 0x0709a8dcu, 0x0e1351b8u, 0x1c26a370u, 0x384d46e0u, 0x709a8dc0u, 0xe1351b80u) },
+	{ ALL(0xb8bc6765u, 0xaa09c88bu, 0x8f629757u, 0xc5b428efu, 0x5019579fu, 0xa032af3eu, 0x9b14583du, 0xed59b63bu) },
+	{ ALL(0x3d6029b0u, 0x7ac05360u, 0xf580a6c0u, 0x30704bc1u, 0x60e09782u, 0xc1c12f04u, 0x58f35849u, 0xb1e6b092u) },
+	{ ALL(0xcb5cd3a5u, 0x4dc8a10bu, 0x9b914216u, 0xec53826du, 0x03d6029bu, 0x07ac0536u, 0x0f580a6cu, 0x1eb014d8u) },
+	{ ALL(0xa6770bb4u, 0x979f1129u, 0xf44f2413u, 0x33ef4e67u, 0x67de9cceu, 0xcfbd399cu, 0x440b7579u, 0x8816eaf2u) },
+	{ ALL(0xccaa009eu, 0x4225077du, 0x844a0efau, 0xd3e51bb5u, 0x7cbb312bu, 0xf9766256u, 0x299dc2edu, 0x533b85dau) },
 };
+
+static inline uint64_t load64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }     /* the first byte lowest (x86) */
 
 uint32_t vk_crc32(uint32_t crc, const void *data, size_t n)
 {
-	const uint32_t *table = crc_table;
+	const uint32_t (*t)[256] = crc_table;
 	const uint8_t *p = data;
 	crc = ~crc;
-	while (n--) crc = table[(crc ^ *p++) & 255] ^ (crc >> 8);
+	for (; n >= 8; n -= 8, p += 8) {
+		uint64_t v = load64(p) ^ crc;
+		crc = t[7][v & 255] ^ t[6][v >> 8 & 255] ^ t[5][v >> 16 & 255] ^ t[4][v >> 24 & 255] ^
+		      t[3][v >> 32 & 255] ^ t[2][v >> 40 & 255] ^ t[1][v >> 48 & 255] ^ t[0][v >> 56];
+	}
+	while (n--) crc = t[0][(crc ^ *p++) & 255] ^ (crc >> 8);
 	return ~crc;
 }
 
 uint32_t vk_adler32(uint32_t adler, const void *data, size_t n)
 {
+	typedef uint32_t v8 __attribute__((vector_size(32)));
 	const uint8_t *p = data;
 	uint32_t a = adler & 0xFFFF, b = adler >> 16;
 	while (n) {
 		size_t k = n < 5552 ? n : 5552;                  /* the most bytes before b can overflow */
 		n -= k;
-		while (k--) { a += *p++; b += a; }
+		v8 sum = { 0 }, before = { 0 };           /* eight sums side by side: of the bytes, and of what they were before each step */
+		size_t m = k / 8;
+		for (size_t i = 0; i < m; i++, p += 8) {
+			before += sum;
+			sum += (v8){ p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7] };
+		}
+		b += (uint32_t)(m * 8) * a;
+		for (int i = 0; i < 8; i++) { a += sum[i]; b += 8 * before[i] + (uint32_t)(8 - i) * sum[i]; }
+		for (k &= 7; k--;) { a += *p++; b += a; }
 		a %= 65521;
 		b %= 65521;
 	}
@@ -76,9 +74,15 @@ static uint8_t fixed_len(int i) { return i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7
 
 /* ---- inflating ------------------------------------------------------------------------------------------------------------ */
 
-#define FAST 10                      /* codes up to this long are found with one look in a table, longer ones bit by bit */
+#define LBITS 11                     /* codes up to this long are found with one look in a table, longer ones bit by bit */
+#define DBITS 9                      /* the same for distances */
 
-struct huff { uint16_t fast[1 << FAST]; uint16_t count[16], sym[288]; };   /* fast: symbol << 4 | length, 0: look further */
+/* What a table says of a code: bits 0 to 3 its length, 4 to 7 how many bits follow it, 16 to 31 the byte, or the length or
+   distance those bits are added to, and one of these. 0: the code is longer than the table looks. */
+enum { BYTE = 1 << 8, COPY = 1 << 9, STOP = 1 << 10, WRONG = 1 << 11 };
+enum { LITERALS, DISTANCES, LENGTHS };
+
+struct huff { uint32_t *t; int bits, kind; uint16_t count[16], sym[288]; };
 
 struct in { const uint8_t *p, *e; uint64_t buf; int cnt, over; };          /* over: bytes read past the end (as zeros) */
 
@@ -100,9 +104,17 @@ static unsigned take(struct in *b, int n)
 	return v;
 }
 
-static int build(struct huff *h, const uint8_t *len, int n)
+static uint32_t meaning(int kind, unsigned s)
+{
+	if (kind == LENGTHS || (kind == LITERALS && s < 256)) return BYTE | s << 16;
+	if (kind == LITERALS) return s == 256 ? STOP : s < 286 ? COPY | (uint32_t)lext[s - 257] << 4 | (uint32_t)lbase[s - 257] << 16 : WRONG;
+	return s < 30 ? COPY | (uint32_t)dext[s] << 4 | (uint32_t)dbase[s] << 16 : WRONG;
+}
+
+static int build(struct huff *h, int kind, const uint8_t *len, int n)
 {
 	uint16_t offs[16];
+	h->kind = kind;
 	memset(h->count, 0, sizeof h->count);
 	for (int i = 0; i < n; i++) h->count[len[i]]++;
 	h->count[0] = 0;
@@ -114,40 +126,123 @@ static int build(struct huff *h, const uint8_t *len, int n)
 	offs[1] = 0;
 	for (int l = 1; l < 15; l++) offs[l + 1] = (uint16_t)(offs[l] + h->count[l]);
 	for (int i = 0; i < n; i++) if (len[i]) h->sym[offs[len[i]]++] = (uint16_t)i;
-	memset(h->fast, 0, sizeof h->fast);
-	unsigned code = 0, k = 0;
-	for (int l = 1; l <= FAST; l++, code <<= 1)
-		for (unsigned j = 0; j < h->count[l]; j++, k++, code++) {
-			unsigned r = 0;
-			for (int i = 0; i < l; i++) r |= ((code >> i) & 1) << (l - 1 - i);
-			for (unsigned x = r; x < (1u << FAST); x += 1u << l) h->fast[x] = (uint16_t)(h->sym[k] << 4 | (unsigned)l);
+	memset(h->t, 0, sizeof *h->t << h->bits);
+	unsigned r = 0, k = 0;                               /* r: the code, its first bit lowest */
+	for (int l = 1; l <= h->bits; l++)
+		for (unsigned j = 0; j < h->count[l]; j++, k++) {
+			uint32_t e = meaning(kind, h->sym[k]) | (uint32_t)l;
+			for (unsigned x = r; x < 1u << h->bits; x += 1u << l) h->t[x] = e;
+			unsigned b = 1u << (l - 1);                  /* the next code is one more */
+			while (r & b) b >>= 1;
+			r = b ? (r & (b - 1)) | b : 0;
 		}
 	return 0;
 }
 
-static int decode(struct in *b, const struct huff *h)
+/* The code that begins BUF, bit by bit: what it means, with its length in *n (up to 15). */
+static uint32_t longer(uint64_t buf, const struct huff *h, int *n)
 {
-	need(b, 15);
-	unsigned e = h->fast[b->buf & ((1u << FAST) - 1)];
-	if (e) { b->buf >>= e & 15; b->cnt -= (int)(e & 15); return (int)(e >> 4); }
 	int code = 0, first = 0, index = 0;
-	for (int l = 1; l < 16; l++) {
-		code |= (int)(b->buf & 1);
-		b->buf >>= 1;
-		b->cnt--;
+	for (int l = 1; l < 16; l++, buf >>= 1) {
+		code |= (int)(buf & 1);
 		int count = h->count[l];
-		if (code - first < count) return h->sym[index + code - first];
+		if (code - first < count) { *n = l; return meaning(h->kind, h->sym[index + code - first]); }
 		index += count;
 		first = (first + count) << 1;
 		code <<= 1;
 	}
-	return -1;
+	*n = 15;
+	return WRONG;
+}
+
+static uint32_t decode(struct in *b, const struct huff *h)
+{
+	need(b, 15);
+	uint32_t e = h->t[b->buf & ((1u << h->bits) - 1)];
+	int n = (int)(e & 15);
+	if (!e) e = longer(b->buf, h, &n);
+	b->buf >>= n;
+	b->cnt -= n;
+	return e;
+}
+
+/* The LEN bytes from BACK bytes before o again at o, sixteen at a time: up to 15 bytes after them are written too. Bytes less
+   than sixteen back repeat themselves: `turn` makes a full sixteen of them, of which the first `step` are whole repeats. */
+typedef uint8_t v16 __attribute__((vector_size(16)));
+#define TURN(n) { 0, 1 % n, 2 % n, 3 % n, 4 % n, 5 % n, 6 % n, 7 % n, 8 % n, 9 % n, 10 % n, 11 % n, 12 % n, 13 % n, 14 % n, 15 % n }
+static const v16 turn[16] = { TURN(1), TURN(1), TURN(2), TURN(3), TURN(4), TURN(5), TURN(6), TURN(7),
+                              TURN(8), TURN(9), TURN(10), TURN(11), TURN(12), TURN(13), TURN(14), TURN(15) };
+static const uint8_t step[16] = { 16, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15 };
+
+static inline uint8_t *again(uint8_t *o, size_t back, size_t len)
+{
+	const uint8_t *s = o - back;
+	uint8_t *e = o + len;
+	v16 v;
+	if (back >= 16) {
+		do { memcpy(&v, s, 16); memcpy(o, &v, 16); s += 16; o += 16; } while (o < e);
+	} else {
+		memcpy(&v, s, 16);
+		v = __builtin_shuffle(v, turn[back]);
+		do { memcpy(o, &v, 16); o += step[back]; } while (o < e);
+	}
+	return e;
+}
+
+#define ROOM (3 + 258 + 16)          /* what one round of the loop below can write */
+
+/* The symbols of a block while there is plenty left to read and room to write, so that nothing has to be checked in between.
+   0: there is not (any more), 1: the block has ended, -1: it is damaged. */
+static int hurry(struct in *b, const struct huff *lit, const struct huff *dist, uint8_t *out, size_t *op, size_t outmax)
+{
+	const uint8_t *p = b->p;
+	const uint32_t *lt = lit->t, *dt = dist->t;
+	uint8_t *o = out + *op;
+	uint64_t buf = b->buf;
+	int cnt = b->cnt, n, r = 0;
+	/* fill it up to at least 56 bits: whole bytes, and the bits of the next one too, which will be the same again */
+#define FILL (buf |= load64(p) << cnt, p += (63 - cnt) >> 3, cnt |= 56)
+#define DROP(k) (buf >>= (k), cnt -= (int)(k))
+	while (b->e - p >= 16 && outmax - (size_t)(o - out) >= ROOM) {
+		FILL;
+		uint32_t e = lt[buf & ((1 << LBITS) - 1)];
+		for (int k = 0; k < 3 && e & BYTE; k++) {        /* (three of at most 11 bits leave enough for a long code) */
+			*o++ = (uint8_t)(e >> 16);
+			DROP(e & 15);
+			e = lt[buf & ((1 << LBITS) - 1)];
+		}
+		if (e & BYTE) continue;
+		n = (int)(e & 15);
+		if (!e) e = longer(buf, lit, &n);
+		DROP(n);
+		if (e & BYTE) { *o++ = (uint8_t)(e >> 16); continue; }
+		if (!(e & COPY)) { r = e & STOP ? 1 : -1; break; }
+		FILL;
+		size_t len = (e >> 16) + (buf & ((1u << (e >> 4 & 15)) - 1));
+		DROP(e >> 4 & 15);
+		e = dt[buf & ((1 << DBITS) - 1)];
+		n = (int)(e & 15);
+		if (!e) e = longer(buf, dist, &n);
+		DROP(n);
+		size_t back = (e >> 16) + (buf & ((1u << (e >> 4 & 15)) - 1));
+		DROP(e >> 4 & 15);
+		if (!(e & COPY) || back > (size_t)(o - out)) { r = -1; break; }
+		o = again(o, back, len);
+	}
+#undef FILL
+#undef DROP
+	b->p = p;
+	b->buf = buf & (((uint64_t)1 << cnt) - 1);
+	b->cnt = cnt;
+	*op = (size_t)(o - out);
+	return r;
 }
 
 long vk_inflate(const void *in, size_t n, void *out, size_t outmax, int zlib)
 {
 	struct in b = { in, (const uint8_t *)in + n, 0, 0, 0 };
-	struct huff lit, dist;
+	uint32_t lt[1 << LBITS], dt[1 << DBITS];
+	struct huff lit = { .t = lt, .bits = LBITS }, dist = { .t = dt, .bits = DBITS };
 	uint8_t *o = out, lens[320];
 	size_t op = 0;
 	if (zlib) {
@@ -176,17 +271,18 @@ long vk_inflate(const void *in, size_t n, void *out, size_t outmax, int zlib)
 		if (type == 1) {
 			for (int i = 0; i < 288; i++) lens[i] = fixed_len(i);
 			for (int i = 0; i < 30; i++) lens[288 + i] = 5;
-			build(&lit, lens, 288);
-			build(&dist, lens + 288, 30);
+			build(&lit, LITERALS, lens, 288);
+			build(&dist, DISTANCES, lens + 288, 30);
 		} else if (type == 2) {
 			unsigned nl = take(&b, 5) + 257, nd = take(&b, 5) + 1, nc = take(&b, 4) + 4;
 			uint8_t cl[19] = { 0 };
 			if (nl > 286 || nd > 30) return -1;
 			for (unsigned i = 0; i < nc; i++) cl[cl_order[i]] = (uint8_t)take(&b, 3);
-			if (build(&dist, cl, 19)) return -1;         /* `dist` holds the code-length code for a moment */
+			if (build(&dist, LENGTHS, cl, 19)) return -1;     /* `dist` holds the code-length code for a moment */
 			for (unsigned i = 0; i < nl + nd;) {
-				int s = decode(&b, &dist);
-				if (s < 0 || b.over > 8) return -1;
+				uint32_t e = decode(&b, &dist);
+				unsigned s = e >> 16;
+				if (e & WRONG || b.over > 8) return -1;
 				if (s < 16) { lens[i++] = (uint8_t)s; continue; }
 				unsigned rep, v = 0;
 				if (s == 16) { if (!i) return -1; v = lens[i - 1]; rep = 3 + take(&b, 2); }
@@ -195,22 +291,23 @@ long vk_inflate(const void *in, size_t n, void *out, size_t outmax, int zlib)
 				if (i + rep > nl + nd) return -1;
 				while (rep--) lens[i++] = (uint8_t)v;
 			}
-			if (!lens[256] || build(&lit, lens, (int)nl) || build(&dist, lens + nl, (int)nd)) return -1;
+			if (!lens[256] || build(&lit, LITERALS, lens, (int)nl) || build(&dist, DISTANCES, lens + nl, (int)nd)) return -1;
 		} else return -1;
 		for (;;) {
-			int s = decode(&b, &lit);
-			if (s < 0 || b.over > 8) return -1;
-			if (s < 256) {
+			int r = hurry(&b, &lit, &dist, o, &op, outmax);
+			if (r) { if (r < 0) return -1; break; }
+			uint32_t e = decode(&b, &lit);               /* near the end of either side: one symbol, with every check */
+			if (e & WRONG || b.over > 8) return -1;
+			if (e & BYTE) {
 				if (op >= outmax) return -1;
-				o[op++] = (uint8_t)s;
+				o[op++] = (uint8_t)(e >> 16);
 				continue;
 			}
-			if (s == 256) break;
-			if ((s -= 257) >= 29) return -1;
-			size_t len = lbase[s] + take(&b, lext[s]);
-			int d = decode(&b, &dist);
-			if (d < 0 || d >= 30) return -1;
-			size_t back = dbase[d] + take(&b, dext[d]);
+			if (e & STOP) break;
+			size_t len = (e >> 16) + take(&b, (int)(e >> 4 & 15));
+			e = decode(&b, &dist);
+			if (e & WRONG) return -1;
+			size_t back = (e >> 16) + take(&b, (int)(e >> 4 & 15));
 			if (back > op || len > outmax - op) return -1;
 			for (size_t k = 0; k < len; k++, op++) o[op] = o[op - back];
 		}
@@ -233,20 +330,25 @@ long vk_inflate(const void *in, size_t n, void *out, size_t outmax, int zlib)
 struct out { uint8_t *p; size_t n, cap; uint64_t buf; int cnt, failed; };
 struct sym { uint16_t a, d; };       /* d = 0: the byte a; else a match of length a, d back */
 
-static void put(struct out *o, uint32_t bits, int n)
+static int room(struct out *o, size_t more)          /* for MORE bytes, and the eight that put() writes at a time */
 {
-	o->buf |= (uint64_t)bits << o->cnt;
+	if (o->cap - o->n >= more + 8) return 1;
+	size_t cap = o->cap * 2 > o->n + more + 8 ? o->cap * 2 : o->n + more + 8;
+	uint8_t *p = o->failed ? NULL : realloc(o->p, cap);
+	if (!p) { o->failed = 1; return 0; }
+	o->p = p;
+	o->cap = cap;
+	return 1;
+}
+
+static inline void put(struct out *o, uint64_t bits, int n)     /* up to 56 bits; there is room for them */
+{
+	o->buf |= bits << o->cnt;
 	o->cnt += n;
-	while (o->cnt >= 8) {
-		if (o->n == o->cap) {
-			uint8_t *p = o->failed ? NULL : realloc(o->p, o->cap * 2);
-			if (!p) { o->failed = 1; o->n = 0; }
-			else { o->p = p; o->cap *= 2; }
-		}
-		o->p[o->n++] = (uint8_t)o->buf;
-		o->buf >>= 8;
-		o->cnt -= 8;
-	}
+	memcpy(o->p + o->n, &o->buf, 8);                 /* (the lowest byte first: x86) */
+	o->n += (size_t)(o->cnt >> 3);
+	o->buf >>= o->cnt & 56;
+	o->cnt &= 7;
 }
 
 static void align(struct out *o) { if (o->cnt) put(o, 0, 8 - o->cnt); }
@@ -360,6 +462,8 @@ static void block(struct out *o, const struct sym *s, size_t ns, const uint8_t *
 		dyn += (uint64_t)df[i] * (dl[i] + dext[i]);
 		fix += (uint64_t)df[i] * (5 + dext[i]);
 	}
+	size_t most = 6 * ns > rawn || rawn > 65535 ? 6 * ns : rawn;      /* (a match takes 48 bits at most, the tables under 700 bytes) */
+	if (!room(o, most + 700)) return;
 	uint64_t stored = rawn <= 65535 ? (uint64_t)((o->cnt + 3 + 7) / 8 * 8 - o->cnt) + 32 + 8 * (uint64_t)rawn : UINT64_MAX;
 	put(o, (uint32_t)last, 1);
 	if (stored <= dyn && stored <= fix) {
@@ -367,7 +471,8 @@ static void block(struct out *o, const struct sym *s, size_t ns, const uint8_t *
 		align(o);
 		put(o, (uint32_t)rawn, 16);
 		put(o, (uint32_t)~rawn & 0xFFFF, 16);
-		for (size_t i = 0; i < rawn; i++) put(o, raw[i], 8);
+		memcpy(o->p + o->n, raw, rawn);
+		o->n += rawn;
 		return;
 	}
 	uint16_t lc[288], dc[30], cc[19];
@@ -395,16 +500,30 @@ static void block(struct out *o, const struct sym *s, size_t ns, const uint8_t *
 	codes(dl, 30, dc);
 	for (size_t i = 0; i < ns; i++) {
 		if (!s[i].d) { put(o, lc[s[i].a], ll[s[i].a]); continue; }
-		int c = lcode(s[i].a), d = dcode(s[i].d);
-		put(o, lc[257 + c], ll[257 + c]);
-		put(o, s[i].a - lbase[c], lext[c]);
-		put(o, dc[d], dl[d]);
-		put(o, s[i].d - dbase[d], dext[d]);
+		int c = lcode(s[i].a), d = dcode(s[i].d), n = ll[257 + c];
+		uint64_t v = lc[257 + c] | (uint64_t)(s[i].a - lbase[c]) << n;
+		n += lext[c];
+		v |= (uint64_t)dc[d] << n;
+		n += dl[d];
+		put(o, v | (uint64_t)(s[i].d - dbase[d]) << n, n + dext[d]);
 	}
 	put(o, lc[256], ll[256]);
 }
 
 #define HASH(p) ((((unsigned)(p)[0] << 10) ^ ((unsigned)(p)[1] << 5) ^ (p)[2]) & 0x7FFF)
+
+static inline uint32_t load32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+static inline unsigned alike(const uint8_t *a, const uint8_t *b, unsigned max)      /* how many bytes are the same */
+{
+	unsigned l = 0;
+	for (; l + 8 <= max; l += 8) {
+		uint64_t x = load64(a + l) ^ load64(b + l);
+		if (x) return l + ((unsigned)__builtin_ctzll(x) >> 3);
+	}
+	while (l < max && a[l] == b[l]) l++;
+	return l;
+}
 
 uint8_t *vk_deflate(const void *in, size_t n, size_t *outn, int zlib)
 {
@@ -424,21 +543,22 @@ uint8_t *vk_deflate(const void *in, size_t n, size_t *outn, int zlib)
 	size_t pos = 0, start = 0, ns = 0;
 	int ended = 0;
 	while (pos < n) {
-		unsigned best = 0, back = 0;
-		if (pos + 3 <= n) {                              /* the longest match among the last 32 with the same 3 bytes */
-			size_t maxl = n - pos < 258 ? n - pos : 258;
-			int32_t cand = head[HASH(src + pos)];
+		const uint8_t *b = src + pos;
+		unsigned best = 2, back = 0;                     /* a match has three bytes at least */
+		if (n - pos >= 3) {                              /* the longest match among the last 32 with the same 3 bytes */
+			uint32_t three = b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16;
+			unsigned maxl = n - pos < 258 ? (unsigned)(n - pos) : 258;
+			int32_t cand = head[HASH(b)];
 			for (int chain = 32; cand >= 0 && pos - (size_t)cand <= 32768 && chain--; cand = prev[cand & 32767]) {
-				const uint8_t *a = src + cand, *b = src + pos;
-				if (a[best] != b[best] || a[0] != b[0]) continue;
-				unsigned l = 0;
-				while (l < maxl && a[l] == b[l]) l++;
+				const uint8_t *a = src + cand;           /* it has to be right where the best one so far ended */
+				if (best == 2 ? (load32(a) & 0xFFFFFF) != three : load32(a + best - 3) != load32(b + best - 3)) continue;
+				unsigned l = alike(a, b, maxl);
 				if (l > best) { best = l; back = (unsigned)(pos - (size_t)cand); if (l == maxl) break; }
 			}
 		}
 		unsigned take_n = best >= 3 && !(best == 3 && back > 4096) ? best : 1;
 		syms[ns++] = take_n > 1 ? (struct sym){ (uint16_t)best, (uint16_t)back } : (struct sym){ src[pos], 0 };
-		for (unsigned k = 0; k < take_n; k++, pos++)
+		for (size_t e = pos + take_n; pos < e; pos++)
 			if (pos + 3 <= n) {
 				unsigned h = HASH(src + pos);
 				prev[pos & 32767] = head[h];
@@ -452,6 +572,7 @@ uint8_t *vk_deflate(const void *in, size_t n, size_t *outn, int zlib)
 		}
 	}
 	if (!ended) block(&o, syms, ns, src + start, pos - start, 1);
+	if (!room(&o, 8)) goto fail;
 	align(&o);
 	if (zlib) {
 		uint32_t a = vk_adler32(1, src, n);

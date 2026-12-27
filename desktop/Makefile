@@ -126,7 +126,7 @@ vshell/voidix-shell-v1-protocol.c: protocol/voidix-shell-v1.xml
 vshell/voidix-shell-v1-protocol.o: vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -std=gnu11 -c -o $@ $<
 VSHELL_OBJS = vshell/main.o vshell/panel.o vshell/data.o vshell/bar.o vshell/home.o vshell/quick.o vshell/cards.o vshell/ctx.o vshell/preview.o vshell/ask.o
-VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_jpeg.o vkit/vk_text.o vkit/vk_key.o vkit/vk_z.o vkit/vk_str.o vkit/vk_dmg.o
+VKIT_OBJS = vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_png.o vkit/vk_jpeg.o vkit/vk_text.o vkit/vk_key.o vkit/vk_z.o vkit/vk_str.o vkit/vk_dmg.o vkit/vk_page.o vkit/vk_scale.o
 $(VSHELL_OBJS) $(VKIT_OBJS): vshell/voidix-shell-v1-client-protocol.h
 
 vcomp/spleen.o: $(CORELIB)/font_spleen16x32.c
@@ -295,7 +295,7 @@ endif
 vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: vapps/viewer.h
 vapps/viewer.o vapps/viewpdf.o vapps/viewimage.o: CPPFLAGS += $(CAIRO_CFLAGS)
 vapps/viewimage.o: CPPFLAGS += $(JPEG_CFLAGS)
-VIEWER_LIB = vapps/viewer.o $(VWIN_LIB) vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_text.o vkit/vk_key.o vkit/vk_dmg.o vcomp/text.o vcomp/ttf.o
+VIEWER_LIB = vapps/viewer.o $(VWIN_LIB) vkit/vk_gfx.o vkit/vk_icon.o vkit/vk_text.o vkit/vk_key.o vkit/vk_dmg.o vkit/vk_page.o vkit/vk_scale.o vcomp/text.o vcomp/ttf.o
 vapps/vimage: vapps/viewimage.o $(VIEWER_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lcairo -lpng $(JPEG_LIBS) -lwebpdemux -lwebp $(IMAGE_COLOR_LIB) -lm
 vapps/vpdf: vapps/viewpdf.o $(VIEWER_LIB)
@@ -307,7 +307,7 @@ vapps/term.o: $(TERMDIR)/term.c $(TERMDIR)/term.h
 vapps/vterminal: vapps/terminal.o vapps/term.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 
-pack-wallpapers: wallpapers/pack.o vcomp/look.o vkit/vk_png.o vkit/vk_z.o vkit/vk_gfx.o
+pack-wallpapers: wallpapers/pack.o vcomp/look.o vkit/vk_png.o vkit/vk_z.o vkit/vk_gfx.o vkit/vk_page.o vkit/vk_scale.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm
 
 install: system-progs pack-wallpapers

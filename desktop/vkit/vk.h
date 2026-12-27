@@ -21,6 +21,7 @@ extern char vk_nothing[1];
 int vk_set(char **s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void vk_unset(char **s);
 
+struct vk_page;
 struct vk_canvas {
 	int w, h;
 	uint32_t *pix;                 /* premultiplied pixels, row after row */
@@ -30,6 +31,8 @@ struct vk_canvas {
 	int clip_on, clip_y0, clip_y1; /* clip_on: only rows clip_y0 .. clip_y1 - 1 are drawn into, the others are left as they
 	                                  are (a caret blink or a hover changes a few rows: vwin_redraw_rows, review 2026-12-06).
 	                                  0 (as a canvas made with { w, h, pix } has it): all rows */
+	struct vk_page *page;          /* the window's picture when it is drawn only where it changed (vk_page.h); NULL: all of it */
+	int page_x, page_y, part;      /* where this canvas lies in it, and the scrolled area it is (0: none) */
 };
 /* Where row y of the canvas starts. */
 static inline uint32_t *vk_row(const struct vk_canvas *c, int y) { return c->pix + (size_t)y * (size_t)(c->stride ? c->stride : c->w); }
@@ -89,6 +92,7 @@ int vk_icon_by_name(const char *name);               /* "files", "browser" ... o
 struct vk_image {
 	int w, h;
 	uint32_t *pix;                 /* premultiplied */
+	uint64_t number;               /* of its pixels, worked out when it is first drawn into a page (vk_page.h); 0: not yet */
 };
 
 /* Read a PNG file: 8 bits per channel, grey, grey with alpha, RGB or RGBA, no interlacing. Anything else (and anything
@@ -101,9 +105,15 @@ struct vk_image *vk_png_decode_big(const uint8_t *data, size_t len, char *err, s
    turned the way their Exif orientation says. Progressive and other kinds are refused with a reason in `err`. The pixels
    are opaque (alpha 255). At most max_side pixels on a side. */
 struct vk_image *vk_jpeg_decode(const uint8_t *data, size_t len, int max_side, char *err, size_t errlen);
+/* The same, for a picture that is shown small: an eighth of its size if its shorter side then still has `side` pixels. That
+   takes less than half the time and hardly any memory. */
+struct vk_image *vk_jpeg_decode_small(const uint8_t *data, size_t len, int max_side, int side, char *err, size_t errlen);
+/* A copy made w x h big (vk_scale.c): smaller, each pixel the average of what it covers; bigger, a straight line between two. */
 struct vk_image *vk_image_scaled(const struct vk_image *im, int w, int h);
 void vk_image_free(struct vk_image *im);
 void vk_image_draw(struct vk_canvas *c, const struct vk_image *im, int x, int y);
+/* The same, made w x h big on the way (sharper than vk_image_scaled: Catmull-Rom); only what c shows of it is worked out. */
+void vk_image_paint(struct vk_canvas *c, struct vk_image *im, int x, int y, double w, double h);
 
 /* ---- text (vk_text.c) ------------------------------------------------------------------------------------------------- */
 

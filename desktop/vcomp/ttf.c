@@ -33,6 +33,7 @@ static size_t table(const struct ttf *f, const char *tag)
 /* Font units to 26.6 at `px` pixels per em, rounded half up as HarfBuzz and FreeType round advances and kerning. */
 static int32_t sc(const struct ttf *f, int32_t v, int px)
 {
+	if (!v) return 0;
 	int64_t num = (int64_t)v * px * 128 + f->upem, den = 2 * (int64_t)f->upem;
 	return (int32_t)(num >= 0 ? num / den : -((-num + den - 1) / den));
 }
@@ -244,12 +245,23 @@ static int gsub_at(const struct ttf *f, size_t lo, struct ttf_glyph *b, unsigned
 	return 0;
 }
 
-static void value(const struct ttf *f, size_t v, unsigned fmt, struct ttf_glyph *g, int px)
+static void value(const struct ttf *f, size_t v, unsigned fmt, struct ttf_glyph *g, int px)      /* px 0: in font units */
 {
+	if (!px) { if (fmt & 4) g->adv += S16(f, v); return; }    /* (only plain kerning is asked for like this) */
 	if (fmt & 1) { g->dx += sc(f, S16(f, v), px); v += 2; }
 	if (fmt & 2) { g->dy += sc(f, S16(f, v), px); v += 2; }
 	if (fmt & 4) g->adv += sc(f, S16(f, v), px);
 }
+
+/* What is kept (2026-12-27: finding a letter's glyph and its kerning took 140 reads of the file, for every letter of every
+   text): the glyphs of the first 256 characters, and for pairs of glyphs what each kerning lookup says, in font units. */
+#define PAIRS 512
+#define KERNS 3
+
+struct ttf_kept {
+	uint16_t glyph[256];                                 /* glyph + 1, 0: not looked up yet */
+	struct { uint64_t key; int16_t move[KERNS]; } pair[PAIRS];      /* key 0: free */
+};
 
 /* GPOS pair adjustment (type 2, formats 1 and 2) at glyph *i. */
 static int gpos_at(const struct ttf *f, size_t lo, struct ttf_glyph *b, unsigned n, unsigned *i, int px)
@@ -285,6 +297,43 @@ static int gpos_at(const struct ttf *f, size_t lo, struct ttf_glyph *b, unsigned
 		return 1;
 	}
 	return 0;
+}
+
+/* Do all kerning lookups of the font only change the first glyph's advance, and are they few enough to be kept? */
+static int plain_kern(const struct ttf *f)
+{
+	for (int s = 0; s < TTF_SCRIPTS; s++) {
+		if (f->npos[s] > KERNS) return 0;
+		for (unsigned l = 0; l < f->npos[s]; l++) {
+			size_t lo = lookup(f, f->gpos, f->pos[s][l]);
+			for (unsigned k = 0, nsub = U16(f, lo + 4); lo && k < nsub; k++) {
+				unsigned type;
+				size_t st = subtable(f, lo, k, 9, &type);
+				if (type == 2 && ((U16(f, st + 4) & ~4u) || U16(f, st + 6))) return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+/* The kerning of glyph a before glyph b, at PX, by way of the pairs kept. */
+static int32_t kern(const struct ttf *f, int si, unsigned a, unsigned b, int px)
+{
+	uint64_t key = ((uint64_t)a << 16 | b) << 2 | (unsigned)si, h = (key + 1) * 0x9E3779B97F4A7C15u;
+	int32_t sum = 0;
+	__typeof__(&f->kept->pair[0]) p = &f->kept->pair[h >> 55];
+	if (p->key != key + 1) {
+		p->key = key + 1;
+		for (unsigned l = 0; l < KERNS; l++) {
+			struct ttf_glyph two[2] = { { .id = (uint16_t)a }, { .id = (uint16_t)b } };
+			unsigned i = 0;
+			size_t lo = l < f->npos[si] ? lookup(f, f->gpos, f->pos[si][l]) : 0;
+			if (lo) gpos_at(f, lo, two, 2, &i, 0);       /* (0: in font units) */
+			p->move[l] = (int16_t)two[0].adv;
+		}
+	}
+	for (int l = 0; l < KERNS; l++) sum += sc(f, p->move[l], px);
+	return sum;
 }
 
 /* ---- opening -------------------------------------------------------------------------------------------------------------- */
@@ -341,6 +390,7 @@ int ttf_open(struct ttf *f, const char *path)
 			}
 		}
 	}
+	f->plain_kern = plain_kern(f);
 	return 0;
 bad:
 	ttf_close(f);
@@ -351,6 +401,7 @@ void ttf_close(struct ttf *f)
 {
 	if (f->d) munmap((void *)f->d, f->n);
 	free(f->subst_first);
+	free(f->kept);
 	memset(f, 0, sizeof *f);
 }
 
@@ -404,16 +455,23 @@ static int script_of(uint32_t c)
 	return 0;
 }
 
-unsigned ttf_shape(const struct ttf *f, int px, const char *utf8, size_t len, struct ttf_glyph *out, unsigned max)
+unsigned ttf_shape(struct ttf *f, int px, const char *utf8, size_t len, struct ttf_glyph *out, unsigned max)
 {
 	const unsigned char *p = (const unsigned char *)utf8, *e = p + len;
 	unsigned n = 0;
 	int si = -1;
+	if (!f->kept) f->kept = calloc(1, sizeof *f->kept);          /* (without memory for it: everything is looked up) */
 	while (p < e && *p && n < max) {
 		uint32_t c = next_char(&p, e);
-		if (ignorable(c)) continue;
+		if (c >= 0xAD && ignorable(c)) continue;
 		if (si < 0 && script_of(c)) si = script_of(c) == 4 ? 0 : script_of(c);
-		out[n++] = (struct ttf_glyph){ (uint16_t)glyph_of(f, c), 0, 0, 0 };
+		uint16_t *known = f->kept && c < 256 ? &f->kept->glyph[c] : NULL, id;
+		if (known && *known) id = (uint16_t)(*known - 1);
+		else {
+			id = (uint16_t)glyph_of(f, c);
+			if (known && id < 0xFFFF) *known = (uint16_t)(id + 1);
+		}
+		out[n++] = (struct ttf_glyph){ id, 0, 0, 0 };
 	}
 	if (si < 0) si = 0;
 	for (unsigned l = 0; l < f->nsub[si]; l++) {
@@ -422,6 +480,10 @@ unsigned ttf_shape(const struct ttf *f, int px, const char *utf8, size_t len, st
 			if (!(f->subst_first[out[i].id >> 3] & (1 << (out[i].id & 7))) || !gsub_at(f, lo, out, &n, &i, 0)) i++;
 	}
 	for (unsigned i = 0; i < n; i++) out[i].adv = sc(f, (int32_t)advance(f, out[i].id), px);
+	if (f->plain_kern && f->kept) {
+		for (unsigned i = 0; i + 1 < n; i++) out[i].adv += kern(f, si, out[i].id, out[i + 1].id, px);
+		return n;
+	}
 	for (unsigned l = 0; l < f->npos[si]; l++) {
 		size_t lo = lookup(f, f->gpos, f->pos[si][l]);
 		for (unsigned i = 0; lo && i < n;)

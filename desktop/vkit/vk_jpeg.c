@@ -6,9 +6,10 @@
  * How it works (ITU-T T.81): the markers give the quantisation tables (DQT), the Huffman tables (DHT), the picture's size
  * and components (SOF0/SOF1) and the restart interval (DRI); after SOS the entropy-coded data follows: for each MCU, each
  * component's 8 x 8 blocks in order, each block a DC difference and up to 63 AC coefficients in zig-zag order. Each block is
- * dequantised and turned back into 64 samples (the inverse DCT, separable, in floating point with a table of cosines), and
- * written into the component's plane; then the planes are turned into RGB (chroma picked from the nearest sample when it is
- * subsampled: light, and invisible once the picture is made the screen's size).
+ * dequantised and turned back into 64 samples (the inverse DCT, separable, in floating point with a table of cosines, eight
+ * samples at a time and only for the coefficients there are), and written into the component's plane, which holds one row of
+ * MCUs; then that row is turned into RGB (chroma picked from the nearest sample when it is subsampled: light, and invisible
+ * once the picture is made the screen's size), and the next one takes its place.
  *
  * Damaged data never reads outside the file or the planes: the bit reader returns zeros past the end, Huffman codes that
  * match nothing stop the picture, and every size is checked before anything is allocated (at most `max_side` pixels on a side
@@ -34,12 +35,13 @@ struct huff {
 	int valptr[17];                   /* where the values of each length start in vals */
 	int mincode[17];
 	uint16_t fast[512];               /* codes of up to 9 bits: (length << 8) | value, 0 = longer or none */
+	int16_t whole[512];               /* a code and the coefficient after it, if both are in 9 bits: coefficient << 8 | run << 4 | bits */
 };
 
 struct comp {
 	int id, h, v, tq, td, ta;
-	int bw, bh;                       /* blocks across and down in the plane (whole MCUs) */
-	uint8_t *plane;                   /* bw*8 x bh*8 samples */
+	int line;                         /* samples across (whole MCUs) */
+	uint8_t *plane;                   /* line x v*cell samples: one row of MCUs */
 	int dc;
 };
 
@@ -51,11 +53,12 @@ struct jpg {
 	struct huff dc[4], ac[4];
 	struct comp c[3];
 	int nc, w, h, hmax, vmax, mcux, mcuy;
+	int cell;                         /* 8: a block becomes 8 x 8 samples; 1: one, its average (vk_jpeg_decode_small) */
 	int restart;
 	int orient;
 	/* the bit reader over the entropy-coded data */
 	const uint8_t *bp;
-	uint32_t bits;
+	uint64_t bits;                    /* the next one on top */
 	int nbits;
 	int marker;                       /* a marker was met in the data: no more bits from it */
 };
@@ -67,6 +70,9 @@ static int fail(struct jpg *j, const char *why)
 }
 
 static int be16(const uint8_t *p) { return p[0] << 8 | p[1]; }
+
+/* A value of n bits, with the sign rule of JPEG (a leading 0 bit means negative). */
+static int extend(int v, int n) { return n && v < (1 << (n - 1)) ? v - (1 << n) + 1 : v; }
 
 /* ---- Huffman tables ------------------------------------------------------------------------------------------------------ */
 
@@ -90,6 +96,13 @@ static int build_huff(struct huff *t, const uint8_t *counts, const uint8_t *vals
 		} else t->maxcode[len] = -1;
 		code <<= 1;
 	}
+	for (int f = 0; f < 512; f++) {                         /* (for the AC tables) */
+		int len = t->fast[f] >> 8, run = t->fast[f] >> 4 & 15, sz = t->fast[f] & 15;
+		t->whole[f] = 0;
+		if (!len || !sz || len + sz > 9) continue;
+		int v = extend(f >> (9 - len - sz) & ((1 << sz) - 1), sz);
+		if (v >= -128 && v < 128) t->whole[f] = (int16_t)(v * 256 + run * 16 + len + sz);
+	}
 	t->maxcode[17] = 0x7fffffff;
 	t->have = 1;
 	return 0;
@@ -97,9 +110,21 @@ static int build_huff(struct huff *t, const uint8_t *counts, const uint8_t *vals
 
 /* ---- the bit reader --------------------------------------------------------------------------------------------------------- */
 
+/* At least 48 bits: enough for a code (16) and a value (16), and often for the next ones too. */
 static void fill(struct jpg *j)
 {
-	while (j->nbits <= 24) {
+	if (j->end - j->bp >= 8) {                                /* whole bytes at once if none of them is 0xFF */
+		uint64_t v;
+		memcpy(&v, j->bp, 8);
+		if (!((~v - 0x0101010101010101u) & v & 0x8080808080808080u)) {
+			int n = (64 - j->nbits) >> 3;
+			j->bits |= __builtin_bswap64(v) >> j->nbits;
+			j->bp += n;
+			j->nbits += 8 * n;                                /* (a byte that did not fit whole left some bits too: the same come again) */
+			return;
+		}
+	}
+	while (j->nbits <= 56) {
 		int b = 0;
 		if (!j->marker && j->bp < j->end) {
 			b = *j->bp++;
@@ -109,28 +134,24 @@ static void fill(struct jpg *j)
 				else { j->marker = 1; j->bp--; b = 0; }        /* a marker: stop here (it is read by its owner) */
 			}
 		}
-		j->bits |= (uint32_t)b << (24 - j->nbits);
+		j->bits |= (uint64_t)b << (56 - j->nbits);
 		j->nbits += 8;
 	}
 }
 
-static int getbits(struct jpg *j, int n)
+static int getbits(struct jpg *j, int n)                      /* (after decode, which has filled up) */
 {
 	if (!n) return 0;
-	fill(j);
-	int v = (int)(j->bits >> (32 - n));
+	int v = (int)(j->bits >> (64 - n));
 	j->bits <<= n;
 	j->nbits -= n;
 	return v;
 }
 
-/* A value of n bits, with the sign rule of JPEG (a leading 0 bit means negative). */
-static int extend(int v, int n) { return n && v < (1 << (n - 1)) ? v - (1 << n) + 1 : v; }
-
 static int decode(struct jpg *j, const struct huff *t)
 {
-	fill(j);
-	int look = (int)(j->bits >> 23);
+	if (j->nbits < 32) fill(j);
+	int look = (int)(j->bits >> 55);
 	if (t->fast[look]) {
 		int len = t->fast[look] >> 8;
 		j->bits <<= len;
@@ -139,7 +160,7 @@ static int decode(struct jpg *j, const struct huff *t)
 	}
 	int code = 0;
 	for (int len = 1; len <= 16; len++) {
-		code = code << 1 | (int)(j->bits >> 31);
+		code = code << 1 | (int)(j->bits >> 63);
 		j->bits <<= 1;
 		j->nbits--;
 		if (code <= t->maxcode[len]) return t->vals[t->valptr[len] + code - t->mincode[len]];
@@ -149,59 +170,89 @@ static int decode(struct jpg *j, const struct huff *t)
 
 /* ---- blocks ------------------------------------------------------------------------------------------------------------- */
 
-static float idct_cos[8][8];                                  /* c(u) cos((2x + 1) u pi / 16) / 2 */
+typedef float f8 __attribute__((vector_size(32)));
+typedef int32_t i8 __attribute__((vector_size(32)));
+typedef uint8_t b8 __attribute__((vector_size(8)));
+
+static f8 idct_cos[8];                                        /* [u][x]: c(u) cos((2x + 1) u pi / 16) / 2 */
 
 static void idct_init(void)
 {
-	static int done;
-	if (done) return;
+	if (idct_cos[0][0] != 0) return;
 	for (int x = 0; x < 8; x++)
 		for (int u = 0; u < 8; u++)
-			idct_cos[x][u] = (u ? 1.0f : (float)M_SQRT1_2) * cosf((float)((2 * x + 1) * u) * (float)M_PI / 16.0f) / 2.0f;
-	done = 1;
+			idct_cos[u][x] = (u ? 1.0f : (float)M_SQRT1_2) * cosf((float)((2 * x + 1) * u) * (float)M_PI / 16.0f) / 2.0f;
 }
 
-static void idct_put(const float *in, uint8_t *out, int stride)
+static inline b8 samples(f8 s)                                /* rounded to the nearest whole number and kept in 0 ... 255 */
 {
-	float tmp[64];
-	for (int y = 0; y < 8; y++)                               /* rows: each row of coefficients to 8 values */
-		for (int x = 0; x < 8; x++) {
-			float s = 0;
-			for (int u = 0; u < 8; u++) s += idct_cos[x][u] * in[y * 8 + u];
-			tmp[y * 8 + x] = s;
+	i8 p = (i8)(s + 128.0f + 12582912.0f) - 0x4B400000;       /* (1.5 * 2^23: the whole number is in the last bits then) */
+	p &= p > 0;
+	p |= p > 255;
+	return __builtin_convertvector(p & 255, b8);
+}
+
+/* A block's 64 samples from its coefficients; ROWS and COLS: bit n is set if row (column) n may have others than 0. */
+static void idct_put(const f8 *in, unsigned rows, unsigned cols, uint8_t *out, int stride)
+{
+	if (rows == 1 && cols == 1) {                             /* one colour */
+		b8 p = samples(idct_cos[0] * in[0][0] * idct_cos[0][0]);
+		for (int y = 0; y < 8; y++) memcpy(out + y * stride, &p, 8);
+		return;
+	}
+	f8 half[8] = { 0 };
+	for (; rows; rows &= rows - 1) {                          /* the columns, all eight side by side */
+		int v = __builtin_ctz(rows);
+		for (int y = 0; y < 8; y++) half[y] += idct_cos[v][y] * in[v];
+	}
+	for (int y = 0; y < 8; y++) {                             /* then each row */
+		f8 s = { 0 };
+		for (unsigned c = cols; c; c &= c - 1) {
+			int u = __builtin_ctz(c);
+			s += half[y][u] * idct_cos[u];
 		}
-	for (int x = 0; x < 8; x++)                               /* then the columns */
-		for (int y = 0; y < 8; y++) {
-			float s = 0;
-			for (int v = 0; v < 8; v++) s += idct_cos[y][v] * tmp[v * 8 + x];
-			int p = (int)lrintf(s + 128.0f);
-			out[y * stride + x] = (uint8_t)(p < 0 ? 0 : p > 255 ? 255 : p);
-		}
+		b8 p = samples(s);
+		memcpy(out + y * stride, &p, 8);
+	}
 }
 
 static int block(struct jpg *j, struct comp *c, uint8_t *out, int stride)
 {
-	float coef[64] = { 0 };
+	f8 coef[8] = { 0 };
+	unsigned rows = 1, cols = 1;
 	const uint16_t *q = j->q[c->tq];
+	const struct huff *ac = &j->ac[c->ta];
 	int s = decode(j, &j->dc[c->td]);
 	if (s < 0 || s > 11) return fail(j, "the picture data is damaged (DC)");
 	c->dc += extend(getbits(j, s), s);
-	coef[0] = (float)(c->dc * q[0]);
-	for (int k = 1; k < 64;) {
-		int rs = decode(j, &j->ac[c->ta]);
-		if (rs < 0) return fail(j, "the picture data is damaged (AC)");
-		int r = rs >> 4, sz = rs & 15;
-		if (!sz) {
-			if (r != 15) break;                               /* end of block */
-			k += 16;
-			continue;
+	coef[0][0] = (float)(c->dc * q[0]);
+	for (int k = 1; k < 64; k++) {
+		if (j->nbits < 32) fill(j);
+		int v = ac->whole[j->bits >> 55];
+		if (v) {
+			j->bits <<= v & 15;
+			j->nbits -= v & 15;
+			k += v >> 4 & 15;
+			v >>= 8;
+		} else {
+			int rs = decode(j, ac);
+			if (rs < 0) return fail(j, "the picture data is damaged (AC)");
+			k += rs >> 4;
+			if (!(rs & 15)) {
+				if (rs != 0xf0) break;                        /* end of block */
+				continue;
+			}
+			v = extend(getbits(j, rs & 15), rs & 15);
 		}
-		k += r;
 		if (k > 63) return fail(j, "the picture data is damaged (too many coefficients)");
-		coef[zigzag[k]] = (float)(extend(getbits(j, sz), sz) * q[k]);
-		k++;
+		if (j->cell == 1) continue;
+		int z = zigzag[k];
+		coef[z >> 3][z & 7] = (float)(v * q[k]);
+		rows |= 1u << (z >> 3);
+		cols |= 1u << (z & 7);
 	}
-	idct_put(coef, out, stride);
+	if (j->cell == 1) *out = samples(coef[0] / 8)[0];
+	else idct_put(coef, rows, cols, out, stride);
 	return 0;
 }
 
@@ -222,24 +273,83 @@ static int restart(struct jpg *j)
 	return 0;
 }
 
-static int scan(struct jpg *j)
+/* One row of a component's samples as wide as the picture (`wide` has room for that). */
+static const uint8_t *row_of(const struct jpg *j, const struct comp *c, int y, uint8_t *wide)
 {
+	const uint8_t *s = c->plane + (size_t)(y * c->v / j->vmax) * (size_t)c->line;
+	if (c->h == j->hmax) return s;
+	for (int i = 0; i < c->line; i += 8) {
+		b8 v;
+		memcpy(&v, s + i, 8);
+		b8 a = __builtin_shuffle(v, (b8){ 0, 0, 1, 1, 2, 2, 3, 3 }), b = __builtin_shuffle(v, (b8){ 4, 4, 5, 5, 6, 6, 7, 7 });
+		memcpy(wide + 2 * i, &a, 8);
+		memcpy(wide + 2 * i + 8, &b, 8);
+	}
+	return wide;
+}
+
+static inline i8 ints(const uint8_t *p) { b8 v; memcpy(&v, p, 8); return __builtin_convertvector(v, i8); }
+static inline i8 inside(i8 v) { v &= v > 0; return (v | (v > 255)) & 255; }
+
+/* A row's pixels, eight at a time (up to seven more than the picture is wide). */
+static void colours(const struct jpg *j, int y, uint8_t *wide, uint32_t *out)
+{
+	int room = j->mcux * j->hmax * j->cell + 16;
+	const uint8_t *a = row_of(j, &j->c[0], y, wide), *b = j->nc == 1 ? NULL : row_of(j, &j->c[1], y, wide + room), *c = b ? row_of(j, &j->c[2], y, wide + 2 * room) : NULL;
+	for (int x = 0; x < j->w; x += 8) {
+		i8 Y = ints(a + x), p;
+		if (!b) p = Y * 0x010101;
+		else {
+			i8 cb = ints(b + x) - 128, cr = ints(c + x) - 128;
+			p = inside(Y + ((91881 * cr + 32768) >> 16)) << 16 | inside(Y - ((22554 * cb + 46802 * cr - 32768) >> 16)) << 8 | inside(Y + ((116130 * cb + 32768) >> 16));
+		}
+		p |= (int32_t)0xff000000;
+		memcpy(out + x, &p, 32);
+	}
+}
+
+/* Where the pixel (x, y) goes for the Exif orientation: to first + x * dx + y * dy. (2: mirrored, 3: turned round, 4: upside
+   down mirrored, 5: mirrored along the diagonal, 6: turned a quarter clockwise, 7: the other diagonal, 8: a quarter
+   anticlockwise.) */
+struct way { ptrdiff_t first, dx, dy; };
+
+static struct way way_of(int orient, ptrdiff_t w, ptrdiff_t h)
+{
+	switch (orient) {
+	case 2: return (struct way){ w - 1, -1, w };
+	case 3: return (struct way){ w * h - 1, -1, -w };
+	case 4: return (struct way){ w * (h - 1), 1, -w };
+	case 5: return (struct way){ 0, h, 1 };
+	case 6: return (struct way){ h - 1, h, -1 };
+	case 7: return (struct way){ w * h - 1, -h, -1 };
+	case 8: return (struct way){ h * (w - 1), -h, 1 };
+	}
+	return (struct way){ 0, 1, w };
+}
+
+/* Each row of MCUs: its blocks, then its pixels (turned the right way up by way of `band`). */
+static int scan(struct jpg *j, uint32_t *pix, uint8_t *wide, uint32_t *band)
+{
+	struct way way = way_of(j->orient, j->w, j->h);
+	int n = 0, high = j->cell * j->vmax, bw = j->mcux * j->hmax * j->cell;
 	idct_init();
-	int n = 0;
-	for (int my = 0; my < j->mcuy; my++)
+	for (int my = 0; my < j->mcuy; my++) {
 		for (int mx = 0; mx < j->mcux; mx++) {
 			if (j->restart && n && n % j->restart == 0 && restart(j)) return -1;
 			n++;
 			for (int ci = 0; ci < j->nc; ci++) {
 				struct comp *c = &j->c[ci];
-				int stride = c->bw * 8;
+				int stride = c->line;
 				for (int by = 0; by < c->v; by++)
-					for (int bx = 0; bx < c->h; bx++) {
-						int x = (mx * c->h + bx) * 8, y = (my * c->v + by) * 8;
-						if (block(j, c, c->plane + (size_t)y * stride + x, stride)) return -1;
-					}
+					for (int bx = 0; bx < c->h; bx++)
+						if (block(j, c, c->plane + (size_t)(by * j->cell) * (size_t)stride + (mx * c->h + bx) * j->cell, stride)) return -1;
 			}
 		}
+		int y0 = my * high, rows = j->h - y0 < high ? j->h - y0 : high;
+		for (int y = 0; y < rows; y++) colours(j, y, wide, band ? band + y * bw : pix + (size_t)(y0 + y) * (size_t)j->w);
+		for (int x = 0; band && x < j->w; x++)
+			for (int y = 0; y < rows; y++) pix[way.first + x * way.dx + (y0 + y) * way.dy] = band[y * bw + x];
+	}
 	return 0;
 }
 
@@ -346,57 +456,43 @@ static int read_markers(struct jpg *j, int max_side)
 
 struct vk_image *vk_jpeg_decode(const uint8_t *data, size_t len, int max_side, char *err, size_t errlen)
 {
+	return vk_jpeg_decode_small(data, len, max_side, 0, err, errlen);
+}
+
+struct vk_image *vk_jpeg_decode_small(const uint8_t *data, size_t len, int max_side, int side, char *err, size_t errlen)
+{
 	struct jpg *j = calloc(1, sizeof *j);
 	if (!j) { if (err && errlen) snprintf(err, errlen, "out of memory"); return NULL; }
 	j->p = data; j->end = data + len; j->err = err; j->errlen = errlen; j->orient = 1;
 	struct vk_image *im = NULL;
+	uint32_t *pix = NULL, *band = NULL;
+	uint8_t *wide = NULL;
 	if (read_markers(j, max_side)) goto out;
 	j->mcux = (j->w + 8 * j->hmax - 1) / (8 * j->hmax);
 	j->mcuy = (j->h + 8 * j->vmax - 1) / (8 * j->vmax);
-	for (int i = 0; i < j->nc; i++) {
+	j->cell = 8;
+	if (side > 0 && (j->w < j->h ? j->w : j->h) / 8 >= side) { j->cell = 1; j->w = (j->w + 7) / 8; j->h = (j->h + 7) / 8; }
+	size_t across = (size_t)j->mcux * (size_t)j->hmax * (size_t)j->cell + 16;      /* (what is done eight at a time runs over) */
+	int ok = (pix = malloc(((size_t)j->w * (size_t)j->h + 8) * 4)) && (wide = malloc(across * 3)) &&
+	         (j->orient < 2 || (band = malloc(across * (size_t)j->cell * (size_t)j->vmax * 4 + 32)));
+	for (int i = 0; ok && i < j->nc; i++) {
 		struct comp *c = &j->c[i];
-		c->bw = j->mcux * c->h; c->bh = j->mcuy * c->v;
-		c->plane = malloc((size_t)c->bw * 8 * (size_t)c->bh * 8);
-		if (!c->plane) { fail(j, "out of memory"); goto out; }
+		c->line = j->mcux * c->h * j->cell;
+		ok = (c->plane = malloc((size_t)c->line * (size_t)(c->v * j->cell) + 8)) != NULL;
 	}
-	if (scan(j)) goto out;
-	int rot = j->orient >= 5;                                 /* 5..8: the sides swap */
-	int ow = rot ? j->h : j->w, oh = rot ? j->w : j->h;
-	im = malloc(sizeof *im);
-	if (im) im->pix = malloc((size_t)ow * oh * 4);
-	if (!im || !im->pix) { free(im); im = NULL; fail(j, "out of memory"); goto out; }
-	im->w = ow; im->h = oh;
-	for (int y = 0; y < j->h; y++)
-		for (int x = 0; x < j->w; x++) {
-			int r, g, b;
-			const struct comp *c0 = &j->c[0];
-			int Y = c0->plane[(size_t)(y * c0->v / j->vmax) * c0->bw * 8 + x * c0->h / j->hmax];
-			if (j->nc == 1) r = g = b = Y;
-			else {
-				const struct comp *c1 = &j->c[1], *c2 = &j->c[2];
-				int cb = c1->plane[(size_t)(y * c1->v / j->vmax) * c1->bw * 8 + x * c1->h / j->hmax] - 128;
-				int cr = c2->plane[(size_t)(y * c2->v / j->vmax) * c2->bw * 8 + x * c2->h / j->hmax] - 128;
-				r = Y + ((91881 * cr + 32768) >> 16);
-				g = Y - ((22554 * cb + 46802 * cr - 32768) >> 16);
-				b = Y + ((116130 * cb + 32768) >> 16);
-				r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
-			}
-			/* where (x, y) goes for the Exif orientation (2: mirrored, 3: turned round, 4: upside down mirrored,
-			   5: mirrored along the diagonal, 6: turned a quarter clockwise, 7: the other diagonal, 8: a quarter anticlockwise) */
-			int X = x, Yy = y, W = j->w, H = j->h;
-			switch (j->orient) {
-			case 2: X = W - 1 - x; break;
-			case 3: X = W - 1 - x; Yy = H - 1 - y; break;
-			case 4: Yy = H - 1 - y; break;
-			case 5: X = y; Yy = x; break;
-			case 6: X = H - 1 - y; Yy = x; break;
-			case 7: X = H - 1 - y; Yy = W - 1 - x; break;
-			case 8: X = y; Yy = W - 1 - x; break;
-			}
-			im->pix[(size_t)Yy * ow + X] = 0xff000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
-		}
+	if (!ok) { fail(j, "out of memory"); goto out; }
+	if (scan(j, pix, wide, band)) goto out;
+	if (!(im = calloc(1, sizeof *im))) { fail(j, "out of memory"); goto out; }
+	int turned = j->orient >= 5;                              /* 5..8: the sides swap */
+	im->w = turned ? j->h : j->w;
+	im->h = turned ? j->w : j->h;
+	im->pix = pix;
+	pix = NULL;
 out:
 	for (int i = 0; i < 3; i++) free(j->c[i].plane);
+	free(pix);
+	free(band);
+	free(wide);
 	free(j);
 	return im;
 }

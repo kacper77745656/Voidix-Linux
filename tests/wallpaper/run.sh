@@ -7,7 +7,7 @@ OUT=${1:-$(mktemp -d /tmp/claude-0/wallpaper.XXXXXX)}
 B=$(mktemp -d /tmp/claude-0/wpbin.XXXXXX)
 CF="${CFLAGS:--O1 -g} ${SANITIZE:-} -I$R/desktop/vcomp -I$R/core/lib"
 cc $CF -I$R/desktop/vkit -o "$B/pack" "$R/desktop/wallpapers/pack.c" "$R/desktop/vcomp/look.c" \
-    "$R/desktop/vkit/vk_png.c" "$R/desktop/vkit/vk_z.c" "$R/desktop/vkit/vk_gfx.c" -lm
+    "$R/desktop/vkit/vk_png.c" "$R/desktop/vkit/vk_z.c" "$R/desktop/vkit/vk_gfx.c" "$R/desktop/vkit/vk_page.c" "$R/desktop/vkit/vk_scale.c" -lm
 OUT=$(cd "$OUT" && pwd)
 (cd "$R/desktop" && "$B/pack" "$OUT")
 cc $CF -o $B/look-tests $R/tests/wallpaper/look-tests.c $R/desktop/vcomp/look.c $R/desktop/vcomp/draw.c $SP -lm || exit 1

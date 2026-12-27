@@ -27,6 +27,8 @@ struct ttf {
 	uint16_t sub[TTF_SCRIPTS][TTF_LOOKUPS], pos[TTF_SCRIPTS][TTF_LOOKUPS];   /* lookup numbers to apply, in order */
 	uint8_t nsub[TTF_SCRIPTS], npos[TTF_SCRIPTS];
 	uint8_t *subst_first;                 /* one bit per glyph: some substitution may start at it */
+	int plain_kern;                       /* kerning only moves the second letter of a pair (as in Inter), so it can be kept */
+	struct ttf_kept *kept;                /* what ttf_shape looked up before (so: one thread at a time for each struct ttf) */
 };
 
 struct ttf_glyph { uint16_t id; int32_t adv, dx, dy; };   /* advance and offset (dy: up) in 26.6 */
@@ -36,7 +38,7 @@ int ttf_open(struct ttf *f, const char *path);
 void ttf_close(struct ttf *f);
 
 /* One line of UTF-8 (at most `len` bytes) to positioned glyphs at `px` pixels per em; at most `max` glyphs. */
-unsigned ttf_shape(const struct ttf *f, int px, const char *utf8, size_t len, struct ttf_glyph *out, unsigned max);
+unsigned ttf_shape(struct ttf *f, int px, const char *utf8, size_t len, struct ttf_glyph *out, unsigned max);
 
 /* The line height FreeType gave: whole pixels above and below the baseline. */
 void ttf_metrics(const struct ttf *f, int px, int *ascent, int *descent);

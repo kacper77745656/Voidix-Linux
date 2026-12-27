@@ -65,7 +65,7 @@ static struct vk_image *artwork(const char *id)
 		if (!im) fprintf(stderr, "%s: %s\n", path, error);
 		return im;
 	}
-	struct vk_image *im = malloc(sizeof *im);
+	struct vk_image *im = calloc(1, sizeof *im);
 	if (!im) return NULL;
 	im->w = lines ? 2880 : 720;
 	im->h = lines ? SMOKE_HEIGHT : 450;
