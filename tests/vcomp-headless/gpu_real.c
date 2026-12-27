@@ -3,6 +3,7 @@
    blur, shadows, transparency.
      "MS rshot FILE"   the screen as the GPU draws it (PPM)
      HG_CHECK=1        each frame is drawn as vcomp does, only where something changed, then all of it; every pixel must be the same
+     HG_OVERLAP=1      ... and each frame gets two more parts, a column and a bar that cross, so that parts overlap all the time
      HG_WALL=NAME      one of the wallpapers (default smoke) */
 #define _GNU_SOURCE
 #include "srv_priv.h"
@@ -47,10 +48,10 @@ static struct srv *srv;
 static struct gpu gpu;
 static struct gpu_wallpaper wall;
 static int W, H, check, fresh = 1;
-static long frames, wrong;
+static long frames, wrong, crossed;
 static struct region dmg;
 
-static void report(void) { if (check) printf("hg: %ld frames checked, %ld wrong\n", frames, wrong); }
+static void report(void) { if (check) printf("hg: %ld frames checked, %ld wrong (parts overlapped in %ld)\n", frames, wrong, crossed); }
 
 struct gpu *hh_gpu(struct srv *s, int w, int h)
 {
@@ -103,9 +104,19 @@ void hh_real_frame(void)
 	struct region cl = dmg;
 	region_clear(&dmg);
 	if (fresh) region_add(&cl, (struct rect){ 0, 0, W, H });
+	else if (getenv("HG_OVERLAP")) {
+		static unsigned k;
+		k = k * 1103515245 + 12345;
+		int x = (int)(k >> 8) % (W - 100), y = (int)(k >> 16) % (H * 3 / 4 - 50);
+		region_add(&cl, (struct rect){ x, 0, 60, H * 3 / 4 });          /* (not down to the blurred bar: a part takes that in whole) */
+		region_add(&cl, (struct rect){ 0, y, W, 50 });
+	}
 	fresh = 0;
 	region_reduce(&cl, 4);
 	srv_panel_clips(srv, &cl);
+	int over = 0;
+	for (int i = 0; i < cl.n; i++) for (int j = i + 1; j < cl.n; j++) over |= !rect_empty(rect_intersect(cl.r[i], cl.r[j]));
+	crossed += over;
 	for (int i = 0; i < cl.n; i++) draw(cl.r[i]);
 	screen(part);
 	draw((struct rect){ 0, 0, W, H });

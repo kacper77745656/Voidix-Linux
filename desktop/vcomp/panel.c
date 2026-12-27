@@ -590,7 +590,8 @@ static int backdrop_radius(const struct srv *s, const struct panel *p, struct re
 void srv_panel_clips(struct srv *s, struct region *clips)
 {
 	/* A small change underneath can affect adjacent samples. Never blur an
-	   older frame's panel back into itself. A union can reach another panel. */
+	   older frame's panel back into itself: a part that meets a panel takes
+	   it in whole. The larger part can reach another panel. */
 	int grew;
 	do {
 		grew = 0;
@@ -603,11 +604,11 @@ void srv_panel_clips(struct srv *s, struct region *clips)
 			for (int i = 0; i < clips->n; i++) {
 				struct rect a = rect_intersect(clips->r[i], r);
 				if (rect_empty(a) || (a.w == r.w && a.h == r.h)) continue;
-				region_add(clips, r);
+				clips->r[i] = rect_union(clips->r[i], r);
 				grew = 1;
-				break;
 			}
 		}
+		if (grew) region_merge_touching(clips);
 	} while (grew);
 }
 

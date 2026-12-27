@@ -5,7 +5,8 @@
      - never more than REGION_MAX - 1 rectangles kept, never more than 4 after region_reduce;
      - every pixel that changed is inside one of the parts (checked on a grid of every 8th pixel and on every rectangle's
        corners); no part reaches outside the box around all the changes;
-     - no two parts overlap or touch (each part is drawn on its own: a pixel must not be drawn twice);
+     - parts overlap or touch only where the box around both would cost more than drawing them one by one (2026-12-27; before,
+       never: whatever touched was joined, and a column that met a bar became the whole window);
    and the case the review named: the clock in the bottom right and a caret in the top left are 2 small parts, not nearly the
    whole screen. Prints how much of the screen the parts cover against one box around everything.
    Usage: cc -O2 -I desktop/vcomp tests/vcomp-headless/region-test.c -o /tmp/.../region-test && /tmp/.../region-test */
@@ -50,7 +51,8 @@ int main(void)
 			struct rect c = rect_intersect(g.r[i], all);
 			if (c.w != g.r[i].w || c.h != g.r[i].h) outside++;
 			parts_area += rect_area(g.r[i]);
-			for (int j = i + 1; j < g.n; j++) if (rect_touch(g.r[i], g.r[j])) touching++;
+			for (int j = i + 1; j < g.n; j++)
+				if (rect_touch(g.r[i], g.r[j]) && rect_area(rect_union(g.r[i], g.r[j])) <= rect_area(g.r[i]) + rect_area(g.r[j]) + REGION_PASS) touching++;
 		}
 		box_area += rect_area(all);
 		for (int i = 0; i < k; i++) {
@@ -65,7 +67,7 @@ int main(void)
 	check(over == 0, "never more than 4 parts after region_reduce");
 	check(uncovered == 0, "every changed pixel is inside a part");
 	check(outside == 0, "no part reaches outside the box around the changes");
-	check(touching == 0, "no two parts overlap or touch");
+	check(touching == 0, "parts that touch are joined where that costs less");
 	printf("3000 random frames: the parts cover %.1f %% of what one box around everything would\n", 100.0 * parts_area / box_area);
 
 	/* The review's case: the clock in the bottom right, a caret in the top left (physical px at scale 2). */
@@ -87,6 +89,21 @@ int main(void)
 	a = 0;
 	for (int i = 0; i < g.n; i++) a += rect_area(g.r[i]);
 	check(a < 30000, "and the joined one is small");
+	/* Typical changes that touch, and the most that may be drawn for them. */
+	static const struct { const char *what; struct rect r[5]; int n; long most; } c[] = {
+		{ "a column that meets a bar", { { 200, 100, 120, 1500 }, { 200, 1590, 2400, 40 } }, 2, 276000 },
+		{ "a list row, its scroll bar, the time", { { 200, 400, 2000, 60 }, { 210, 455, 40, 900 }, { 2300, 1700, 300, 20 } }, 3, 162000 },
+		{ "neighbouring tiles: one part", { { 0, 0, 64, 64 }, { 64, 0, 64, 64 }, { 128, 0, 64, 64 }, { 0, 64, 64, 64 }, { 64, 64, 64, 64 } }, 5, 192 * 128 },
+		{ "the same place again: once", { { 100, 100, 500, 500 }, { 100, 100, 500, 500 }, { 120, 120, 50, 50 } }, 3, 250000 } };
+	for (unsigned t = 0; t < sizeof c / sizeof c[0]; t++) {
+		region_clear(&g);
+		for (int i = 0; i < c[t].n; i++) region_add(&g, c[t].r[i]);
+		region_reduce(&g, 4);
+		a = 0;
+		for (int i = 0; i < g.n; i++) a += rect_area(g.r[i]);
+		check(a <= c[t].most, c[t].what);
+		printf("%s: %ld pixels in %d parts\n", c[t].what, a, g.n);
+	}
 	printf("region-test: %d passed, %d failed\n", pass, fail);
 	return fail != 0;
 }

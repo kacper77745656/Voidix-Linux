@@ -307,8 +307,7 @@ static void press(int code, int shift, long t)
 }
 
 /* damage as frame_clip sees it (hh_damage, below) */
-static struct rect dmg_now;
-static int dmg_any;
+static struct region dmg_now;
 static unsigned long long dmg_frames, dmg_area, dmg_max;
 static struct rect dmg_maxr;
 
@@ -492,32 +491,33 @@ static void run_step(struct step *st)
 	srv_flush(srv);
 }
 
-/* Damage as vcomp's frame_clip sees it: per tick, the box around all damage (the area a frame draws). "dmg LABEL" prints
-   the ticks with damage, their summed box area (physical px) and the biggest box since the last "dmg"; HH_DMG_LOG=1 prints
-   every tick's box. */
+/* What vcomp would draw (frame_clip in main.c, without the older buffers): per tick, at most 4 parts. "dmg LABEL" prints the ticks
+   with damage, the physical pixels of all their parts, and the most in one tick with the box around it, since the last "dmg";
+   HH_DMG_LOG=1 prints every part. (Until 2026-12-27 it counted the box around everything, which vcomp has not drawn since 6 Dec.) */
 static void hh_damage(void *ctx, struct rect r)
 {
 	(void)ctx;
 	if (r.w <= 0 || r.h <= 0) return;
 	hh_real_damage(r);
-	if (!dmg_any) dmg_now = r;
-	else {
-		int x0 = r.x < dmg_now.x ? r.x : dmg_now.x, y0 = r.y < dmg_now.y ? r.y : dmg_now.y;
-		int x1 = r.x + r.w > dmg_now.x + dmg_now.w ? r.x + r.w : dmg_now.x + dmg_now.w;
-		int y1 = r.y + r.h > dmg_now.y + dmg_now.h ? r.y + r.h : dmg_now.y + dmg_now.h;
-		dmg_now = (struct rect){ x0, y0, x1 - x0, y1 - y0 };
-	}
-	dmg_any = 1;
+	region_add(&dmg_now, r);
 }
 
 static void dmg_tick(long t)
 {
-	if (!dmg_any) return;
-	unsigned long long a = (unsigned long long)dmg_now.w * dmg_now.h;
+	if (!dmg_now.n) return;
+	region_reduce(&dmg_now, 4);
+	srv_panel_clips(srv, &dmg_now);
+	unsigned long long a = 0;
+	struct rect box = dmg_now.r[0];
+	for (int i = 0; i < dmg_now.n; i++) {
+		struct rect q = dmg_now.r[i];
+		a += (unsigned long long)rect_area(q);
+		box = rect_union(box, q);
+		if (getenv("HH_DMG_LOG")) printf("hh: dmg %ld %d,%d %dx%d\n", t, q.x, q.y, q.w, q.h);
+	}
 	dmg_frames++; dmg_area += a;
-	if (a > dmg_max) { dmg_max = a; dmg_maxr = dmg_now; }
-	if (getenv("HH_DMG_LOG")) printf("hh: dmg %ld %d,%d %dx%d\n", t, dmg_now.x, dmg_now.y, dmg_now.w, dmg_now.h);
-	dmg_any = 0;
+	if (a > dmg_max) { dmg_max = a; dmg_maxr = box; }
+	region_clear(&dmg_now);
 }
 
 /* The wallpaper for "scenecheck": a fixed pattern over the whole screen, cut by the clip. */

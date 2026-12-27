@@ -1,15 +1,18 @@
 /* Rectangles and damage regions: the parts of the screen that changed and
    must be drawn and sent to the display again. A region is a short list of
-   rectangles; touching rectangles are merged, and if there are too many the
-   two whose joining adds the least area are joined (before 2026-12-06 all of
-   them collapsed into their bounding box: the clock in one corner and a caret
-   in the other made nearly the whole screen; desktop review item 8). */
+   rectangles; if there are too many, the two whose joining adds the least
+   area are joined (before 2026-12-06 all of them collapsed into their bounding
+   box: the clock in one corner and a caret in the other made nearly the whole
+   screen; desktop review item 8). Rectangles that touch are merged where that
+   costs no more than drawing them one by one (until 2026-12-27 always: a
+   column that met a bar became the whole window). So they may overlap. */
 #ifndef VCOMP_REGION_H
 #define VCOMP_REGION_H
 
 struct rect { int x, y, w, h; };
 
 #define REGION_MAX 8
+#define REGION_PASS 131072        /* what one more part costs, in pixels: about 28 us (Lunar Lake, Power Saver, two windows) */
 struct region { struct rect r[REGION_MAX]; int n; };
 
 static inline int rect_empty(struct rect a) { return a.w <= 0 || a.h <= 0; }
@@ -71,7 +74,8 @@ static inline void region_merge_touching(struct region *g)
 		merged = 0;
 		for (int i = 0; i < g->n && !merged; i++)
 			for (int j = i + 1; j < g->n && !merged; j++)
-				if (rect_touch(g->r[i], g->r[j])) {
+				if (rect_touch(g->r[i], g->r[j]) &&
+				    rect_area(rect_union(g->r[i], g->r[j])) <= rect_area(g->r[i]) + rect_area(g->r[j]) + REGION_PASS) {
 					g->r[i] = rect_union(g->r[i], g->r[j]);
 					g->r[j] = g->r[--g->n];
 					merged = 1;
