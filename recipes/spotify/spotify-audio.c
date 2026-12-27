@@ -48,9 +48,12 @@ typedef void (*Success)(void *, int, void *);
 #define MAX_FILTER_PHASES 1024
 #define INPUT_BLOCK 1024
 
+typedef double pair[[gnu::vector_size(16)]];    /* left and right */
+_Static_assert(FILTER_TAPS % 4 == 0, "the filter goes in steps of four");
+
 struct converter {
 	double *coeff;
-	double history[FILTER_TAPS][2];
+	pair history[2 * FILTER_TAPS];     /* each sample twice, so that the last FILTER_TAPS are always in one piece */
 	unsigned next, phase, phases;
 	int started;
 };
@@ -268,23 +271,27 @@ static unsigned convert(Stream *s, const void *data, unsigned frames, const doub
 		/* Extend the first sample at the left edge to avoid a startup
 		   transient on a constant signal. History persists across writes. */
 		if (!c->started) {
-			for (unsigned k = 0; k < FILTER_TAPS; k++) { c->history[k][0] = l; c->history[k][1] = r; }
+			for (unsigned k = 0; k < 2 * FILTER_TAPS; k++) c->history[k] = (pair){l, r};
 			c->started = 1;
 		}
-		c->history[c->next][0] = l;
-		c->history[c->next][1] = r;
+		c->history[c->next] = c->history[c->next + FILTER_TAPS] = (pair){l, r};
 		c->next = (c->next + 1) % FILTER_TAPS;
 		c->phase += OUTPUT_RATE;
 		while (c->phase >= p.rate) {
 			c->phase -= p.rate;
 			const double *a = c->coeff + (uint64_t)c->phase * c->phases / OUTPUT_RATE * FILTER_TAPS;
-			double left = 0, right = 0;
-			for (unsigned k = 0; k < FILTER_TAPS; k++) {
-				const double *v = c->history[(c->next + FILTER_TAPS - 1 - k) % FILTER_TAPS];
-				left += v[0] * a[k]; right += v[1] * a[k];
+			/* Four sums side by side: none has to wait for the one before it. */
+			pair s0 = {0}, s1 = {0}, s2 = {0}, s3 = {0};
+			const pair *v = &c->history[c->next + FILTER_TAPS - 1];
+			for (unsigned k = 0; k < FILTER_TAPS; k += 4, v -= 4) {
+				s0 += v[0] * a[k];
+				s1 += v[-1] * a[k + 1];
+				s2 += v[-2] * a[k + 2];
+				s3 += v[-3] * a[k + 3];
 			}
-			out[2 * n] = wide_sample(left * gain[0]);
-			out[2 * n + 1] = wide_sample(right * gain[1]);
+			s0 += s1 + (s2 + s3);
+			out[2 * n] = wide_sample(s0[0] * gain[0]);
+			out[2 * n + 1] = wide_sample(s0[1] * gain[1]);
 			n++;
 		}
 	}
