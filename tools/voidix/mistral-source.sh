@@ -2,7 +2,7 @@
 # Export only build inputs from the separate browser checkout. Run at the Voidix repo root.
 # Kits can be public, so the owner's name in comments and notes is left out.
 set -eu
-rev=f01f73d98d61c27a748d65a6045fb986e5278cf9
+rev=54035ec374ef3dea819a79b09c3e648a95bf4437
 dir=recipes/mistral
 file=$(sed -n 's/^source *= *//p' "$dir/info")
 name=${file%.tar.gz}

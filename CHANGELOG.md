@@ -2,7 +2,12 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
-## Next kit (not released yet)
+## m107 (2026-12-27)
+- Faster from the password to the desktop, and after every unlock: services no longer wait for each other. The password check on the lock screen is a third faster [voidix-core, voidix-desktop].
+- Wi-Fi joins a known network in a fraction of a second instead of three to four, prefers strong 5 GHz, and names of websites are looked up as soon as there is an address [voidix-core].
+- Mistral 0.11: scripts run two to three times faster, scrolling costs a third, and photos, large tables and gradients are drawn in a half to a tenth of the time. After a script changed something, only what it can reach is worked out again. Hidden tabs give memory back.
+- Spotify's sound needs a third of the work. Apps, Updates offers Spotify once more for that.
+- Limits for apps fit the PC: by its threads, its battery and AMD's boost [voidix-core].
 - Updates also look at the parts of the PC. After you put in another graphics card, processor, Wi-Fi card, sound card or SSD, Voidix says so once, and Settings, Updates offers "Fit Voidix": a kernel with the right drivers and firmware, the graphics programs for the card, and the programs tuned for the processor. The old kernel stays if the new one does not work with the part. See `docs/updates.md` [voidix-core, voidix-desktop].
 - Steam gets the 32-bit graphics drivers for the PC's own card: AMD or NVIDIA, and not only Intel. Windows games that are 32-bit, and Steam's own 32-bit programs, need them. A PC downloads only those for its cards [voidix-apps].
 - Windows games in Proton use the kernel's own version of Windows' locks (NTSYNC), and those that call Windows' kernel directly work (syscall user dispatch). Only games see `/dev/ntsync` [kernel, voidix-core].
