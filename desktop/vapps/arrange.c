@@ -1,5 +1,7 @@
+#define _GNU_SOURCE /* sincos */
 #include "arrange.h"
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -230,6 +232,29 @@ static int unchanged(const struct song *s,const struct source *sources)
 
 static double db(int n) { return pow(10,n/20.); }
 
+/* What a voice asks for with every sample, worked out once: exp2(n/12.) and db(n) for whole numbers, and the weights of
+   `sampled` for each of 1024 places between two samples (their sum is 1). */
+enum { RADIUS=16, PHASES=1024, RATIOS=96 };
+static struct { double pitch[2*RATIOS+1],gain[2*RATIOS+1]; float kernel[PHASES+1][2*RADIUS]; } table;
+static pthread_once_t table_once=PTHREAD_ONCE_INIT;
+
+static void make_table(void)
+{
+	for (int n=-RATIOS;n<=RATIOS;n++) { table.pitch[n+RATIOS]=exp2(n/12.); table.gain[n+RATIOS]=db(n); }
+	for (int phase=0;phase<=PHASES;phase++) {
+		double weight=0;
+		for (int pass=0;pass<2;pass++) for (int k=0;k<2*RADIUS;k++) {
+			int at=abs((k-RADIUS+1)*PHASES-phase);
+			double x=M_PI*at/PHASES,w=at?(float)(sin(x)/x)*(double)(float)(.42+.5*cos(x/RADIUS)+.08*cos(2*x/RADIUS)):1;
+			if (pass) table.kernel[phase][k]=w/weight;
+			else weight+=w;
+		}
+	}
+}
+
+static double semitones(int n) { return n<-RATIOS || n>RATIOS?exp2(n/12.):table.pitch[n+RATIOS]; }
+static double decibels(int n) { return n<-RATIOS || n>RATIOS?db(n):table.gain[n+RATIOS]; }
+
 Frame beat_frame(int rate,int bpm,Frame step)
 {
 	return (step*rate*15+bpm/2)/bpm;
@@ -260,12 +285,17 @@ int retime(struct song *s,int bpm,int beats)
 	return 1;
 }
 
-static int swung_step(const struct song *s,const struct clip *c,Frame local,int rate,double *phase,int swing)
+/* The step the last frame was in: the next ones are mostly in it as well. */
+struct walk { Frame step,begin,known; int k; };
+#define WALK (struct walk){.begin=-1,.known=-1}
+
+static int swung_step(const struct song *s,const struct clip *c,Frame local,int rate,double *phase,int swing,struct walk *w)
 {
 	const struct sequence *q=&s->sequence[c->track];
 	Frame unit=(Frame)rate*15, ticks=local*s->bpm;
-	Frame step=ticks/unit;
-	double f=(double)(ticks%unit)/unit;
+	if (w->begin<0 || ticks<w->begin || ticks-w->begin>=unit) { w->step=ticks/unit; w->begin=w->step*unit; }
+	Frame step=w->step;
+	double f=(double)(ticks-w->begin)/unit;
 	if (swing) {
 		double pair=(step%2)+f, off=1+swing/100.;
 		step-=step%2;
@@ -273,14 +303,19 @@ static int swung_step(const struct song *s,const struct clip *c,Frame local,int 
 		else { step++; f=(pair-off)/(2-off); }
 	}
 	if (phase) *phase=f;
-	int count=bar_beats(s)*4;
-	int bank=c->pattern?c->pattern-1:(int)q->bars[step/count%BARS];
-	return bank*PATTERN_STEPS+step%pattern_steps(s,q,bank);
+	if (step!=w->known) {
+		int count=bar_beats(s)*4;
+		int bank=c->pattern?c->pattern-1:(int)q->bars[step/count%BARS];
+		w->known=step;
+		w->k=bank*PATTERN_STEPS+step%pattern_steps(s,q,bank);
+	}
+	return w->k;
 }
 
 int sequence_step(const struct song *s,const struct clip *c,Frame local,int rate,double *phase)
 {
-	return swung_step(s,c,local,rate,phase,s->sequence[c->track].swing);
+	struct walk w=WALK;
+	return swung_step(s,c,local,rate,phase,s->sequence[c->track].swing,&w);
 }
 
 double click_sample(Frame frame,int rate,int bpm,int beats)
@@ -296,7 +331,25 @@ double click_sample(Frame frame,int rate,int bpm,int beats)
  * across voices. Narrow the passband when a note traverses >1 sample/frame. */
 static double sampled(const int16_t *bank,const float *hit,int length,double pos,double step)
 {
-	enum { RADIUS=16, PHASES=1024 };
+	int centre=pos;
+	if (step<=1 && centre-RADIUS+1>=0 && centre+RADIUS<length) {
+		typedef double v4d __attribute__((vector_size(32)));
+		typedef float v4f __attribute__((vector_size(16),aligned(4),may_alias));
+		typedef int16_t v4s __attribute__((vector_size(8),aligned(2),may_alias));
+		const float *w=table.kernel[(int)((pos-centre)*PHASES+.5)];
+		v4d a={0},b={0};
+		if (bank) for (int k=0;k<2*RADIUS;k+=8) {
+			const int16_t *v=bank+centre-RADIUS+1+k;
+			a+=__builtin_convertvector(*(const v4f *)(w+k),v4d)*__builtin_convertvector(*(const v4s *)v,v4d);
+			b+=__builtin_convertvector(*(const v4f *)(w+k+4),v4d)*__builtin_convertvector(*(const v4s *)(v+4),v4d);
+		} else for (int k=0;k<2*RADIUS;k+=8) {
+			const float *v=hit+centre-RADIUS+1+k;
+			a+=__builtin_convertvector(*(const v4f *)(w+k),v4d)*__builtin_convertvector(*(const v4f *)v,v4d);
+			b+=__builtin_convertvector(*(const v4f *)(w+k+4),v4d)*__builtin_convertvector(*(const v4f *)(v+4),v4d);
+		}
+		a+=b;
+		return a[0]+a[1]+a[2]+a[3];
+	}
 	static _Thread_local float sinc[RADIUS*PHASES+1],window[RADIUS*PHASES+1];
 	if (!sinc[0]) {
 		sinc[0]=window[0]=1;
@@ -306,7 +359,6 @@ static double sampled(const int16_t *bank,const float *hit,int length,double pos
 			window[i]=.42+.5*cos(x/RADIUS)+.08*cos(2*x/RADIUS);
 		}
 	}
-	int centre=pos;
 	double scale=step>1?1/step:1;
 	double value=0,weight=0;
 	for (int k=centre-RADIUS+1;k<=centre+RADIUS;k++) {
@@ -328,7 +380,7 @@ static double sample_voice(const struct sequence *seq,const int16_t *samples,int
 	const int16_t *v=samples+slot*96000;
 	double value=sampled(v,NULL,96000,pos,step);
 	double high=value-v[i>0?i-1:0];
-	return (value+high*seq->brightness*.01)*fmin(1,(96000-pos)/240.)/32768.;
+	return (value+high*seq->brightness*.01)*least(1,(96000-pos)/240.)/32768.;
 }
 
 /* Synth voices stop at the step boundary. The envelope suppresses hard clicks. */
@@ -336,15 +388,16 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 {
 	int instrument=seq?seq->instrument:0, octave=seq?seq->octave:4;
 	double env=1;
+	pthread_once(&table_once,make_table);
 	if (seq && instrument>BEAT_TRACK) {
-		if (seq->attack) env*=fmin(1,t/(seq->attack*.005));
-		if (seq->release) env*=fmin(1,remaining/(seq->release*.005));
+		if (seq->attack) env*=least(1,t/(seq->attack*.005));
+		if (seq->release) env*=least(1,remaining/(seq->release*.005));
 		if (seq->lfo) env*=1-seq->lfo*.005*(1-cos(t*2*M_PI*5));
-		if (seq->tune) t*=exp2(seq->tune/12.);
+		if (seq->tune) t*=semitones(seq->tune);
 	}
 	if (instrument==BEAT_TRACK && seq->kit) t*=seq->kit==1?0.76:1.28;
 	double tuning=instrument==BEAT_TRACK?(seq->kit==1?.76:seq->kit?1.28:1):
-	              seq && seq->tune?exp2(seq->tune/12.):1;
+	              seq && seq->tune?semitones(seq->tune):1;
 	double x=0;
 	uint32_t u=(uint32_t)frame*747796405u+2891336453u;
 	u=((u>>((u>>28)+4))^u)*277803737u;
@@ -354,10 +407,10 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 		double p=t, gain=1,step=tuning;
 		if (instrument==BEAT_TRACK) {
 			if (seq->pad_pitch[pad]) {
-				double factor=exp2(seq->pad_pitch[pad]/12.);
+				double factor=semitones(seq->pad_pitch[pad]);
 				p*=factor; step*=factor;
 			}
-			if (seq->pad_gain[pad]) gain=db(seq->pad_gain[pad]);
+			if (seq->pad_gain[pad]) gain=decibels(seq->pad_gain[pad]);
 			if (seq->pad_sound[pad]) sound=seq->pad_sound[pad]-1;
 		}
 		if (seq && (seq->patch || seq->lane_patch[pad]) && sound<PADS) {
@@ -390,31 +443,35 @@ double voice(const struct session *d,uint64_t mask,double t,double remaining,Fra
 			int midi=12*(octave+1)+i,slot=(midi-24+2)/5;
 			if (slot<0) slot=0;
 			if (slot>15) slot=15;
-			double ratio=exp2((midi-24-5*slot)/12.);
+			double ratio=semitones(midi-24-5*slot);
 			x+=sample_voice(seq,seq->samples,slot,t*ratio,ratio*tuning*24000/rate);
 			continue;
 		}
-		double phase=2*M_PI*261.625565*exp2(i/12.+(octave-4))*t;
-		double tone=sin(phase);
+		/* One sine and cosine give all the overtones: sin 2p = 2 sin p cos p, and so on. */
+		double phase=2*M_PI*261.625565*semitones(i+12*(octave-4))*t,tone,c;
+		sincos(phase,&tone,&c);
+		double two=2*tone*c,c2=1-2*tone*tone,three=two*c+c2*tone,four=2*two*c2,five=four*c+(1-2*two*two)*tone;
 		if (seq && seq->shape) {
-			if (seq->shape==2) tone=(tone+sin(3*phase)/3+sin(5*phase)/5)*.8;
-			if (seq->shape==3) tone=(tone-sin(2*phase)/2+sin(3*phase)/3-sin(4*phase)/4)*.75;
+			if (seq->shape==2) tone=(tone+three/3+five/5)*.8;
+			if (seq->shape==3) tone=(tone-two/2+three/3-four/4)*.75;
 		} else switch (instrument) {
-		case PIANO_TRACK:
-			tone=(tone+0.30*sin(2*phase)*exp(-10*t)+0.12*sin(3*phase)*exp(-18*t))*exp(-5*t);
+		case PIANO_TRACK: {
+			double e=exp(-t),e2=e*e,e4=e2*e2,e5=e4*e,e8=e4*e4;
+			tone=(tone+0.30*two*e5*e5+0.12*three*e8*e8*e2)*e5;
 			break;
-		case BASS_TRACK: tone=(tone+0.25*sin(2*phase))*exp(-2*t); break;
-		case ORGAN_TRACK: tone=0.65*tone+0.25*sin(2*phase)+0.10*sin(3*phase); break;
-		case SYNTH_TRACK: tone=0.6*tone+0.3*sin(2*phase)+0.15*sin(3*phase)+0.08*sin(4*phase); break;
+		}
+		case BASS_TRACK: tone=(tone+0.25*two)*exp(-2*t); break;
+		case ORGAN_TRACK: tone=0.65*tone+0.25*two+0.10*three; break;
+		case SYNTH_TRACK: tone=0.6*tone+0.3*two+0.15*three+0.08*four; break;
 		case BELL_TRACK: tone=sin(phase+1.5*sin(2.03*phase))*exp(-8*t); break;
-		case PLUCK_TRACK: tone=(tone+0.6*sin(2*phase))*exp(-21*t); break;
-		case PAD_TRACK: tone=(tone+sin(phase*1.006))*0.55*fmin(1,t*24); break;
-		case REED_TRACK: tone=0.8*tone+0.25*sin(3*phase)+0.16*sin(5*phase); break;
+		case PLUCK_TRACK: tone=(tone+0.6*two)*exp(-21*t); break;
+		case PAD_TRACK: tone=(tone+sin(phase*1.006))*0.55*least(1,t*24); break;
+		case REED_TRACK: tone=0.8*tone+0.25*three+0.16*five; break;
 		default: x+=0.2*tone*exp(-4*t); continue;
 		}
-		x+=0.2*(tone+seq->brightness*0.005*sin(2*phase));
+		x+=0.2*(tone+seq->brightness*0.005*two);
 	}
-	return env*x*fmin(1,t*1000)*fmin(1,remaining*500);
+	return env*x*least(1,t*1000)*least(1,remaining*500);
 }
 
 /* Allow a frame of rounding at tempos whose cycle duration is fractional. */
@@ -495,12 +552,12 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 	if (a->update) { live=*s; s=&live; }
 	/* Delay and short, diffused room returns. Only allocate for a send or live mixing. */
 	int need=!!a->update,size=1+rate/4,head=0;
-	for (int i=0;i<=TRACKS;i++) need|=s->mixer[i].send || s->mixer[i].room;
+	for (int i=0;i<=TRACKS;i++) need|=s->mixer[i].send || s->mixer[i].room || s->mixer[i].enabled&(3u<<16);
 	double *delay=need?calloc(4*size,sizeof(double)):NULL;
 	if (need && !delay) return 0;
 	struct processor processors[TRACKS][SLOTS]={0};
-	double filter[TRACKS][2]={0};
-	int lines=0;
+	double filter[TRACKS][2]={0},tracks[TRACKS][1024][2],level[1024],plain[2048];
+	int lines=0,returns=0;                       /* returns: something was sent to the delay or the room */
 	for (int id=0;id<TRACKS;id++) for (int j=0;j<SLOTS;j++)
 		if (a->update || s->mixer[id].chain[j].kind>=TAP_DELAY) lines++;
 	float *rings=lines?calloc((size_t)lines*2*size,sizeof(float)):NULL;
@@ -515,7 +572,8 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 		for (int i=0;i<s->tracks;i++) solo|=s->mixer[i].solo;
 		for (int i=0;i<BANKS*STEPS;i++) pattern|=s->steps[i];
 		double send[1024][2]={{0}},room[1024][2]={{0}},peaks[TRACKS]={0};
-		double mix[1024][2]={{0}},tracks[TRACKS][1024][2]={0};
+		double mix[1024][2]={{0}};
+		memset(tracks,0,s->tracks*sizeof *tracks);
 		unsigned char buf[8192];
 		for (int j=0;j<=s->n;j++) {
 			int seq=j==s->n;
@@ -533,6 +591,9 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 			int bytes=(last-first)*src->stride;
 			if (!generated && pread(src->fd,buf,bytes,src->offset+(c.start+pos+first-c.at)*src->stride)!=bytes) { free(rings); free(delay); return 0; }
 			double gain=db(c.gain+m->gain);
+			int moves=0;
+			for (int i=0;i<STEPS;i++) moves|=m->automation[i];
+			struct walk walks[PADS]={WALK,WALK,WALK,WALK,WALK,WALK};
 			struct sequence modulated;
 			if (!seq && m->enabled) {
 				modulated=*sequence;
@@ -549,100 +610,118 @@ static int render_arrangement(void *ctx,wave_sink sink,void *out,int floating)
 			}
 			for (int i=first;i<last;i++) {
 				Frame rel=pos+i-c.at;
-				double level=gain, note=0;
-				if (rel<c.fadein) level*=(rel+0.5)/c.fadein;
-				if (c.len-rel<=c.fadeout) level*=(c.len-rel-0.5)/c.fadeout;
-				Frame beat=rate*15, ticks=(pos+i)*s->bpm;
-				int slot=ticks/beat%STEPS, v=m->automation[slot], w=m->automation[(slot+1)%STEPS];
-				if (v || w) level*=1+(v+(w-v)*((double)(ticks%beat)/beat))/100;
-				if (generated) {
-					Frame frame=c.start+rel;
-					double f;
-					uint64_t mask=0;
-					if (seq) {
-						Frame ticks=frame*s->bpm, unit=(Frame)rate*15, step=ticks/unit;
-						f=(double)(ticks%unit)/unit;
-						mask=s->steps[step%STEPS+STEPS*s->bars[step/STEPS%BARS]];
-					} else {
-						if (lane_timing) {
-							for (int d=0;d<PADS;d++) {
-								int swing=sequence->lane_swing[d]?sequence->lane_swing[d]:sequence->swing;
-								int k=swung_step(s,&c,frame,rate,&f,swing);
-								if (!(sequence->steps[k]&(1ULL<<d))) continue;
-								double gain=sequence->velocity[k]?sequence->velocity[k]/100.:1;
-								note+=gain*voice(a->session,1ULL<<d,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence,rate);
-							}
-						} else {
-							int k=sequence_step(s,&c,frame,rate,&f);
-							note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame,rate);
-						}
-					}
+				double l=gain;
+				if (rel<c.fadein) l*=(rel+0.5)/c.fadein;
+				if (c.len-rel<=c.fadeout) l*=(c.len-rel-0.5)/c.fadeout;
+				if (moves) {
+					Frame beat=rate*15, ticks=(pos+i)*s->bpm;
+					int slot=ticks/beat%STEPS, v=m->automation[slot], w=m->automation[(slot+1)%STEPS];
+					if (v || w) l*=1+(v+(w-v)*((double)(ticks%beat)/beat))/100;
+				}
+				level[i]=l;
+			}
+			double (*to)[2]=seq?mix:tracks[c.track];
+			if (!generated) {
+				int count=(last-first)*src->channels;
+				if (src->bits==16) for (int i=0;i<count;i++) plain[i]=(int16_t)(buf[2*i]|buf[2*i+1]<<8)/32768.;
+				else for (int i=0;i<count;i++) plain[i]=sample32(buf+i*(src->bits/8),src->bits)/2147483648.;
+				const double *x=plain;
+				for (int i=first;i<last;i++,x+=src->channels) {
+					if (nc==1) to[i][0]+=(src->channels==2?0.5*(x[0]+x[1]):x[0])*level[i];
+					else { to[i][0]+=x[0]*level[i]; to[i][1]+=x[src->channels==1?0:1]*level[i]; }
+				}
+				continue;
+			}
+			for (int i=first;i<last;i++) {
+				double note=0,f;
+				Frame frame=c.start+pos+i-c.at;
+				if (seq) {
+					Frame ticks=frame*s->bpm, unit=(Frame)rate*15, step=ticks/unit;
+					f=(double)(ticks%unit)/unit;
+					uint64_t mask=s->steps[step%STEPS+STEPS*s->bars[step/STEPS%BARS]];
 					if (mask) note=voice(a->session,mask,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence,rate);
+				} else if (lane_timing) {
+					for (int d=0;d<PADS;d++) {
+						int swing=sequence->lane_swing[d]?sequence->lane_swing[d]:sequence->swing;
+						int k=swung_step(s,&c,frame,rate,&f,swing,walks+d);
+						if (!(sequence->steps[k]&(1ULL<<d))) continue;
+						double gain=sequence->velocity[k]?sequence->velocity[k]/100.:1;
+						note+=gain*voice(a->session,1ULL<<d,f*15/s->bpm,(1-f)*15/s->bpm,frame,sequence,rate);
+					}
+				} else {
+					int k=swung_step(s,&c,frame,rate,&f,s->sequence[c.track].swing,walks);
+					if (!sequence->steps[k]) continue;
+					note=step_sound(a->session,sequence,k,pattern_steps(s,sequence,k/PATTERN_STEPS),f,s->bpm,frame,rate);
 				}
-				for (int k=0;k<nc;k++) {
-					int ch=src->channels==1?0:k;
-					const unsigned char *p=buf+(i-first)*src->stride+ch*(src->bits/8);
-					double x=generated?note:sample32(p,src->bits)/2147483648.;
-					if (!generated && nc==1 && src->channels==2)
-						x=0.5*(x+sample32(p+src->bits/8,src->bits)/2147483648.);
-					if (seq) mix[i][k]+=x*level;
-					else tracks[c.track][i][k]+=x*level;
-				}
+				for (int k=0;k<nc;k++) to[i][k]+=note*level[i];
 			}
 		}
 		for (int id=0;id<s->tracks;id++) {
 			const struct strip *m=s->mixer+id;
 			if (m->mute || (solo && !m->solo)) continue;
+			/* What automation does not move is worked out here, once for all of these frames. */
+			unsigned moving=s->length?m->enabled:0;
+			double volume=100*.01,pan=(m->pan+100)*.5*.02-1,cutoff=s->sequence[id].cutoff,pole=0,amount[SLOTS];
+			if (cutoff) pole=1-exp(-2*M_PI*18000*exp(-5*cutoff*.01)/rate);
+			int used[SLOTS],units=0;
+			for (int j=0;j<SLOTS;j++) if (m->chain[j].kind && !m->chain[j].bypass) { used[units++]=j; amount[j]=m->chain[j].amount; }
+			int sends=(m->send || moving&(1u<<16)?1:0)|(m->room || moving&(1u<<17)?2:0);
+			returns|=sends;
+			double peak=0;
 			for (int i=0;i<n;i++) {
 				Frame at=pos+i;
-				double volume=automate(m,0,at,s->length,100)*.01;
-				double pan=automate(m,1,at,s->length,(m->pan+100)*.5)*.02-1;
-				double cutoff=automate(m,10,at,s->length,s->sequence[id].cutoff);
+				if (moving&(1u<<0)) volume=automate(m,0,at,s->length,100)*.01;
+				if (moving&(1u<<1)) pan=automate(m,1,at,s->length,(m->pan+100)*.5)*.02-1;
+				if (moving&(1u<<10)) {
+					cutoff=automate(m,10,at,s->length,s->sequence[id].cutoff);
+					pole=1-exp(-2*M_PI*18000*exp(-5*cutoff*.01)/rate);
+				}
+				double time=units?(double)at/rate:0;
 				for (int ch=0;ch<nc;ch++) {
 					double x=tracks[id][i][ch];
-					if (cutoff) {
-						filter[id][ch]+=(x-filter[id][ch])*(1-exp(-2*M_PI*18000*exp(-5*cutoff*.01)/rate));
-						x=filter[id][ch];
-					}
-					for (int j=0;j<SLOTS;j++) {
-						const struct unit *u=m->chain+j;
-						if (u->kind && !u->bypass)
-							x=insert_sample(&processors[id][j],u->kind,ch,nc,x,
-							                automate(m,2+j,at,s->length,u->amount),(double)at/rate,rate,size);
+					if (cutoff) x=filter[id][ch]+=(x-filter[id][ch])*pole;
+					for (int u=0;u<units;u++) {
+						int j=used[u];
+						if (!ch && moving&(1u<<(2+j))) amount[j]=automate(m,2+j,at,s->length,m->chain[j].amount);
+						x=insert_sample(&processors[id][j],m->chain[j].kind,ch,nc,x,amount[j],time,rate,size);
 					}
 					x*=volume;
-					if (nc==2) x*=1-fmax(0,ch?-pan:pan);
+					if (nc==2) x*=1-most(0,ch?-pan:pan);
 					mix[i][ch]+=x;
-					if (a->level && fabs(x)>peaks[id]) peaks[id]=fabs(x);
-					if (delay) {
-						send[i][ch]+=x*automate(m,16,at,s->length,m->send)*.01;
-						room[i][ch]+=x*automate(m,17,at,s->length,m->room)*.01;
-					}
+					if (fabs(x)>peak) peak=fabs(x);
+					if (sends&1) send[i][ch]+=x*automate(m,16,at,s->length,m->send)*.01;
+					if (sends&2) room[i][ch]+=x*automate(m,17,at,s->length,m->room)*.01;
 				}
 			}
+			peaks[id]=peak;
 		}
 		if (a->level) for (int i=0;i<s->tracks;i++) a->level(i,(int)fmin(100,peaks[i]*100));
 		double master=db(s->master), echo=db(s->returns[0]),reverb=db(s->returns[1]);
-		for (int i=0;i<n;i++) for (int ch=0;ch<nc;ch++) {
-			if (delay) {
-				int p=2*((head+i)%size)+ch;
+		if (returns) {                               /* (until then all of the delay's memory is 0) */
+			double *space=delay+2*size;
+			static const int taps[]={29,43,61,79};
+			for (int i=0,h=head;i<n;i++,h=h+1==size?0:h+1) for (int ch=0;ch<nc;ch++) {
+				int p=2*h+ch;
 				mix[i][ch]+=delay[p]*echo;
 				delay[p]=send[i][ch]+delay[p]*0.35;
-				double *space=delay+2*size;
 				double wet=0;
-				static const int taps[]={29,43,61,79};
 				for (int t=0;t<4;t++) {
-					int offset=rate*(taps[t]+ch*2)/1000;
-					wet+=space[2*((head+i+size-offset)%size)+ch]*0.25;
+					int from=h-rate*(taps[t]+ch*2)/1000;
+					wet+=space[2*(from<0?from+size:from)+ch]*0.25;
 				}
 				space[p]=room[i][ch]+0.65*wet;
 				mix[i][ch]+=wet*reverb;
 			}
-			mix[i][ch]*=master;
-			if (a->click) mix[i][ch]+=click_sample(pos+i,rate,s->bpm,bar_beats(s));
-			if (floating) continue;
-			uint32_t x=(int32_t)llround(fmin(2147483647.,fmax(-2147483648.,mix[i][ch]*2147483648.)));
-			for (int k=0;k<bytes;k++) buf[(i*nc+ch)*bytes+k]=x>>(32-8*bytes+k*8);
+		}
+		for (int i=0;i<n;i++) {
+			double click=a->click?click_sample(pos+i,rate,s->bpm,bar_beats(s)):0;
+			for (int ch=0;ch<nc;ch++) {
+				double x=mix[i][ch]*=master;
+				if (click) x=mix[i][ch]+=click;
+				if (floating) continue;
+				uint32_t v=(int32_t)nearest(least(2147483647.,most(-2147483648.,x*2147483648.)));
+				for (int k=0;k<bytes;k++) buf[(i*nc+ch)*bytes+k]=v>>(32-8*bytes+k*8);
+			}
 		}
 		head=(head+n)%size;
 		if (floating && nc==1) for (int i=1;i<n;i++) mix[i/2][i%2]=mix[i][0];

@@ -242,7 +242,7 @@ vapps/vmedia.o: ../audio/lame.h
 vapps/vmedia: ../audio/libmp3lame.a
 endif
 endif
-vapps/vmedia.o: vapps/guitar_pick.h vapps/studio_wave.h vapps/guitar_live.h vapps/guitar_panel.h vapps/guitar.h vapps/studio_mp3.h vapps/studio_loops.h vapps/studio_bank.h
+vapps/vmedia.o: vapps/guitar_pick.h vapps/studio_undo.h vapps/studio_wave.h vapps/guitar_live.h vapps/guitar_panel.h vapps/guitar.h vapps/studio_mp3.h vapps/studio_loops.h vapps/studio_bank.h
 vapps/snip.o: vapps/rec_sound.h vapps/rec_video.h vapps/rec_mp4.h vapps/rec_flac.h
 vapps/rec_sound.o: vapps/rec_sound.c vapps/rec_sound.h $(VAUDIODIR)/vaudio/proto.h
 	$(CC) $(CPPFLAGS) -I$(VAUDIODIR) $(CFLAGS) $(WARN) -c -o $@ $<

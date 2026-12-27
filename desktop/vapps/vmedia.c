@@ -1,6 +1,7 @@
 /* V-Media. One document per window. Playback and microphone input use ALSA. */
 #define _GNU_SOURCE
 #include "vui.h"
+#include "vk_page.h"
 #include "studio_io.h"
 #include "studio_loops.h"
 #include "music_audio.h"
@@ -20,7 +21,8 @@
 static struct vui ui;
 static struct session session;
 #define src DOC.format              /* (the audio threads have their own copy of the song: frozen) */
-static struct song history[129], frozen;
+#include "studio_undo.h"
+static struct song frozen;
 static struct arrangement arrangement;
 enum { EFFECTS, MIXER, BEATS, ROLL, AUTOMATION, SIMPLE, WAVE, RACK, CURVES };
 static int dock_size, resizing, last_hit=-1, last_x,last_y, context_clip=-1;
@@ -97,7 +99,6 @@ static struct source take;
 static atomic_int meter;
 static int knob=-1;
 static int index_now, last, saved;
-#define DOC history[index_now]
 static Frame left, right, anchor;
 /* What a press on a clip holds. */
 enum { BODY, FADE_A, FADE_B, EDGE_A, EDGE_B };
@@ -156,10 +157,12 @@ static Frame notified;
 /* Publish mixer and sequencer changes at block boundaries. Audio never reads UI history. */
 static pthread_mutex_t mix_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct song pending_mix;
+static int mix_news;                             /* pending_mix changed since it was read */
 static void read_mix(struct song *s)
 {
 	pthread_mutex_lock(&mix_lock);
-	*s=pending_mix;
+	if (mix_news) *s=pending_mix;
+	mix_news=0;
 	arrangement.click=metronome;
 	pthread_mutex_unlock(&mix_lock);
 }
@@ -168,6 +171,7 @@ static void send_mix(void)
 {
 	pthread_mutex_lock(&mix_lock);
 	pending_mix=DOC;
+	mix_news=1;
 	pthread_mutex_unlock(&mix_lock);
 }
 
@@ -182,10 +186,12 @@ static void refresh(void)
 static int listen_pcm(void *ctx, const unsigned char *buf, int n)
 {
 	int32_t samples[2048];
-	for (int i=0; i<n*frozen.format.channels; i++,buf+=frozen.format.bits/8) samples[i]=sample32(buf,frozen.format.bits);
-	double peak=0;
-	for (int i=0;i<n*frozen.format.channels;i++) peak=fmax(peak,fabs(samples[i]/2147483648.));
-	int value=(int)round(100*peak),old=meter;
+	int count=n*frozen.format.channels;
+	if (frozen.format.bits==16) for (int i=0;i<count;i++) samples[i]=(int32_t)((uint32_t)(buf[2*i]|buf[2*i+1]<<8)<<16);
+	else for (int i=0;i<count;i++,buf+=frozen.format.bits/8) samples[i]=sample32(buf,frozen.format.bits);
+	int most=0,least=0;
+	for (int i=0;i<count;i++) { most=samples[i]>most?samples[i]:most; least=samples[i]<least?samples[i]:least; }
+	int value=(int)round(100*fmax(most,-(double)least)/2147483648.),old=meter;
 	while (old<value && !atomic_compare_exchange_weak(&meter,&old,value)) {}
 	for (int pos=0; pos<n;) {
 		if (cancel) return 0;
@@ -218,17 +224,11 @@ static void stop_preview(void);
 static void sweep(void)
 {
 	if (job!=IDLE || saving) return;                /* (an audio thread may still read it: later) */
-	char used[SOURCES]={0};
-	if (has_copy && copy_audio) used[clipboard.source]=1;
-	for (int h=0;h<=last;h++) {
-		const struct song *s=history+h;
-		for (int i=0;i<s->tracks;i++) {
-			if (!s->sequence[i].instrument) used[s->own[i]]=1;
-			for (int k=0;k<PADS;k++) if (s->sequence[i].pad_sound[k]>PADS) used[s->sequence[i].pad_sound[k]-PADS-1]=1;
-		}
-		for (int i=0;i<s->n;i++) if (!s->sequence[s->clips[i].track].instrument) used[s->clips[i].source]=1;
-	}
-	for (int i=0;i<SOURCES;i++) if (session.sources[i].fd>=0 && !used[i]) {
+	uint64_t used[(SOURCES+63)/64]={0};
+	if (has_copy && copy_audio) used[clipboard.source/64]|=1ull<<clipboard.source%64;
+	needs(&DOC,used);
+	for (int h=0;h<=last;h++) for (unsigned k=0;h!=index_now && k<sizeof used/sizeof *used;k++) used[k]|=undo_steps[h].sources[k];
+	for (int i=0;i<SOURCES;i++) if (session.sources[i].fd>=0 && !(used[i/64]>>i%64&1)) {
 		stop_preview();
 		forget_wave(session.sources+i);
 		release_source(&session,i);
@@ -239,12 +239,15 @@ static int checkpoint(void)
 {
 	message[0]=0;
 	dirty=1;
-	if (index_now==128) {
-		memmove(history,history+1,128*sizeof *history);
+	if (index_now==STEPS_BACK) {
+		step_drop(undo_steps);
+		memmove(undo_steps,undo_steps+1,STEPS_BACK*sizeof *undo_steps);
+		memset(undo_steps+STEPS_BACK,0,sizeof *undo_steps);
 		index_now--; if (saved>=0) saved--;
 	}
 	if (saved>index_now) saved=-1;
-	history[index_now+1]=DOC;
+	step_keep(index_now);
+	while (last>index_now) step_drop(undo_steps+last--);
 	last=++index_now;
 	sweep();
 	return 1;
@@ -972,8 +975,8 @@ static int track_clips(const struct song *s,int track)
 	return n;
 }
 
-/* What the window keeps for each row goes with it when rows move, come or go. `before`: the song before that. */
-static void follow_rows(const struct song *before)
+/* What the window keeps for each row goes with it when rows move, come or go. `before`: the step before that. */
+static void follow_rows(const struct step *before)
 {
 	int old[TRACKS],key=before->key[selected];
 	memcpy(old,advanced_track,sizeof old);
@@ -990,7 +993,7 @@ static void shift_row(int row,int to)
 	if (!move_row(&next,row,to)) return;
 	checkpoint();
 	DOC=next;
-	follow_rows(history+index_now-1);
+	follow_rows(undo_steps+index_now-1);
 	fit();
 }
 
@@ -1004,7 +1007,7 @@ static void new_row(int j)
 	DOC.clips[j].track=row;
 	memcpy(DOC.title[row],c.title,sizeof c.title);
 	move_row(&DOC,row,c.track+1);
-	follow_rows(history+index_now-1);
+	follow_rows(undo_steps+index_now-1);
 	selected=c.track+1;
 	fit();
 	picked=j;
@@ -1092,7 +1095,8 @@ static void read_file(const char *path)
 			stop_preview();
 			release_sources(&session);
 			session=opened;
-			index_now=last=saved=has_copy=0;
+			while (last) step_drop(undo_steps+last--);
+			index_now=saved=has_copy=0;
 			DOC=song;
 			expand_patterns();
 			pitch_base=DOC.sequence[0].octave>1?0:DOC.sequence[0].instrument==BASS_TRACK?12:36;
@@ -1356,7 +1360,7 @@ static void copy_region(int cut)
 static int can_step(int to)
 {
 	if (to<0 || to>last) return 0;
-	return job==IDLE || (job==PLAY && history[to].tracks && history[to].format.rate==frozen.format.rate);
+	return job==IDLE || (job==PLAY && undo_steps[to].tracks && undo_steps[to].rate==frozen.format.rate);
 }
 
 static void step_history(int to)
@@ -1364,7 +1368,9 @@ static void step_history(int to)
 	if (!can_step(to)) return;
 	struct effects old=FX;
 	int bpm=DOC.bpm,beats=DOC.beats;
-	const struct song *before=history+index_now;
+	const struct step *before=undo_steps+index_now;
+	step_keep(index_now);
+	step_fetch(to);
 	index_now=to; dirty=1;
 	follow_rows(before);
 	publish_fx();
@@ -1817,7 +1823,7 @@ static void place_loop(int id,Frame at)
 		strcpy(c->title,p->title);
 		DOC.b=at+c->len; extent(&DOC); fit();
 	}
-	if (index_now && page==MAIN) { history[index_now-1].a=a; history[index_now-1].b=b; }
+	if (index_now && page==MAIN) step_select(index_now-1,a,b);
 }
 
 static int view_width(void) { return (ui.win->w/ui.win->scale-TRACK_X-TRACK_END)*ui.win->scale; }
@@ -2366,26 +2372,40 @@ static void pattern_preview(struct clip c,int x,int y,int width,int height,int t
 		high=64-__builtin_clzll(notes);
 		if (high-low<6) { low-=(6-high+low)/2; high=low+6; }
 	}
-	for (int i=0;i<width;i+=s) {
-		Frame pos=start+(Frame)((long double)i*(right-left)/total);
-		double f;
-		int k=sequence_step(&DOC,&c,pos,src.rate,&f);
-		if (f>0.84 && (k%PATTERN_STEPS+1>=pattern_steps(&DOC,seq,k/PATTERN_STEPS) || !seq->ties[k+1])) continue;
-		for (uint64_t notes=seq->steps[k];notes;notes&=notes-1) {
-			int bit=__builtin_ctzll(notes);
-			int row=(height-6*s)/(high-low);
-			int thickness=fmin(9*s,fmax(2*s,row*.65));
-			int offset=(int)((high-.5-bit)*(height-6*s)/(high-low));
-			vk_rrect(ui.cv,x+i,y+3*s+offset-thickness/2,s,thickness,0,C_TEXT);
+	int row=(height-6*s)/(high-low),thickness=fmin(9*s,fmax(2*s,row*.65)),since[64];
+	uint64_t on=0;                               /* the notes that sound at this column, each since its own */
+	for (int i=0;;i+=s) {
+		uint64_t notes=0;
+		if (i<width) {
+			Frame pos=start+(Frame)((long double)i*(right-left)/total);
+			double f;
+			int k=sequence_step(&DOC,&c,pos,src.rate,&f);
+			if (!(f>0.84 && (k%PATTERN_STEPS+1>=pattern_steps(&DOC,seq,k/PATTERN_STEPS) || !seq->ties[k+1]))) notes=seq->steps[k];
 		}
+		for (uint64_t end=on&~notes;end;end&=end-1) {
+			int bit=__builtin_ctzll(end),offset=(int)((high-.5-bit)*(height-6*s)/(high-low));
+			vk_rrect(ui.cv,x+since[bit],y+3*s+offset-thickness/2,i-since[bit],thickness,0,C_TEXT);
+		}
+		for (uint64_t begin=notes&~on;begin;begin&=begin-1) since[__builtin_ctzll(begin)]=i;
+		on=notes;
+		if (i>=width) break;
 	}
 }
 
 /* What changes by itself while the song plays: the playhead, the meters and the position. A picture of only those is drawn
    over the last one (until 2026-12-22 each step drew the whole window, twelve times a second). */
 static struct meter_box { struct vui_rect r; const int *level; uint32_t under; } meters[32];
-static int meter_count,parts_ok,grid_step=-1,cpu_x,cpu_y;
-static struct { uint32_t *pix; size_t room; int x,y,w,h; } under;     /* what the playhead covers */
+static int meter_count,parts_ok,grid_step=-1,cpu_x,cpu_y,shown_cpu;
+static struct { int height,alone; } head;       /* the playhead of the last picture; alone: moving_parts draws only it */
+
+/* Where the sound is in this picture (the worker goes on meanwhile, and a picture's drawing is run more than once). */
+static Frame sound_at(void)
+{
+	static long long picture;
+	static Frame at;
+	if (picture!=vwin_picture_ms()) { picture=vwin_picture_ms(); at=position; shown_cpu=cpu_usage; }
+	return at;
+}
 
 static void meter_bars(struct vui_rect r,int peak)
 {
@@ -2409,16 +2429,8 @@ static void level_meter(int x,int y,int width,int height,const int *level,uint32
 static void playhead(int x,int y,int height)
 {
 	int s=ui.s;
-	under.w=0;
 	if (x-5*s<0 || x+6*s>ui.cv->w || y<0 || y+height>ui.cv->h) return;
-	size_t need=(size_t)11*s*height;
-	if (need>under.room) {
-		uint32_t *p=realloc(under.pix,need*4);
-		if (!p) return;
-		under.pix=p; under.room=need;
-	}
-	under.x=x-5*s; under.y=y; under.w=11*s; under.h=height;
-	for (int i=0;i<height;i++) memcpy(under.pix+(size_t)i*under.w,vk_row(ui.cv,y+i)+under.x,under.w*4);
+	if (!ui.cv->page && head.alone>=0) vwin_cover(ui.win,x-5*s,y,11*s,height);
 	vk_rrect(ui.cv,x,y+4*s,s,height-4*s,0,C_TEXT);
 	vk_rrect(ui.cv,x-5*s,y,11*s,7*s,2*s,C_TEXT);
 }
@@ -2436,7 +2448,7 @@ static void position_text(int w)
 {
 	int x=transport_x(w);
 	char t[64];
-	Frame p=job==PLAY || job==RECORD?position:DOC.a;
+	Frame p=job==PLAY || job==RECORD?sound_at():DOC.a;
 	Frame ticks=p*DOC.bpm/(src.rate*15);
 	int beats=bar_beats(&DOC);
 	snprintf(t,sizeof t,"%lld . %d . %d",(long long)(ticks/4/beats+1),(int)(ticks/4%beats)+1,(int)(ticks%4)+1);
@@ -2446,27 +2458,20 @@ static void position_text(int w)
 static void cpu_text(void)
 {
 	char t[32];
-	snprintf(t,sizeof t,"DSP CPU %d%%",(int)cpu_usage);
+	snprintf(t,sizeof t,"DSP CPU %d%%",shown_cpu);
 	label(cpu_x,cpu_y,114,t,14,C_TEXT2);
 }
 
 static int moving_parts(struct vwin *w,struct vk_canvas *cv)
 {
-	if (!parts_ok || job!=PLAY || page!=MAIN || saving || dragging || playing_step()!=grid_step) return 0;
+	int alone=head.alone;
+	head.alone=0;
+	if (!alone && (!parts_ok || job!=PLAY || page!=MAIN || saving || dragging || playing_step()!=grid_step)) return 0;
 	int s=ui.s,width=view_width(),W=w->w/s;
 	ui.cv=cv;
-	/* the playhead: what it covered comes back, then it covers the new place */
-	Frame p=position;
-	if (under.w) {
-		for (int i=0;i<under.h;i++) memcpy(vk_row(cv,under.y+i)+under.x,under.pix+(size_t)i*under.w,under.w*4);
-		vwin_touched_box(w,under.x,under.y,under.w,under.h);
-	}
-	int height=under.h;
-	under.w=0;
-	if (p>=left && p<=right && height) {
-		playhead(TRACK_X*s+pixel(p,width),(CLIP-10)*s,height);
-		vwin_touched_box(w,under.x,under.y,under.w,under.h);
-	}
+	Frame p=sound_at();
+	if (p>=left && p<=right && head.height) playhead(TRACK_X*s+pixel(p,width),(CLIP-10)*s,head.height);
+	if (alone) return 1;
 	for (int i=0;i<meter_count;i++) {
 		struct vui_rect r=meters[i].r;
 		vk_rrect(cv,r.x,r.y,r.w,r.h,0,meters[i].under);
@@ -2740,7 +2745,7 @@ static void waveform(int w,int h)
 	if (job==RECORD && used<rows) {
 		label(16,CLIP+used*lane,180,"Recording",15,C_DANGER);
 		int start=pixel(from<left?left:from,width);
-		Frame end=position;
+		Frame end=sound_at();
 		int finish=pixel(end>right?right:end<left?left:end,width);
 		if (finish>start) vk_rrect(ui.cv,x+start,(CLIP+used*lane)*s,finish-start,(lane-6)*s,5*s,C_DANGER);
 	}
@@ -2752,13 +2757,16 @@ static void waveform(int w,int h)
 		if (id>=lane0 && id<lane0+rows)
 			for (int i=0;i<lane*s-3*s;i+=7*s) vk_rrect(ui.cv,cut,top+i,2*s,4*s,0,C_TEXT);
 	}
-	Frame p=position;
+	Frame p=sound_at();
 	if (height>(used*lane)*s && job!=RECORD) height=used*lane*s;
 	if (height>(h-footer(h)-CLIP-4)*s) height=(h-footer(h)-CLIP-4)*s;    /* (the edge of the dock below is not its) */
 	int cursor=x+((job==PLAY || job==RECORD)?pixel(p>right?right:p<left?left:p,width):DOC.a<left || DOC.a>right?-1-x:a);
-	/* While it plays, the playhead is only where the sound is, and its height is kept for the pictures of moving_parts. */
+	/* While it plays, the playhead is only where the sound is, and moving_parts puts it on top of the picture. */
+	head.height=height+10*s;
+	if (job==PLAY && page==MAIN && !saving && !dragging) { head.alone=1; vwin_on_top(ui.win); return; }
+	head.alone=-1;                               /* (it is a part of this picture) */
 	if (cursor>=x && cursor<=x+width && (job!=PLAY || (p>=left && p<=right))) playhead(cursor,(CLIP-10)*s,height+10*s);
-	else { under.w=0; under.h=height+10*s; }
+	head.alone=0;
 }
 
 static void change_fx(int id,int value)
@@ -3333,7 +3341,7 @@ static void patch_browser(int w,int h)
 static int playing_step(void)
 {
 	if (job!=PLAY || collapsed || (panel!=BEATS && panel!=ROLL && panel!=AUTOMATION)) return -1;
-	Frame p=position;
+	Frame p=sound_at();
 	int j=clip_at(p);
 	if (track_sequence() && j>=0 && panel!=AUTOMATION) {
 		struct clip c=DOC.clips[j];
@@ -3699,7 +3707,7 @@ static void edit_track(int duplicate)
 	} else {
 		checkpoint();
 		remove_row(&DOC,&session,id);
-		follow_rows(history+index_now-1);
+		follow_rows(undo_steps+index_now-1);
 	}
 	fit();
 	if (duplicate) open_sound(selected);
@@ -4214,7 +4222,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	if (page==GUITAR) guitar_panel(W,H);
 	else if (job==RECORD && !DOC.tracks) {
 		label(28,100,W-56,"Recording microphone",20,C_TEXT);
-		snprintf(line,sizeof line,"%.2f seconds",(double)(position-from)/(DOC.tracks?src.rate:48000));
+		snprintf(line,sizeof line,"%.2f seconds",(double)(sound_at()-from)/(DOC.tracks?src.rate:48000));
 		label(28,150,W-56,line,18,C_LIGHT);
 		if (DOC.tracks) label(28,260,W-56,"Backing plays at source speed without master effects.",14,C_TEXT2);
 		if (button(28,210,160,"Stop recording",2,1)) record();
@@ -4331,6 +4339,7 @@ int main(int argc,char **argv)
 	struct vwin *w=vwin_create("V-Media","vmedia",LOOK_WIDTH(560),560,880,540,&ops,NULL);
 	if (!w || pipe(done) || vwin_watch_fd(w,done[0],finished,NULL)) return 1;
 	vui_init(&ui,w);
+	vwin_page(w);
 	ui.caret_still=1;
 	empty_session(&session);
 	snprintf(folder,sizeof folder,"%s/Downloads",getenv("HOME")?getenv("HOME"):"/home/app");

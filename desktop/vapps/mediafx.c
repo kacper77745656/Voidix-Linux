@@ -51,7 +51,7 @@ struct chain {
 	AVFrame *frame;
 	double low[2], high[2], envelope;
 	float *ring;
-	int size, head;
+	int size, head, still;                       /* still: the delays have not been running */
 	struct stretch *stretch;
 	uint32_t noise;
 };
@@ -76,19 +76,20 @@ static int encode(void *ctx,const double *samples,int count)
 	const struct source *s=c->r.s;
 	int channels=s->channels;
 	unsigned char buf[8192];
-	for (int i=0;i<count;i++) {
-		for (int ch=0;ch<channels;ch++) {
-			int shift=32-s->bits;
-			double value=ldexp(samples[i*channels+ch],s->bits-1);
-			if (shift && !c->r.tempo_ratio && value!=trunc(value)) {
-				double a=uniform(c);
-				value+=a-uniform(c);
-			}
-			double limit=ldexp(1,s->bits-1);
-			uint32_t pcm=(uint32_t)(int32_t)llround(fmin(limit-1,fmax(-limit,value)))<<shift;
-			for (int k=0;k<s->bits/8;k++)
-				buf[i*s->stride+ch*s->bits/8+k]=pcm>>(32-s->bits+8*k);
+	int shift=32-s->bits,bytes=s->bits/8,soft=shift && !c->r.tempo_ratio;
+	double limit=(double)(1u<<(s->bits-1));
+	for (int i=0;i<count*channels;i++) {
+		double value=samples[i]*limit;
+		value=value<-1e15?-1e15:value>1e15?1e15:value;   /* (what follows makes a whole number of it) */
+		if (soft && value!=(double)(int64_t)value) {
+			double a=uniform(c);
+			value+=a-uniform(c);
 		}
+		value=value<-limit?-limit:value>limit-1?limit-1:value;
+		uint32_t pcm=(uint32_t)(int32_t)(int64_t)(value+(value<0?-0.49999999999999994:0.49999999999999994));
+		unsigned char *to=buf+i*bytes;
+		if (bytes==2) { to[0]=pcm; to[1]=pcm>>8; }
+		else for (int k=0;k<bytes;k++) to[k]=pcm>>(8*k);
 	}
 	return c->sink(c->out,buf,count);
 }
@@ -108,59 +109,89 @@ static int mix(struct chain *c,const double *samples,int count)
 	double wet=v[WET]*0.01, echo=v[ECHO]*0.01;
 	int delay=rate*v[DELAY]/1000;
 	Frame in=(Frame)rate*v[FADE_IN]/1000, out=(Frame)rate*v[FADE_OUT]/1000;
-	double processed[2048];
+	double x[2048];
 	if (count>c->total-c->written) count=c->total-c->written;
-	for (int i=0;i<count;i++) {
-		Frame t=c->offset+c->written+i;
-		double amp=gain;
-		if (in && t<in) amp*=(double)t/in;
-		if (out && c->length-t<=out) amp*=fmax(0.,(double)(c->length-1-t)/out);
-		double x[2]={0};
-		if (samples) for (int ch=0;ch<channels;ch++) x[ch]=*samples++;
-		for (int k=0;k<4;k++) {
-			int group=c->r.fx.order[k];
-			if (group==4) {
-				double peak=fmax(fabs(x[0]),fabs(x[1]));
-				c->envelope+=(peak-c->envelope)*(peak>c->envelope?attack:release);
-				if (slope && c->envelope>threshold) {
-					double reduction=pow(threshold/c->envelope,slope);
-					x[0]*=reduction; x[1]*=reduction;
-				}
-				continue;
+	if (samples) memcpy(x,samples,count*channels*sizeof *x);
+	else memset(x,0,count*channels*sizeof *x);
+	/* One group after the other over all of these frames: none looks at what another one keeps. */
+	for (int k=0;k<4;k++) switch (c->r.fx.order[k]) {
+	case 1:
+		for (int i=0;i<count;i++) {
+			Frame t=c->offset+c->written+i;
+			double amp=gain;
+			if (in && t<in) amp*=(double)t/in;
+			if (out && c->length-t<=out) amp*=fmax(0.,(double)(c->length-1-t)/out);
+			for (int ch=0;ch<channels;ch++) x[i*channels+ch]*=amp;
+		}
+		if (channels==2 && v[PAN]) for (int ch=0;ch<2;ch++) {
+			double side=1-fmax(0,(ch?-1:1)*v[PAN]*0.01);
+			for (int i=0;i<count;i++) x[2*i+ch]*=side;
+		}
+		break;
+	case 2:
+		for (int ch=0;ch<channels;ch++) {
+			double low=c->low[ch],high=c->high[ch];
+			for (int i=0;i<count;i++) {
+				double *p=x+i*channels+ch,was=*p;
+				low+=l*(was-low);
+				high+=h*(was-high);
+				if (v[ADVANCED]) *p=equalize(c->bands,ch,was);
+				else *p=was*mid+low*(bass-mid)+(was-high)*(treble-mid);
 			}
-			for (int ch=0;ch<channels;ch++) {
-				if (group==1) {
-					x[ch]*=amp;
-					if (channels==2) x[ch]*=1-fmax(0,(ch?-1:1)*v[PAN]*0.01);
-				} else if (group==2) {
-					c->low[ch]+=l*(x[ch]-c->low[ch]);
-					c->high[ch]+=h*(x[ch]-c->high[ch]);
-					if (v[ADVANCED]) x[ch]=equalize(c->bands,ch,x[ch]);
-					else x[ch]=x[ch]*mid+c->low[ch]*(bass-mid)+(x[ch]-c->high[ch])*(treble-mid);
-				} else if (group==3) {
-					/* Four unequal feedback delays per channel, plus a separate echo. */
-					float *ring=c->ring+ch*c->size*5;
-					double room=0;
-					for (int j=0;j<4;j++,ring+=c->size) {
-						static const int ms[]={29,37,43,53};
-						int tap=1+rate*(ms[j]+2*ch)/1000;
-						double prev=ring[(c->head+c->size-tap)%c->size];
-						ring[c->head]=x[ch]+prev*v[DECAY]*0.01;
-						room+=prev;
-					}
-					double repeat=ring[(c->head+c->size-delay)%c->size];
-					ring[c->head]=x[ch]+repeat*0.35;
-					x[ch]=x[ch]*(1-wet)+wet*room*0.25+echo*repeat;
+			c->low[ch]=low; c->high[ch]=high;
+		}
+		break;
+	case 3:
+		/* Four unequal feedback delays per channel, plus a separate echo. Nothing of them is heard: they rest. */
+		if (!v[WET] && !v[ECHO]) { c->still=1; break; }
+		if (c->still) memset(c->ring,0,c->size*5*channels*sizeof(float));
+		c->still=0;
+		for (int ch=0;ch<channels;ch++) {
+			float *ring=c->ring+ch*c->size*5;
+			double room[1024]={0};
+			for (int j=0;j<4;j++,ring+=c->size) {
+				static const int ms[]={29,37,43,53};
+				int at=c->head,from=at-(1+rate*(ms[j]+2*ch)/1000);
+				if (from<0) from+=c->size;
+				for (int i=0;i<count;i++) {
+					double prev=ring[from];
+					ring[at]=x[i*channels+ch]+prev*v[DECAY]*0.01;
+					room[i]+=prev;
+					if (++at==c->size) at=0;
+					if (++from==c->size) from=0;
 				}
+			}
+			int at=c->head,from=at-delay;
+			if (from<0) from+=c->size;
+			for (int i=0;i<count;i++) {
+				double *p=x+i*channels+ch,repeat=ring[from];
+				ring[at]=*p+repeat*0.35;
+				*p=*p*(1-wet)+wet*room[i]*0.25+echo*repeat;
+				if (++at==c->size) at=0;
+				if (++from==c->size) from=0;
 			}
 		}
-		for (int ch=0;ch<channels;ch++) processed[i*channels+ch]=x[ch];
-		c->head=(c->head+1)%c->size;
+		break;
+	case 4: {
+		double level=c->envelope;
+		for (int i=0;i<count;i++) {
+			double *p=x+i*channels,peak=fabs(p[0]);
+			if (channels==2 && fabs(p[1])>peak) peak=fabs(p[1]);
+			level+=(peak-level)*(peak>level?attack:release);
+			if (slope && level>threshold) {
+				double reduction=pow(threshold/level,slope);
+				for (int ch=0;ch<channels;ch++) p[ch]*=reduction;
+			}
+		}
+		c->envelope=level;
+		break;
 	}
+	}
+	c->head=(c->head+count)%c->size;
 	c->written+=count;
 	if (!count) return 1;
-	if (c->stretch) return stretch_output(c->stretch,processed,count,encode,c);
-	return encode(c,processed,count);
+	if (c->stretch) return stretch_output(c->stretch,x,count,encode,c);
+	return encode(c,x,count);
 }
 
 static int rendered(void *context,float *samples,int count)
@@ -192,9 +223,13 @@ static int feed(void *ctx,const unsigned char *buf,int n)
 	if (c->r.cancelled && c->r.cancelled()) return 0;
 	double raw[2048];
 	float block[2048];
-	if (buf && c->r.floating) memcpy(raw,buf,n*s->channels*sizeof(double));
+	int direct=!c->graph && !c->stretch;
+	if (buf && c->r.floating) {
+		if (direct) return mix(c,(const double *)(const void *)buf,n);
+		memcpy(raw,buf,n*s->channels*sizeof(double));
+	} else if (buf && s->bits==16) for (int i=0;i<n*s->channels;i++) raw[i]=(int16_t)(buf[2*i]|buf[2*i+1]<<8)/32768.;
 	else for (int i=0;i<n*s->channels;i++) raw[i]=buf?sample32(buf+i*(s->bits/8),s->bits)/2147483648.:0;
-	if (!c->graph && !c->stretch) return mix(c,raw,n);
+	if (direct) return mix(c,raw,n);
 	for (int i=0;i<n*s->channels;i++) block[i]=raw[i];
 	if (!c->graph) return stretch_play(c->stretch,block,n,rendered,c);
 	AVFrame *f=c->frame;

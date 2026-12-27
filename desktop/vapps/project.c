@@ -59,14 +59,50 @@ int cache_hit(struct session *d,int id)
 	return 1;
 }
 
-struct io { int fd,writing; };
-static int data(struct io io,void *p,size_t n)
+/* The file through a buffer: a song has some ten thousand fields of eight bytes, and each was a system call. */
+struct io { int fd,writing; int at,have; unsigned char buf[16384]; };
+static int put_out(struct io *io)
 {
-	return (io.writing?write(io.fd,p,n):read(io.fd,p,n))==(ssize_t)n;
+	int n=io->at;
+	io->at=0;
+	return write(io->fd,io->buf,n)==n;
+}
+
+static int data(struct io *io,void *p,size_t n)
+{
+	unsigned char *b=p;
+	if (io->writing) {
+		if (io->at+n>sizeof io->buf && !put_out(io)) return 0;
+		if (n>sizeof io->buf) return write(io->fd,b,n)==(ssize_t)n;
+		memcpy(io->buf+io->at,b,n);
+		io->at+=n;
+		return 1;
+	}
+	while (n) {
+		if (io->at==io->have) {
+			ssize_t got=read(io->fd,io->buf,sizeof io->buf);
+			io->at=0;
+			io->have=got>0?got:0;
+			if (got<=0) return 0;
+		}
+		size_t k=(size_t)(io->have-io->at)<n?(size_t)(io->have-io->at):n;
+		memcpy(b,io->buf+io->at,k);
+		io->at+=k; b+=k; n-=k;
+	}
+	return 1;
+}
+
+/* Where in the file the next field is. */
+static Frame place_in(const struct io *io) { return lseek(io->fd,0,SEEK_CUR)-(io->have-io->at); }
+static int skip(struct io *io,Frame bytes)
+{
+	Frame to=place_in(io)+bytes;
+	io->at=io->have=0;
+	return lseek(io->fd,to,SEEK_SET)==to;
 }
 
 /* `count`: how many recordings the file has. */
-static int metadata(struct io io,struct song *s,int version,int *count)
+static int metadata(struct io *io,struct song *s,int version,int *count)
 {
 	static const int lo[ADVANCED]={50,-12,-99,0,-36,-100,0,0,-12,-12,-12,200,0,0,30,0,-48,1,1,10};
 	static const int hi[ADVANCED]={200,12,99,1,12,100,5000,5000,12,12,12,2500,100,90,500,80,0,12,100,500};
@@ -209,14 +245,14 @@ static int metadata(struct io io,struct song *s,int version,int *count)
 		if (s->format.bits%8) return 0;
 	}
 	for (int i=0;i<s->tracks;i++) {
-		if (io.writing && version<10) break;
+		if (io->writing && version<10) break;
 		if (version<10) s->own[i]=i;
 		else if (!s->sequence[i].instrument) FIELD(s->own[i],0,*count-1);
-		if (!io.writing) s->key[i]=new_key();
+		if (!io->writing) s->key[i]=new_key();
 	}
 	for (int i=0;i<s->n;i++) {
 		struct clip *c=s->clips+i;
-		if (io.writing && version<10) break;
+		if (io->writing && version<10) break;
 		if (version<10) c->source=c->track;
 		else if (!s->sequence[c->track].instrument) FIELD(c->source,0,*count-1);
 	}
@@ -226,7 +262,7 @@ static int metadata(struct io io,struct song *s,int version,int *count)
 	return 1;
 }
 
-static int header(struct io io,struct source *src,char *name)
+static int header(struct io *io,struct source *src,char *name)
 {
 	Frame v,n=strlen(name);
 	FIELD(n,1,255);
@@ -339,10 +375,11 @@ static int save(const char *path,const struct session *d,const struct song *song
 		}
 	}
 	for (int i=0;i<s.n;i++) s.clips[i].source=s.sequence[s.clips[i].track].instrument?0:place(list,n,s.clips[i].source);
-	struct io io={open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600),1};
+	struct io io;
+	io.fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600); io.writing=1; io.at=io.have=0;
 	if (io.fd<0) return errno==EEXIST?-1:0;
 	char magic[]={'V','M',from?'E':'P',versions[version]};
-	int ok=data(io,magic,4) && metadata(io,&s,version,&n);
+	int ok=data(&io,magic,4) && metadata(&io,&s,version,&n);
 	for (int i=0;ok && i<n;i++) {
 		int id=list[i];
 		struct source src=id<0?none:d->sources[id];
@@ -351,22 +388,22 @@ static int save(const char *path,const struct session *d,const struct song *song
 		if (id<0) { src.rate=s.format.rate; src.channels=s.format.channels; src.bits=s.format.bits; }
 		if (from) {
 			int64_t in=id<0?-1:from[id];
-			ok=data(io,&in,8);
+			ok=data(&io,&in,8);
 		}
-		ok=ok && header(io,&src,name);
+		ok=ok && header(&io,&src,name);
 		if (id<0 || from) continue;
 		Frame bytes=src.frames*src.stride;
 		unsigned char buf[65536];
 		for (Frame p=0;ok && p<bytes;) {
 			int n=bytes-p>65536?65536:bytes-p;
-			ok=pread(src.fd,buf,n,src.offset+p)==n && data(io,buf,n);
+			ok=pread(src.fd,buf,n,src.offset+p)==n && data(&io,buf,n);
 			p+=n;
 		}
 		struct stat st;
 		ok=ok && !fstat(src.fd,&st) && st.st_size==src.original.st_size &&
 		   st.st_mtim.tv_sec==src.original.st_mtim.tv_sec && st.st_mtim.tv_nsec==src.original.st_mtim.tv_nsec;
 	}
-	ok=ok && !fsync(io.fd);
+	ok=ok && put_out(&io) && !fsync(io.fd);
 	if (close(io.fd)) ok=0;
 	if (!ok) unlink(path);
 	return ok;
@@ -401,7 +438,8 @@ static int fits(const struct song *s,struct session *d)
 /* `full` NULL: a project. Else the edits made to that one, whose recordings the result shares. */
 static int load(const char *path,const struct session *full,struct session *d,struct song *song)
 {
-	struct io io={open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK),0};
+	struct io io;
+	io.fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK); io.writing=io.at=io.have=0;
 	if (io.fd<0) return 0;
 	struct stat st;
 	char magic[5]={0};
@@ -409,13 +447,13 @@ static int load(const char *path,const struct session *full,struct session *d,st
 	struct session loaded;
 	int n=0,version=0;
 	empty_session(&loaded);
-	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(io,magic,4) && !memcmp(magic,full?"VME":"VMP",3);
+	int ok=!fstat(io.fd,&st) && S_ISREG(st.st_mode) && data(&io,magic,4) && !memcmp(magic,full?"VME":"VMP",3);
 	if (ok) for (version=NEWEST;version && versions[version]!=magic[3];) version--;
-	ok=version && metadata(io,&s,version,&n);
+	ok=version && metadata(&io,&s,version,&n);
 	for (int i=0;ok && i<n;i++) {
 		struct source src={.fd=-1};
 		int64_t id=-1;
-		ok=(!full || data(io,&id,8)) && header(io,&src,loaded.names[i]);
+		ok=(!full || data(&io,&id,8)) && header(&io,&src,loaded.names[i]);
 		if (!ok) break;
 		if (version<10 && !i) s.format=(struct source){.fd=-1,.rate=src.rate,.channels=src.channels,.bits=src.bits};
 		if (src.rate!=s.format.rate) { ok=0; break; }
@@ -427,10 +465,10 @@ static int load(const char *path,const struct session *full,struct session *d,st
 			src=*f;
 			src.fd=fcntl(f->fd,F_DUPFD_CLOEXEC,3);
 		} else {
-			src.offset=lseek(io.fd,0,SEEK_CUR);
+			src.offset=place_in(&io);
 			src.original=st;
 			Frame bytes=src.frames*src.stride;
-			if (src.offset<0 || bytes>st.st_size-src.offset || lseek(io.fd,bytes,SEEK_CUR)<0) { ok=0; break; }
+			if (src.offset<0 || bytes>st.st_size-src.offset || !skip(&io,bytes)) { ok=0; break; }
 			src.fd=fcntl(io.fd,F_DUPFD_CLOEXEC,3);
 		}
 		ok=src.fd>=0;
@@ -438,7 +476,7 @@ static int load(const char *path,const struct session *full,struct session *d,st
 	}
 	s.format.fd=-1;
 	s.format.stride=s.format.channels*s.format.bits/8;
-	ok=ok && fits(&s,&loaded) && lseek(io.fd,0,SEEK_CUR)==st.st_size;
+	ok=ok && fits(&s,&loaded) && place_in(&io)==st.st_size;
 	close(io.fd);
 	if (!ok) { release_sources(&loaded); return 0; }
 	*d=loaded;

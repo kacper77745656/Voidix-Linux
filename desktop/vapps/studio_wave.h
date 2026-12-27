@@ -201,12 +201,15 @@ static void wave_fill(struct vk_canvas *cv,int x,int n,const int *top,const int 
 	}
 	if (y0<vk_top(cv)) y0=vk_top(cv);
 	if (y1>vk_bottom(cv)) y1=vk_bottom(cv);
+	struct vk_clip b={x,y0,x+n,y1},k;
+	if (y0>=y1) return;
+	if (cv->page && vk_note(cv,vk_number(vk_number(n,top,n*sizeof *top),end,n*sizeof *end),b,(struct vk_clip){0},color)) return;
 	/* Eight pixels at a time: the waveform of a maximised window at scale 2 has three million of them. */
 	typedef int lane8 __attribute__((vector_size(32),aligned(4),may_alias));
 	const lane8 paint=(lane8){0}+(int)color;
-	for (int y=y0;y<y1;y++) {
+	for (int part=0;vk_next(cv,&part,b,&k);) for (int y=k.y0;y<k.y1;y++) {
 		uint32_t *row=vk_row(cv,y)+x;
-		int i=0;
+		int i=k.x0-x,n=k.x1-x;
 		for (;i+8<=n;i+=8) {
 			lane8 *to=(lane8 *)(row+i),in=(y>=*(const lane8 *)(top+i)) & (y<*(const lane8 *)(end+i));
 			*to=(*to&~in)|(paint&in);
