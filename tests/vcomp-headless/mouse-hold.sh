@@ -68,7 +68,8 @@ screen x11 <<S
 3700 quit
 S
 wl lock $T/game lock > $T/lock/app & wl confine $T/game confine > $T/confine/app & wl hint $T/game hint > $T/hint/app & wl twice $T/game twice > $T/twice/app 2>&1 &
-( sleep 1.5; wl lock $B/desktop/vtestwin/vtestwin win other 300 200 8a5a2a --secs 1.6 > /dev/null 2>&1 ) &
+# (there from about 1.6 to 3.9 s: well before "other" and "free" are asked for, and gone well before "again")
+( sleep 1.5; wl lock $B/desktop/vtestwin/vtestwin win other 300 200 8a5a2a --secs 2.3 > /dev/null 2>&1 ) &
 D=$T/x11
 python3 -I - $D/X $D/wayland-0 > $D/xw.log 2>&1 <<'P' &
 import os, socket, sys

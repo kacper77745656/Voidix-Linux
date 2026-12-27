@@ -1,8 +1,9 @@
 #!/bin/sh
-# (2026-11-15) Our apps (vwin) tell the compositor only the rows of their picture that changed. Activity runs in the headless
+# (2026-11-15) Our apps (vwin) tell the compositor only the parts of their picture that changed. Activity runs in the headless
 # compositor (GPU-texture path, as on the laptop) while the pointer moves over its lines; its Wayland messages are read:
 #   - the first picture is reported whole;
-#   - every later report is a band of rows far smaller than the window, and there are several of them (hover, the refresh).
+#   - every later picture reports parts that are together far smaller than the window, and there are several such pictures (the
+#     refresh). By area, not by height: since 2026-12-27 a report is made of tiles, and a narrow column of them may be tall.
 # The pictures themselves are checked by tests/terminal/run.sh (run it with HH_GPU_TEX=1 too): typed text, tabs and the
 # maximised window come out right with row-wise updates.
 # Usage: sh tests/vcomp-headless/app-damage.sh   (after bd.sh asan and bhh.sh plain)
@@ -26,8 +27,12 @@ wait
 grep "damage_buffer" $T/a.log | sed 's/.*damage_buffer(\(.*\))/\1/; s/,//g' > $T/dmg.txt
 first=$(head -1 $T/dmg.txt); H=$(echo $first | awk '{print $4}')
 [ -n "$H" ] && [ "$(echo $first | awk '{print $2}')" = 0 ] && ok "the first picture is reported whole ($first)" || bad "the first report: $first"
-later=$(tail -n +2 $T/dmg.txt | wc -l); big=$(tail -n +2 $T/dmg.txt | awk -v h="$H" '$4 * 4 > h' | wc -l)
-[ "$later" -ge 3 ] && [ "$big" = 0 ] && ok "$later later reports, each under a quarter of the window's $H rows (largest $(tail -n +2 $T/dmg.txt | awk '{print $4}' | sort -n | tail -1))" || bad "later reports: $later, of them large: $big"
+W=$(echo $first | awk '{print $3}')
+# for each picture after the first: the per mille of the window that its reports cover
+sed -n 's/.*damage_buffer(\(.*\))/\1/p; s/.*wl_surface#[0-9]*\.commit().*/commit/p' $T/a.log | tr -d , | awk -v all="$((${W:-1} * ${H:-1}))" '
+	$1 == "commit" { if (sum && n++) printf "%d\n", sum * 1000 / all; sum = 0; next } { sum += $3 * $4 }' > $T/pics.txt
+pics=$(wc -l < $T/pics.txt) most=$(sort -n $T/pics.txt | tail -1)
+[ "$pics" -ge 2 ] && [ "$most" -lt 250 ] && ok "$pics later pictures, each reports under a quarter of the window (at most $most per mille)" || bad "$pics later pictures, the largest reports $most per mille of the window"
 grep -q "ERROR: AddressSanitizer\|runtime error" $T/a.log && bad "sanitizer reports" || ok "no sanitizer reports"
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]
