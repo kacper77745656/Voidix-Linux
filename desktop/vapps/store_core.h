@@ -58,6 +58,7 @@ void sc_free(struct sc_app *a);
 /* All apps: the catalogue's and the others that are installed. Returns how many (*list is grown as needed). */
 int sc_load(struct sc_app **list, int *cap, int n);
 void sc_state(struct sc_app *a);                    /* reads its state file again */
+int sc_look_running(struct sc_app *list, int n);    /* which of them are open now; 1: something is different */
 struct sc_app *sc_find(struct sc_app *list, int n, const char *id);
 
 int store_command(int argc, char **argv);           /* store_job.c: `vstore COMMAND ...` */

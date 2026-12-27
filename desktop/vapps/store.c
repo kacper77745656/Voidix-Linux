@@ -132,25 +132,34 @@ static void launch(const char *id)
 
 /* ---- pictures ---------------------------------------------------------------------------------------------------------------- */
 
-static struct pic { char path[300]; int px; long long stamp; struct vk_image *im; } *pics;
+static struct pic { char path[300]; int px, seen; long long stamp; struct vk_image *im; } *pics;
 static int npics, pics_cap;
+static int loads = 1;                                 /* raised by reload(): a file is looked at once after each */
 
 static struct vk_image *picture(const char *path, int px)
 {
+	struct pic *p = NULL;
+	for (int i = 0; i < npics && !p; i++) if (pics[i].px == px && !strcmp(pics[i].path, path)) p = &pics[i];
+	if (p && p->seen == loads) return p->im;
 	struct stat st;
-	if (stat(path, &st)) return NULL;
-	long long stamp = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
-	for (int i = 0; i < npics; i++) if (pics[i].px == px && pics[i].stamp == stamp && !strcmp(pics[i].path, path)) return pics[i].im;
-	struct pic *g = vk_grow(pics, &pics_cap, npics + 1, sizeof *pics);
-	if (!g) return NULL;
-	pics = g;
-	struct pic *p = &pics[npics++];
-	*p = (struct pic){ .px = px, .stamp = stamp };
-	snprintf(p->path, sizeof p->path, "%s", path);
+	long long stamp = stat(path, &st) ? -1 : (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+	if (!p) {
+		struct pic *g = vk_grow(pics, &pics_cap, npics + 1, sizeof *pics);
+		if (!g) return NULL;
+		pics = g;
+		p = &pics[npics++];
+		*p = (struct pic){ .px = px, .stamp = -1 };
+		snprintf(p->path, sizeof p->path, "%s", path);
+	}
+	p->seen = loads;
+	if (p->stamp == stamp) return p->im;                  /* (also when it could not be read: it is not tried again) */
+	p->stamp = stamp;
+	vk_image_free(p->im);
+	p->im = NULL;
 	char err[100];
-	struct vk_image *im = vk_png_load(path, err, sizeof err);
+	struct vk_image *im = stamp < 0 ? NULL : vk_png_load(path, err, sizeof err);
 	if (im) { p->im = vk_image_scaled(im, px, px); vk_image_free(im); }
-	return p->im;                                         /* (also kept when it cannot be read: it is not tried again) */
+	return p->im;
 }
 
 static void app_icon(const struct sc_app *a, int x, int y, int size)
@@ -178,19 +187,29 @@ static const char *bytes(long long n, char *b, size_t cap)
 static int para(int x, int y, int w, const char *t, int px, uint32_t col, int weight, int max, int draw)
 {
 	int lh = px * 3 / 2, n = 0;
+	double wide = px * .5;
 	char line[600];
 	while (*t && n < max) {
-		size_t fit = 0, i = 0;
-		while (t[i] && t[i] != '\n') {                     /* word after word, as long as they fit */
-			size_t e = i;
+		size_t fit = 0, end[sizeof line / 2 + 1];
+		int k = 0, lo = 0, hi;
+		for (size_t e = 0; t[e] && t[e] != '\n';) {        /* where its words end */
 			while (t[e] == ' ') e++;
 			while (t[e] && t[e] != ' ' && t[e] != '\n') e++;
 			if (e >= sizeof line) break;
-			memcpy(line, t, e);
-			line[e] = 0;
-			if (vk_text_width(ui.font, weight, px, line) > w && fit) break;
-			fit = i = e;
+			end[k++] = e;
 		}
+		/* As many as fit, and at least one. Tried first: where the line ends if its letters are as wide as those before. */
+		for (hi = k; hi - lo > 1;) {
+			int mid = lo + 1;
+			while (mid < hi - 1 && (double)end[mid + 1] * wide <= w) mid++;
+			memcpy(line, t, end[mid]);
+			line[end[mid]] = 0;
+			int is = vk_text_width(ui.font, weight, px, line);
+			wide = (double)is / (double)end[mid];
+			if (is > w) hi = mid;
+			else lo = mid;
+		}
+		if (k) fit = end[lo];
 		if (n == max - 1 && t[fit] && t[fit] != '\n') {    /* the last line there is room for: cut off by vk_text */
 			fit = strcspn(t, "\n");
 			if (fit >= sizeof line) fit = sizeof line - 1;
@@ -608,6 +627,7 @@ static void draw(struct vwin *w, struct vk_canvas *c)
 static void reload(void)
 {
 	napps = sc_load(&apps, &apps_cap, napps);
+	loads++;
 	sc_state(&checking);
 	vwin_redraw(win);
 }
@@ -655,7 +675,8 @@ static void watch(void)
 static void on_pointer(struct vwin *w, int what, int x, int y, int button) { (void)w; vui_pointer(&ui, what, x, y, button); }
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_resized(struct vwin *w) { ui.s = w->scale; }
-static void on_focus(struct vwin *w, int has) { if (has) reload(); else vwin_redraw(w); }     /* (an app may have been opened or closed) */
+/* (An app may have been opened or closed: nothing tells us. All other changes come through changed().) */
+static void on_focus(struct vwin *w, int has) { if (has) sc_look_running(apps, napps); vwin_redraw(w); }
 static void on_timer(struct vwin *w) { if (quit_at && vwin_now_ms() >= quit_at) vwin_quit(w); }
 
 static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
@@ -686,6 +707,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Apps", "apps", LOOK_WIDTH(640), 640, 620, 440, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	watch();
 	reload();
 	for (int i = 0; at && i < PG_N; i++) if (!strcmp(at, pages[i].key)) { page = i; at = NULL; }

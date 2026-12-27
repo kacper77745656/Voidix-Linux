@@ -77,10 +77,17 @@ char *sc_read(const char *path, size_t max)
 	struct stat st;
 	if (fd < 0) return NULL;
 	if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return NULL; }
-	char *b = malloc(max + 1);
-	size_t n = 0;
+	/* As much memory as the file is long. One of /proc and /sys says 0 or 4096: more when it is full. */
+	size_t n = 0, cap = st.st_size > 0 && (size_t)st.st_size < max ? (size_t)st.st_size + 1 : max < 4096 ? max : 4096;
+	char *b = malloc(cap + 1);
 	ssize_t r;
-	while (b && n < max && (r = read(fd, b + n, max - n)) > 0) n += (size_t)r;
+	while (b && n < max && (r = read(fd, b + n, cap - n)) > 0) {
+		if ((n += (size_t)r) < cap || cap == max) continue;
+		cap = cap < max / 2 ? 2 * cap : max;
+		char *g = realloc(b, cap + 1);
+		if (!g) free(b);
+		b = g;
+	}
 	close(fd);
 	if (b) b[n] = 0;
 	return b;
@@ -182,13 +189,30 @@ static int group_running(const char *id)
 	return yes;
 }
 
-/* Is a package's file gone in the version of the system that starts next? (vx makes a new one for every change.) */
-static int gone_next(const char *id)
+int sc_look_running(struct sc_app *list, int n)
+{
+	int other = 0;
+	for (int i = 0; i < n; i++) {
+		int now = group_running(list[i].id);
+		other |= now != list[i].running;
+		list[i].running = now;
+	}
+	return other;
+}
+
+/* The version of the system that starts next. (vx makes a new one for every change.) */
+static int next_system(void)
 {
 	char *b = sc_read(sc_path("/var/lib/vx/boot"), 4000), *c = b ? strstr(b, "current") : NULL;
 	int gen = 0;
 	if (c && (c = strchr(c, '='))) gen = atoi(c + 1);
 	free(b);
+	return gen;
+}
+
+/* Is a package's file gone in it? */
+static int gone_next(const char *id, int gen)
+{
 	return gen > 0 && !access(sc_path("/var/lib/vx/generations/%d/share/apps", gen), F_OK) && access(sc_path("/var/lib/vx/generations/%d/share/apps/%s.app", gen, id), F_OK);
 }
 
@@ -205,14 +229,15 @@ static void from_app_file(struct sc_app *a, const char *path)
 	sc_free(&t);
 }
 
-static void installed(struct sc_app *a)
+/* gen: next_system(); newer: what the last look for updates found, a line for each app. */
+static void installed(struct sc_app *a, int gen, const char *newer)
 {
 	char *n = NULL;
 	a->where = SC_NONE;
 	a->have[0] = a->newest[0] = 0;
 	a->gone = a->update = 0;
 	const char *sys = sc_path("/usr/share/apps/%s.app", a->id), *add = sc_path(SC_APPS "/%s.app", a->id);
-	if (!access(sys, F_OK)) { a->where = SC_SYSTEM; a->gone = gone_next(a->id); }
+	if (!access(sys, F_OK)) { a->where = SC_SYSTEM; a->gone = gone_next(a->id, gen); }
 	if (!access(add, F_OK) && (a->where == SC_NONE || a->gone)) { a->where = SC_ADDON; a->gone = 0; }     /* (a kit moved it here: from the restart on) */
 	if (a->where != SC_NONE) from_app_file(a, a->where == SC_ADDON ? add : sys);
 	if (a->where == SC_ADDON && (n = sc_read(sc_path(SC_APPS "/%s/.store", a->id), 2000))) {
@@ -228,11 +253,12 @@ static void installed(struct sc_app *a)
 		free(n);
 	}
 	snprintf(a->newest, sizeof a->newest, "%s", SC(a, VERSION));
-	if (SC(a, CHECK)[0] && (n = sc_read(sc_path(SC_STORE "/newest"), 16000))) {
-		char *sv = NULL, id[64], v[64];
-		for (char *l = strtok_r(n, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv))
-			if (sscanf(l, "%63s %63s", id, v) == 2 && !strcmp(id, a->id)) snprintf(a->newest, sizeof a->newest, "%s", v);
-		free(n);
+	if (SC(a, CHECK)[0]) {
+		char line[200], id[64], v[64];
+		for (const char *l = newer; l && *l; l += strcspn(l, "\n"), l += *l == '\n') {
+			snprintf(line, sizeof line, "%.*s", (int)strcspn(l, "\n"), l);
+			if (sscanf(line, "%63s %63s", id, v) == 2 && !strcmp(id, a->id)) snprintf(a->newest, sizeof a->newest, "%s", v);
+		}
 	}
 	/* (an app that updates itself: `version` counts what Voidix adds to it, and an update is only that) */
 	a->update = a->where == SC_ADDON && a->have[0] && a->newest[0] && sc_vercmp(a->have, a->newest) < 0;
@@ -280,7 +306,10 @@ int sc_load(struct sc_app **list, int *cap, int n)
 		}
 		if (d) closedir(d);
 	}
-	for (int i = 0; i < n; i++) { installed(&(*list)[i]); sc_state(&(*list)[i]); }
+	int gen = next_system();
+	char *newer = sc_read(sc_path(SC_STORE "/newest"), 16000);
+	for (int i = 0; i < n; i++) { installed(&(*list)[i], gen, newer); sc_state(&(*list)[i]); }
+	free(newer);
 	if (n > 1) qsort(*list, (size_t)n, sizeof **list, by_name);
 	return n;
 }
