@@ -75,6 +75,7 @@ t = time.time(); last = b''; same = 0
 while same < 2 and time.time() - t < 240:          # the password screen is there when the picture stands still and is not one colour
     time.sleep(2); p = picture('start'); same = same + 1 if p == last and len(set(p[100:])) > 3 else 0; last = p
 print('  password screen after about %.0f s' % (time.time() - t - 4))
+time.sleep(3); last = picture('start')                 # (it can still get its last line after that)
 typed('wrong'); cmd('sendkey ret'); t = time.time(); time.sleep(3)
 while time.time() - t < 200:                       # busy, then the dots shake and are gone: the picture is the first one again
     if picture('wrong') == last: break
