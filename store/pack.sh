@@ -12,7 +12,8 @@ field() { sed -n "s/^$2 *= *//p" "$R/recipes/$1/info"; }
 for r in chromium spotify; do
 	cp "$R/recipes/$r/build" "$C/$r/recipe"
 	{
-		echo "version = $(field $r version | head -1)"
+		# (Spotify with the recipe's release: Voidix's sound helper is a part of it, and Apps offers an update when that changed)
+		echo "version = $(field $r version | head -1)$([ $r != spotify ] || echo "-$(field $r release)")"
 		field $r source > "$W/s"; field $r sha256 > "$W/h"
 		paste -d' ' "$W/s" "$W/h" | while read -r url sum; do
 			f=${url##*/}

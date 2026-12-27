@@ -1,6 +1,6 @@
 name        = argon2
 version     = 20190702
-release     = 1
+release     = 2
 description = Argon2 password hashing: upstream reference code (static library, used by vunlock)
 license     = CC0-1.0 OR Apache-2.0
 url         = https://github.com/P-H-C/phc-winner-argon2
