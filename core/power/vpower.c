@@ -1198,6 +1198,35 @@ static void saver_restore_note(const char *key, const char *val, void *arg)
 	else if (!strcmp(key, "boost")) sys_put("devices/system/cpu/cpufreq/boost", val);
 }
 
+/* The processor's part of Power Saver. Returns whether turbo boost is off; the cores that took the preference are counted. */
+static int saver_processor(int *done, int *failed)
+{
+	cpu_epp("power", done, failed);
+	int turbo = !sys_put("devices/system/cpu/intel_pstate/no_turbo", "1");
+	return turbo | !sys_put("devices/system/cpu/cpufreq/boost", "0");
+}
+
+/* Power Saver makes the password check on the lock screen take almost twice as long. So the processor's part of it pauses while vterm checks
+   one: that costs the battery half a joule more, and a person waits for it. It comes back when vterm says so, and in any case after 5 s. */
+static long long full_speed_until;          /* 0: no pause */
+
+static void full_speed_note(const char *key, const char *val, void *arg)
+{
+	(void)arg;
+	if (!strcmp(key, "turbo")) sys_put("devices/system/cpu/intel_pstate/no_turbo", val);
+	else if (!strcmp(key, "boost")) sys_put("devices/system/cpu/cpufreq/boost", val);
+}
+
+static void full_speed(int on)
+{
+	int done, failed;
+	if (on ? !saver : !full_speed_until) return;
+	full_speed_until = on ? now_ms() + (testing ? 1000 : 5000) : 0;
+	if (!on) { if (saver) saver_processor(&done, &failed); return; }
+	cpu_epp("balance_performance", &done, &failed);
+	saver_each_note(full_speed_note, NULL);
+}
+
 static void saver_enter(void)
 {
 	saver_note_before();
@@ -1205,10 +1234,7 @@ static void saver_enter(void)
 	saver_path(flag, sizeof flag, "saver");
 	int fd = open(flag, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);   /* first: apps that start from now on get the lower budget */
 	if (fd >= 0) close(fd);
-	int done, failed;
-	cpu_epp("power", &done, &failed);
-	int turbo = !sys_put("devices/system/cpu/intel_pstate/no_turbo", "1");
-	turbo |= !sys_put("devices/system/cpu/cpufreq/boost", "0");
+	int done, failed, turbo = saver_processor(&done, &failed);
 	int apps = saver_budgets(1);
 	int aspm = !sys_put("module/pcie_aspm/parameters/policy", "powersupersave");
 	int pci = 0;
@@ -1432,7 +1458,10 @@ static int lid_closed(void)
 
 static void handle_vterm_line(char *line)
 {
-	if (!strcmp(line, "unlocked")) {
+	if (!strcmp(line, "checking")) full_speed(1);
+	else if (!strcmp(line, "checked")) full_speed(0);       /* a wrong password */
+	else if (!strcmp(line, "unlocked")) {
+		if (full_speed_until) full_speed_until = now_ms() + 300;      /* the desktop's first picture is made at full speed too */
 		if (locked) say("unlocked");
 		locked = 0;
 		last_input = now_ms();                          /* typing the password is the user doing something: the idle times start again */
@@ -2300,6 +2329,7 @@ int main(int argc, char **argv)
 		}
 		if (crash_restart_at) { long long d = crash_restart_at - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (start_wait_until) { long long d = start_wait_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
+		if (full_speed_until) { long long d = full_speed_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (ask_until) { long long d = ask_until - now_ms(); if (d < 0) d = 0; if (wait < 0 || d < wait) wait = (int)d; }
 		if (want_settle || relock || idle_answered) wait = 0;
 		/* No wake-ups when nothing is pending (the old 5 s heartbeat is gone; ppoll lets SIGUSR1 in only while waiting). */
@@ -2347,6 +2377,7 @@ int main(int argc, char **argv)
 		if (wifi_search_since && net_running && now_ms() >= wifi_search_since + wifi_search_s * 1000LL) wifi_search_timeout();
 		if (ask_until && now_ms() >= ask_until) { ask_until = 0; request_shutdown(ask_restart, "no answer from the desktop"); }
 		if (want_settle) settle();
+		if (full_speed_until && now_ms() >= full_speed_until) full_speed(0);
 		if (save_at && now_ms() >= save_at) save_state();
 		if (!bl_path[0] && now_ms() < look_until) { bl_find(); if (bl_path[0]) bl_apply(); }
 		if (!kbd_path[0] && now_ms() < look_until) kbd_find();

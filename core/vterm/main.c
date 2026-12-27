@@ -538,7 +538,9 @@ int main(void)
 				lk.submit = 0;
 				lk.busy = 1;
 				lock_redraw(0, 0);
+				pwr_send("checking\n");               /* (Power Saver pauses for it) */
 				int ok = lock_check(&lk);
+				if (!ok) pwr_send("checked\n");
 				lk.busy = 0;
 				if (ok) {
 					pwr_send("unlocked\n");
