@@ -202,6 +202,9 @@ static void kernel_settings(void)
 	};
 	for (size_t i = 0; i < sizeof set / sizeof set[0]; i++)
 		if (write_text(set[i][0], set[i][1])) logmsg("%s: %s\n", set[i][0], strerror(errno));
+	/* The encrypted system partition: read 256 KB ahead instead of 128. Files are read a fifth faster from start to end and
+	   programs start a little sooner; more than 512 made scattered reading slower (measured 2026-12-26). Not on the USB stick. */
+	if (!access("/sys/block/dm-0/queue/read_ahead_kb", F_OK)) write_text("/sys/block/dm-0/queue/read_ahead_kb", "256");
 }
 
 /* The hardware clock holds UK local time (decided 2026-10-15, as Windows
