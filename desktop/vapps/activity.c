@@ -30,7 +30,7 @@
  * Clicking a line opens it: what its memory is made of (own memory = Pss_Anon, program files = Pss_File,
  * shared memory = Pss_Shmem, graphics = the GPU buffers its processes' graphics clients hold, fdinfo drm-resident-*, which are
  * not in the line's Memory but in System's Graphics memory), then each process with its CPU, memory and the same split.
- * The CPU tile also shows the fastest core's clock (cpufreq scaling_cur_freq).
+ * The CPU tile also shows the fastest core's clock (cpufreq cpuinfo_avg_freq).
  * For tests: VACTIVITY_APPS_CGROUP (default /sys/fs/cgroup/apps), VACTIVITY_STATUS (/run/vinit/status), VACTIVITY_APPDIR
  * (/usr/share/apps), VACTIVITY_MEMINFO (/proc/meminfo).
  */
@@ -150,7 +150,7 @@ struct totals {
 	double net_down, net_up;              /* bytes / s */
 	double gpu;                           /* %, < 0: unknown */
 	double temp;                          /* degrees C, < -200: unknown */
-	double fmax_ghz;                      /* the fastest core's clock now (cpufreq scaling_cur_freq), 0: unknown */
+	double fmax_ghz;                      /* the fastest core's clock now (cpufreq cpuinfo_avg_freq), 0: unknown */
 };
 static struct totals tot = { .gpu = -1, .temp = -300 };
 static unsigned long long prev_cpu_all, prev_cpu_idle, prev_disk_rd, prev_disk_wr, prev_net_rx, prev_net_tx;
@@ -541,11 +541,15 @@ static void sample_totals(double dt, int first)
 		if (!first && rx >= prev_net_rx && tx >= prev_net_tx) { tot.net_down = (double)(rx - prev_net_rx) / dt; tot.net_up = (double)(tx - prev_net_tx) / dt; }
 		prev_net_rx = rx; prev_net_tx = tx;
 	}
-	/* the fastest core's clock now: a high number while the processor is barely busy is it boosting */
+	/* the fastest core's clock now: a high number while the processor is barely busy is it boosting. cpuinfo_avg_freq is what the
+	   core really ran at, counted by the processor. scaling_cur_freq was that too until Linux 6.14; since then it is the lowest
+	   clock there is (0.4 GHz, always), and only good for a kernel that has no cpuinfo_avg_freq. */
+	static const char *clock_file;
+	if (!clock_file) clock_file = !access("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_avg_freq", R_OK) ? "cpuinfo_avg_freq" : "scaling_cur_freq";
 	tot.fmax_ghz = 0;
 	for (int c = 0; c < 256; c++) {
 		char p[96], t[32];
-		snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", c);
+		snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/%s", c, clock_file);
 		if (read_file(p, t, sizeof t) <= 0) { if (c >= ncpu) break; continue; }
 		double g = atof(t) / 1e6;
 		if (g > tot.fmax_ghz) tot.fmax_ghz = g;
