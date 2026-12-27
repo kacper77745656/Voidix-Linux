@@ -1,12 +1,13 @@
 // Optional envelope compensation for the offline spectral renderer.
 #pragma once
+#include "void_fft.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace ve {
 class Formants {
-	struct Peak { double hz, weight; };
+	struct Peak { double hz, weight, narrow; }; // narrow: one over the width of a fit
 	std::vector<Peak> peaks;
 	std::vector<double> envelope, correction;
 	double step, pitch, previous=0, confidence=0, motion=0;
@@ -27,38 +28,65 @@ class Formants {
 			double l=log(power[k-1]+1e-20), m=log(power[k]), r=log(power[k+1]+1e-20);
 			double hz=step*(k+.5*(l-r)/std::min(-1e-12,l+r-2*m));
 			double weight=sqrt(power[k]*hz);
-			peaks.push_back({hz,weight});
+			peaks.push_back({hz,weight,1/(16+.006*hz)});
 			total+=weight;
 		}
 		if (peaks.size()<5) return 0;
-		double best=0;
-		auto evaluate=[&](double hz) {
-			double matched=0, odd=0, frequency=0;
-			int count=0, last=0, pairs=0;
-			for (auto p:peaks) {
-				int h=int(p.hz/hz+.5);
-				if (!h) continue;
-				double width=std::min(.22*hz,16+.006*p.hz);
-				double distance=std::abs(p.hz-h*hz)/width;
-				double fit=unit(1.5-distance)*(1-.15*unit(distance));
-				frequency+=fit*p.weight*p.hz/h;
-				matched+=fit*p.weight;
-				if (h%2) odd+=fit*p.weight;
-				if (fit>.5 && h!=last) {
-					count++;
-					if (last && h==last+1) pairs++;
-					last=h;
-				}
-			}
-			// Reward consecutive harmonics and penalize missing ones.
-			double quality=matched/total*unit(odd/(.2*total))*unit((count-4)/3.)*unit(pairs/4.);
-			if (quality>score) { best=frequency/matched; score=quality; }
-		};
 		// Recheck the fitted frequency between grid points. Even a
 		// 1 Hz error can put upper harmonics outside the fit window.
-		for (int hz=85;hz<=450;hz+=2) evaluate(hz);
-		if (best) evaluate(best);
+		double best=0;
+		for (int hz=85;hz<=450;hz+=2*lanes) {
+			double tried[lanes], quality[lanes];
+			for (int k=0;k<lanes;k++) tried[k]=hz+2*k;
+			judge(tried,total,quality);
+			for (int k=0;k<lanes && tried[k]<=450;k++) if (quality[k]>score) { best=tried[k]; score=quality[k]; }
+		}
+		if (!best) return 0;
+		double tried[lanes], quality[lanes];
+		best=fitted(best);
+		for (double &hz:tried) hz=best;
+		judge(tried,total,quality);
+		if (quality[0]>score) { score=quality[0]; best=fitted(best); }
 		return best;
+	}
+
+	static Pack unit(Pack x) { return least(most(x,all(0)),all(1)); }
+
+	// How well the peaks fit the harmonics of several pitches.
+	// Reward consecutive harmonics and penalize missing ones.
+	void judge(const double *hz,double total,double *quality) const
+	{
+		const Pack f=load(hz), over=1/f, narrow=1/(.22*f), none=all(0), one=all(1);
+		Pack matched=none, odd=none, count=none, pairs=none, last=none;
+		for (auto &p:peaks) {
+			Pack h=whole(p.hz*over+.5);
+			Pack distance=size(p.hz-h*f)*most(narrow,all(p.narrow));
+			Pack fit=unit(1.5-distance)*(1-.15*unit(distance));
+			fit=h>0?fit:none;
+			Pack part=fit*p.weight;
+			matched+=part;
+			odd+=whole(h*.5)*2!=h?part:none;
+			auto hit=(fit>.5)&(h!=last);
+			count+=hit?one:none;
+			pairs+=hit&(last>0)&(h==last+1)?one:none;
+			last=hit?h:last;
+		}
+		store(quality,matched/total*unit(odd/(.2*total))*unit((count-4)/3.)*unit(pairs/4.));
+	}
+
+	// The pitch that the peaks near its harmonics point to.
+	double fitted(double hz) const
+	{
+		double matched=0, frequency=0;
+		for (auto &p:peaks) {
+			int h=int(p.hz/hz+.5);
+			if (!h) continue;
+			double distance=std::abs(p.hz-h*hz)*std::max(1/(.22*hz),p.narrow);
+			double part=unit(1.5-distance)*(1-.15*unit(distance))*p.weight;
+			frequency+=part*p.hz/h;
+			matched+=part;
+		}
+		return frequency/matched;
 	}
 
 public:

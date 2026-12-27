@@ -4,6 +4,7 @@
 #include "music_library.h"
 #include "music_audio.h"
 #include "music_vinyl.h"
+#include "vk_page.h"
 #include <dirent.h>
 #include <emmintrin.h>
 #include <fcntl.h>
@@ -229,6 +230,8 @@ static void play_list(int id)
 static void launch(void)
 {
 	if (active || (!playing && !probe) || current<0) return;
+	eventfd_t old;
+	eventfd_read(halted,&old);
 	audio=(struct playback){.notify=events[1],.probe=probe,.start=position,.position=position,.duration=duration};
 	snprintf(audio.path,sizeof audio.path,"%s",lib.songs[current].path);
 	if (!probe) {
@@ -236,7 +239,7 @@ static void launch(void)
 		if (!order_count) play_list(current);
 		int follow=queued || repeat || cursor+1<order_count;
 		engine.follow=follow || loop_b>loop_a;
-		engine.sent=engine.initialized=0;
+		engine.sent=engine.unsent=engine.initialized=0;
 		engine.last=position;
 		engine.gain=lib.songs[current].gain;
 		engine.voidengine=quality && !tape;
@@ -261,7 +264,7 @@ static void transport(int id,int64_t at,int play)
 {
 	vinyl_clock.ready=0;
 	capture_pause=following=0;
-	if (active) audio.stop=1;
+	if (active) halt();
 	probe=id>=0 && !play && (current!=id || !duration);
 	if (current!=id) loop_a=loop_b=-1;
 	if (current!=id) duration=id<0?0:lib.songs[id].duration;
@@ -327,6 +330,18 @@ static void note_play(void)
 	save();
 }
 
+/* Where the song is by now. */
+static void hear(void)
+{
+	if (!active || audio.stop || audio.probe) return;
+	duration=audio.duration;
+	if (!dragging) position=audio.position;
+}
+
+/* The audio thread says once that the song goes on, and again when a picture has shown it (seen). None is made while the
+   window cannot be seen, and the turning record looks by itself: nothing wakes this thread then. */
+static void seen(void) { if (!vinyl_clock.ready) audio.pending=0; }
+
 static void update(struct vwin *w,int fd,void *ud)
 {
 	static int failed;                       /* songs in a row that did not play */
@@ -334,14 +349,12 @@ static void update(struct vwin *w,int fd,void *ud)
 	char c;
 	if (read(fd,&c,1)!=1) return;
 	if (c=='+') {
-		audio.pending=0;
-		if (!audio.stop) {
-			duration=audio.duration;
-			if (audio.position>audio.start) { note_play(); failed=0; }
-			if (!dragging) position=audio.position;
-			/* An active record already has a compositor frame pending. */
-			if (page!=NOW || !vinyl_clock.ready) vwin_redraw_moving(w);
-		}
+		int plays=audio.position>audio.start;
+		if (audio.stop || !plays) audio.pending=0;
+		if (audio.stop) return;
+		if (plays) { note_play(); failed=0; }
+		hear();
+		vwin_redraw_moving(w);
 		return;
 	}
 	pthread_join(thread,NULL);
@@ -395,6 +408,7 @@ static void rate(int id,int value)
 /* Tags are read a few at a time between two pictures: a big folder shows at once and fills in, and the window answers.
  * A byte in a pipe of its own brings the next turn, and nothing runs when they are read. */
 static int reading=-1,read_count;            /* the next song to look at; -1: done */
+static int covers_asked;                     /* another picture is wanted for the covers that did not fit in the last one */
 
 static void read_later(int id)
 {
@@ -409,7 +423,9 @@ static void read_some(struct vwin *w,int fd,void *data)
 	static long long shown;
 	(void)w; (void)data;
 	char c;
-	if (read(fd,&c,1)!=1 || reading<0) return;
+	if (read(fd,&c,1)!=1) return;
+	if (covers_asked) { covers_asked=0; redraw(); }
+	if (reading<0) return;
 	long long now=vwin_now_ms(),end=now+10;
 	while (reading<lib.count && now<end) {
 		read_count+=read_tags(&lib.songs[reading++]);
@@ -572,6 +588,7 @@ static int list_key(unsigned k,int mods)
 
 static void key(struct vwin *w,unsigned k,uint32_t ch,int mods)
 {
+	hear();
 	if ((mods&VW_CTRL) && k==KEY_W) { vwin_close(w); return; }
 	if (k==KEY_STOP) { transport(current,0,0); return; }
 	if (k==KEY_PLAYPAUSE) { toggle(); return; }
@@ -640,6 +657,7 @@ static void scroll(struct vwin *w,int x,int y,int dy)
 
 static void pointer(struct vwin *w,int what,int x,int y,int button)
 {
+	hear();
 	int s=w->scale, W=w->w/s, H=w->h/s, x0=246*s, x1=(W-246)*s;
 	if (what==VW_PTR_DOWN && button==BTN_LEFT && duration && current>=0 &&
 	    x>=x0-6*s && x<=x1+6*s && W>=850 && H>=500 && abs(y-(H-24)*s)<=12*s && !popup) dragging=1;
@@ -806,35 +824,52 @@ static struct spot around(double x,double y,double r)
 static int meets(struct spot a,struct spot b) { return a.x0<b.x1 && b.x0<a.x1 && a.y0<b.y1 && b.y0<a.y1; }
 static void changed(struct spot b) { vwin_touched_box(ui.win,b.x0,b.y0,b.x1-b.x0,b.y1-b.y0); }
 
-/* The colour between the four pixels at p, p+1, p+w and p+w+1, fx and fy 256ths of the way across and down (SSE2: the
- * record's label is 70,000 of these a picture). */
-static inline uint32_t between(const uint32_t *p,int w,int fx,int fy)
+/* `a` and f 256ths of the way from it to `b`, eight 16-bit numbers. */
+static inline __m128i between(__m128i a,__m128i b,__m128i f)
 {
-	__m128i none=_mm_setzero_si128();
-	__m128i top=_mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)p),none);
-	__m128i low=_mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)(p+w)),none);
-	__m128i two=_mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(top,_mm_set1_epi16(256-fy)),
-	                                         _mm_mullo_epi16(low,_mm_set1_epi16(fy))),8);
-	__m128i one=_mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(two,_mm_set1_epi16(256-fx)),
-	                                         _mm_mullo_epi16(_mm_srli_si128(two,8),_mm_set1_epi16(fx))),8);
-	return _mm_cvtsi128_si32(_mm_packus_epi16(one,one));
+	return _mm_srli_epi16(_mm_add_epi16(_mm_slli_epi16(a,8),_mm_mullo_epi16(_mm_sub_epi16(b,a),f)),8);
 }
 
-/* The cover turned by the angle whose cosine and sine are c and s, `d` pixels around (cx,cy). */
-static void label(struct vk_image *im,int cx,int cy,int d,double c,double s)
+/* Four pixels of the label, each between four of the picture: from u,v on, and du,dv further for each (65536ths; SSE2: the
+ * label is 70,000 pixels, 120 times a second). */
+static inline void label_part(uint32_t *to,const uint32_t *pix,int w,int u,int v,int du,int dv)
+{
+	const __m128i none=_mm_setzero_si128();
+	__m128i side[4],across[4];
+	for (int k=0;k<4;k++,u+=du,v+=dv) {
+		const uint32_t *p=pix+(size_t)(v>>16)*w+(u>>16);
+		side[k]=between(_mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)p),none),
+		                _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)(p+w)),none),_mm_set1_epi16(v>>8&255));
+		across[k]=_mm_set1_epi16(u>>8&255);
+	}
+	__m128i two[2];
+	for (int k=0;k<2;k++)
+		two[k]=between(_mm_unpacklo_epi64(side[2*k],side[2*k+1]),_mm_unpackhi_epi64(side[2*k],side[2*k+1]),
+		               _mm_unpacklo_epi64(across[2*k],across[2*k+1]));
+	_mm_storeu_si128((__m128i *)to,_mm_or_si128(_mm_packus_epi16(two[0],two[1]),_mm_set1_epi32((int)0xff000000)));
+}
+
+/* The cover turned by the angle whose cosine and sine are c and s, `d` pixels around (cx,cy) of the window. bare: the record
+ * without it, `wide` pixels a row, from its middle on. Only what is in `part` is drawn. */
+static void label(struct vk_image *im,int cx,int cy,int d,double c,double s,const uint32_t *bare,int wide,struct vk_clip part)
 {
 	int w=im->w,du=lrint(c*65536),dv=lrint(-s*65536);
-	for (int j=-d;j<=d;j++) {
+	uint32_t aside[2*d+2];
+	for (int j=part.y0-cy>-d?part.y0-cy:-d;j<=d && cy+j<part.y1;j++) {
 		double half=(d+.5)*(d+.5)-(double)j*j;
 		half=half>0?sqrt(half):0;
 		int n=half;
 		if (!n || n>d) continue;
-		uint32_t *line=vk_row(ui.cv,cy+j)+cx;
-		int u=lrint((s*j-c*n+d+.5)*65536),v=lrint((c*j+s*n+d+.5)*65536);
-		for (int i=-n;i<=n;i++,u+=du,v+=dv) {
-			uint32_t pixel=0xff000000u|between(im->pix+(size_t)(v>>16)*w+(u>>16),w,u>>8&255,v>>8&255);
-			line[i]=abs(i)<n?pixel:vk_blend(line[i],pixel,(half-n)*255);   /* a smooth rim */
-		}
+		int whole=cx-n>=part.x0 && cx+n<part.x1;
+		uint32_t *row=vk_row(ui.cv,cy+j)+cx,*line=whole?row:aside+d,last[4];
+		const uint32_t *under=bare+(ptrdiff_t)j*wide;
+		int u=lrint((s*j-c*n+d+.5)*65536),v=lrint((c*j+s*n+d+.5)*65536),i=-n,rim=(half-n)*255;
+		for (;i+4<=n+1;i+=4,u+=4*du,v+=4*dv) label_part(line+i,im->pix,w,u,v,du,dv);
+		for (;i<=n;i++,u+=du,v+=dv) { label_part(last,im->pix,w,u,v,0,0); line[i]=last[0]; }
+		line[-n]=vk_blend(under[-n],line[-n],rim);        /* a smooth rim */
+		line[n]=vk_blend(under[n],line[n],rim);
+		int from=part.x0-cx>-n?part.x0-cx:-n,to=part.x1-cx<n+1?part.x1-cx:n+1;
+		if (!whole && to>from) memcpy(row+from,line+from,(size_t)(to-from)*4);
 	}
 }
 
@@ -886,7 +921,9 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 		free(pixels);
 		pixels=fresh; behind=glow; at_x=left; at_y=top;
 	}
-	struct spot was[3],middle=around(cx,cy,.288*r);
+	int reach=r*.28;
+	struct vk_image *im=artwork(current,2*reach+2);
+	struct spot was[3],middle=around(cx,cy,im?reach+1:.288*r);
 	memcpy(was,marks,sizeof was);
 	for (int k=0;k<3;k++) {
 		double a=angle+k*.048;
@@ -906,11 +943,22 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 	struct spot old=arm;
 	if (lift) arm=(struct spot){fmin(fmin(pivot-.115*r,joint-.036*r),head_x-.036*r)-1,base_y-.115*r-1,
 	                            pivot+.115*r+2,fmax(base,head_y)+.036*r+2};
+	struct vk_clip box={left,top,left+d,top+d},part;
+	if (ui.cv->page) {
+		double state[2]={angle,played};
+		uint64_t look=vk_number(vk_mix(vk_two(r,ui.s),im?cover_number:0),state,sizeof state);
+		look=vk_mix(vk_number(look,&glow,sizeof glow),vk_two(C_ACCENT,C_LIGHT));
+		if (vk_note(ui.cv,look,box,(struct vk_clip){0},0)) return;
+	}
 	/* The bare record under all of that. */
 	struct spot bare[6]={middle,was[0],was[1],was[2],old,arm};
 	int count=lift?6:4;
-	if (whole) { bare[0]=(struct spot){left,top,left+d,top+d}; count=1; }
-	for (int k=0;k<count;k++) {
+	if (whole) {
+		count=0;
+		for (int i=0;vk_next(ui.cv,&i,box,&part);) for (int j=part.y0;j<part.y1;j++)
+			memcpy(vk_row(ui.cv,j)+part.x0,pixels+(size_t)(j-top)*d+part.x0-left,(size_t)(part.x1-part.x0)*sizeof *pixels);
+	}
+	for (int k=im!=NULL;k<count;k++) {                          /* (the cover has all of its own place) */
 		struct spot b=bare[k];
 		if (b.x0<left) b.x0=left;
 		if (b.y0<top) b.y0=top;
@@ -920,9 +968,7 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 			memcpy(vk_row(ui.cv,j)+b.x0,pixels+(size_t)(j-top)*d+b.x0-left,(size_t)(b.x1-b.x0)*sizeof *pixels);
 	}
 	double c=cos(angle),s=sin(angle);
-	int reach=r*.28;
-	struct vk_image *im=artwork(current,2*reach+2);
-	if (im) label(im,cx,cy,reach,c,s);
+	if (im) for (int i=0;vk_next(ui.cv,&i,box,&part);) label(im,cx,cy,reach,c,s,pixels+(size_t)(cy-top)*d+cx-left,d,part);
 	else for (int k=-4;k<=4;k++) {
 		double u=k*r*.031, v=-.16*r,h=(.018+.04*fabs(cos(.8*k)))*r;
 		vk_line(ui.cv,cx+c*u-s*(v-h),cy+s*u+c*(v-h),cx+c*u-s*(v+h),cy+s*u+c*(v+h),r*.014,C_TEXT);
@@ -950,9 +996,12 @@ static void vinyl(int x,int y,int radius,double angle,double fraction,int whole)
 
 static void draw_vinyl(int x,int y,int radius,int whole)
 {
-	int running=playing && active && !audio.stop && !audio.probe && !dragging && audio.position>audio.start;
-	int64_t heard=running?audio.position:position;
-	double elapsed=vinyl_position(&vinyl_clock,seconds(),heard,duration,speed*.01,running);
+	static double elapsed;
+	static long long last;
+	int running=playing && active && !audio.stop && !audio.probe && !dragging && position>audio.start;
+	if (!whole || !vinyl_clock.ready || last!=vwin_picture_ms())       /* (one step for a picture) */
+		elapsed=vinyl_position(&vinyl_clock,seconds(),position,duration,speed*.01,running);
+	last=vwin_picture_ms();
 	vinyl(x,y,radius,elapsed*VINYL_RADIANS_PER_US/(speed*.01),duration?elapsed/duration:0,whole);
 	if (running) vwin_next_frame(ui.win);
 }
@@ -1007,10 +1056,12 @@ int main(int argc,char **argv)
 	if (!home || !*home) return 1;
 	umask(0077);
 	int fd=instance(home,argc>1?argv[1]:NULL);
-	if (fd<0 || pipe(events) || pipe(work)) return 1;
+	halted=eventfd(0,EFD_CLOEXEC|EFD_NONBLOCK);
+	if (fd<0 || halted<0 || pipe(events) || pipe(work)) return 1;
 	struct vwin *w=vwin_create("V-Music","vmusic",1100,680,410,148,&ops,NULL);
 	if (!w || vwin_watch_fd(w,events[0],update,NULL) || vwin_watch_fd(w,work[0],read_some,NULL) || vwin_watch_fd(w,fd,incoming,NULL)) return 1;
 	vui_init(&ui,w);
+	vwin_page(w);
 	ui.caret_still=1;
 	writable=library_open(&lib,home);
 	dirty=!writable;
@@ -1021,8 +1072,9 @@ int main(int argc,char **argv)
 	if (argc>1) { if (import_path(argv[1],1)) save(); }
 	else if (current<0 && lib.count) transport(0,0,0);
 	vwin_run(w);
+	hear();
 	own_state(0,1);
-	if (active) { audio.stop=1; pthread_join(thread,NULL); }
+	if (active) { halt(); pthread_join(thread,NULL); }
 	close_output(0);
 	reset_covers();
 	if ((dirty || unsaved) && writable) library_save(&lib);

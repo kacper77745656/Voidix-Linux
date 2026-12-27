@@ -44,6 +44,14 @@ static void glow_box(struct vk_canvas *cv,int ox,int oy,int x0,int y0,int x1,int
 	if (x1>ox+cv->w) x1=ox+cv->w;
 	if (y0<oy+vk_top(cv)) y0=oy+vk_top(cv);
 	if (y1>oy+vk_bottom(cv)) y1=oy+vk_bottom(cv);
+	if (cv->page) {                                  /* only the parts of the window that are to be drawn (vkit/vk_page.h) */
+		struct vk_clip b={x0-ox,y0-oy,x1-ox,y1-oy},k;
+		if (vk_note(cv,vk_number(0x6c6f77,&glow,sizeof glow),b,(struct vk_clip){0},0)) return;
+		struct vk_canvas all=*cv;
+		all.page=NULL;
+		for (int i=0;vk_next(cv,&i,b,&k);) glow_box(&all,ox,oy,ox+k.x0,oy+k.y0,ox+k.x1,oy+k.y1);
+		return;
+	}
 	if (!glow.w || glow.w>8184) {
 		for (int y=y0;y<y1;y++) for (int x=x0;x<x1;x++) vk_row(cv,y-oy)[x-ox]=glow.ground;
 		return;

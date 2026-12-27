@@ -274,19 +274,23 @@ static void response(int x,int start,int mid)
 		if (!(i%2) || i==9) text(start+dx-15,mid+75,30,20,labels[i],11,C_TEXT2,1);
 	}
 	text(x,mid+75,44,20,"Hz",11,C_TEXT2,0);
-	static struct biquad bands[MAX_FILTERS];
+	/* The curve is worked out when a knob moves, not with every picture. */
+	static double curve[279];
 	static struct controls drawn;
 	static int drawn_rate;
 	if (drawn_rate!=sample_rate || memcmp(&drawn,&knobs,sizeof drawn)) {
+		struct biquad bands[MAX_FILTERS];
 		filters(bands,&knobs,sample_rate);
+		for (int i=0;i<=278;i++) {
+			double w=2*M_PI*20*pow(1000.,i/278.)/sample_rate,c=cos(w),s=sin(w);
+			curve[i]=knobs.bypass?0:knobs.preamp*.1;
+			for (int k=0;k<MAX_FILTERS;k++) if (bands[k].on) curve[i]+=10*log10(passed(bands+k,c,s));
+		}
 		drawn=knobs; drawn_rate=sample_rate;
 	}
 	double last=0;
 	for (int i=0;i<=278;i++) {
-		double w=2*M_PI*20*pow(1000.,i/278.)/sample_rate,c=cos(w),s=sin(w);
-		double gain=knobs.bypass?0:knobs.preamp*.1;
-		for (int k=0;k<MAX_FILTERS;k++) if (bands[k].on) gain+=10*log10(passed(bands+k,c,s));
-		double line=top-ui.s*fmax(-73,fmin(73,gain*5));
+		double line=top-ui.s*fmax(-73,fmin(73,curve[i]*5));
 		if (i) vk_line(ui.cv,left+SCL(i-1),last,left+SCL(i),line,SCL(2),C_LIGHT);
 		last=line;
 	}
@@ -516,6 +520,7 @@ static void sleep_due(struct vwin *w)
 {
 	(void)w;
 	deadline=0;
+	hear();
 	if (playing) toggle();
 	say("Sleep timer finished");
 }

@@ -251,7 +251,7 @@ vapps/vsnip: vapps/snip.o vapps/voidix-capture-v1-protocol.o $(REC_OBJS) $(VAPPS
 AUDIO_DEPS ?= $(DEPS)
 vapps/stretch.o vapps/file_tags.o: vapps/%.o: vapps/%.cpp
 	$(CXX) -I$(AUDIO_DEPS)/include $(CFLAGS) -std=c++17 -Wall -c -o $@ $<
-vapps/stretch.o: vapps/voidengine.h vapps/void_formants.h
+vapps/stretch.o: vapps/voidengine.h vapps/void_formants.h vapps/void_fft.h
 vapps/stretch.o vapps/music.o vapps/mediafx.o: vapps/stretch.h
 vapps/vmedia.o vapps/mediafx.o: vapps/mediafx.h
 vapps/music.o: vapps/music_text.h vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h

@@ -10,6 +10,7 @@ namespace {
 struct Guard {
 	static constexpr int block=256, radius=32, capacity=2*block+radius;
 	double samples[(capacity+radius)*2]={}, taps[3][2*radius];
+	double most=0; // how far a peak between samples can rise above the samples
 	double gain=1,slow=1,limit=1,release,down,up;
 	int channels,pending=0;
 	bool primed=false,done=false;
@@ -22,24 +23,34 @@ struct Guard {
 				double t=(k-radius+1-(p+1)*.25)*ve::tau/2,a=t/radius;
 				sum+=taps[p][k]=sin(t)/t*(.42+.5*cos(a)+.08*cos(2*a));
 			}
-			for (double &w:taps[p]) w/=sum;
+			double all=0;
+			for (double &w:taps[p]) { w/=sum; all+=std::abs(w); }
+			most=std::max(most,all);
 		}
 	}
 
 	double ceiling(int start) const {
-		double peak=0;
-		for (int i=start;i<start+block;i++) {
-			const double *x=samples+i*channels;
-			for (int c=0;c<channels;c++) peak=std::max(peak,std::abs(x[radius*channels+c]));
+		using namespace ve;
+		const double *x=samples+start*channels;
+		Pack loud=all(0);
+		for (int i=0;i<(block+2*radius)*channels;i+=lanes) loud=ve::most(loud,size(load(x+i)));
+		if (largest(loud)*most<.87) return 1;
+		Pack top=all(0);
+		// Four packs of neighbours at a time, each against every filter.
+		for (int i=0;i<block*channels;i+=4*lanes) {
+			const double *at=x+i;
+			for (int k=0;k<4;k++) top=ve::most(top,size(load(at+radius*channels+k*lanes)));
 			for (auto &filter:taps) {
-				double l=0,r=0;
+				Pack a=all(0), b=a, c=a, d=a;
 				for (int j=0;j<2*radius;j++) {
-					l+=filter[j]*x[(j+1)*channels];
-					if (channels==2) r+=filter[j]*x[(j+1)*channels+1];
+					const double *from=at+(j+1)*channels;
+					Pack w=all(filter[j]);
+					a+=w*load(from); b+=w*load(from+lanes); c+=w*load(from+2*lanes); d+=w*load(from+3*lanes);
 				}
-				peak=std::max({peak,std::abs(l),std::abs(r)});
+				top=ve::most(top,ve::most(ve::most(size(a),size(b)),ve::most(size(c),size(d))));
 			}
 		}
+		double peak=largest(top);
 		// Reserve a little extra margin for the varying gain and rounding.
 		return peak>.88?.88/peak:1.;
 	}

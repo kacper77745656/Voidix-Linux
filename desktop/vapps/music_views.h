@@ -1,4 +1,5 @@
 static int covers_left;                          /* some covers come in the next picture */
+static int levels[24];                           /* the spectrum in this picture */
 
 static void cover(int id,int x,int y,int size)
 {
@@ -22,18 +23,19 @@ static void cover(int id,int x,int y,int size)
 		return;
 	}
 	int r=d/8<SCL(12)?d/8:SCL(12);                     /* round corners, their edges blended with what is there */
-	for (int j=0;j<d;j++) {
-		if (top+j<vk_top(ui.cv) || top+j>=vk_bottom(ui.cv)) continue;
-		int k=j<d-1-j?j:d-1-j;
+	struct vk_clip box={left,top,left+d,top+d},c;
+	if (ui.cv->page && vk_note(ui.cv,vk_mix(0x636f7665,cover_number),box,(struct vk_clip){0},0)) return;
+	for (int part=0;vk_next(ui.cv,&part,box,&c);) for (int y=c.y0;y<c.y1;y++) {
+		int j=y-top,k=j<d-1-j?j:d-1-j;
 		double cut=k<r?r-sqrt((double)r*r-(r-.5-k)*(r-.5-k)):0;
-		int in=cut,part=255*(1-cut+in),from=in+1,to=d-in-1;
-		uint32_t *line=vk_row(ui.cv,top+j);
-		const uint32_t *pix=im->pix+(size_t)j*d;
-		if (left+in>=0 && left+in<ui.cv->w) line[left+in]=vk_blend(line[left+in],pix[in],part);
-		if (left+to>=0 && left+to<ui.cv->w) line[left+to]=vk_blend(line[left+to],pix[to],part);
-		if (left+from<0) from=-left;
-		if (left+to>ui.cv->w) to=ui.cv->w-left;
-		if (to>from) memcpy(line+left+from,pix+from,(size_t)(to-from)*4);
+		int in=cut,rim=255*(1-cut+in),from=left+in+1,to=left+d-in-1;
+		uint32_t *line=vk_row(ui.cv,y);
+		const uint32_t *pix=im->pix+(size_t)j*d-left;
+		if (from-1>=c.x0 && from-1<c.x1) line[from-1]=vk_blend(line[from-1],pix[from-1],rim);
+		if (to>=c.x0 && to<c.x1) line[to]=vk_blend(line[to],pix[to],rim);
+		if (from<c.x0) from=c.x0;
+		if (to>c.x1) to=c.x1;
+		if (to>from) memcpy(line+from,pix+from,(size_t)(to-from)*4);
 	}
 }
 
@@ -44,20 +46,13 @@ static struct {
 	int beat,list_x,list_w,list_h;               /* the bars beside the song that plays: its row's top; 0: not shown */
 	int wave_x,wave_y,wave_step;                 /* the spectrum; step 0: not shown */
 	int played,second,wave[24];                  /* what the player and the spectrum show */
-	uint32_t under[28*4*24*4];                   /* the row behind the bars */
+	uint32_t ground;                             /* the row's colour behind the bars */
 } motion;
 
-/* The bars beside a song, in its row at `y` of the list, over the row's own pixels (keep: these are taken from the
-   picture first). */
-static void beat(int y,int keep)
+/* The bars beside a song, in its row at `y` of the list. */
+static void beat(int y)
 {
-	int x0=SCL(12),y0=VY(&ui,SCL(y+13)),w=SCL(28),h=SCL(24);
-	if (ui.s<=4) for (int j=0;j<h;j++) {
-		if (y0+j<0 || y0+j>=ui.cv->h || x0+w>ui.cv->w) continue;
-		uint32_t *line=vk_row(ui.cv,y0+j)+x0;
-		if (keep) memcpy(motion.under+j*w,line,w*4);
-		else memcpy(line,motion.under+j*w,w*4);
-	}
+	vk_rrect(ui.cv,SCL(12),VY(&ui,SCL(y+13)),SCL(28),SCL(24),0,motion.ground);
 	for (int k=0;k<4;k++) {
 		int height=13+8*sin(position*1.7e-5+k*2.);
 		vk_rrect(ui.cv,SCL(13+7*k),VY(&ui,SCL(y+36-height)),SCL(4),SCL(height),ui.s,C_LIGHT);
@@ -264,7 +259,8 @@ static void song_list(int x,int w,int bottom)
 		if (chosen || over) vk_soft_rect(ui.cv,0,VY(&ui,SCL(y)),SCL(w),SCL(50),SCL(10),chosen?C_HOVER:C_TILE);
 		if (playing && !rendering && current==i) {
 			motion.beat=y; motion.list_x=x; motion.list_w=w; motion.list_h=bottom-LIST_Y;
-			beat(y,1);
+			motion.ground=chosen?C_HOVER:over?C_TILE:C_BG;
+			beat(y);
 		} else if (category==ALBUMS && s->track) {          /* one album, one cover: its place is told instead */
 			char number[16];
 			snprintf(number,sizeof number,"%d",s->track%1000);
@@ -546,7 +542,7 @@ static void timeline(int w,int y)
 static void waves(void)
 {
 	for (int i=0;i<24;i++) {
-		int level=motion.wave[i]=spectrum[i];
+		int level=motion.wave[i]=levels[i];
 		vk_rrect(ui.cv,SCL(motion.wave_x+i*motion.wave_step),SCL(motion.wave_y-level),SCL(motion.wave_step-4),
 		         SCL(level),SCL(2),C_LIGHT);
 	}
@@ -663,8 +659,20 @@ static void strip(int width,int room)
 	if (end-left>40) text(left,0,end-left,LOOK_TOP,!list?picking?"Pick a cover":names[page]:group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category],15,C_TEXT,0);
 }
 
+/* The drawing is run more than once for a picture (vwin_page): what goes on by itself is looked at once. */
+static void new_picture(void)
+{
+	static long long last;
+	if (last==vwin_picture_ms()) return;
+	last=vwin_picture_ms();
+	hear();
+	for (int i=0;i<24;i++) levels[i]=spectrum[i];
+	cover_picture++; cover_spent=0;
+}
+
 static void draw(struct vwin *w,struct vk_canvas *cv)
 {
+	new_picture();
 	vui_begin(&ui,cv);
 	int width=w->w/ui.s,height=w->h/ui.s,bottom=height-120;
 	/* mini: only the player, there is no room above it. small: too narrow for all of the player's buttons. */
@@ -673,7 +681,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		glow_set(cv->w,SCL(height-96));
 		glow_box(cv,0,0,0,0,cv->w,cv->h);
 	} else vk_fill(cv,C_BG);
-	cover_picture++; cover_spent=0; covers_left=0;
+	covers_left=0;
 	motion.radius=motion.beat=motion.wave_step=0;
 	motion.starting=rendering;
 	motion.line=lyric_now();
@@ -688,7 +696,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 	if (record) {
 		static int visual;
 		int room=width-(drawer?380:0);
-		if (vui_icon(&ui,rect(224,8,32,32),VK_ICON_BACK,1)) { show(SONGS); vui_end(&ui); return; }
+		if (vui_icon(&ui,rect(224,8,32,32),VK_ICON_BACK,1)) { show(SONGS); vui_end(&ui); return; }      /* (one more picture comes) */
 		text(264,0,200,LOOK_TOP,"Now playing",15,C_TEXT,0);
 		if (switch_control(width-179,10,"Visualizer",&visual,1)) redraw();
 		spectrum_on=visual;
@@ -756,7 +764,8 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 		if (!ui.down) { carrying=0; carry=-1; redraw(); }
 	}
 	vui_end(&ui);
-	if (covers_left) redraw();
+	if (covers_left && !covers_asked) covers_asked=write(work[1],"",1)==1;
+	seen();
 }
 
 /* A picture of only what moves by itself while a song plays: the record or the bars beside the song, the spectrum and
@@ -764,13 +773,14 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 static int moving(struct vwin *w,struct vk_canvas *cv)
 {
 	int width=w->w/ui.s,y=w->h/ui.s-96;
+	hear();
 	if (!motion.ready || popup || dragging || ui.down || ui.click || ui.press || ui.rclick || ui.nkeys || ui.scroll ||
 	    ui.recoil.peak || rendering!=motion.starting || lyric_now()!=motion.line) return 0;
 	ui.cv=cv;
 	if (motion.radius) draw_vinyl(motion.record_x,motion.record_y,motion.radius,0);
 	if (motion.beat) {
 		vui_scroll_part(&ui,rect(motion.list_x,LIST_Y,motion.list_w,motion.list_h),0,cv->h,offset);
-		beat(motion.beat,0);
+		beat(motion.beat);
 		vui_scroll_end(&ui);
 		int top=SCL(motion.beat+13)-offset,end=top+SCL(24);
 		if (top<SCL(LIST_Y)) top=SCL(LIST_Y);
@@ -778,7 +788,7 @@ static int moving(struct vwin *w,struct vk_canvas *cv)
 		vwin_touched_box(w,SCL(motion.list_x+12),top,SCL(28),end-top);
 	}
 	int same=1;
-	for (int i=0;i<24;i++) same&=motion.wave[i]==spectrum[i];
+	for (int i=0;i<24;i++) { levels[i]=spectrum[i]; same&=motion.wave[i]==levels[i]; }
 	if (motion.wave_step && !same) {
 		glow_box(cv,0,0,SCL(motion.wave_x),SCL(motion.wave_y-48),SCL(motion.wave_x+24*motion.wave_step),SCL(motion.wave_y));
 		waves();
@@ -790,5 +800,6 @@ static int moving(struct vwin *w,struct vk_canvas *cv)
 		timeline(width,y);
 		vwin_touched_box(w,SCL(183),SCL(y+59),SCL(width-366),SCL(37));
 	}
+	seen();
 	return 1;
 }

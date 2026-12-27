@@ -13,7 +13,7 @@ static struct vk_image *decode_cover(const uint8_t *buf,size_t size,int side)
 {
 	if (size<8 || size>16*1024*1024) return NULL;
 	char error[128];
-	struct vk_image *full=buf[0]==0xff?vk_jpeg_decode(buf,size,4096,error,sizeof error):
+	struct vk_image *full=buf[0]==0xff?vk_jpeg_decode_small(buf,size,4096,2*side,error,sizeof error):
 	                                     vk_png_decode(buf,size,error,sizeof error);
 	if (!full) return NULL;
 	if (full->w!=full->h) {
@@ -119,7 +119,7 @@ static struct vk_image *read_cover(struct song *s,int art)
 {
 	if (s->cover) return file_cover(s->cover,art);
 	struct inspection info={.song=s,.art=art};
-	struct playback file={.notify=-1,.probe=1,.inspect=inspect_tags,.context=&info};
+	struct playback file={.notify=-1,.probe=ONLY_HEADER,.inspect=inspect_tags,.context=&info};
 	snprintf(file.path,sizeof file.path,"%s",s->path);
 	music_play(&file);
 	return info.image;
@@ -127,7 +127,8 @@ static struct vk_image *read_cover(struct song *s,int art)
 
 /* Covers at the sizes they are shown in (until 2026-12-22 all were kept at 192 pixels and stretched). Past 12 MB the
    ones not shown for longest go, but none that this picture uses. */
-static struct cover_slot { int id,side; unsigned shown; struct vk_image *image; } *covers;
+static struct cover_slot { int id,side; unsigned shown,number; struct vk_image *image; } *covers;
+static unsigned cover_number;           /* of the one asked for last: no other picture ever had it */
 static int cover_count,cover_room;
 static size_t cover_bytes;
 static unsigned cover_picture;          /* counts the pictures drawn */
@@ -165,6 +166,7 @@ static struct vk_image *artwork(int id,int side)
 	for (int i=0;i<cover_count;i++)
 		if (covers[i].id==id && (covers[i].side==side || !covers[i].image)) {
 			covers[i].shown=cover_picture;
+			cover_number=covers[i].number;
 			return covers[i].image;
 		}
 	while (cover_count>=256 || cover_bytes>12*1024*1024) {
@@ -184,7 +186,8 @@ static struct vk_image *artwork(int id,int side)
 		if (!more) { if (image) vk_image_free(image); return NULL; }
 		covers=more; cover_room=room;
 	}
-	covers[cover_count++]=(struct cover_slot){id,side,cover_picture,image};
+	static unsigned read;
+	covers[cover_count++]=(struct cover_slot){id,side,cover_picture,cover_number=++read,image};
 	if (image) cover_bytes+=(size_t)side*side*4;
 	return image;
 }

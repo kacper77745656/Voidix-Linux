@@ -1,4 +1,6 @@
 #include <alsa/asoundlib.h>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include "stretch.h"
 #include "music_timing.h"
 #include "vaudio/limit.h"               /* core/vaudio/limit.h */
@@ -160,7 +162,7 @@ static struct engine {
 	int rate,channels;
 	double *tail,*incoming;
 	int stored,read,overlap;
-	int64_t sent,last;
+	int64_t sent,last,unsent;
 	int fade,follow,voidengine,voice;
 	struct stretch *stretch;
 	double gain,tempo,ratio;
@@ -182,13 +184,36 @@ static int32_t clip_sample(double x)
 	return x>=INT32_MAX?INT32_MAX:x<=INT32_MIN?INT32_MIN:(int32_t)lrint(x);
 }
 
-static double through(struct biquad *b,double x,int ch)
+/* The filters that do something, close together, with both channels of a frame side by side. Only for one block:
+   put_back() returns their memory. */
+typedef double both __attribute__((vector_size(16)));
+struct chain {
+	int n;
+	struct link { both b0,b1,b2,a1,a2,z1,z2; struct biquad *of; } link[MAX_FILTERS];
+};
+
+static void take(struct chain *c,struct biquad *b)
 {
-	for (struct biquad *end=b+MAX_FILTERS;b<end;b++) {
-		if (!b->on) continue;
-		double y=b->b0*x+b->z1[ch];
-		b->z1[ch]=b->b1*x-b->a1*y+b->z2[ch];
-		b->z2[ch]=b->b2*x-b->a2*y;
+	c->n=0;
+	for (struct biquad *end=b+MAX_FILTERS;b<end;b++) if (b->on)
+		c->link[c->n++]=(struct link){{b->b0,b->b0},{b->b1,b->b1},{b->b2,b->b2},{b->a1,b->a1},{b->a2,b->a2},
+		                              {b->z1[0],b->z1[1]},{b->z2[0],b->z2[1]},b};
+}
+
+static void put_back(const struct chain *c)
+{
+	for (int i=0;i<c->n;i++) for (int ch=0;ch<2;ch++) {
+		c->link[i].of->z1[ch]=c->link[i].z1[ch];
+		c->link[i].of->z2[ch]=c->link[i].z2[ch];
+	}
+}
+
+static inline both through(struct chain *c,both x)
+{
+	for (struct link *b=c->link,*end=b+c->n;b<end;b++) {
+		both y=b->b0*x+b->z1;
+		b->z1=b->b1*x-b->a1*y+b->z2;
+		b->z2=b->b2*x-b->a2*y;
 		x=y;
 	}
 	return x;
@@ -216,33 +241,44 @@ static void process_block(double *samples,int n)
 		e->applied=c;
 		e->initialized=1;
 	}
-	if (!e->bands && !e->glide && e->factor==1 && !c.wet && c.width==100 && !c.mono) return;
-	for (int i=0;i<n;i++) {
-		double v[2],left=e->glide?--e->glide/(double)GLIDE:0;
-		left*=left*(3-2*left);                      /* how much of the old settings is still there, without a corner */
-		for (int ch=0;ch<e->channels;ch++) {
-			double in=samples[i*e->channels+ch],x=in*e->factor;
-			if (e->bands) x=through(e->eq,x,ch);
-			if (left) x+=(through(e->old,in*e->from,ch)-x)*left;
-			if (c.wet && e->room) {
-				double echo=0;
-				for (int j=0;j<4;j++) {
-					int delay=e->rate*(.021+.0113*j+.001*ch)*(1+c.room*.02);
-					int k=(e->cursor+e->rate-delay)%e->rate;
-					echo+=e->room[2*k+ch]*.25;
-				}
-				e->room[e->cursor*2+ch]=x+echo*.73;
-				x+=(echo-x)*c.wet*.01;
-			}
-			v[ch]=x;
-		}
-		e->cursor=(e->cursor+1)%e->rate;
-		if (e->channels==2) {
-			double mid=(v[0]+v[1])*.5,side=c.mono?0:(v[0]-v[1])*c.width*.005;
-			v[0]=mid+side; v[1]=mid-side;
-		}
-		for (int ch=0;ch<e->channels;ch++) samples[i*e->channels+ch]=v[ch];
+	int echoes=c.wet && e->room,sides=e->channels==2 && (c.width!=100 || c.mono),step=e->channels;
+	if (!e->bands && !e->glide && !echoes && !sides) {
+		if (e->factor==1) return;
+		for (int i=0;i<n*step;i++) samples[i]*=e->factor;
+		e->cursor=(e->cursor+n)%e->rate;
+		return;
 	}
+	struct chain now,was;
+	take(&now,e->eq);
+	was.n=0;
+	if (e->glide) take(&was,e->old);
+	int delay[2][4];
+	for (int ch=0;ch<2;ch++) for (int j=0;j<4;j++)
+		delay[ch][j]=e->rate*(.021+.0113*j+.001*ch)*(1+c.room*.02);
+	for (int i=0;i<n;i++) {
+		double *at=samples+i*step,left=e->glide?--e->glide/(double)GLIDE:0;
+		left*=left*(3-2*left);                      /* how much of the old settings is still there, without a corner */
+		both in={at[0],step==2?at[1]:0},v=through(&now,in*e->factor);
+		if (left) v+=(through(&was,in*e->from)-v)*left;
+		if (echoes) for (int ch=0;ch<step;ch++) {
+			double x=v[ch],echo=0;
+			for (int j=0;j<4;j++) {
+				int k=e->cursor-delay[ch][j];
+				echo+=e->room[2*(k<0?k+e->rate:k)+ch]*.25;
+			}
+			e->room[e->cursor*2+ch]=x+echo*.73;
+			v[ch]=x+(echo-x)*c.wet*.01;
+		}
+		if (++e->cursor>=e->rate) e->cursor=0;
+		if (sides) {
+			double mid=(v[0]+v[1])*.5,side=c.mono?0:(v[0]-v[1])*c.width*.005;
+			v=(both){mid+side,mid-side};
+		}
+		at[0]=v[0];
+		if (step==2) at[1]=v[1];
+	}
+	put_back(&now);
+	put_back(&was);
 }
 
 static void close_output(int drain)
@@ -263,12 +299,26 @@ static void close_output(int drain)
 	limit_reset(&e->limit,e->channels,e->rate?e->rate:48000);
 }
 
+/* The queue is filled up and left alone until a good part of it has played. (ALSA's own wait is woken at every step of the
+   mixer, 50 times a second.) */
+enum { QUEUE_MS=240, REST_MS=100 };
+static int halted=-1;                       /* an eventfd: readable when the playing is to stop, which ends the rest */
+
+static void halt(void)
+{
+	audio.stop=1;
+	eventfd_write(halted,1);
+}
+
 static int write_pcm(void *ctx,const double *data,int n)
 {
 	struct engine *e=ctx;
 	while (n>0 && !audio.stop) {
 		int32_t pcm[2048];
+		snd_pcm_sframes_t room=snd_pcm_avail_update(e->pcm);        /* (an error: snd_pcm_writei has it too) */
+		if (!room) { poll(&(struct pollfd){halted,POLLIN,0},1,REST_MS); continue; }
 		int frames=n>1024?1024:n;
+		if (room>0 && frames>room) frames=room;
 		for (int i=0;i<frames*e->channels;i++) pcm[i]=clip_sample(data[i]*2147483648.);
 		int sent=snd_pcm_writei(e->pcm,pcm,frames);
 		if (sent<0 && !snd_pcm_recover(e->pcm,sent,1)) continue;
@@ -276,6 +326,7 @@ static int write_pcm(void *ctx,const double *data,int n)
 		data+=sent*e->channels;
 		n-=sent;
 	}
+	e->unsent+=n;                               /* (stopped meanwhile: these were never heard) */
 	return 1;
 }
 
@@ -354,6 +405,7 @@ static int output_block(double *samples,int n)
 	e->sent+=n;
 	snd_pcm_sframes_t delay=0;
 	if (snd_pcm_delay(e->pcm,&delay)<0 || delay<0 || delay>e->sent) delay=0;
+	delay+=e->unsent;
 	delay+=e->stretch?stretch_pending(e->stretch):LIMIT_AHEAD-e->lead;
 	int64_t pos=audio.start+(e->sent-delay)*1e6*e->tempo/e->rate;
 	audio.position=pos;
@@ -389,7 +441,7 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 		e->rate=rate; e->channels=channels; sample_rate=rate;
 		limit_reset(&e->limit,channels,rate);
 		if (snd_pcm_open(&e->pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
-		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,200000)<0) { audio.error=no_output; return 0; }
+		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,QUEUE_MS*1000)<0) { audio.error=no_output; return 0; }
 		e->room=calloc(rate*2,sizeof(float));
 		if (!e->room) return 0;
 	}

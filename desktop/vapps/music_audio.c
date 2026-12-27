@@ -137,7 +137,9 @@ void *music_play(void *data)
 	if (!io) { av_free(buffer); goto done; }
 	demux->pb=io;
 	demux->flags|=AVFMT_FLAG_CUSTOM_IO;
-	if (avformat_open_input(&demux,NULL,NULL,NULL)<0 || avformat_find_stream_info(demux,NULL)<0) goto done;
+	if (avformat_open_input(&demux,NULL,NULL,NULL)<0) goto done;
+	if (p->probe==ONLY_HEADER) { p->inspect(p->context,demux,-1); p->error=NULL; goto done; }
+	if (avformat_find_stream_info(demux,NULL)<0) goto done;
 	const AVCodec *codec=NULL;
 	int audio=av_find_best_stream(demux,AVMEDIA_TYPE_AUDIO,-1,-1,&codec,0);
 	if (audio<0 || !allowed(codec->id)) goto done;
