@@ -22,7 +22,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
@@ -337,12 +336,13 @@ static void hand_over(struct ui *u, int rollback)
 	draw(u, 0);
 	if (u->have_screen) screen_close(&u->scr, 1);
 	kbd_close(&u->kbd);
-	munlockall();
 
 	long long t_sw = now_ms();
 	if (switch_root()) fatal_screen(u, "Could not switch to the system");
-	logmsg("timing: screen and keyboard released in %lld ms, switch in %lld ms; starting vinit\n",
-	       t_sw - t_hand, now_ms() - t_sw);
+	long long t_wipe = now_ms();
+	argon2_wait();                               /* the threads that wipe the password check's memory would end with this program */
+	logmsg("timing: screen and keyboard released in %lld ms, switch in %lld ms, waited %lld ms for the wiping; starting vinit\n",
+	       t_sw - t_hand, t_wipe - t_sw, now_ms() - t_wipe);
 	char genenv[32];
 	snprintf(genenv, sizeof genenv, "VOIDIX_GENERATION=%d", gen);
 	/* On the stick a script loads this PC's drivers first and then starts vinit itself. */
@@ -364,7 +364,10 @@ int main(void)
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
-	mlockall(MCL_CURRENT | MCL_FUTURE);          /* keep the password out of swap */
+	/* (The password needs no mlock: there is no swap, our kernel has none. With mlockall one thread had to fill the whole gibibyte of the
+	   password check before it began: 0.2 s of every start, 2026-12-27.) */
+	int rcu = open("/sys/kernel/rcu_expedited", O_WRONLY | O_CLOEXEC);     /* closing a keyboard takes 0.05 ms, not 45; vinit does it too */
+	if (rcu >= 0) { if (write(rcu, "1", 1) < 0) logmsg("rcu_expedited: %s\n", strerror(errno)); close(rcu); }
 
 	static struct ui u;
 	char uuid[64], disk[300] = "", dmpath[64];
