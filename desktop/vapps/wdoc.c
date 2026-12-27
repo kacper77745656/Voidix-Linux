@@ -8,15 +8,6 @@
 
 const struct wd_style WD_DEFAULT_STYLE = { 0, WD_DEF_SIZE, 0, 0 };
 
-struct wsnap {
-	char *buf;
-	struct wd_style *sty;
-	size_t len, cap;
-	struct wd_para *para;
-	int npara, cap_para;
-	size_t caret, anchor, bytes;
-};
-
 static int same_style(struct wd_style a, struct wd_style b) { return a.flags == b.flags && a.size == b.size && a.col == b.col && a.image == b.image; }
 
 /* ---- characters ------------------------------------------------------------------------------------------------------- */
@@ -130,19 +121,10 @@ static int init_empty(struct wdoc *d)
 	return 0;
 }
 
-static void snap_free(struct wsnap *s)
-{
-	if (!s) return;
-	free(s->buf); free(s->sty); free(s->para);
-	free(s);
-}
-
 static void drop_stacks(struct wdoc *d)
 {
-	for (int i = 0; i < d->nundo; i++) snap_free(d->undo[i]);
-	for (int i = 0; i < d->nredo; i++) snap_free(d->redo[i]);
-	d->nundo = d->nredo = 0;
-	d->undo_bytes = 0;
+	steps_clear(&d->undo);
+	steps_clear(&d->redo);
 	d->undo_key = 0;
 }
 
@@ -272,11 +254,11 @@ char *wd_text(const struct wdoc *d, size_t from, size_t to, size_t *n)
 	return o;
 }
 
-size_t wd_words(const struct wdoc *d)
+size_t wd_words(const struct wdoc *d, size_t from, size_t to)
 {
 	size_t n = 0;
 	int in = 0;
-	for (size_t i = 0; i < d->len; i++) {
+	for (size_t i = from; i < to; i++) {
 		char c = d->buf[i];
 		int sp = d->sty[i].image || c == ' ' || c == '\t' || c == '\n';
 		if (!sp && !in) n++;
@@ -514,105 +496,84 @@ void wd_para_set(struct wdoc *d, int p0, int p1, int what, int val)
 
 /* ---- undo ------------------------------------------------------------------------------------------------------------- */
 
-static struct wsnap *snap_take(const struct wdoc *d, size_t caret, size_t anchor)
+/* A step's paragraphs keep their length instead of their start: so all but the changed ones are as they were. */
+static void para_lengths(struct wd_para *p, int n, size_t len)
 {
-	struct wsnap *s = calloc(1, sizeof *s);
-	if (!s) return NULL;
-	s->buf = malloc(d->len);
-	s->sty = malloc(d->len * sizeof *s->sty);
-	s->para = malloc((size_t)d->npara * sizeof *s->para);
-	if (!s->buf || !s->sty || !s->para) { snap_free(s); return NULL; }
-	memcpy(s->buf, d->buf, d->len);
-	memcpy(s->sty, d->sty, d->len * sizeof *s->sty);
-	memcpy(s->para, d->para, (size_t)d->npara * sizeof *s->para);
-	s->len = s->cap = d->len;
-	s->npara = s->cap_para = d->npara;
-	s->caret = caret;
-	s->anchor = anchor;
-	s->bytes = d->len * (1 + sizeof *s->sty) + (size_t)d->npara * sizeof *s->para + sizeof *s;
-	return s;
+	for (int i = 0; i < n; i++) p[i].start = (i + 1 < n ? p[i + 1].start : (int)len) - p[i].start;
 }
 
-static void snap_restore(struct wdoc *d, struct wsnap *s)
+static void para_starts(struct wd_para *p, int n)
+{
+	for (int i = 0, at = 0; i < n; i++) { int l = p[i].start; p[i].start = at; at += l; }
+}
+
+/* buf, sty and para (given away) as a step. */
+static struct step_doc step_of(char *buf, struct wd_style *sty, size_t len, struct wd_para *para, int npara, size_t caret, size_t anchor)
+{
+	para_lengths(para, npara, len);
+	return (struct step_doc){ .part = { { buf, len }, { (char *)sty, len * sizeof *sty }, { (char *)para, (size_t)npara * sizeof *para } },
+	                          .mark = { caret, anchor } };
+}
+
+static int step_take(const struct wdoc *d, size_t caret, size_t anchor, struct step_doc *s)
+{
+	char *buf = malloc(d->len);
+	struct wd_style *sty = malloc(d->len * sizeof *sty);
+	struct wd_para *para = malloc((size_t)d->npara * sizeof *para);
+	if (!buf || !sty || !para) { free(buf); free(sty); free(para); return -1; }
+	memcpy(buf, d->buf, d->len);
+	memcpy(sty, d->sty, d->len * sizeof *sty);
+	memcpy(para, d->para, (size_t)d->npara * sizeof *para);
+	*s = step_of(buf, sty, d->len, para, d->npara, caret, anchor);
+	return 0;
+}
+
+/* The document becomes the step (its memory goes to d). */
+static void step_show(struct wdoc *d, const struct step_doc *s, size_t *caret, size_t *anchor)
 {
 	free(d->buf); free(d->sty); free(d->para);
-	d->buf = s->buf; d->sty = s->sty; d->len = s->len; d->cap = s->cap;
-	d->para = s->para; d->npara = s->npara; d->cap_para = s->cap_para;
-	free(s);
+	d->buf = s->part[0].p; d->len = d->cap = s->part[0].n;
+	d->sty = (struct wd_style *)(void *)s->part[1].p;
+	d->para = (struct wd_para *)(void *)s->part[2].p;
+	d->npara = d->cap_para = (int)(s->part[2].n / sizeof *d->para);
+	para_starts(d->para, d->npara);
+	*caret = s->mark[0] > d->len - 1 ? d->len - 1 : s->mark[0];
+	*anchor = s->mark[1] > d->len - 1 ? d->len - 1 : s->mark[1];
+	d->version++;
+	d->modified = 1;
+	d->undo_key = 0;
 }
 
-static void trim_undo(struct wdoc *d)
+static void remember_undo(struct wdoc *d, struct step_doc *s, int key)
 {
-	while (d->nundo > 0 && (d->nundo >= WD_UNDO_MAX || d->undo_bytes > WD_UNDO_BYTES)) {
-		d->undo_bytes -= d->undo[0]->bytes;
-		snap_free(d->undo[0]);
-		memmove(d->undo, d->undo + 1, (size_t)(d->nundo - 1) * sizeof d->undo[0]);
-		d->nundo--;
-	}
-}
-
-static void clear_redo(struct wdoc *d)
-{
-	for (int i = 0; i < d->nredo; i++) { d->undo_bytes -= d->redo[i]->bytes; snap_free(d->redo[i]); }
-	d->nredo = 0;
-}
-
-static void remember_undo(struct wdoc *d, struct wsnap *s, int key)
-{
-	clear_redo(d);
-	d->undo_bytes += s->bytes;
-	trim_undo(d);
-	d->undo[d->nundo++] = s;
-	d->undo_key = key;
+	steps_clear(&d->redo);
+	if (!steps_add(&d->undo, s, WD_UNDO_MAX, WD_UNDO_BYTES)) d->undo_key = key;
 }
 
 void wd_checkpoint(struct wdoc *d, size_t caret, size_t anchor, int key)
 {
-	if (key && key == d->undo_key && d->nundo) return;
-	struct wsnap *s = snap_take(d, caret, anchor);
-	if (s) remember_undo(d, s, key);
+	if (key && key == d->undo_key && d->undo.n) return;
+	struct step_doc s;
+	if (!step_take(d, caret, anchor, &s)) remember_undo(d, &s, key);
 }
 
 void wd_undo_break(struct wdoc *d) { d->undo_key = 0; }
 
-int wd_undo(struct wdoc *d, size_t *caret, size_t *anchor)
+static int step_to(struct wdoc *d, struct steps *from, struct steps *to, size_t room, size_t *caret, size_t *anchor)
 {
-	if (!d->nundo) return 0;
-	struct wsnap *cur = snap_take(d, *caret, *anchor);
-	if (!cur) return 0;
-	struct wsnap *s = d->undo[--d->nundo];
-	d->undo_bytes -= s->bytes;
-	if (d->nredo >= WD_UNDO_MAX) { d->undo_bytes -= d->redo[0]->bytes; snap_free(d->redo[0]); memmove(d->redo, d->redo + 1, (size_t)(d->nredo - 1) * sizeof d->redo[0]); d->nredo--; }
-	d->undo_bytes += cur->bytes;
-	d->redo[d->nredo++] = cur;
-	*caret = s->caret; *anchor = s->anchor;
-	snap_restore(d, s);
-	if (*caret > d->len - 1) *caret = d->len - 1;
-	if (*anchor > d->len - 1) *anchor = d->len - 1;
-	d->version++;
-	d->modified = 1;
-	d->undo_key = 0;
+	struct step_doc now, s;
+	if (!from->n || step_take(d, *caret, *anchor, &now)) return 0;
+	if (!steps_take(from, &s)) { step_doc_free(&now); return 0; }
+	steps_add(to, &now, WD_UNDO_MAX, room);
+	step_show(d, &s, caret, anchor);
 	return 1;
 }
 
+int wd_undo(struct wdoc *d, size_t *caret, size_t *anchor) { return step_to(d, &d->undo, &d->redo, SIZE_MAX, caret, anchor); }
+
 int wd_redo(struct wdoc *d, size_t *caret, size_t *anchor)
 {
-	if (!d->nredo) return 0;
-	struct wsnap *cur = snap_take(d, *caret, *anchor);
-	if (!cur) return 0;
-	struct wsnap *s = d->redo[--d->nredo];
-	d->undo_bytes -= s->bytes;
-	d->undo_bytes += cur->bytes;
-	d->undo[d->nundo++] = cur;
-	trim_undo(d);
-	*caret = s->caret; *anchor = s->anchor;
-	snap_restore(d, s);
-	if (*caret > d->len - 1) *caret = d->len - 1;
-	if (*anchor > d->len - 1) *anchor = d->len - 1;
-	d->version++;
-	d->modified = 1;
-	d->undo_key = 0;
-	return 1;
+	return step_to(d, &d->redo, &d->undo, d->redo.bytes < WD_UNDO_BYTES ? WD_UNDO_BYTES - d->redo.bytes : 0, caret, anchor);
 }
 
 /* ---- find and replace ------------------------------------------------------------------------------------------------ */
@@ -684,8 +645,7 @@ int wd_replace(struct wdoc *d, const char *find, const char *replace, int match_
 	char *buf = malloc(len);
 	struct wd_style *style = malloc(len * sizeof *style);
 	struct wd_para *para = malloc((size_t)d->npara * sizeof *para);
-	struct wsnap *before = malloc(sizeof *before);
-	if (!buf || !style || !para || !before) { free(buf); free(style); free(para); free(before); return -1; }
+	if (!buf || !style || !para) { free(buf); free(style); free(para); return -1; }
 	size_t out = 0, first = SIZE_MAX;
 	for (int p = 0; p < d->npara; p++) {
 		para[p] = d->para[p];
@@ -706,12 +666,8 @@ int wd_replace(struct wdoc *d, const char *find, const char *replace, int match_
 			pos = at + qn;
 		}
 	}
-	*before = (struct wsnap){
-		.buf = d->buf, .sty = d->sty, .len = d->len, .cap = d->cap,
-		.para = d->para, .npara = d->npara, .cap_para = d->cap_para, .caret = *caret, .anchor = *anchor,
-		.bytes = d->cap * (1 + sizeof *style) + (size_t)d->cap_para * sizeof *para + sizeof *before,
-	};
-	remember_undo(d, before, 0);
+	struct step_doc before = step_of(d->buf, d->sty, d->len, d->para, d->npara, *caret, *anchor);
+	remember_undo(d, &before, 0);
 	d->buf = buf; d->sty = style; d->len = d->cap = len;
 	d->para = para; d->cap_para = d->npara;
 	d->modified = 1;

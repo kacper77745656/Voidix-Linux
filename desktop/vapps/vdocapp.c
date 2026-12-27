@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "vdocapp.h"
 #include "fops.h"
+#include "steps.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -284,6 +285,40 @@ void da_cmd_save(int as)
 }
 
 void da_cmd_export(void) { open_saveas(1); }
+
+/* ---- undo ------------------------------------------------------------------------------------------------------------------ */
+
+#define UNDO_MAX 60
+#define UNDO_ROOM (32u << 20)
+static struct steps past, ahead;
+
+void da_undo_add(char *data, size_t n)
+{
+	struct step_doc d = { .part = { { data, n } } };
+	steps_clear(&ahead);
+	steps_add(&past, &d, UNDO_MAX, UNDO_ROOM);
+}
+
+int da_undo_count(int redo) { return redo ? ahead.n : past.n; }
+
+int da_undo_step(int redo, char *(*save)(size_t *n), int (*load)(const char *data, size_t n, char *err, size_t el))
+{
+	struct steps *from = redo ? &ahead : &past, *to = redo ? &past : &ahead;
+	struct step_doc now = { 0 }, other;
+	char err[100];
+	if (!from->n || !(now.part[0].p = save(&now.part[0].n))) return 0;
+	if (!steps_take(from, &other)) { step_doc_free(&now); return 0; }
+	if (load(other.part[0].p, other.part[0].n, err, sizeof err)) {
+		steps_add(from, &other, UNDO_MAX, UNDO_ROOM);
+		step_doc_free(&now);
+		return 0;
+	}
+	step_doc_free(&other);
+	steps_add(to, &now, UNDO_MAX, UNDO_ROOM);
+	return 1;
+}
+
+void da_undo_clear(void) { steps_clear(&past); steps_clear(&ahead); }
 
 /* ---- other apps ------------------------------------------------------------------------------------------------------------ */
 

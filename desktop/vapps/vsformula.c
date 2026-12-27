@@ -16,7 +16,7 @@ enum fn_id {
 };
 
 static const struct {
-	struct vs_function info;
+	struct vs_function info;                 /* (first: fn_id counts on it) */
 	int min, max;
 } functions[] = {
 #define F(id, name, category, min, max, args, desc) [FN_##id] = { { name, args, desc, VS_##category }, min, max },
@@ -33,7 +33,7 @@ const struct vs_function *vs_function_find(const char *name)
 {
 	if (!strncasecmp(name, "_xlfn.", 6)) name += 6;
 	for (size_t i = 0; i < sizeof functions / sizeof functions[0]; i++)
-		if (!strcasecmp(name, functions[i].info.name)) return &functions[i].info;
+		if ((name[0] | 32) == (functions[i].info.name[0] | 32) && !strcasecmp(name, functions[i].info.name)) return &functions[i].info;
 	return NULL;
 }
 
@@ -45,9 +45,7 @@ const char *vs_category_name(enum vs_category c)
 
 static enum fn_id fn_id(const struct vs_function *fn)
 {
-	for (size_t i = 0; i < sizeof functions / sizeof functions[0]; i++)
-		if (fn == &functions[i].info) return (enum fn_id)i;
-	return (enum fn_id)-1;
+	return fn ? (enum fn_id)(((const char *)fn - (const char *)functions) / (ptrdiff_t)sizeof functions[0]) : (enum fn_id)-1;
 }
 
 int vs_function_xlfn(const struct vs_function *fn)
@@ -71,11 +69,11 @@ static int valid(struct vs_range r)
 static int rows(struct vs_arg a) { return a.ref ? a.range.r1 - a.range.r0 + 1 : 1; }
 static int cols(struct vs_arg a) { return a.ref ? a.range.c1 - a.range.c0 + 1 : 1; }
 
-static struct val get(const struct vs_formula_env *e, struct vs_arg a, int row, int col)
+static struct val get(const struct vs_formula_env *e, const struct vs_arg *a, int row, int col)
 {
-	struct val v = { 0 };
-	if (a.ref) e->read(e->context, a.range.r0 + row, a.range.c0 + col, &v);
-	else v = a.value;
+	if (!a->ref) return a->value;
+	struct val v;
+	e->read(e->context, a->range.r0 + row, a->range.c0 + col, &v);
 	return v;
 }
 
@@ -84,7 +82,7 @@ static struct val scalar(const struct vs_formula_env *e, struct vs_arg a)
 	struct val v = { 0 };
 	if (a.ref && !valid(a.range)) vs_val_error(&v, "#REF!");
 	else if (rows(a) != 1 || cols(a) != 1) vs_val_error(&v, "#VALUE!");
-	else v = get(e, a, 0, 0);
+	else v = get(e, &a, 0, 0);
 	return v;
 }
 
@@ -101,9 +99,9 @@ static int optional_number(const struct vs_formula_env *e, const struct vs_arg *
 	return numeric(e, a[i], out, number);
 }
 
-static int is_na(struct val v) { return v.t == VC_ERR && !strcmp(v.s, "#N/A"); }
-static int is_cycle(struct val v) { return v.t == VC_ERR && !strcmp(v.s, "#CYCLE!"); }
-static int blank(struct val v) { return v.t == VC_EMPTY || (v.t == VC_TEXT && !v.s[0]); }
+static int is_na(const struct val *v) { return v->t == VC_ERR && !strcmp(v->s, "#N/A"); }
+static int is_cycle(const struct val *v) { return v->t == VC_ERR && !strcmp(v->s, "#CYCLE!"); }
+static int blank(const struct val *v) { return v->t == VC_EMPTY || (v->t == VC_TEXT && !v->s[0]); }
 static void boolean(struct val *out, int b) { vs_val_number(out, !!b); out->isbool = 1; }
 
 static int get_text(const struct vs_formula_env *e, struct vs_arg a, struct val *out, char *text, size_t capacity)
@@ -115,15 +113,20 @@ static int get_text(const struct vs_formula_env *e, struct vs_arg a, struct val 
 }
 
 /* Range visitors keep arguments in row-major order for text joins and future cash flows. */
-typedef int (*visit_fn)(struct val, int, void *);
+typedef int (*visit_fn)(struct val *, int, void *);        /* (the value is the visitor's to change) */
 static int walk(const struct vs_formula_env *e, const struct vs_arg *a, int n, visit_fn visit, void *data)
 {
 	for (int i = 0; i < n; i++) {
 		int nr = rows(a[i]), nc = cols(a[i]);
 		if (nr * nc > 200000) return -1;
-		for (int r = 0; r < nr; r++)
-			for (int c = 0; c < nc; c++)
-				if (!visit(get(e, a[i], r, c), a[i].ref, data)) return 0;
+		for (int r = 0; r < nr; r++) {
+			for (int c = 0; c < nc; c++) {
+				struct val v;
+				if (a[i].ref) e->read(e->context, a[i].range.r0 + r, a[i].range.c0 + c, &v);
+				else v = a[i].value;
+				if (!visit(&v, a[i].ref, data)) return 0;
+			}
+		}
 	}
 	return 1;
 }
@@ -141,25 +144,25 @@ static int percentile(enum fn_id id)
 	       id == FN_QUARTILE || id == FN_QUARTILE_INC || id == FN_QUARTILE_EXC;
 }
 
-static int aggregate_one(struct val v, int ref, void *data)
+static int aggregate_one(struct val *v, int ref, void *data)
 {
 	struct aggregate *s = data;
 	if (s->id == FN_COUNTA || s->id == FN_COUNTBLANK) {
-		if (is_cycle(v)) { s->error = v; return 0; }
-		if (s->id == FN_COUNTA ? v.t != VC_EMPTY : blank(v)) s->n++;
+		if (is_cycle(v)) { s->error = *v; return 0; }
+		if (s->id == FN_COUNTA ? v->t != VC_EMPTY : blank(v)) s->n++;
 		return 1;
 	}
 	if (s->id == FN_COUNT) {
-		if (v.t == VC_NUM && (!ref || !v.isbool)) s->n++;
-		else if (!ref && v.t == VC_TEXT) { double ignored; if (!vs_val_to_num(&v, &ignored)) s->n++; }
+		if (v->t == VC_NUM && (!ref || !v->isbool)) s->n++;
+		else if (!ref && v->t == VC_TEXT) { double ignored; if (!vs_val_to_num(v, &ignored)) s->n++; }
 		return 1;
 	}
-	if (v.t == VC_ERR) { s->error = v; return 0; }
+	if (v->t == VC_ERR) { s->error = *v; return 0; }
 	int use_all = s->id == FN_AVERAGEA || s->id == FN_MINA || s->id == FN_MAXA;
-	if (v.t == VC_EMPTY || (!use_all && ref && (v.t != VC_NUM || v.isbool))) return 1;
+	if (v->t == VC_EMPTY || (!use_all && ref && (v->t != VC_NUM || v->isbool))) return 1;
 	double x;
-	if (use_all && ref && v.t == VC_TEXT) x = 0;
-	else if (vs_val_to_num(&v, &x)) { s->error = v; return 0; }
+	if (use_all && ref && v->t == VC_TEXT) x = 0;
+	else if (vs_val_to_num(v, &x)) { s->error = *v; return 0; }
 	if (s->id == FN_MEDIAN || s->id == FN_LARGE || s->id == FN_SMALL || percentile(s->id)) {
 		if (s->n == s->capacity) {
 			size_t capacity = s->capacity ? s->capacity * 2 : 64;
@@ -324,14 +327,14 @@ static void math_scalar(enum fn_id id, const struct vs_formula_env *e, const str
 
 struct logical { int n, yes; struct val error; };
 
-static int compare(struct val a, struct val b, int *order);
+static int compare(const struct val *a, const struct val *b, int *order);
 
-static int truth_one(struct val v, int ref, void *data)
+static int truth_one(struct val *v, int ref, void *data)
 {
 	struct logical *b = data;
-	if (ref && (v.t == VC_EMPTY || v.t == VC_TEXT)) return 1;
+	if (ref && (v->t == VC_EMPTY || v->t == VC_TEXT)) return 1;
 	double x;
-	if (vs_val_to_num(&v, &x)) { b->error = v; return 0; }
+	if (vs_val_to_num(v, &x)) { b->error = *v; return 0; }
 	b->n++;
 	b->yes += x != 0;
 	return 1;
@@ -342,7 +345,7 @@ static void logic(enum fn_id id, const struct vs_formula_env *e, const struct vs
 	if (id == FN_FALSE || id == FN_TRUE) { boolean(out, id == FN_TRUE); return; }
 	if (id == FN_IFERROR || id == FN_IFNA) {
 		struct val v = scalar(e, a[0]);
-		*out = v.t == VC_ERR && !is_cycle(v) && (id == FN_IFERROR || is_na(v)) ? scalar(e, a[1]) : v;
+		*out = v.t == VC_ERR && !is_cycle(&v) && (id == FN_IFERROR || is_na(&v)) ? scalar(e, a[1]) : v;
 		return;
 	}
 	if (id == FN_IF || id == FN_NOT) {
@@ -371,7 +374,7 @@ static void logic(enum fn_id id, const struct vs_formula_env *e, const struct vs
 			struct val test = scalar(e, a[i]);
 			if (test.t == VC_ERR) { *out = test; return; }
 			int order;
-			if (compare(key, test, &order) && !order) { *out = scalar(e, a[i + 1]); return; }
+			if (compare(&key, &test, &order) && !order) { *out = scalar(e, a[i + 1]); return; }
 		}
 		if (n % 2 == 0) *out = scalar(e, a[n - 1]);
 		else vs_val_error(out, "#N/A");
@@ -390,7 +393,7 @@ static void info(enum fn_id id, const struct vs_formula_env *e, const struct vs_
 	if (id == FN_NA) { vs_val_error(out, "#N/A"); return; }
 	if (id == FN_ISREF) { boolean(out, a[0].ref && valid(a[0].range)); return; }
 	struct val v = scalar(e, a[0]);
-	if (is_cycle(v)) { *out = v; return; }
+	if (is_cycle(&v)) { *out = v; return; }
 	switch (id) {
 	case FN_ISBLANK: boolean(out, v.t == VC_EMPTY); break;
 	case FN_ISNUMBER: boolean(out, v.t == VC_NUM && !v.isbool); break;
@@ -398,8 +401,8 @@ static void info(enum fn_id id, const struct vs_formula_env *e, const struct vs_
 	case FN_ISNONTEXT: boolean(out, v.t != VC_TEXT); break;
 	case FN_ISLOGICAL: boolean(out, v.t == VC_NUM && v.isbool); break;
 	case FN_ISERROR: boolean(out, v.t == VC_ERR); break;
-	case FN_ISERR: boolean(out, v.t == VC_ERR && !is_na(v)); break;
-	case FN_ISNA: boolean(out, is_na(v)); break;
+	case FN_ISERR: boolean(out, v.t == VC_ERR && !is_na(&v)); break;
+	case FN_ISNA: boolean(out, is_na(&v)); break;
 	case FN_ISEVEN: case FN_ISODD: {
 		double x;
 		if (vs_val_to_num(&v, &x)) *out = v;
@@ -467,14 +470,14 @@ static int append(struct val *v, size_t *used, const char *text, size_t n)
 	return 1;
 }
 
-static int join_one(struct val v, int ref, void *data)
+static int join_one(struct val *v, int ref, void *data)
 {
 	struct joined *j = data;
-	if (v.t == VC_ERR) { j->output = v; return 0; }
+	if (v->t == VC_ERR) { j->output = *v; return 0; }
 	if (ref == VS_RANGE_REF && !j->allow_range) { vs_val_error(&j->output, "#VALUE!"); return 0; }
 	if (j->skip_empty && blank(v)) return 1;
 	char b[256];
-	vs_val_to_text(&v, b, sizeof b);
+	vs_val_to_text(v, b, sizeof b);
 	if ((j->count && !append(&j->output, &j->size, j->delim, strlen(j->delim))) ||
 	    !append(&j->output, &j->size, b, strlen(b))) {
 		vs_val_error(&j->output, "#VALUE!");
@@ -623,22 +626,22 @@ static struct criterion criterion_of(struct val v)
 
 static int compare_number(double a, double b) { return a < b ? -1 : a > b; }
 
-static int criterion_matches(struct criterion c, struct val v)
+static int criterion_matches(const struct criterion *c, const struct val *v)
 {
 	int order;
-	if (c.key.t == VC_NUM) {
-		if (v.t != VC_NUM || v.isbool != c.key.isbool) return c.op == NE && v.t != VC_ERR;
-		order = compare_number(v.n, c.key.n);
+	if (c->key.t == VC_NUM) {
+		if (v->t != VC_NUM || v->isbool != c->key.isbool) return c->op == NE && v->t != VC_ERR;
+		order = compare_number(v->n, c->key.n);
 	} else {
-		if (v.t != VC_TEXT && v.t != VC_EMPTY) return c.op == NE && v.t != VC_ERR;
-		const char *s = v.t == VC_EMPTY ? "" : v.s;
-		if ((c.op == EQ || c.op == NE) && c.wild) {
-			int match = v.t == VC_TEXT && wildcard(c.key.s, s, 0);
-			return c.op == EQ ? match : !match;
+		if (v->t != VC_TEXT && v->t != VC_EMPTY) return c->op == NE && v->t != VC_ERR;
+		const char *s = v->t == VC_EMPTY ? "" : v->s;
+		if ((c->op == EQ || c->op == NE) && c->wild) {
+			int match = v->t == VC_TEXT && wildcard(c->key.s, s, 0);
+			return c->op == EQ ? match : !match;
 		}
-		order = strcasecmp(s, c.key.s);
+		order = strcasecmp(s, c->key.s);
 	}
-	switch (c.op) {
+	switch (c->op) {
 	case EQ: return order == 0; case NE: return order != 0;
 	case LT: return order < 0; case LE: return order <= 0;
 	case GT: return order > 0; case GE: return order >= 0;
@@ -674,13 +677,13 @@ static void conditional(enum fn_id id, const struct vs_formula_env *e, const str
 		for (int c = 0; c < nc; c++) {
 			int ok = 1;
 			for (int i = 0; i < pairs; i++) {
-				struct val x = get(e, a[from + i * 2], r, c);
-				if (is_cycle(x)) { *out = x; return; }
-				if (!criterion_matches(criteria[i], x)) { ok = 0; break; }
+				struct val x = get(e, &a[from + i * 2], r, c);
+				if (is_cycle(&x)) { *out = x; return; }
+				if (!criterion_matches(&criteria[i], &x)) { ok = 0; break; }
 			}
 			if (!ok) continue;
 			if (count) { matches++; continue; }
-			struct val x = get(e, amount, r, c);
+			struct val x = get(e, &amount, r, c);
 			if (x.t == VC_ERR) { *out = x; return; }
 			if (x.t == VC_NUM && !x.isbool) {
 				if (!matches || x.n < least) least = x.n;
@@ -703,7 +706,7 @@ static void sumproduct(const struct vs_formula_env *e, const struct vs_arg *a, i
 	for (int r = 0; r < nr; r++) for (int c = 0; c < nc; c++) {
 		double product = 1;
 		for (int i = 0; i < n; i++) {
-			struct val x = get(e, a[i], r, c);
+			struct val x = get(e, &a[i], r, c);
 			if (x.t == VC_ERR) { *out = x; return; }
 			product *= x.t == VC_NUM && !x.isbool ? x.n : 0;
 		}
@@ -713,12 +716,12 @@ static void sumproduct(const struct vs_formula_env *e, const struct vs_arg *a, i
 }
 
 /* Return only compatible comparisons, keeping numeric and text keys separate. */
-static int compare(struct val a, struct val b, int *order)
+static int compare(const struct val *a, const struct val *b, int *order)
 {
-	if (a.t != b.t) return 0;
-	if (a.t == VC_TEXT) *order = strcasecmp(a.s, b.s);
-	else if (a.t == VC_NUM && a.isbool == b.isbool) *order = compare_number(a.n, b.n);
-	else if (a.t == VC_EMPTY) *order = 0;
+	if (a->t != b->t) return 0;
+	if (a->t == VC_TEXT) *order = strcasecmp(a->s, b->s);
+	else if (a->t == VC_NUM && a->isbool == b->isbool) *order = compare_number(a->n, b->n);
+	else if (a->t == VC_EMPTY) *order = 0;
 	else return 0;
 	return 1;
 }
@@ -731,9 +734,9 @@ static int match_index(const struct vs_formula_env *e, struct val key, struct vs
 		int left = 0, right = size - 1, comparable = 1;
 		while (left <= right) {
 			int i = left + (right - left) / 2, cmp;
-			struct val x = get(e, data, vertical ? i : 0, vertical ? 0 : i);
-			if (is_cycle(x)) { *error = x; return -1; }
-			if (!compare(x, key, &cmp)) { comparable = 0; break; }
+			struct val x = get(e, &data, vertical ? i : 0, vertical ? 0 : i);
+			if (is_cycle(&x)) { *error = x; return -1; }
+			if (!compare(&x, &key, &cmp)) { comparable = 0; break; }
 			if (!cmp) return i;
 			if ((cmp < 0 && mode < 0) || (cmp > 0 && mode > 0)) chosen = i;
 			if ((cmp < 0) == (direction > 0)) left = i + 1;
@@ -745,10 +748,10 @@ static int match_index(const struct vs_formula_env *e, struct val key, struct vs
 	struct val best = { 0 };
 	for (int j = 0; j < size; j++) {
 		int i = direction < 0 ? size - j - 1 : j;
-		struct val x = get(e, data, vertical ? i : 0, vertical ? 0 : i);
-		if (is_cycle(x)) { *error = x; return -1; }
+		struct val x = get(e, &data, vertical ? i : 0, vertical ? 0 : i);
+		if (is_cycle(&x)) { *error = x; return -1; }
 		int cmp;
-		if (!compare(x, key, &cmp)) continue;
+		if (!compare(&x, &key, &cmp)) continue;
 		if (wild && key.t == VC_TEXT) {
 			if (wildcard(key.s, x.s, 0)) return i;
 			continue;
@@ -756,7 +759,7 @@ static int match_index(const struct vs_formula_env *e, struct val key, struct vs
 		if (!cmp && (!mode || modern)) return i;
 		if ((mode < 0 && cmp <= 0) || (mode > 0 && cmp >= 0)) {
 			int better = 0;
-			if (chosen < 0 || (compare(x, best, &better) && (better == 0 ? !modern : (better < 0) != (mode < 0)))) {
+			if (chosen < 0 || (compare(&x, &best, &better) && (better == 0 ? !modern : (better < 0) != (mode < 0)))) {
 				chosen = i; best = x;
 			}
 		}
@@ -787,7 +790,7 @@ static void lookup(enum fn_id id, const struct vs_formula_env *e, const struct v
 		if (n == 2 && rows(a[0]) == 1) { c = r; r = 1; }
 		if (r < 1 || c < 1 || r >= (double)rows(a[0]) + 1 || c >= (double)cols(a[0]) + 1)
 			vs_val_error(out, "#REF!");
-		else *out = get(e, a[0], (int)r - 1, (int)c - 1);
+		else *out = get(e, &a[0], (int)r - 1, (int)c - 1);
 		return;
 	}
 	struct val key = scalar(e, a[0]);
@@ -842,7 +845,7 @@ static void lookup(enum fn_id id, const struct vs_formula_env *e, const struct v
 	else {
 		int result = id == FN_XLOOKUP || (id == FN_LOOKUP && n == 3) ? 2 : 1;
 		if (id == FN_LOOKUP) vertical = cols(a[result]) == 1;
-		*out = get(e, a[result], vertical ? index : cross, vertical ? cross : index);
+		*out = get(e, &a[result], vertical ? index : cross, vertical ? cross : index);
 		if (out->t == VC_EMPTY) vs_val_number(out, 0);
 	}
 }
@@ -957,13 +960,13 @@ static void date_value(enum fn_id id, const struct vs_formula_env *e, const stru
 
 struct cashflow { double factor, discount, total; struct val error; };
 
-static int cash_one(struct val v, int ref, void *data)
+static int cash_one(struct val *v, int ref, void *data)
 {
 	struct cashflow *flow = data;
-	if (v.t == VC_ERR) { flow->error = v; return 0; }
-	if (v.t == VC_EMPTY || (ref && (v.t != VC_NUM || v.isbool))) return 1;
+	if (v->t == VC_ERR) { flow->error = *v; return 0; }
+	if (v->t == VC_EMPTY || (ref && (v->t != VC_NUM || v->isbool))) return 1;
 	double x;
-	if (vs_val_to_num(&v, &x)) { flow->error = v; return 0; }
+	if (vs_val_to_num(v, &x)) { flow->error = *v; return 0; }
 	flow->discount *= flow->factor;
 	flow->total += x * flow->discount;
 	return 1;

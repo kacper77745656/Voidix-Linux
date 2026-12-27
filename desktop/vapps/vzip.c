@@ -111,6 +111,18 @@ void vbuf_printf(struct vbuf *b, const char *fmt, ...)
 	free(big);
 }
 
+void vbuf_esc(struct vbuf *b, const char *s)
+{
+	while (s && *s) {
+		size_t n = strcspn(s, "\\\t\n");
+		if (n) vbuf_put(b, s, n);
+		s += n;
+		if (!*s) return;
+		vbuf_puts(b, *s == '\\' ? "\\\\" : *s == '\t' ? "\\t" : "\\n");
+		s++;
+	}
+}
+
 void vbuf_xml(struct vbuf *b, const char *s, size_t n)
 {
 	size_t from = 0;

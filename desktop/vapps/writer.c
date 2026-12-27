@@ -12,6 +12,7 @@
  */
 #define _GNU_SOURCE
 #include "fops.h"
+#include "../vkit/vk_page.h"
 #include "wdocx.h"
 #include "look.h"
 #include "ribbon.h"
@@ -189,9 +190,11 @@ struct playout {
 	int npieces;
 	int before, h;             /* space above; the whole height of the paragraph with the spaces */
 	int indent, avail, row_h;
+	int words;
 };
 static struct playout *lay;
 static int nlay, lay_w, lay_scale;
+static size_t words;           /* in the whole document */
 static unsigned lay_ver = ~0u;
 static int *ytop, ytop_cap, total_h;
 
@@ -217,22 +220,13 @@ static int measure(const struct skey *k, size_t from, size_t to)
 	return vk_text_width(win->font, k->fstyle, k->px, b);
 }
 
-static uint64_t fnv(uint64_t h, const void *p, size_t n)
-{
-	const unsigned char *s = p;
-	while (n--) { h ^= *s++; h *= 1099511628211ULL; }
-	return h;
-}
-
+/* What the lines of a paragraph are made from, as a number. */
 static uint64_t para_hash(int pi)
 {
-	size_t ps = (size_t)doc->para[pi].start, pe = wd_para_end(doc, pi);
-	uint64_t h = 1469598103934665603ULL;
-	h = fnv(h, doc->buf + ps, pe - ps);
-	h = fnv(h, doc->sty + ps, (pe - ps + 1) * sizeof *doc->sty);
-	h = fnv(h, &doc->para[pi].align, 8);
-	int extra[3] = { lay_w, win->scale, pi == 0 };
-	return fnv(h, extra, sizeof extra);
+	size_t ps = (size_t)doc->para[pi].start, n = wd_para_end(doc, pi) - ps;
+	uint64_t h = vk_number(vk_two(lay_w, win->scale * 2 + (pi == 0)), doc->buf + ps, n);
+	h = vk_number(h, doc->sty + ps, (n + 1) * sizeof *doc->sty);
+	return vk_number(h, &doc->para[pi].align, 8);
 }
 
 struct tok { int s, e, kind, w; struct skey k; };
@@ -526,9 +520,15 @@ static void relayout(void)
 	for (int i = 0; i < pre; i++) nl[i] = lay[i];
 	for (int i = 0; i < suf; i++) nl[n - 1 - i] = lay[nlay - 1 - i];
 	for (int i = pre; i < nlay - suf; i++) free_playout(&lay[i]);
-	for (int i = pre; i < n - suf; i++) { layout_para(i, &nl[i]); nl[i].hash = hn[i]; }
+	for (int i = pre; i < n - suf; i++) {
+		layout_para(i, &nl[i]);
+		nl[i].hash = hn[i];
+		nl[i].words = (int)wd_words(doc, (size_t)doc->para[i].start, wd_para_end(doc, i));
+	}
 	free(lay);
 	lay = nl; nlay = n;
+	words = 0;
+	for (int i = 0; i < n; i++) words += (size_t)lay[i].words;
 	free(hn);
 	int *ny = grow_arr(ytop, &ytop_cap, n + 1, sizeof *ny);
 	if (ny) ytop = ny;
@@ -691,7 +691,12 @@ struct info { int flags, size, col, align, spacing, list, head; };
 
 static struct info look(void)
 {
-	struct info in;
+	/* Asked for several times a picture, and a selection can be the whole document: looked at again only when it changed. */
+	static struct info in;
+	static uint64_t known;
+	uint64_t now = vk_mix(vk_mix(vk_mix(1 + (uint64_t)doc->version, caret), anchor_), pend_on ? 1 + vk_two(pend.flags << 8 | pend.size, pend.col) : 0);
+	if (known == now) return in;
+	known = now;
 	struct wd_style st = pend_on && !has_sel() ? pend : wd_style_at(doc, caret);
 	in.flags = st.flags; in.size = st.size; in.col = st.col;
 	if (has_sel() && !pend_on) {
@@ -1650,7 +1655,7 @@ static void toolbar(struct vk_canvas *c, int blocked)
 	int s = win->scale, bw = BTN*s;
 	static int tab = 1;
 	static const char *const tabs[] = { "File", "Home", "Insert", "Layout", "Review" };
-	int action = rb_header(&ui,"Writer",base_of(file_path),doc->modified,doc->nundo,doc->nredo,tabs,5,&tab,"Word (.docx)");
+	int action = rb_header(&ui,"Writer",base_of(file_path),doc->modified,doc->undo.n,doc->redo.n,tabs,5,&tab,"Word (.docx)");
 	switch (action) {
 	case RB_SAVE: cmd_save(0); break;
 	case RB_UNDO: case RB_REDO: history_step(action == RB_REDO); break;
@@ -1835,15 +1840,18 @@ static void marker_label(int pi, char *out, size_t n)
 	snprintf(out, n, "%d.", k);
 }
 
-static void draw_doc(struct vk_canvas *c, int focused)
+static void draw_doc(struct vk_canvas *whole, int focused)
 {
 	relayout();
 	int s = win->scale;
-	struct vui_rect dr = R(0, G.dr_y, c->w, G.dr_h);
+	struct vui_rect dr = R(0, G.dr_y, whole->w, G.dr_h);
 	int m = max_scroll();
 	if (scroll_y > m) scroll_y = m;
 	if (scroll_y < 0) scroll_y = 0;
-	int oy = content_origin_y(), top = dr.y, bot = dr.y + dr.h;
+	/* The document has a canvas of its own, so that what stays in it when it is scrolled is moved, not drawn again. */
+	struct vk_canvas part = vk_part_of(whole, (struct vk_clip){ 0, dr.y, dr.w, dr.y + dr.h }), *c = &part;
+	vk_page_area(c, scroll_y);
+	int oy = content_origin_y() - dr.y, top = 0, bot = dr.h;
 	for (int i=scroll_y/page_pitch(); i<pages; i++) {
 		int y = oy-R_(MARGIN)+i*page_pitch();
 		if (y >= bot) break;
@@ -1932,11 +1940,12 @@ static void draw_doc(struct vk_canvas *c, int focused)
 	if (focused && !has_sel() && modal == M_NONE) {
 		int x, y, h;
 		caret_point(caret, caret_eol, &x, &y, &h);
+		y -= dr.y;
 		if (y + h > top && y < bot) {
 			int y0 = y < top ? top : y, y1 = y + h > bot ? bot : y + h;
 			if (vui_caret_on(blink0))
 				vk_rrect(c, (float)x, (float)y0, (float)(s + s / 2 + 1), (float)(y1 - y0), 0, VK_RGB(dark ? 0xeef0f4 : 0x111318));
-			vwin_redraw_rows_at(win, vui_caret_next(blink0), y0, y1);   /* its next blink: only these rows (review 2026-12-06) */
+			vwin_redraw_rows_at(win, vui_caret_next(blink0), dr.y + y0, dr.y + y1);   /* its next blink: only these rows (review 2026-12-06) */
 		}
 	}
 	/* a thin scroll bar */
@@ -1944,11 +1953,9 @@ static void draw_doc(struct vk_canvas *c, int focused)
 		int th = (int)((long long)dr.h * dr.h / content_h());
 		if (th < 30 * s) th = 30 * s;
 		int ty = dr.y + (int)((long long)scroll_y * (dr.h - th) / m);
-		vk_rrect(c, (float)(c->w - 8 * s), (float)ty, (float)(4 * s), (float)th, (float)(2 * s), VK_RGBA(LOOK_MUTED, 0x80));
+		vk_rrect(whole, (float)(c->w - 8 * s), (float)ty, (float)(4 * s), (float)th, (float)(2 * s), VK_RGBA(LOOK_MUTED, 0x80));
 	}
 }
-
-static size_t wc_cache; static unsigned wc_ver = ~0u;
 
 static void status_bar(struct vk_canvas *c)
 {
@@ -1959,7 +1966,6 @@ static void status_bar(struct vk_canvas *c)
 	if (status[0]) snprintf(left, sizeof left, "%s", status);
 	else snprintf(left, sizeof left, "%s%s", file_path[0] ? base_of(file_path) : "Not saved yet", doc->modified ? "  -  unsaved changes" : "");
 	vui_text(&ui, 16 * s, y, G.status_h, left, 13 * s, status[0] ? C_LIGHT : C_TEXT2, VK_REGULAR, c->w / 2);
-	if (wc_ver != doc->version) { wc_cache = wd_words(doc); wc_ver = doc->version; }
 	char right[64];
 	/* A visible insertion point wins over the centre of the viewport. */
 	int current = 1 + (scroll_y + G.dr_h/2)/page_pitch();
@@ -1969,7 +1975,7 @@ static void status_bar(struct vk_canvas *c)
 		if (cy < y && cy+ch > G.dr_y) current = 1 + (cy-content_origin_y())/page_pitch();
 	}
 	if (current > pages) current = pages;
-	snprintf(right, sizeof right, "Page %d of %d     %zu word%s", current, pages, wc_cache, wc_cache == 1 ? "" : "s");
+	snprintf(right, sizeof right, "Page %d of %d     %zu word%s", current, pages, words, words == 1 ? "" : "s");
 	int tw = vk_text_width(ui.font, VK_REGULAR, 13 * s, right);
 	vui_text(&ui, c->w - 16 * s - tw, y, G.status_h, right, 13 * s, C_TEXT2, VK_REGULAR, tw + 4);
 }
@@ -2475,6 +2481,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Writer", "writer", lw, lh, 600, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	theme_load();
 	blink0 = vwin_now_ms();

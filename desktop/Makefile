@@ -216,12 +216,12 @@ vapps/vsettings: vapps/settings.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vfiles: vapps/files.o vapps/fops.o vapps/media.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lblkid -lm
-vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+vapps/vwriter: vapps/writer.o vapps/wdoc.o vapps/wdocx.o vapps/steps.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vsformula.o: vapps/vsformula.def
-vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vsformula.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+vapps/vspreadsheet: vapps/spreadsheet.o vapps/vsheet.o vapps/vsformula.o vapps/vdocapp.o vapps/steps.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
-vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
+vapps/vdatabase: vapps/database.o vapps/vbase.o vapps/vdocapp.o vapps/steps.o vapps/vzip.o vapps/fops.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 # Screen Recorder: the GPU's H.264 encoder through VA-API (libva); headers, MP4 and FLAC are our own (vapps/rec_*.c).
 REC_OBJS = vapps/rec_video.o vapps/rec_h264.o vapps/rec_mp4.o vapps/rec_flac.o vapps/rec_sound.o

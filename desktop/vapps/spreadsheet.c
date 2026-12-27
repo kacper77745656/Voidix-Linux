@@ -18,6 +18,7 @@
 #include "vdocapp.h"
 #include "vsheet.h"
 #include "vsformula.h"
+#include "vk_page.h"
 #include <ctype.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -86,45 +87,17 @@ static char *fx_input = vk_nothing;
 static size_t fx_capacity;
 
 
-/* ---- undo: the whole sheet in its file form before each change (sheets are small) ---------------------------------------- */
-
-#define UNDO_MAX 60
-static char *undo_s[UNDO_MAX], *redo_s[UNDO_MAX];
-static size_t undo_n[UNDO_MAX], redo_n[UNDO_MAX];
-static int nundo, nredo;
+/* ---- undo: the sheet in its file form before each change ------------------------------------------------------------------ */
 
 static void refresh(void);
-
-static void push(char **st, size_t *sn, int *n, char *d, size_t len)
-{
-	/* Keep the newest snapshot even if it alone exceeds the history budget. */
-	size_t total = 0;
-	for (int i = 0; i < *n; i++) total += sn[i];
-	while (*n && (*n == UNDO_MAX || total + len > 32u * 1024 * 1024)) {
-		total -= sn[0];
-		free(st[0]);
-		(*n)--;
-		memmove(st, st + 1, sizeof *st * (size_t)*n);
-		memmove(sn, sn + 1, sizeof *sn * (size_t)*n);
-	}
-	st[*n] = d;
-	sn[*n] = len;
-	(*n)++;
-}
-
-static void remember_undo(char *data, size_t len)
-{
-	push(undo_s, undo_n, &nundo, data, len);
-	for (int i = 0; i < nredo; i++) free(redo_s[i]);
-	nredo = 0;
-}
+static char *sheet_text(size_t *n) { return vs_save(sh, n); }
+static int sheet_from(const char *data, size_t n, char *err, size_t el) { return vs_load(sh, data, n, err, el); }
 
 static void checkpoint(void)                    /* before every change of the sheet */
 {
 	size_t n;
 	char *d = vs_save(sh, &n);
-	if (!d) return;
-	remember_undo(d, n);
+	if (d) da_undo_add(d, n);
 }
 
 static void changed(void)
@@ -138,17 +111,7 @@ static void changed(void)
 
 static void undo_redo(int redo)
 {
-	char **from = redo ? redo_s : undo_s, **to = redo ? undo_s : redo_s;
-	size_t *fn = redo ? redo_n : undo_n, *tn = redo ? undo_n : redo_n;
-	int *nf = redo ? &nredo : &nundo, *nt = redo ? &nundo : &nredo;
-	if (!*nf) return;
-	size_t n;
-	char *now = vs_save(sh, &n), err[100];
-	if (!now) return;
-	(*nf)--;
-	if (vs_load(sh, from[*nf], fn[*nf], err, sizeof err)) { free(now); (*nf)++; return; }
-	free(from[*nf]);
-	push(to, tn, nt, now, n);
+	if (!da_undo_step(redo, sheet_text, sheet_from)) return;
 	chart_sel = -1;
 	changed();
 }
@@ -161,8 +124,11 @@ static void sel_box(int *r0, int *c0, int *r1, int *c1)
 	*c0 = cur_c < anc_c ? cur_c : anc_c; *c1 = cur_c < anc_c ? anc_c : cur_c;
 }
 
+static int sums_known;                          /* status_line has added up the selection */
+
 static void refresh(void)                       /* the filters' hidden rows */
 {
+	sums_known = 0;
 	if (!hidden) hidden = calloc(VS_ROWS, 1);
 	if (!hidden) return;
 	memset(hidden, 0, VS_ROWS);
@@ -319,7 +285,7 @@ static void cmd_fill(int right)
 	if (!before) { da_say("Cannot save the undo step for this fill."); return; }
 	int count = vs_fill(sh, a, right, hidden);
 	if (count > 0) {
-		remember_undo(before, len);
+		da_undo_add(before, len);
 		changed();
 		da_say("Filled %d cell%s %s.", count, count == 1 ? "" : "s", right ? "right" : "down");
 	} else {
@@ -402,7 +368,7 @@ static void f_num(struct vs_cell *cl, int a) { cl->f.num = (uint8_t)a; if (a == 
 static void f_dec(struct vs_cell *cl, int a) { int d = cl->f.dec + a; if (cl->f.num == VN_GENERAL && a > 0) { cl->f.num = VN_NUMBER; d = 1; } cl->f.dec = (uint8_t)(d < 0 ? 0 : d > 8 ? 8 : d); }
 static void f_col(struct vs_cell *cl, int a) { cl->f.col = (uint8_t)a; }
 static void f_fill(struct vs_cell *cl, int a) { cl->f.fill = (uint8_t)a; }
-static void f_clear(struct vs_cell *cl, int a) { (void)a; free(cl->src); cl->src = NULL; }
+static void f_clear(struct vs_cell *cl, int a) { (void)a; free(cl->src); cl->src = NULL; vs_src_changed(cl); }
 
 static const struct vs_fmt *cur_fmt(void)
 {
@@ -583,27 +549,31 @@ static double cell_num(int r, int c, int *ok)
 /* A filled pie slice from angle a0 to a1 (radians, clockwise from 12 o'clock), edges smoothed by 4 samples a pixel. */
 static void pie_slice(struct vk_canvas *c, float cx, float cy, float rad, double a0, double a1, uint32_t col)
 {
-	int x0 = (int)(cx - rad - 1), x1 = (int)(cx + rad + 1), y0 = (int)(cy - rad - 1), y1 = (int)(cy + rad + 1);
-	for (int y = y0 < vk_top(c) ? vk_top(c) : y0; y <= y1 && y < vk_bottom(c); y++) {
-		uint32_t *row = vk_row(c, y);
-		for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < c->w; x++) {
-			int cov = 0;
-			for (int k = 0; k < 4; k++) {
-				float px = (float)x + 0.25f + 0.5f * (float)(k & 1) - cx, py = (float)y + 0.25f + 0.5f * (float)(k >> 1) - cy;
-				if (px * px + py * py > rad * rad) continue;
-				double a = atan2(px, -py);
-				if (a < 0) a += 2 * M_PI;
-				if (a >= a0 && a < a1) cov++;
+	struct vk_clip b = { (int)floorf(cx - rad - 1), (int)floorf(cy - rad - 1), (int)(cx + rad + 1) + 1, (int)(cy + rad + 1) + 1 }, in;
+	const double looks[] = { cx - (float)b.x0, cy - (float)b.y0, rad, a0, a1 };
+	if (c->page && vk_note(c, vk_number(b.x1 - b.x0, looks, sizeof looks), b, (struct vk_clip){ 0 }, VK_RGB(col))) return;
+	for (int i = 0; vk_next(c, &i, b, &in);)
+		for (int y = in.y0; y < in.y1; y++) {
+			uint32_t *row = vk_row(c, y);
+			for (int x = in.x0; x < in.x1; x++) {
+				int cov = 0;
+				for (int k = 0; k < 4; k++) {
+					float px = (float)x + 0.25f + 0.5f * (float)(k & 1) - cx, py = (float)y + 0.25f + 0.5f * (float)(k >> 1) - cy;
+					if (px * px + py * py > rad * rad) continue;
+					double a = atan2(px, -py);
+					if (a < 0) a += 2 * M_PI;
+					if (a >= a0 && a < a1) cov++;
+				}
+				if (cov) row[x] = vk_blend(row[x], VK_RGB(col), (unsigned)(cov * 255 / 4));
 			}
-			if (cov) row[x] = vk_blend(row[x], VK_RGB(col), (unsigned)(cov * 255 / 4));
 		}
-	}
 }
 
+/* cv: the canvas of the rows (grid), which begins at row 1's top less row_y(0). */
 static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 {
-	int ox = G.grid_x + s_(RHDR_W) - col_x(0), oy = G.grid_y + s_(HDR_H) - row_y(0);
-	int x = ox + s_(ch->x), y = oy + s_(ch->y), w = s_(ch->w), h = s_(ch->h);
+	int x = s_(RHDR_W) + col_x(0) + s_(ch->x), y = row_y(0) + s_(ch->y), w = s_(ch->w), h = s_(ch->h);
+	if (!vk_shows(cv, y, y + h) || x >= cv->w || x + w <= 0) return;
 	vk_rrect_border(cv, (float)x, (float)y, (float)w, (float)h, (float)s_(8), (float)(sel ? s_(2) : s_(1)), C_TILE, sel ? C_SEL_LINE : C_BORDER);
 	if (sel) vk_rrect(cv, (float)(x + w - s_(10)), (float)(y + h - s_(10)), (float)s_(8), (float)s_(8), (float)s_(2), C_SEL_LINE);
 	int head = row_is_header(ch->r0, ch->c0, ch->c1) ? 1 : 0;
@@ -714,7 +684,7 @@ static void draw_chart(struct vk_canvas *cv, const struct vs_chart *ch, int sel)
 
 static int chart_at(int wx, int wy, int *corner)
 {
-	int ox = G.grid_x + s_(RHDR_W) - col_x(0), oy = G.grid_y + s_(HDR_H) - row_y(0);
+	int ox = G.grid_x + s_(RHDR_W) + col_x(0), oy = G.grid_y + s_(HDR_H) + row_y(0);
 	for (int i = sh->ncharts - 1; i >= 0; i--) {
 		const struct vs_chart *ch = &sh->chart[i];
 		int x = ox + s_(ch->x), y = oy + s_(ch->y), w = s_(ch->w), h = s_(ch->h);
@@ -900,7 +870,7 @@ static void toolbar(struct vk_canvas *c)
 	int s = win->scale, bw = s_(BTN);
 	static int tab = 1;
 	static const char *const tasks[] = { "File", "Home", "Insert", "Formulas", "Data" };
-	int action = rb_header(&ui,da.sp->name,da_base(da.file_path),da.modified || editing,nundo,nredo,tasks,
+	int action = rb_header(&ui,da.sp->name,da_base(da.file_path),da.modified || editing,da_undo_count(0),da_undo_count(1),tasks,
 	                       sizeof tasks / sizeof tasks[0],&tab,"Excel (.xlsx)");
 	if (action) {
 		edit_commit();
@@ -1212,7 +1182,12 @@ static void grid(struct vk_canvas *c)
 {
 	int s = win->scale, x0 = G.grid_x, y0 = G.grid_y, W = G.grid_w, H = G.grid_h;
 	int cx0 = x0 + s_(RHDR_W), cy0 = y0 + s_(HDR_H), rh = s_(ROW_H);
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, C_GRID_BG);
+	/* The rows, with their numbers, scroll: a canvas of their own, that begins at cy0. What runs down all of them is drawn from
+	   row 1 (all_y, all_h): so it stays the same thing wherever the sheet is scrolled to, and its pixels can be moved. */
+	struct vk_canvas part = vk_part_of(c, (struct vk_clip){ x0, cy0, x0 + W, y0 + H }), *g = &part;
+	vk_page_area(g, -row_y(0));
+	float all_y = (float)row_y(0), all_h = (float)(VS_ROWS * rh);
+	vk_rrect(g, 0, 0, (float)g->w, (float)g->h, 0, C_GRID_BG);
 	int r0, c0, r1, c1;
 	sel_box(&r0, &c0, &r1, &c1);
 	/* the columns shown */
@@ -1220,17 +1195,17 @@ static void grid(struct vk_canvas *c)
 	for (int cc = left_col, x = cx0; cc < VS_COLS && x < x0 + W && ncols < 400; cc++) { cols[ncols] = cc; cxs[ncols] = x; ncols++; x += colw(cc); }
 	/* the rows shown */
 	int nrows = 0, rows[400], rys[400];
-	for (int rr = top_row, y = cy0; rr < VS_ROWS && y < y0 + H && nrows < 400; rr++) { if (row_hidden(rr)) continue; rows[nrows] = rr; rys[nrows] = y; nrows++; y += rh; }
+	for (int rr = top_row, y = 0; rr < VS_ROWS && y < g->h && nrows < 400; rr++) { if (row_hidden(rr)) continue; rows[nrows] = rr; rys[nrows] = y; nrows++; y += rh; }
 	/* cells: fill, then text (text may run over empty cells to its right, as in Excel) */
 	for (int i = 0; i < nrows; i++)
 		for (int k = 0; k < ncols; k++) {
 			struct vs_cell *cl = vs_get(sh, rows[i], cols[k]);
-			if (cl && cl->f.fill) vk_rrect(c, (float)cxs[k], (float)rys[i], (float)colw(cols[k]), (float)rh, 0, VK_RGB(vs_fills[(cl->f.fill - 1) % VS_NCOLOURS]));
+			if (cl && cl->f.fill) vk_rrect(g, (float)cxs[k], (float)rys[i], (float)colw(cols[k]), (float)rh, 0, VK_RGB(vs_fills[(cl->f.fill - 1) % VS_NCOLOURS]));
 			if (rows[i] >= r0 && rows[i] <= r1 && cols[k] >= c0 && cols[k] <= c1 && (r0 != r1 || c0 != c1))
-				vk_rrect(c, (float)cxs[k], (float)rys[i], (float)colw(cols[k]), (float)rh, 0, C_SEL_FILL);
+				vk_rrect(g, (float)cxs[k], (float)rys[i], (float)colw(cols[k]), (float)rh, 0, C_SEL_FILL);
 		}
-	for (int k = 0; k < ncols; k++) vk_rrect(c, (float)(cxs[k] + colw(cols[k]) - s), (float)cy0, 1, (float)(y0 + H - cy0), 0, C_GRID_LINE);
-	for (int i = 0; i < nrows; i++) vk_rrect(c, (float)cx0, (float)(rys[i] + rh - s), (float)(x0 + W - cx0), 1, 0, C_GRID_LINE);
+	for (int k = 0; k < ncols; k++) vk_rrect(g, (float)(cxs[k] + colw(cols[k]) - s), all_y, 1, all_h, 0, C_GRID_LINE);
+	for (int i = 0; i < nrows; i++) vk_rrect(g, (float)cx0, (float)(rys[i] + rh - s), (float)(x0 + W - cx0), 1, 0, C_GRID_LINE);
 	for (int i = 0; i < nrows; i++)
 		for (int k = 0; k < ncols; k++) {
 			if (editing && rows[i] == cur_r && cols[k] == cur_c) continue;
@@ -1259,7 +1234,7 @@ static void grid(struct vk_canvas *c)
 			int base = rys[i] + (rh + asc - desc) / 2;
 			int clip_w = al == VA_LEFT ? room + s_(5) : cw;
 			if (cxs[k] + clip_w > x0 + W) clip_w = x0 + W - cxs[k];
-			vk_text_at(c, ui.font, st, px, tx, base, t, (cl->f.col ? VK_RGB(vs_palette[cl->f.col % VS_NCOLOURS]) : cl->f.fill ? VK_RGB(vs_palette[0]) : C_TEXT), cxs[k], rys[i], clip_w, rh);
+			vk_text_at(g, ui.font, st, px, tx, base, t, (cl->f.col ? VK_RGB(vs_palette[cl->f.col % VS_NCOLOURS]) : cl->f.fill ? VK_RGB(vs_palette[0]) : C_TEXT), cxs[k], rys[i], clip_w, rh);
 		}
 	/* the current cell: its frame, and what is being typed into it */
 	int fr = -1, fk = -1;
@@ -1270,23 +1245,23 @@ static void grid(struct vk_canvas *c)
 		if (editing) {
 			int tw = vk_text_width(ui.font, VK_REGULAR, s_(13), edit_buf) + s_(14);
 			if (tw > fw) fw = tw > x0 + W - fx ? x0 + W - fx : tw;
-			vk_rrect(c, (float)fx, (float)fy, (float)fw, (float)rh, 0, C_FIELD);
+			vk_rrect(g, (float)fx, (float)fy, (float)fw, (float)rh, 0, C_FIELD);
 			int asc, desc;
 			vk_text_metrics(ui.font, VK_REGULAR, s_(13), &asc, &desc);
 			int base = fy + (rh + asc - desc) / 2;
-			vk_text_at(c, ui.font, VK_REGULAR, s_(13), fx + s_(5), base, edit_buf, C_TEXT, fx, fy, fw, rh);
+			vk_text_at(g, ui.font, VK_REGULAR, s_(13), fx + s_(5), base, edit_buf, C_TEXT, fx, fy, fw, rh);
 			char pre[VS_MAX_SRC + 1];
 			snprintf(pre, sizeof pre, "%.*s", edit_cur, edit_buf);
 			int kx = fx + s_(5) + vk_text_width(ui.font, VK_REGULAR, s_(13), pre);
-			if (kx < fx + fw) vk_rrect(c, (float)kx, (float)(fy + s_(4)), (float)s * 1.5f, (float)(rh - s_(8)), 0, C_TEXT);
+			if (kx < fx + fw) vk_rrect(g, (float)kx, (float)(fy + s_(4)), (float)s * 1.5f, (float)(rh - s_(8)), 0, C_TEXT);
 		}
-		vk_rrect_border(c, (float)(fx - s), (float)(fy - s), (float)(fw + s), (float)(rh + s), 0, (float)(2 * s), VK_RGBA(0, 0), C_SEL_LINE);
+		vk_rrect_border(g, (float)(fx - s), (float)(fy - s), (float)(fw + s), (float)(rh + s), 0, (float)(2 * s), VK_RGBA(0, 0), C_SEL_LINE);
 	}
 	/* the charts */
-	for (int i = 0; i < sh->ncharts; i++) draw_chart(c, &sh->chart[i], i == chart_sel);
+	for (int i = 0; i < sh->ncharts; i++) draw_chart(g, &sh->chart[i], i == chart_sel);
 	/* the headings: column letters and row numbers, over everything */
 	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)s_(HDR_H), 0, C_HDR_BG);
-	vk_rrect(c, (float)x0, (float)y0, (float)s_(RHDR_W), (float)H, 0, C_HDR_BG);
+	vk_rrect(g, 0, all_y, (float)s_(RHDR_W), all_h, 0, C_HDR_BG);
 	for (int k = 0; k < ncols; k++) {
 		char cn[4];
 		vs_colname(cols[k], cn);
@@ -1301,15 +1276,16 @@ static void grid(struct vk_canvas *c)
 		char rn[12];
 		snprintf(rn, sizeof rn, "%d", rows[i] + 1);
 		int insel = rows[i] >= r0 && rows[i] <= r1;
-		if (insel) vk_rrect(c, (float)x0, (float)rys[i], (float)s_(RHDR_W), (float)rh, 0, C_HOVER);
+		if (insel) vk_rrect(g, 0, (float)rys[i], (float)s_(RHDR_W), (float)rh, 0, C_HOVER);
 		int tw = vk_text_width(ui.font, VK_REGULAR, s_(12), rn);
-		vk_text(c, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), x0 + (s_(RHDR_W) - tw) / 2, rys[i], rh, rn,
+		vk_text(g, ui.font, insel ? VK_SEMIBOLD : VK_REGULAR, s_(12), (s_(RHDR_W) - tw) / 2, rys[i], rh, rn,
 		        i + 1 < nrows && rows[i + 1] != rows[i] + 1 ? C_SEL_LINE : C_HDR_TEXT, s_(RHDR_W));   /* blue: rows hidden below */
-		vk_rrect(c, (float)x0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), 1, 0, C_BORDER);
+		vk_rrect(g, 0, (float)(rys[i] + rh - s), (float)s_(RHDR_W), 1, 0, C_BORDER);
 	}
 	vk_rrect(c, (float)x0, (float)y0, (float)s_(RHDR_W), (float)s_(HDR_H), 0, C_HDR_BG);
 	vk_rrect(c, (float)x0, (float)(cy0 - s), (float)W, 1, 0, C_BORDER);
-	vk_rrect(c, (float)(cx0 - s), (float)y0, 1, (float)H, 0, C_BORDER);
+	vk_rrect(c, (float)(cx0 - s), (float)y0, 1, (float)s_(HDR_H), 0, C_BORDER);
+	vk_rrect(g, (float)(cx0 - s), all_y, 1, all_h, 0, C_BORDER);
 }
 
 static void status_line(struct vk_canvas *c)
@@ -1324,13 +1300,19 @@ static void status_line(struct vk_canvas *c)
 	int r0, c0, r1, c1;
 	sel_box(&r0, &c0, &r1, &c1);
 	if ((r0 != r1 || c0 != c1) && (long)(r1 - r0 + 1) * (c1 - c0 + 1) <= 100000) {
-		double sum = 0;
-		long n = 0, filled = 0;
-		for (int i = 0; i < sh->n; i++) {
-			struct vs_cell *cl = sh->cells[i];
-			if (cl->r < r0 || cl->r > r1 || cl->c < c0 || cl->c > c1 || !cl->src || !cl->src[0] || row_hidden(cl->r)) continue;
-			filled++;
-			if (cl->kind == VC_NUM && !cl->isbool) { sum += cl->num; n++; }
+		static struct vs_range of;               /* added up once for a selection, not in every picture */
+		static double sum;
+		static long n, filled;
+		if (!sums_known || of.r0 != r0 || of.c0 != c0 || of.r1 != r1 || of.c1 != c1) {
+			of = (struct vs_range){ r0, c0, r1, c1 };
+			sums_known = 1;
+			sum = 0; n = filled = 0;
+			for (int i = 0; i < sh->n; i++) {
+				struct vs_cell *cl = sh->cells[i];
+				if (cl->r < r0 || cl->r > r1 || cl->c < c0 || cl->c > c1 || !cl->src || !cl->src[0] || row_hidden(cl->r)) continue;
+				filled++;
+				if (cl->kind == VC_NUM && !cl->isbool) { sum += cl->num; n++; }
+			}
 		}
 		char t[160];
 		if (n) snprintf(t, sizeof t, "Sum %.10g    Average %.10g    Count %ld", sum, sum / (double)n, filled);
@@ -1644,9 +1626,7 @@ static int doc_load(const char *data, size_t n, char *err, size_t el)
 	editing = 0;
 	vui_buf_free(&edit_buf, &edit_cap);
 	chart_sel = -1;
-	for (int i = 0; i < nundo; i++) free(undo_s[i]);
-	for (int i = 0; i < nredo; i++) free(redo_s[i]);
-	nundo = nredo = 0;
+	da_undo_clear();
 	refresh();
 	return 0;
 }
@@ -1675,6 +1655,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Spreadsheet", "spreadsheet", lw, lh, 640, 420, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	ui.caret_still = 1;                /* the text fields' caret stays lit, as in the cells */
 	da_start(win, &ui);

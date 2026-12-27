@@ -16,6 +16,7 @@
 #define VAPPS_WDOC_H
 #include <stddef.h>
 #include <stdint.h>
+#include "steps.h"
 
 #define WD_MAX_TEXT (16u << 20)          /* bytes of text */
 #define WD_MAX_PARAS 100000
@@ -35,14 +36,13 @@ enum { WL_NONE, WL_BULLET, WL_NUMBER };
 struct wd_para { int start; uint8_t align, spacing, list, head; uint8_t cols, cell, page, reserved; };   /* head: 0 normal, 1..3 headings */
 
 /* Each table cell is an editable paragraph. Complete rows are contiguous.
- * An inline U+FFFC carries a 1-based image index. Undo snapshots share the
+ * An inline U+FFFC carries a 1-based image index. The undo steps share the
  * immutable encoded bytes, and saves include only referenced images. */
 #define WD_IMAGES 64
 #define WD_MAX_PICTURES 4096    /* including repeated placements */
 #define WD_MEDIA_MAX (24u << 20)
 #define WD_OBJECT "\xef\xbf\xbc"
 struct wd_image { unsigned char *data; size_t len; int width, height; };
-struct wsnap;
 struct wdoc {
 	char *buf;
 	struct wd_style *sty;
@@ -51,9 +51,8 @@ struct wdoc {
 	int npara, cap_para;
 	unsigned version;                /* goes up with every change */
 	int modified;
-	struct wsnap *undo[WD_UNDO_MAX], *redo[WD_UNDO_MAX];
-	int nundo, nredo, undo_key;
-	size_t undo_bytes;
+	struct steps undo, redo;
+	int undo_key;
 	struct wd_image images[WD_IMAGES];
 	size_t media_bytes;
 };
@@ -78,7 +77,7 @@ size_t wd_word_next(const struct wdoc *d, size_t pos);          /* the start of 
 void wd_word_at(const struct wdoc *d, size_t pos, size_t *from, size_t *to);   /* the word (or the spaces, or the sign) at pos */
 struct wd_style wd_style_at(const struct wdoc *d, size_t pos);  /* what a letter typed at pos looks like */
 char *wd_text(const struct wdoc *d, size_t from, size_t to, size_t *n);   /* a copy (malloc'd, NUL at the end) */
-size_t wd_words(const struct wdoc *d);
+size_t wd_words(const struct wdoc *d, size_t from, size_t to);   /* words in [from, to), one paragraph or several whole ones */
 int wd_has_format(const struct wdoc *d);                        /* anything that a .txt file cannot keep */
 /* Literal UTF-8 search. Backward searches start strictly before start. SIZE_MAX means no match. */
 size_t wd_find(const struct wdoc *d, const char *text, size_t start, int match_case, int backward);

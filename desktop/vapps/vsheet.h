@@ -5,7 +5,7 @@
  * (A1, $A$1), ranges in function arguments, arithmetic, comparisons, text concatenation and parentheses.
  * vsformula.def lists the functions shared by the evaluator and the Insert Function picker.
  * A formula that cannot be read shows #ERROR!, and a formula that needs its own result shows #CYCLE!.
- * Everything is worked out again after every change (vs_recalc): small sheets, no dependency graph needed.
+ * Every formula is worked out again after every change (vs_recalc): small sheets, no dependency graph needed.
  *
  * Also kept per sheet: column widths, a filter per column (rows below row 1 whose cell does not contain the filter text are
  * hidden; row 1 is the header) and charts (bar, line, pie) drawn from a range and placed over the grid.
@@ -38,9 +38,10 @@ struct vs_fmt {
 enum { VC_EMPTY, VC_NUM, VC_TEXT, VC_ERR };
 struct vs_cell {
 	int r, c;                           /* 0-based */
-	char *src;                          /* NULL or "" = empty */
+	char *src;                          /* NULL or "" = empty; vs_src_changed(cell) after changing it */
 	struct vs_fmt f;
 	/* worked out by vs_recalc */
+	int fixed;                          /* not a formula, and worked out: it stays as it is until src changes */
 	int kind;
 	int isbool;                         /* VC_NUM that is TRUE (1) or FALSE (0), from a comparison */
 	double num;
@@ -59,6 +60,7 @@ struct vsheet {
 	int hcap;
 	uint16_t colw[VS_COLS];             /* logical px */
 	char *filter[VS_COLS];              /* NULL = none */
+	int nfilters;
 	struct vs_chart chart[VS_MAX_CHARTS];
 	int ncharts;
 	unsigned gen;
@@ -74,6 +76,7 @@ void vs_clear(struct vsheet *s);
 struct vs_cell *vs_get(const struct vsheet *s, int r, int c);              /* NULL if nothing there */
 struct vs_cell *vs_cell(struct vsheet *s, int r, int c);                   /* made if needed; NULL: out of memory */
 int vs_set_src(struct vsheet *s, int r, int c, const char *src);           /* "" empties it; 0 or -1 */
+static inline void vs_src_changed(struct vs_cell *cl) { cl->fixed = 0; }
 void vs_recalc(struct vsheet *s);
 void vs_used(const struct vsheet *s, int *rows, int *cols);                /* rows/cols in use (from A1), 0 if none */
 

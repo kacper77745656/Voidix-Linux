@@ -17,6 +17,7 @@ struct vbuf { char *p; size_t len, cap; int failed; };
 void vbuf_put(struct vbuf *b, const char *s, size_t n);
 void vbuf_puts(struct vbuf *b, const char *s);
 void vbuf_printf(struct vbuf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void vbuf_esc(struct vbuf *b, const char *s);               /* our own files: backslash, tab and newline as \\ \t \n; NULL: nothing */
 void vbuf_xml(struct vbuf *b, const char *s, size_t n);     /* text with & < > " escaped */
 
 #endif

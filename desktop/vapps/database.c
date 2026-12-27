@@ -20,6 +20,7 @@
 #include "ribbon.h"
 #include "vdocapp.h"
 #include "vbase.h"
+#include "vk_page.h"
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -145,8 +146,10 @@ static void query(void)
 
 static int pos_of(int rec)                  /* where a record is in the shown list, -1 if not there */
 {
+	static int last;                    /* (asked several times a picture for the same one) */
 	query();
-	for (int i = 0; i < nidx; i++) if (idx[i] == rec) return i;
+	if (last < nidx && idx[last] == rec) return last;
+	for (int i = 0; i < nidx; i++) if (idx[i] == rec) return last = i;
 	return -1;
 }
 
@@ -165,36 +168,16 @@ static void view_all(int table)
 	requery();
 }
 
-/* ---- undo (the whole database in its file form before each change) ------------------------------------------------------ */
+/* ---- undo (the database in its file form before each change) ------------------------------------------------------------- */
 
-#define UNDO_MAX 60
-static char *undo_s[UNDO_MAX], *redo_s[UNDO_MAX];
-static size_t undo_n[UNDO_MAX], redo_n[UNDO_MAX];
-static int nundo, nredo;
-
-static void push(char **st, size_t *sn, int *n, char *d, size_t len)
-{
-	/* Keep the newest snapshot even if it alone exceeds the history budget. */
-	size_t total = 0;
-	for (int i = 0; i < *n; i++) total += sn[i];
-	while (*n && (*n == UNDO_MAX || total + len > 32u * 1024 * 1024)) {
-		total -= sn[0];
-		free(st[0]);
-		(*n)--;
-		memmove(st, st + 1, sizeof *st * (size_t)*n);
-		memmove(sn, sn + 1, sizeof *sn * (size_t)*n);
-	}
-	st[*n] = d; sn[*n] = len; (*n)++;
-}
+static char *base_text(size_t *n) { return vb_save(db, n); }
+static int base_from(const char *data, size_t n, char *err, size_t el) { return vb_load(db, data, n, err, el); }
 
 static void checkpoint(void)
 {
 	size_t n;
 	char *d = vb_save(db, &n);
-	if (!d) return;
-	push(undo_s, undo_n, &nundo, d, n);
-	for (int i = 0; i < nredo; i++) free(redo_s[i]);
-	nredo = 0;
+	if (d) da_undo_add(d, n);
 }
 
 static void changed(void)
@@ -299,17 +282,7 @@ static void tab_table_deleted(int t)        /* after vb_del_table: the numbers a
 
 static void undo_redo(int redo)
 {
-	char **from = redo ? redo_s : undo_s, **to = redo ? undo_s : redo_s;
-	size_t *fn = redo ? redo_n : undo_n, *tn = redo ? undo_n : redo_n;
-	int *nf = redo ? &nredo : &nundo, *nt = redo ? &nundo : &nredo;
-	if (!*nf) return;
-	size_t n;
-	char *now = vb_save(db, &n), err[100];
-	if (!now) return;
-	(*nf)--;
-	if (vb_load(db, from[*nf], fn[*nf], err, sizeof err)) { free(now); (*nf)++; return; }
-	free(from[*nf]);
-	push(to, tn, nt, now, n);
+	if (!da_undo_step(redo, base_text, base_from)) return;
 	editing = 0;
 	form_loaded = -1;
 	form_cp = -1;
@@ -707,7 +680,7 @@ static void toolbar(struct vk_canvas *c)
 	int s = win->scale;
 	static int tab = 1;
 	static const char *const tasks[] = { "File", "Home", "Create", "View" };
-	int action = rb_header(&ui,da.sp->name,da_base(da.file_path),da.modified || editing || design_dirty(),nundo,nredo,tasks,
+	int action = rb_header(&ui,da.sp->name,da_base(da.file_path),da.modified || editing || design_dirty(),da_undo_count(0),da_undo_count(1),tasks,
 	                       sizeof tasks / sizeof tasks[0],&tab,"Table (.csv)");
 	if (action && commit_edit()) {
 		switch (action) {
@@ -877,7 +850,6 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 	int s = win->scale;
 	struct vb_table *t = T();
 	query();
-	vk_rrect(c, (float)x0, (float)y0, (float)W, (float)H, 0, C_BG);
 	int rh = s_(ROW_H), cw = s_(COL_W), hh = s_(ROW_H + 2), rsw = s_(RSW);
 	int rows = nidx + 1;                                           /* and the new record row */
 	int total = rows * rh, maxs = total - (H - hh) > 0 ? total - (H - hh) : 0;
@@ -887,59 +859,60 @@ static void datasheet(struct vk_canvas *c, int x0, int y0, int W, int H)
 	if (scroll_px < 0) scroll_px = 0;
 	if (hscroll_px > maxh) hscroll_px = maxh;
 	if (hscroll_px < 0) hscroll_px = 0;
+	/* The rows scroll: a canvas of their own (x and y are its own from here to the cell being typed in). */
+	struct vk_canvas part = vk_part_of(c, (struct vk_clip){ x0, y0 + hh, x0 + W, y0 + H }), *g = &part;
+	vk_page_area(g, scroll_px);
+	vk_rrect(g, 0, 0, (float)g->w, (float)g->h, 0, C_BG);
 	int first = scroll_px / rh;
 	uint32_t grid = C_LINE;
 	for (int i = first; i < rows; i++) {
-		int y = y0 + hh + i * rh - scroll_px;
-		if (y > y0 + H) break;
+		int y = i * rh - scroll_px;
+		if (y >= g->h) break;
 		int is_new = i == nidx, rec = is_new ? -1 : idx[i];
-		if (!is_new && rec == sel) vk_rrect(c, (float)x0, (float)y, (float)W, (float)rh, 0, C_HOVER);
+		if (!is_new && rec == sel) vk_rrect(g, 0, (float)y, (float)W, (float)rh, 0, C_HOVER);
 		for (int k = 0; k < t->nf + 1; k++) {
-			int cx = x0 + rsw - hscroll_px + k * cw;
-			if (cx > x0 + W) break;
-			if (cx + cw <= x0 + rsw) continue;
+			int cx = rsw - hscroll_px + k * cw;
+			if (cx > W) break;
+			if (cx + cw <= rsw) continue;
 			if (k < t->nf && !is_new) {
 				char v[VB_VALUE];
 				vb_show(&t->f[k], t->rec[rec][k], v, sizeof v);
 				int num = t->f[k].type == VT_NUMBER;
 				int tw = vk_text_width(ui.font, VK_REGULAR, s_(13), v);
 				if (tw > cw - s_(16)) tw = cw - s_(16);
-				vk_text(c, ui.font, VK_REGULAR, s_(13), num ? cx + cw - s_(8) - tw : cx + s_(8), y, rh, v, C_TEXT, cw - s_(16));
+				vk_text(g, ui.font, VK_REGULAR, s_(13), num ? cx + cw - s_(8) - tw : cx + s_(8), y, rh, v, C_TEXT, cw - s_(16));
 			}
-			vk_rrect(c, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
+			vk_rrect(g, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
 		}
-		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, 1, 0, grid);
+		vk_rrect(g, 0, (float)(y + rh - s), (float)W, 1, 0, grid);
 		/* the record selector */
-		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, !is_new && rec == sel ? C_ACCENT : C_PANEL);
-		vk_rrect(c, (float)(x0 + rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
+		vk_rrect(g, 0, (float)y, (float)rsw, (float)rh, 0, !is_new && rec == sel ? C_ACCENT : C_PANEL);
+		vk_rrect(g, (float)(rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
 		const char *mark = is_new ? "*" : rec == sel ? ">" : "";
 		int mw = vk_text_width(ui.font, VK_SEMIBOLD, s_(13), mark);
-		vk_text(c, ui.font, VK_SEMIBOLD, s_(13), x0 + (rsw - mw) / 2, y, rh, mark, C_TEXT, rsw);
-		if (is_new && t->nf) vk_text(c, ui.font, VK_REGULAR, s_(13), x0 + rsw + s_(8) - hscroll_px, y, rh, "", C_OFF, cw);
+		vk_text(g, ui.font, VK_SEMIBOLD, s_(13), (rsw - mw) / 2, y, rh, mark, C_TEXT, rsw);
 	}
 	/* empty grid lines below the last row, so the sheet is not half a void */
 	for (int i = rows; ; i++) {
-		int y = y0 + hh + i * rh - scroll_px;
-		if (y > y0 + H) break;
-		if (y + rh < y0 + hh) continue;
+		int y = i * rh - scroll_px;
+		if (y >= g->h) break;
+		if (y + rh <= 0) continue;
 		for (int k = 0; k < t->nf + 1; k++) {
-			int cx = x0 + rsw - hscroll_px + k * cw;
-			if (cx > x0 + W) break;
-			if (cx + cw <= x0 + rsw) continue;
-			vk_rrect(c, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
+			int cx = rsw - hscroll_px + k * cw;
+			if (cx > W) break;
+			if (cx + cw <= rsw) continue;
+			vk_rrect(g, (float)(cx + cw - s), (float)y, 1, (float)rh, 0, grid);
 		}
-		vk_rrect(c, (float)x0, (float)(y + rh - s), (float)W, 1, 0, grid);
-		vk_rrect(c, (float)x0, (float)y, (float)rsw, (float)rh, 0, C_PANEL);
-		vk_rrect(c, (float)(x0 + rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
+		vk_rrect(g, 0, (float)(y + rh - s), (float)W, 1, 0, grid);
+		vk_rrect(g, 0, (float)y, (float)rsw, (float)rh, 0, C_PANEL);
+		vk_rrect(g, (float)(rsw - s), (float)y, 1, (float)rh, 0, C_BORDER);
 	}
 	/* the selected cell */
 	int sp = sel >= 0 ? pos_of(sel) : -1;
 	if (sp >= 0 && selc < t->nf) {
-		struct vui_rect cr = cell_rect(sp, selc);
-		if (cr.x + cr.w > x0 + rsw && cr.x < x0 + W && cr.y >= y0 + hh - 1 && cr.y < y0 + H) {
-			int cx0 = cr.x < x0 + rsw ? x0 + rsw : cr.x;
-			frame(c, cx0, cr.y, cr.x + cr.w - cx0 - (cr.x + cr.w > x0 + W ? cr.x + cr.w - x0 - W : 0), cr.h - s, 2 * s, C_ACCENT);
-		}
+		int x = rsw - hscroll_px + selc * cw, y = sp * rh - scroll_px, x1 = x + cw < W ? x + cw : W;
+		if (x < rsw) x = rsw;
+		if (x1 > x) frame(g, x, y, x1 - x, rh - s, 2 * s, C_ACCENT);
 	}
 	/* a cell being typed in */
 	if (editing && edit_rec >= 0) {
@@ -1595,9 +1568,7 @@ static char *doc_export(size_t *n, char *err, size_t el)
 static int doc_load(const char *data, size_t n, char *err, size_t el)
 {
 	if (vb_load(db, data, n, err, el)) return -1;
-	for (int i = 0; i < nundo; i++) free(undo_s[i]);
-	for (int i = 0; i < nredo; i++) free(redo_s[i]);
-	nundo = nredo = 0;
+	da_undo_clear();
 	ntabs = 0;
 	atab = -1;
 	view_all(0);
@@ -1639,6 +1610,7 @@ int main(int argc, char **argv)
 	win = vwin_create("Untitled - Database", "database", lw, lh, 880, 520, &ops, NULL);
 	if (!win) return 1;
 	vui_init(&ui, win);
+	vwin_page(win);
 	ui.rows_ok = 1;                    /* a hover or a caret blink redraws only its rows (review 2026-12-06) */
 	da_start(win, &ui);
 	if (file) da_open_path(file);

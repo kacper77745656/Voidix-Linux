@@ -117,7 +117,7 @@ static void test_words(void)
 {
 	struct wdoc *d = wd_new();
 	ins(d, 0, "one  two, three\nfour");
-	CHECK(wd_words(d) == 4);
+	CHECK(wd_words(d, 0, d->len) == 4);
 	CHECK(wd_word_next(d, 0) == 5);                              /* to "two" */
 	CHECK(wd_word_next(d, 5) == 8);                              /* the comma */
 	CHECK(wd_word_prev(d, 8) == 5);
@@ -141,10 +141,10 @@ static void test_undo(void)
 	wd_checkpoint(d, 0, 0, 1); ins(d, 0, "a");
 	wd_checkpoint(d, 1, 1, 1); ins(d, 1, "b");                   /* same run of typing: one step */
 	wd_checkpoint(d, 2, 2, 1); ins(d, 2, "c");
-	CHECK(d->nundo == 1);
+	CHECK(d->undo.n == 1);
 	wd_undo_break(d);
 	wd_checkpoint(d, 3, 3, 1); ins(d, 3, "d");
-	CHECK(d->nundo == 2 && is(d, "abcd\n"));
+	CHECK(d->undo.n == 2 && is(d, "abcd\n"));
 	c = 4; an = 4;
 	CHECK(wd_undo(d, &c, &an) && is(d, "abc\n") && c == 3);
 	CHECK(wd_undo(d, &c, &an) && is(d, "\n") && c == 0);
@@ -154,9 +154,9 @@ static void test_undo(void)
 	CHECK(!wd_redo(d, &c, &an));
 	wd_undo(d, &c, &an);
 	wd_checkpoint(d, 3, 3, 0); ins(d, 0, "X");                   /* a new change drops the redo steps */
-	CHECK(d->nredo == 0 && sane(d));
+	CHECK(d->redo.n == 0 && sane(d));
 	for (int i = 0; i < 300; i++) { wd_checkpoint(d, 0, 0, 0); ins(d, 0, "z"); }
-	CHECK(d->nundo <= WD_UNDO_MAX && sane(d));
+	CHECK(d->undo.n <= WD_UNDO_MAX && sane(d));
 	wd_free(d);
 }
 

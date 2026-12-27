@@ -55,6 +55,7 @@ void vs_clear(struct vsheet *s)
 	for (int i = 0; i < s->n; i++) cell_free(s->cells[i]);
 	s->n = 0;
 	for (int c = 0; c < VS_COLS; c++) { s->colw[c] = VS_COLW; free(s->filter[c]); s->filter[c] = NULL; }
+	s->nfilters = 0;
 	s->ncharts = 0;
 	if (s->hcap > 64 && !rehash(s, 0)) return;
 	for (int i = 0; i < s->hcap; i++) s->hash[i] = -1;
@@ -255,6 +256,7 @@ int vs_set_src(struct vsheet *s, int r, int c, const char *src)
 	}
 	free(cl->src);
 	cl->src = d;
+	vs_src_changed(cl);
 	return 0;
 }
 
@@ -269,16 +271,20 @@ static void eval_cell(struct vsheet *s, struct vs_cell *cl);
 
 static void cell_val(struct ev *e, int r, int c, struct val *v)
 {
-	memset(v, 0, sizeof *v);
+	v->t = VC_EMPTY; v->isbool = 0; v->n = 0; v->s[0] = 0;          /* (not the whole of its text: a sum reads thousands of these) */
 	if (r < 0 || c < 0 || r >= VS_ROWS || c >= VS_COLS) { vs_val_error(v, "#REF!"); return; }
 	struct vs_cell *cl = vs_get(e->s, r, c);
-	if (!cl || !cl->src || !cl->src[0]) { v->t = VC_EMPTY; return; }
+	if (!cl || !cl->src || !cl->src[0]) return;
 	if (cl->busy) { vs_val_error(v, "#CYCLE!"); return; }
 	eval_cell(e->s, cl);
 	v->t = cl->kind;
 	v->isbool = cl->isbool;
 	v->n = cl->num;
-	if (cl->str) snprintf(v->s, sizeof v->s, "%s", cl->str);
+	if (cl->str) {
+		size_t l = strnlen(cl->str, sizeof v->s - 1);
+		memcpy(v->s, cl->str, l);
+		v->s[l] = 0;
+	}
 }
 
 static void skip(struct ev *e) { while (*e->p == ' ') e->p++; }
@@ -622,6 +628,7 @@ static void set_result(struct vs_cell *cl, const struct val *v)
 static void eval_cell(struct vsheet *s, struct vs_cell *cl)
 {
 	if (cl->gen == s->gen) return;
+	if (cl->fixed) { cl->gen = s->gen; return; }
 	cl->busy = 1;
 	struct val v;
 	memset(&v, 0, sizeof v);
@@ -641,6 +648,7 @@ static void eval_cell(struct vsheet *s, struct vs_cell *cl)
 		else { v.t = VC_TEXT; snprintf(v.s, sizeof v.s, "%s", src); }
 	}
 	set_result(cl, &v);
+	cl->fixed = src[0] != '=' && !(v.t == VC_TEXT && !cl->str);      /* (no memory for its text: tried again) */
 	cl->busy = 0;
 	cl->gen = s->gen;
 }
@@ -770,6 +778,7 @@ int vs_fill(struct vsheet *s, struct vs_range a, int right, const char *skip_row
 		struct fill_change *ch = &changes[i];
 		free(ch->cell->src);
 		ch->cell->src = ch->src;
+		vs_src_changed(ch->cell);
 		ch->cell->f = ch->fmt;
 		if (ch->added) insert_cell(s, ch->cell);
 	}
@@ -822,9 +831,9 @@ void vs_sort(struct vsheet *s, int r0, int r1, int c0, int c1, int key, int down
 		struct vs_cell *cl = s->cells[i];
 		if (cl->r < r0 || cl->r > r1 || cl->c < c0 || cl->c > c1) continue;
 		int nrow = r0 + dest[cl->r - r0];
-		if (nrow != cl->r && cl->src) {
+		if (nrow != cl->r && cl->src && cl->src[0] == '=') {
 			char *m = vs_shift(cl->src, nrow - cl->r, 0);
-			if (m) { free(cl->src); cl->src = m; }
+			if (m) { free(cl->src); cl->src = m; vs_src_changed(cl); }
 		}
 		cl->r = nrow;
 	}
@@ -837,8 +846,10 @@ void vs_sort(struct vsheet *s, int r0, int r1, int c0, int c1, int key, int down
 void vs_set_filter(struct vsheet *s, int c, const char *text)
 {
 	if (c < 0 || c >= VS_COLS) return;
+	s->nfilters -= s->filter[c] != NULL;
 	free(s->filter[c]);
 	s->filter[c] = text && text[0] ? strdup(text) : NULL;
+	s->nfilters += s->filter[c] != NULL;
 }
 
 const struct vs_cell *vs_find(const struct vsheet *s, const char *text, int r, int c, int backward, const char *hidden)
@@ -871,8 +882,9 @@ const struct vs_cell *vs_find(const struct vsheet *s, const char *text, int r, i
 int vs_row_hidden(const struct vsheet *s, int r)
 {
 	if (r == 0) return 0;                                 /* row 1: the headings */
-	for (int c = 0; c < VS_COLS; c++) {
+	for (int c = 0, left = s->nfilters; left && c < VS_COLS; c++) {
 		if (!s->filter[c]) continue;
+		left--;
 		char t[512];
 		vs_display(vs_get(s, r, c), t, sizeof t);   /* (shown text, as the user sees it) */
 		if (!strcasestr(t, s->filter[c])) return 1;
@@ -888,16 +900,6 @@ int vs_row_hidden(const struct vsheet *s, int r)
      filter COL<TAB>TEXT
      chart KIND REF:REF X Y W H<TAB>TITLE
    with \\, \t and \n escaped in the texts. */
-
-static void put_esc(struct vbuf *b, const char *t)
-{
-	for (; t && *t; t++) {
-		if (*t == '\\') vbuf_puts(b, "\\\\");
-		else if (*t == '\t') vbuf_puts(b, "\\t");
-		else if (*t == '\n') vbuf_puts(b, "\\n");
-		else vbuf_put(b, t, 1);
-	}
-}
 
 static void unesc(char *t)
 {
@@ -915,6 +917,16 @@ static int cell_order(const void *a, const void *b)
 	return x->r != y->r ? (x->r < y->r ? -1 : 1) : (x->c < y->c ? -1 : x->c > y->c);
 }
 
+/* The cells from left to right, row after row (malloc'd). */
+static struct vs_cell **in_order(const struct vsheet *s)
+{
+	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
+	if (!v || !s->n) return v;
+	memcpy(v, s->cells, sizeof *v * (size_t)s->n);
+	for (int i = 1; i < s->n; i++) if (cell_order(&v[i - 1], &v[i]) > 0) { qsort(v, (size_t)s->n, sizeof *v, cell_order); break; }
+	return v;
+}
+
 static int fmt_plain(const struct vs_fmt *f) { return !f->flags && !f->align && !f->num && !f->dec && !f->col && !f->fill; }
 
 char *vs_save(const struct vsheet *s, size_t *n)
@@ -923,28 +935,36 @@ char *vs_save(const struct vsheet *s, size_t *n)
 	vbuf_puts(&b, "VXS1\n");
 	char cn[4], ref[16], ref2[16];
 	for (int c = 0; c < VS_COLS; c++) if (s->colw[c] != VS_COLW) { vs_colname(c, cn); vbuf_printf(&b, "width %s %d\n", cn, s->colw[c]); }
-	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
-	if (!v) return NULL;
-	if (s->n) {
-		memcpy(v, s->cells, sizeof *v * (size_t)s->n);
-		qsort(v, (size_t)s->n, sizeof *v, cell_order);
-	}
+	struct vs_cell **v = in_order(s);
+	if (!v) { free(b.p); return NULL; }
 	for (int i = 0; i < s->n; i++) {
 		const struct vs_cell *cl = v[i];
 		if ((!cl->src || !cl->src[0]) && fmt_plain(&cl->f)) continue;
-		vs_refname(cl->r, cl->c, ref);
-		vbuf_printf(&b, "cell %s %d %d %d %d %d %d\t", ref, cl->f.flags, cl->f.align, cl->f.num, cl->f.dec, cl->f.col, cl->f.fill);
-		put_esc(&b, cl->src);
+		char l[48] = "cell ", *o = l + 5;                    /* (by hand: this runs before every change) */
+		vs_colname(cl->c, o);
+		o += strlen(o);
+		char digits[12];
+		int nd = 0;
+		for (int r = cl->r + 1; r; r /= 10) digits[nd++] = (char)('0' + r % 10);
+		while (nd) *o++ = digits[--nd];
+		const uint8_t f[6] = { cl->f.flags, cl->f.align, cl->f.num, cl->f.dec, cl->f.col, cl->f.fill };
+		for (int k = 0; k < 6; k++) {
+			*o++ = ' ';
+			if (f[k] > 9) o += sprintf(o, "%d", f[k]); else *o++ = (char)('0' + f[k]);
+		}
+		*o++ = '\t';
+		vbuf_put(&b, l, (size_t)(o - l));
+		vbuf_esc(&b, cl->src);
 		vbuf_puts(&b, "\n");
 	}
 	free(v);
-	for (int c = 0; c < VS_COLS; c++) if (s->filter[c]) { vs_colname(c, cn); vbuf_printf(&b, "filter %s\t", cn); put_esc(&b, s->filter[c]); vbuf_puts(&b, "\n"); }
+	for (int c = 0; c < VS_COLS; c++) if (s->filter[c]) { vs_colname(c, cn); vbuf_printf(&b, "filter %s\t", cn); vbuf_esc(&b, s->filter[c]); vbuf_puts(&b, "\n"); }
 	for (int i = 0; i < s->ncharts; i++) {
 		const struct vs_chart *ch = &s->chart[i];
 		vs_refname(ch->r0, ch->c0, ref);
 		vs_refname(ch->r1, ch->c1, ref2);
 		vbuf_printf(&b, "chart %s %s:%s %d %d %d %d\t", ch->kind == CH_BAR ? "bar" : ch->kind == CH_LINE ? "line" : "pie", ref, ref2, ch->x, ch->y, ch->w, ch->h);
-		put_esc(&b, ch->title);
+		vbuf_esc(&b, ch->title);
 		vbuf_puts(&b, "\n");
 	}
 	if (b.failed) { free(b.p); return NULL; }
@@ -979,8 +999,8 @@ int vs_load(struct vsheet *s, const char *data, size_t n, char *err, size_t el)
 		if (tab) { *tab++ = 0; unesc(tab); }
 		char a[32], b[32];
 		int v[6], c;
-		if (sscanf(l, "width %31s %d", a, &v[0]) == 2 && col_of(a, &c) && v[0] >= 20 && v[0] <= 2000) t->colw[c] = (uint16_t)v[0];
-		else if (sscanf(l, "cell %31s %d %d %d %d %d %d", a, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 7 && tab) {
+		if (l[0] == 'w' && sscanf(l, "width %31s %d", a, &v[0]) == 2 && col_of(a, &c) && v[0] >= 20 && v[0] <= 2000) t->colw[c] = (uint16_t)v[0];
+		else if (l[0] == 'c' && l[1] == 'e' && sscanf(l, "cell %31s %d %d %d %d %d %d", a, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 7 && tab) {
 			int r;
 			if (!parse_ref2(a, &r, &c, NULL, NULL) || r < 0 || c < 0 || r >= VS_ROWS || c >= VS_COLS) { bad = line; break; }
 			struct vs_cell *cl = vs_cell(t, r, c);
@@ -1076,12 +1096,8 @@ static void xlsx_formula(struct vbuf *out, const char *formula)
 
 char *vs_xlsx(const struct vsheet *s, size_t *n)
 {
-	struct vs_cell **v = malloc(sizeof *v * (size_t)(s->n ? s->n : 1));
+	struct vs_cell **v = in_order(s);
 	if (!v) return NULL;
-	if (s->n) {
-		memcpy(v, s->cells, sizeof *v * (size_t)s->n);
-		qsort(v, (size_t)s->n, sizeof *v, cell_order);
-	}
 	/* the styles in use: xf 0 is the plain one */
 	struct vs_fmt xf[MAX_XF];
 	int nxf = 1;

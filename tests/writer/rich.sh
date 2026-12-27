@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 T=$(mktemp -d /tmp/voidix-rich.XXXXXX)
-cc -O2 -Idesktop/vapps -Idesktop/vkit tests/writer/rich.c desktop/vapps/wdoc.c desktop/vapps/wdocx.c desktop/vapps/vzip.c desktop/vkit/vk_z.c -o "$T/rich"
+cc -O2 -Idesktop/vapps -Idesktop/vkit tests/writer/rich.c desktop/vapps/wdoc.c desktop/vapps/steps.c desktop/vapps/wdocx.c desktop/vapps/vzip.c desktop/vkit/vk_z.c -o "$T/rich"
 python3 -I tests/writer/sample.py "$T/test.png"
 cd "$T"
 ./rich

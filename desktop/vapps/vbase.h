@@ -35,7 +35,7 @@ struct vb_table {
 	char name[VB_NAME];
 	struct vb_field f[VB_MAX_FIELDS];
 	int nf;
-	char ***rec;                 /* rec[i][k]: record i's value of field k (malloc'd strings, never NULL) */
+	char ***rec;                 /* rec[i][k]: record i's value of field k (never NULL; changed with vb_set only) */
 	int nrec, cap;
 };
 

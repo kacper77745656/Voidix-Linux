@@ -12,12 +12,23 @@
 const char *const vb_type_name[VT_COUNT] = { "Text", "Number", "Date", "Yes/No", "Choice" };
 const char *const vb_op_name[VO_COUNT] = { "contains", "is", "more than", "less than" };
 
-static void cp(char *d, size_t n, const char *s) { snprintf(d, n, "%s", s ? s : ""); }
+static void cp(char *d, size_t n, const char *s)
+{
+	size_t l = s ? strlen(s) : 0;
+	if (l > n - 1) l = n - 1;
+	if (l) memmove(d, s, l);
+	d[l] = 0;
+}
+
+/* The empty values are all this one: they take no memory of their own. */
+static char nothing[1];
+static char *keep(const char *v) { return v && v[0] ? strndup(v, VB_VALUE - 1) : nothing; }
+static void drop(char *v) { if (v != nothing) free(v); }
 
 static void table_clear(struct vb_table *t)
 {
 	for (int i = 0; i < t->nrec; i++) {
-		for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
+		for (int k = 0; k < t->nf; k++) drop(t->rec[i][k]);
 		free(t->rec[i]);
 	}
 	free(t->rec);
@@ -33,19 +44,20 @@ void vb_free(struct vbase *b)
 
 int vb_add_field(struct vb_table *t, const char *name, int type)
 {
-	if (t->nf >= VB_MAX_FIELDS) return -1;
-	struct vb_field fields[VB_MAX_FIELDS];
-	int original[VB_MAX_FIELDS];
-	memcpy(fields, t->f, sizeof fields);
-	for (int k = 0; k < t->nf; k++) original[k] = k;
-	original[t->nf] = -1;
-	struct vb_field *field = &fields[t->nf];
-	memset(field, 0, sizeof *field);
-	cp(field->name, sizeof field->name, name);
-	field->type = type >= 0 && type < VT_COUNT ? type : VT_TEXT;
-	int index = t->nf;
-	if (vb_reshape(t, fields, original, index + 1) < 0) return -1;
-	return index;
+	int k = t->nf;
+	if (k >= VB_MAX_FIELDS) return -1;
+	for (int i = 0; i < t->nrec; i++) {                   /* (room in every record first: if that fails nothing has changed) */
+		char **r = realloc(t->rec[i], sizeof *r * (size_t)(k + 1));
+		if (!r) return -1;
+		r[k] = nothing;
+		t->rec[i] = r;
+	}
+	struct vb_field *f = &t->f[k];
+	memset(f, 0, sizeof *f);
+	cp(f->name, sizeof f->name, name);
+	f->type = type >= 0 && type < VT_COUNT ? type : VT_TEXT;
+	t->nf++;
+	return k;
 }
 
 int vb_add_table(struct vbase *b, const char *name)
@@ -91,7 +103,7 @@ int vb_add_record(struct vb_table *t)
 	}
 	char **r = calloc(t->nf ? (size_t)t->nf : 1, sizeof *r);
 	if (!r) return -1;
-	for (int k = 0; k < t->nf; k++) if (!(r[k] = strdup(t->f[k].defval))) { for (int j = 0; j < k; j++) free(r[j]); free(r); return -1; }
+	for (int k = 0; k < t->nf; k++) if (!(r[k] = keep(t->f[k].defval))) { for (int j = 0; j < k; j++) drop(r[j]); free(r); return -1; }
 	t->rec[t->nrec] = r;
 	return t->nrec++;
 }
@@ -99,7 +111,7 @@ int vb_add_record(struct vb_table *t)
 void vb_del_record(struct vb_table *t, int i)
 {
 	if (i < 0 || i >= t->nrec) return;
-	for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
+	for (int k = 0; k < t->nf; k++) drop(t->rec[i][k]);
 	free(t->rec[i]);
 	memmove(&t->rec[i], &t->rec[i + 1], sizeof t->rec[0] * (size_t)(t->nrec - i - 1));
 	t->nrec--;
@@ -108,10 +120,10 @@ void vb_del_record(struct vb_table *t, int i)
 int vb_set(struct vb_table *t, int i, int k, const char *value)
 {
 	if (i < 0 || i >= t->nrec || k < 0 || k >= t->nf) return -1;
-	char *d = strndup(value ? value : "", VB_VALUE - 1);
+	char *d = keep(value);
 	if (!d) return -1;
 	for (char *q = d; *q; q++) if ((unsigned char)*q < 32) *q = ' ';
-	free(t->rec[i][k]);
+	drop(t->rec[i][k]);
 	t->rec[i][k] = d;
 	return 0;
 }
@@ -185,7 +197,11 @@ void vb_show(const struct vb_field *f, const char *v, char *out, size_t n)
 {
 	int y, m, d;
 	if (!v || !v[0]) { cp(out, n, ""); return; }
-	if (f->type == VT_DATE && sscanf(v, "%d-%d-%d", &y, &m, &d) == 3) snprintf(out, n, "%02d/%02d/%04d", d, m, y);
+	if (f->type == VT_DATE && n > 10 && strspn(v, "0123456789") == 4 && v[4] == '-' && strspn(v + 5, "0123456789") == 2 &&
+	    v[7] == '-' && strspn(v + 8, "0123456789") == 2 && !v[10]) {     /* (as vb_check leaves it: turned round by hand) */
+		const char t[11] = { v[8], v[9], '/', v[5], v[6], '/', v[0], v[1], v[2], v[3], 0 };
+		memcpy(out, t, sizeof t);
+	} else if (f->type == VT_DATE && sscanf(v, "%d-%d-%d", &y, &m, &d) == 3) snprintf(out, n, "%02d/%02d/%04d", d, m, y);
 	else if (f->type == VT_YESNO) cp(out, n, v[0] == '1' ? "Yes" : "No");
 	else cp(out, n, v);
 }
@@ -226,17 +242,17 @@ int vb_reshape(struct vb_table *t, const struct vb_field *nf, const int *orig, i
 					if (vb_check(&nf[k], shown, val, sizeof val, err, sizeof err)) { val[0] = 0; emptied++; }
 				}
 			}
-			if (!(nr[i][k] = strdup(val))) { for (int j = 0; j < k; j++) free(nr[i][j]); free(nr[i]); nr[i] = NULL; break; }
+			if (!(nr[i][k] = keep(val))) { for (int j = 0; j < k; j++) drop(nr[i][j]); free(nr[i]); nr[i] = NULL; break; }
 		}
 		if (!nr[i]) break;
 	}
 	if (i < t->nrec) {                                    /* out of memory: undo */
-		for (int j = 0; j < i; j++) { for (int k = 0; k < n; k++) free(nr[j][k]); free(nr[j]); }
+		for (int j = 0; j < i; j++) { for (int k = 0; k < n; k++) drop(nr[j][k]); free(nr[j]); }
 		free(nr);
 		return -1;
 	}
 	for (i = 0; i < t->nrec; i++) {
-		for (int k = 0; k < t->nf; k++) free(t->rec[i][k]);
+		for (int k = 0; k < t->nf; k++) drop(t->rec[i][k]);
 		free(t->rec[i]);
 		t->rec[i] = nr[i];
 	}
@@ -248,9 +264,6 @@ int vb_reshape(struct vb_table *t, const struct vb_field *nf, const int *orig, i
 
 /* ---- views ---------------------------------------------------------------------------------------------------------------- */
 
-static const struct vb_table *q_t;
-static int q_field, q_desc;
-
 /* Order of two values of one field: numbers by size, the rest as text (dates are YYYY-MM-DD); empty last. */
 static int value_cmp(const struct vb_field *f, const char *a, const char *b)
 {
@@ -259,13 +272,26 @@ static int value_cmp(const struct vb_field *f, const char *a, const char *b)
 	return strcasecmp(a, b);
 }
 
+struct q_row { const char *v; double x; int i; };        /* a record to be put in order: its value, as a number too, and its index */
+static int q_number, q_desc;
 static int q_cmp(const void *x, const void *y)
 {
-	int i = *(const int *)x, j = *(const int *)y;
-	const char *a = q_t->rec[i][q_field], *b = q_t->rec[j][q_field];
-	int c = value_cmp(&q_t->f[q_field], a, b);
-	if (q_desc && a[0] && b[0]) c = -c;
-	return c ? c : (i < j ? -1 : i > j);
+	const struct q_row *a = x, *b = y;
+	int c;
+	if (!a->v[0] || !b->v[0]) c = !a->v[0] - !b->v[0];    /* (empty last, either way) */
+	else {
+		c = q_number ? (a->x < b->x ? -1 : a->x > b->x) : strcasecmp(a->v, b->v);
+		if (q_desc) c = -c;
+	}
+	return c ? c : (a->i < b->i ? -1 : a->i > b->i);
+}
+
+/* vb_show, without a copy where what is kept is what is shown. */
+static const char *shown_as(const struct vb_field *f, const char *v, char *room, size_t n)
+{
+	if (f->type != VT_DATE && f->type != VT_YESNO) return v;
+	vb_show(f, v, room, n);
+	return room;
 }
 
 int vb_query(const struct vbase *b, const struct vb_view *v, int **idx)
@@ -282,18 +308,17 @@ int vb_query(const struct vbase *b, const struct vb_view *v, int **idx)
 		if (v->search[0]) {
 			int hit = 0;
 			for (int k = 0; k < t->nf && !hit; k++) {
-				char s[VB_VALUE];
-				vb_show(&t->f[k], t->rec[i][k], s, sizeof s);
-				if (strcasestr(s, v->search)) hit = 1;
+				char room[VB_VALUE];
+				if (strcasestr(shown_as(&t->f[k], t->rec[i][k], room, sizeof room), v->search)) hit = 1;
 			}
 			if (!hit) continue;
 		}
 		if (cond) {
 			const char *val = t->rec[i][v->ffield];
 			const struct vb_field *f = &t->f[v->ffield];
-			char s[VB_VALUE];
+			char room[VB_VALUE];
+			const char *s = shown_as(f, val, room, sizeof room);
 			int ok;
-			vb_show(f, val, s, sizeof s);
 			if (v->fop == VO_CONTAINS) ok = strcasestr(s, v->fval) != NULL;
 			else if (v->fop == VO_IS) ok = !strcasecmp(val, fv) || !strcasecmp(s, v->fval);
 			else { int c = value_cmp(f, val, fv); ok = val[0] && (v->fop == VO_MORE ? c > 0 : c < 0); }
@@ -302,8 +327,17 @@ int vb_query(const struct vbase *b, const struct vb_view *v, int **idx)
 		out[n++] = i;
 	}
 	if (v->sfield >= 0 && v->sfield < t->nf) {
-		q_t = t; q_field = v->sfield; q_desc = v->sdesc;
-		qsort(out, (size_t)n, sizeof *out, q_cmp);
+		struct q_row *row = malloc(sizeof *row * (size_t)(n ? n : 1));
+		if (!row) { free(out); return -1; }
+		q_number = t->f[v->sfield].type == VT_NUMBER;
+		q_desc = v->sdesc;
+		for (int i = 0; i < n; i++) {
+			const char *val = t->rec[out[i]][v->sfield];
+			row[i] = (struct q_row){ val, q_number ? atof(val) : 0, out[i] };
+		}
+		qsort(row, (size_t)n, sizeof *row, q_cmp);
+		for (int i = 0; i < n; i++) out[i] = row[i].i;
+		free(row);
 	}
 	*idx = out;
 	return n;
@@ -319,16 +353,6 @@ int vb_query(const struct vbase *b, const struct vb_view *v, int **idx)
      view TABLE FFIELD FOP SFIELD SDESC<TAB>NAME<TAB>SEARCH<TAB>FVALUE */
 
 static const char *const type_key[VT_COUNT] = { "text", "number", "date", "yesno", "choice" };
-
-static void put_esc(struct vbuf *b, const char *t)
-{
-	for (; t && *t; t++) {
-		if (*t == '\\') vbuf_puts(b, "\\\\");
-		else if (*t == '\t') vbuf_puts(b, "\\t");
-		else if (*t == '\n') vbuf_puts(b, "\\n");
-		else vbuf_put(b, t, 1);
-	}
-}
 
 static void unesc(char *t)
 {
@@ -347,31 +371,31 @@ char *vb_save(const struct vbase *b, size_t *n)
 	for (int ti = 0; ti < b->nt; ti++) {
 		const struct vb_table *t = &b->t[ti];
 		vbuf_puts(&o, "table ");
-		put_esc(&o, t->name);
+		vbuf_esc(&o, t->name);
 		vbuf_puts(&o, "\n");
 		for (int k = 0; k < t->nf; k++) {
 			vbuf_printf(&o, "field %s ", type_key[t->f[k].type]);
-			put_esc(&o, t->f[k].name);
+			vbuf_esc(&o, t->f[k].name);
 			vbuf_puts(&o, "\t");
-			put_esc(&o, t->f[k].choices);
+			vbuf_esc(&o, t->f[k].choices);
 			vbuf_puts(&o, "\t");
-			put_esc(&o, t->f[k].desc);
+			vbuf_esc(&o, t->f[k].desc);
 			vbuf_printf(&o, "\t%d\t", t->f[k].required ? 1 : 0);
-			put_esc(&o, t->f[k].defval);
+			vbuf_esc(&o, t->f[k].defval);
 			vbuf_puts(&o, "\n");
 		}
 		for (int i = 0; i < t->nrec; i++) {
 			vbuf_puts(&o, "record");
-			for (int k = 0; k < t->nf; k++) { vbuf_puts(&o, "\t"); put_esc(&o, t->rec[i][k]); }
+			for (int k = 0; k < t->nf; k++) { vbuf_puts(&o, "\t"); vbuf_esc(&o, t->rec[i][k]); }
 			vbuf_puts(&o, "\n");
 		}
 	}
 	for (int i = 0; i < b->nv; i++) {
 		const struct vb_view *v = &b->v[i];
 		vbuf_printf(&o, "view %d %d %d %d %d\t", v->table, v->ffield, v->fop, v->sfield, v->sdesc);
-		put_esc(&o, v->name); vbuf_puts(&o, "\t");
-		put_esc(&o, v->search); vbuf_puts(&o, "\t");
-		put_esc(&o, v->fval); vbuf_puts(&o, "\n");
+		vbuf_esc(&o, v->name); vbuf_puts(&o, "\t");
+		vbuf_esc(&o, v->search); vbuf_puts(&o, "\t");
+		vbuf_esc(&o, v->fval); vbuf_puts(&o, "\n");
 	}
 	if (o.failed) { free(o.p); return NULL; }
 	*n = o.len;
@@ -448,7 +472,16 @@ int vb_load(struct vbase *b, const char *data, size_t n, char *err, size_t el)
 		return -1;
 	}
 	for (int i = 0; i < b->nt; i++) table_clear(&b->t[i]);
-	*b = *nb;
+	for (int i = 0; i < nb->nt; i++) {                    /* (only what is in use: all of a struct vbase is 900 KB) */
+		struct vb_table *to = &b->t[i], *from = &nb->t[i];
+		memcpy(to->name, from->name, sizeof to->name);
+		memcpy(to->f, from->f, sizeof to->f[0] * (size_t)from->nf);
+		to->nf = from->nf;
+		to->rec = from->rec; to->nrec = from->nrec; to->cap = from->cap;
+	}
+	memcpy(b->v, nb->v, sizeof b->v[0] * (size_t)nb->nv);
+	b->nt = nb->nt;
+	b->nv = nb->nv;
 	free(nb);
 	return 0;
 }

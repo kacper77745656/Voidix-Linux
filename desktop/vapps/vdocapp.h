@@ -61,4 +61,11 @@ void da_finish(void);                   /* before leaving: Open's socket goes */
 const char *da_base(const char *path);
 int da_write_file(const char *path, const char *data, size_t n, char *err, size_t el);   /* atomically */
 
+/* Undo: the document in its file form before each change (kept as differences, steps.h). */
+void da_undo_add(char *data, size_t n);         /* before a change; data (malloc'd) is taken */
+int da_undo_count(int redo);                    /* steps there are */
+/* One step back or forward: save gives the document as it is, load takes the other. 1: done. */
+int da_undo_step(int redo, char *(*save)(size_t *n), int (*load)(const char *data, size_t n, char *err, size_t el));
+void da_undo_clear(void);
+
 #endif
