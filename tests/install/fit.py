@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""install/fit.py on made-up PCs: which drivers go into the kernel, and which options fit the PC. No root, no kernel source, a second.
+"""install/fit.py on made-up PCs: which drivers go into the kernel, and which options fit the PC. The list of drivers comes from
+install/hardware.py once, with a made-up /sys. No root, no kernel source, a second.
 usage: python3 tests/install/fit.py"""
 import os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,4 +98,27 @@ with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
     check("list of an older installation", run(env, "modules", ["amdgpu 1 1 ", "ccp 1 0 ", "rng_core 1 1 ccp", "snd_usb_audio 1 0 ", "btusb 1 0 "]),
           ["Module", "amdgpu", "ccp", "rng_core", "snd_usb_audio"])
     check("nothing in /sys", run(dict(env, SYS=d + "/none"), "options", []), ["CONFIG_NR_CPUS=64", "CONFIG_SND_DYNAMIC_MINORS=y"] + NO_OLD_AMD)
+
+    # From the loaded modules to the list: radeon was loaded for a card that amdgpu took, brcm for a network card that is not there.
+    s, p = d + "/f/sys", d + "/f/proc"
+    loaded = {"amdgpu": "", "radeon": "", "ttm": "amdgpu,radeon,", "i2c_algo_bit": "radeon,", "snd_hda_codec_realtek": "", "brcm": "", "brcmutil": "brcm,",
+              "btusb": "", "btintel": "btusb,", "overlay": "", "sdhci_pci": "", "sdhci": "sdhci_pci,", "mmc_core": "sdhci,"}
+    os.makedirs(p)
+    with open(p + "/modules", "w") as f:
+        for m, users in loaded.items():
+            f.write("%s 4096 %d %s Live 0x0000000000000000\n" % (m, users.count(","), users or "-"))
+    for m, device in (("amdgpu", 1), ("radeon", 0), ("brcm", 0), ("btusb", 1), ("sdhci_pci", 1)):
+        os.makedirs("%s/module/%s" % (s, m)); os.makedirs("%s/bus/pci/drivers/%s" % (s, m)); os.makedirs("%s/bus/pci/devices/%s0" % (s, m))
+        os.symlink("../../../../module/" + m, "%s/bus/pci/drivers/%s/module" % (s, m))
+        if device:
+            os.symlink("../../devices/%s0" % m, "%s/bus/pci/drivers/%s/0000:01:00.0" % (s, m))
+    env = dict(os.environ, SYS=s, PROC=p)
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "..", "install", "hardware.py"), "modules", d + "/list"], env=env, stderr=subprocess.DEVNULL)
+    got = [line.split() for line in open(d + "/list")][1:]
+    check("the scan: what has a device, what it needs, and what is no driver", [(f[0], f[3], f[4]) for f in got],
+          [("amdgpu", "-", "bound"), ("btintel", "btusb", "-"), ("btusb", "-", "bound"), ("mmc_core", "sdhci", "-"), ("sdhci", "sdhci_pci", "-"),
+           ("sdhci_pci", "-", "bound"), ("snd_hda_codec_realtek", "-", "-"), ("ttm", "amdgpu", "-")])
+    r = subprocess.run([sys.executable, "-I", TOOL, "modules", d + "/list"], env=env, capture_output=True, text=True)
+    check("and what becomes of it", r.stdout.split(), ["Module", "amdgpu", "mmc_core", "sdhci", "sdhci_pci", "snd_hda_codec_realtek", "ttm",
+                                                       "mmc_block", "snd_usb_audio"])
 sys.exit(bad)

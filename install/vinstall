@@ -3,8 +3,9 @@
 # starts it and shows what it prints.
 #
 #   vinstall disks       one line for each disk, with tabs between:  DEVICE SIZE MODEL KIND CONTENT FLAG
-#                        SIZE in bytes; KIND NVMe, SATA, USB, eMMC, SD or Virtual; CONTENT words for the person ("Windows, 4
-#                        partitions"); FLAG ok, stick (Voidix runs from it now), small (under 20 GB) or readonly.
+#                        SIZE in bytes; KIND NVMe, SSD, HDD, USB, eMMC, SD or Virtual; CONTENT words for the person ("Windows,
+#                        4 partitions"); FLAG ok, stick (Voidix runs from it now), small (under 20 GB), readonly or hidden (see
+#                        cmd_disks; DEVICE is then - and SIZE 0).
 #                        Only reads.
 #   vinstall hardware    one line for each device: KIND NAME DRIVER STATE, with tabs between (hardware.py)
 #   vinstall rescan      looks for devices without a driver again
@@ -78,7 +79,7 @@ disk_kind() {
 	case $(readlink -f "$SYS/block/$1") in
 	*/usb[0-9]*) echo USB ;;
 	*/virtio*|*/VMBUS*) echo Virtual ;;
-	*) echo SATA ;;
+	*) if [ "$(cat "$SYS/block/$1/queue/rotational" 2>/dev/null)" = 0 ]; then echo SSD; else echo HDD; fi ;;
 	esac
 }
 
@@ -130,6 +131,12 @@ cmd_disks() {
 		[ $bytes -gt 0 ] || continue                                     # a card reader without a card
 		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "/dev/$n" $bytes "$(disk_model "$n")" "$(disk_kind "$n")" "$(disk_content "$n")" \
 			"$(disk_flag "$n" $bytes)"
+	done
+	# "RAID" or "RST" in the firmware settings of many PCs with Intel hides an NVMe SSD behind the SATA controller. Linux cannot use it
+	# then, but the controller says that it is there.
+	for d in "$SYS"/bus/pci/drivers/ahci/*/remapped_nvme; do
+		n=$(cat "$d" 2>/dev/null) || continue
+		while [ "$n" -gt 0 ]; do printf '%s\t0\t%s\tNVMe\t\thidden\n' - "An SSD that this PC hides"; n=$((n - 1)); done
 	done
 }
 
@@ -350,10 +357,14 @@ make_encrypted() {
 	DM=$(printf '%s\n' "$password" | "$VLUKS" open "$P2" voidix-install) || die "The new encrypted disk could not be opened."
 	MAPPED=voidix-install
 	password=
-	# 1% is kept back for root instead of 5%, which would be 50 GB of a 1 TB disk.
-	mkfs.ext4 -q -F -L voidix -b 4096 -m 1 "$DM" || die "The system partition could not be made."
+	# 1% is kept back for root instead of 5%, which would be 50 GB of a 1 TB disk. And large disks get a place for a file on every 32 KB
+	# instead of every 16 KB: 8 GB more room on 1 TB, which still has 30 million of these places.
+	places=; [ "$size" -lt 100000000000 ] || places="-i 32768"
+	# shellcheck disable=SC2086
+	mkfs.ext4 -q -F -L voidix -b 4096 -m 1 $places "$DM" || die "The system partition could not be made."
 	mkdir -p "$T" "$B"
-	mount -t ext4 -o noatime "$DM" "$T" || die "The system partition could not be opened."
+	# (noinit_itable: the disk is not busy with clearing these places meanwhile. The installed system does that little by little.)
+	mount -t ext4 -o noatime,noinit_itable "$DM" "$T" || die "The system partition could not be opened."
 	mount -t vfat -o umask=077 "$P1" "$B" || die "The boot partition could not be opened."
 }
 

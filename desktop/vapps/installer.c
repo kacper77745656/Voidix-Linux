@@ -3,7 +3,7 @@
      vinstall last       if the PC went off during the last installation: PERCENT STEP HEAT HOTTEST, with tabs between
      vinstall hardware   lines KIND NAME DRIVER STATE, with tabs between them (STATE: ok, nodriver)
      vinstall rescan     looks for the devices again
-     vinstall disks      lines DEV SIZE_BYTES MODEL KIND CONTENT FLAG (FLAG: ok, stick, small, readonly)
+     vinstall disks      lines DEV SIZE_BYTES MODEL KIND CONTENT FLAG (FLAG: ok, stick, small, readonly, hidden)
      vinstall install    reads key=value lines (disk, size, model, password, timezone, wifi) from its input and prints
                          "step N TOTAL TEXT", "progress PERCENT" (of the whole), "log TEXT", then "done" or "failed TEXT"
    Pages: Welcome, Your PC, Disk, Your settings, Confirm, Installing, and Installed or Failed. No disk is chosen before the
@@ -503,8 +503,7 @@ static int told(const char *l)
 	if (sscanf(l, "step %d %d %n", &n, &total, &at) == 2 && at && n > 0 && n <= total) {
 		step_n = n;
 		step_total = total;
-		put(step_text, sizeof step_text, l + at);
-		if ((n - 1) * 100 / total > percent) percent = (n - 1) * 100 / total;
+		put(step_text, sizeof step_text, l + at);              /* (how far it is comes with "progress": the steps take very different times) */
 		add_line(l + at);
 		return 1;
 	}
@@ -908,7 +907,7 @@ static void page_pc(void)
 
 static const char *disk_kind(const struct disk *d)
 {
-	static const struct { const char *k, *name; } known[] = { { "nvme", "NVMe SSD" }, { "ssd", "SSD" }, { "hdd", "Hard disk" }, { "usb", "USB drive" }, { "mmc", "Memory card" } };
+	static const struct { const char *k, *name; } known[] = { { "nvme", "NVMe SSD" }, { "ssd", "SSD" }, { "hdd", "Hard disk" }, { "usb", "USB drive" }, { "sd", "Memory card" } };
 	for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (!strcasecmp(d->kind, known[i].k)) return known[i].name;
 	return d->kind;
 }
@@ -918,6 +917,7 @@ static const char *why_not(const struct disk *d)       /* NULL: it can be chosen
 	if (!strcmp(d->flag, "stick")) return "This is the stick Voidix runs from";
 	if (!strcmp(d->flag, "small")) return "Too small for Voidix";
 	if (!strcmp(d->flag, "readonly")) return "Read only: it cannot be written to";
+	if (!strcmp(d->flag, "hidden")) return "Set storage to AHCI, not RAID, in the PC's firmware settings";
 	return !strcmp(d->flag, "ok") && d->size > 0 ? NULL : "Cannot be used";
 }
 

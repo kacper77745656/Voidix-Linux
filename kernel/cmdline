@@ -4,3 +4,5 @@ spectre_bhi=on
 # Programs may write to the kernel log without rate limits (vinit forwards
 # service output there; vlog saves it).
 printk.devkmsg=on
+# Memory is put together only when a program needs a large piece. The kernel would otherwise look every half second (CONFIG_COMPACTION).
+sysctl.vm.compaction_proactiveness=0

@@ -35,4 +35,4 @@ It brings `vupdate` and installs the newest version. After the restart, use Sett
 
 The private key is not in this repository. Whoever has it can change every computer with Voidix, and without it no update can be made: keep a copy in a safe place. The public key is `core/update/update.pub`. To change keys, publish an update signed with the old key that brings both public keys.
 
-Tests: `tests/update/vupdate.sh` (a whole update with a made-up system and server), `tests/update/publish.sh`, `tests/install/bootentry.py`, `tests/vcomp-headless/settings-updates.sh`.
+Tests: `tests/update/vupdate.sh` (a whole update with a made-up system and server), `tests/update/publish.sh`, `tests/install/kernel-vm.sh` (for a new kernel: start one that was built from the kit in an emulator), `tests/install/bootentry.py`, `tests/vcomp-headless/settings-updates.sh`.

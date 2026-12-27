@@ -28,6 +28,11 @@ NEED="mesa libdrm libelf gcc python perl poppler ffmpeg cairo freetype libpng li
 # Voidix's own programs, which the stick also has for every kind of processor (install/build-tuned.sh with these names).
 TUNED=${TUNED-vx voidix-core voidix-desktop voidix-apps}
 
+# The packages in any/, each in its newest version (the ones of earlier sticks and updates may still lie there).
+newest() {
+	ls "$W"/any/*.vx | sort -V | awk '{ n = $0; sub(/-[^-]*-[^-]*[.]vx$/, "", n); f[n] = $0 } END { for (n in f) print f[n] }' | sort
+}
+
 cmd_system() {
 	T=$S/system
 	for p in $NEED; do ls "$W"/any/"$p"-[0-9]*.vx > /dev/null 2>&1 || die "$p was not built for any PC yet (install/build-any.sh $p)"; done
@@ -41,7 +46,7 @@ cmd_system() {
 	gone=; for p in $DROP; do if echo "$have" | grep -qx "$p"; then gone="$gone $p"; fi; done
 	# shellcheck disable=SC2086
 	[ -z "$gone" ] || vx --root "$T" remove --nodeps $gone > "$W/system.log" 2>&1 || die "vx remove: $W/system.log"
-	pk=$(ls "$W"/any/*.vx | grep -v '/kmod-')
+	pk=$(newest | grep -v '/kmod-')
 	# shellcheck disable=SC2086
 	vx --root "$T" install --nodeps --force $pk >> "$W/system.log" 2>&1 || { tail -5 "$W/system.log"; die "vx install"; }
 	mkdir -p "$T/usr/lib/gio/modules"          # glib's empty folder goes with the packages above
@@ -92,7 +97,7 @@ cmd_live() {
 	rm -rf "${L:?}"; mkdir -p "$L/$G/lib/voidix/live" "$L/$G/lib/voidix/install" "$L/$G/bin" "$L/$G/share/apps" "$L/$G/share/hwdata" "$L/etc/voidix"
 	say "module loader"
 	K=$(mktemp -d "$W/kmod.XXXXXX"); mkdir -p "$K/usr"
-	vx --root "$K" install --nodeps "$W"/any/kmod-*.vx > /dev/null 2>&1 || die "kmod package"
+	vx --root "$K" install --nodeps "$(newest | grep '/kmod-')" > /dev/null 2>&1 || die "kmod package"
 	cp -a "$K"/usr/bin/* "$L/$G/bin/"; cp -a "$K"/usr/lib/libkmod.so* "$L/$G/lib/"
 	say "drivers"
 	export PATH="$KB/tools/bin:$K/usr/bin:$PATH" CPATH=$KB/tools/include LIBRARY_PATH=$KB/tools/lib LD_LIBRARY_PATH=$KB/tools/lib:$K/usr/lib

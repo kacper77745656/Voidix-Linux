@@ -25,6 +25,15 @@ S=$(grep "^$D	" $OUT/disks | cut -f2) M=$(grep "^$D	" $OUT/disks | cut -f3)
 same "$(grep "^$D	" $OUT/disks | cut -f5,6)" "Empty	ok" "an empty disk"
 same "$(grep USB $OUT/disks | cut -f6)" stick "the stick is known"
 same "$(grep -c small $OUT/disks)" 2 "the small disks are known"
+# Two made-up disks on SATA: only the way it turns tells an SSD from a hard disk.
+mkdir -p /run/sata/dev/pci0000:00/ata1/block /run/sata/block
+for x in sdx:0:SSD-1 sdy:1:HDD-1; do
+	n=${x%%:*} r=${x#*:}; b=/run/sata/dev/pci0000:00/ata1/block/$n; mkdir -p $b/queue $b/device; ln -s ../dev/pci0000:00/ata1/block/$n /run/sata/block/$n
+	echo 1000000000 > $b/size; echo ${r%%:*} > $b/queue/rotational; echo 0 > $b/ro; echo ${x##*:} > $b/device/model; echo ATA > $b/device/vendor
+done
+same "$(SYS=/run/sata $V disks | cut -f3,4 | tr '\t\n' '  ')" "SSD-1 SSD HDD-1 HDD " "an SSD and a hard disk on SATA"
+mkdir -p /run/sata/bus/pci/drivers/ahci/0000:00:17.0; echo 1 > /run/sata/bus/pci/drivers/ahci/0000:00:17.0/remapped_nvme
+same "$(SYS=/run/sata $V disks | tail -1)" "-	0	An SSD that this PC hides	NVMe		hidden" "an SSD that the firmware's RAID mode hides"
 U=$(grep USB $OUT/disks | cut -f1) us=$(grep USB $OUT/disks | cut -f2) um=$(grep USB $OUT/disks | cut -f3)
 L=$(grep -m1 small $OUT/disks | cut -f1) ls=$(grep -m1 small $OUT/disks | cut -f2) lm=$(grep -m1 small $OUT/disks | cut -f3)
 CH="The disks have changed since you chose one. Go back and choose the disk again."
@@ -74,7 +83,9 @@ t0=$(date +%s)
 	cat $CPUS/cpufreq/boost > $OUT/turbo; cp -r $LOGS $OUT/logs-then
 	echo 91000 > $HWMON/hwmon1/temp2_input
 	for _ in $(seq 60); do grep -q 'heat 91 paused' $OUT/lines && break; sleep 0.5; done
-	sleep 2; a=$(wc -l < /run/vinstall/kernel-build.log); sleep 4; b=$(wc -l < /run/vinstall/kernel-build.log); echo "$a $b" > $OUT/waits
+	# (The new system is mounted for vinstall alone, so the build's log is seen through one of its processes.)
+	log=$(ls /proc/[0-9]*/root/run/vinstall/target/var/tmp/vinstall/out/kernel-build.log 2>/dev/null | head -1)
+	sleep 2; a=$(wc -l < "$log"); sleep 4; b=$(wc -l < "$log"); echo "$a $b" > $OUT/waits
 	echo 80000 > $HWMON/hwmon1/temp2_input; sleep 3; grep heat $OUT/lines | tail -1 | cut -d' ' -f2- > $OUT/still
 	echo 70000 > $HWMON/hwmon1/temp2_input
 ) & hot=$!
@@ -87,7 +98,7 @@ wait $hot
 clean "after the installation"
 same "$($V disks | grep "^$D	" | cut -f5)" "Voidix, 2 partitions" "the disk list says Voidix"
 same "$(cat $OUT/turbo) $(cat $CPUS/cpufreq/boost)" "0 1" "turbo is off while it builds, and on again after"
-same "$(cut -d' ' -f1 $OUT/waits)" "$(cut -d' ' -f2 $OUT/waits)" "too hot: nothing is built"
+[ "$(cut -d' ' -f1 $OUT/waits)" -gt 1 ] && same "$(cut -d' ' -f1 $OUT/waits)" "$(cut -d' ' -f2 $OUT/waits)" "too hot: nothing is built" || ok 1 "too hot: was something built before? ($(cat $OUT/waits))"
 same "$(cat $OUT/still)" "heat 80 paused" "at 80 degrees it still waits"
 same "$(grep heat $OUT/lines | tail -1 | cut -d' ' -f2-)" "heat 70" "at 70 it goes on"
 same "$(grep heat $OUT/lines | head -1 | cut -d' ' -f2-)" "heat 60" "the right sensor is read"
@@ -104,8 +115,9 @@ fsck.fat -n $P1 > $OUT/fsck.fat; ok $? "boot partition has no errors"
 same "$(printf wrong123 | $VLUKS open $P2 x 2>&1)" "The password is wrong." "a wrong password does not open it"
 DM=$(printf '%s\n' "$PW" | $VLUKS open $P2 check); ok $? "the password opens it"
 fsck.ext4 -fn "$DM" > $OUT/fsck.ext4 2>&1; ok $? "system partition has no errors"
+tune2fs -l "$DM" > $OUT/tune2fs; same "$(awk -F': *' '{ v[$1] = $2 } END { print v["Block count"] * v["Block size"] / v["Inode count"] }' $OUT/tune2fs | cut -d. -f1 | cut -c1-2)" 32 "a large disk: one place for a file on every 32 KB"
 mkdir -p /run/t /run/b; mount -o ro "$DM" /run/t; mount -o ro $P1 /run/b
-diff -r --no-dereference /run/live/stick/system /run/t | grep -v -E 'lost\+found|: (firmware|pc|wifi)$|Only in .*/(lib/firmware|etc/voidix): |Only in /run/t/etc' > $OUT/diff; same "$(cat $OUT/diff)" "" "the copy is the same as the stick's system"
+diff -r --no-dereference /run/live/stick/system /run/t | grep -v -E 'lost\+found|: (firmware|pc|wifi|kernel)$|Only in .*/(lib/firmware|etc/voidix): |Only in /run/t/etc' > $OUT/diff; same "$(cat $OUT/diff)" "" "the copy is the same as the stick's system"
 (cd /run/live/stick/system && find . -path ./etc -prune -o -path ./var/lib/voidix -prune -o -path '*/lib/firmware*' -prune -o -path ./var/tmp -prune -o -printf '%P %m %U %G %y %l\n' | sort) > /run/want
 (cd /run/t && find . -path ./etc -prune -o -path ./var/lib/voidix -prune -o -path '*/lib/firmware*' -prune -o -path ./var/tmp -prune -o -path ./lost+found -prune -o -printf '%P %m %U %G %y %l\n' | sort) > /run/have
 same "$(diff /run/want /run/have)" "" "same owners, modes and links"
@@ -114,6 +126,7 @@ same "$(readlink /run/t/etc/localtime)" /usr/share/zoneinfo/America/New_York "ti
 same "$(stat -c '%u %g %a' /run/t/var/lib/voidix/wifi /run/t/var/lib/voidix/wifi/net | tr '\n' ' ')$(cat /run/t/var/lib/voidix/wifi/net)" "105 105 700 105 105 600 secret-of-the-wifi" "Wi-Fi is kept, with owner and modes"
 same "$(cd /run/t/var/lib/vx/generations/1/lib/firmware && find . -type f | sort | tr '\n' ' ')" "./gpu/a.bin ./wifi.ucode " "only this PC's firmware"
 same "$(ls /run/t/var/lib/voidix/pc | tr '\n' ' ')" "cmdline firmware.list hardware.txt kernel.config " "what the kernel was built from is kept"
+same "$(cat /run/t/var/lib/voidix/kernel)" 7.3.5-202612270000 "the name of its kernel is kept for the updates"
 same "$(ls -A /run/t/var/tmp)" "" "no build files stay"
 id=$(blkid -p -s UUID -o value $P1) uu=$(blkid -p -s UUID -o value $P2)
 same "$(head -1 /run/b/EFI/BOOT/BOOTX64.EFI)" "boot file for $uu $id" "the boot file names this disk"

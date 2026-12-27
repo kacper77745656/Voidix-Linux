@@ -13,11 +13,13 @@ PW=correcthorse7
 # The times in the scripts are for an idle computer: they are stretched when others are using it (SLOW=1.5 sets it by hand).
 SLOW=${SLOW:-$(awk -v n="$(nproc)" '{ s = 1 + $1 / n; if (s > 3) s = 3; print s }' /proc/loadavg)}
 
+running() { local s=; read -r _ _ s _ < "/proc/$1/stat" && [ "$s" != Z ]; } 2>/dev/null
+
 # run NAME SCALE W H MODE: the script on stdin (SHOT = its folder; W and H in physical pixels, places in logical ones). WIFI=1: a network is saved. LOOKIN=1:
 # while vinstall works, the app's memory and every command line are searched for the password; then vinstall may end.
 run() {
 	local D=$T/$1; mkdir -p "$D/s" "$D/fake" "$D/wifi" "$D/look" "$D/bin"
-	echo "$5" > "$D/fake/mode"
+	echo "$5" > "$D/fake/mode"; echo "$SLOW" > "$D/fake/slow"
 	[ -z "$WIFI" ] || printf '# networks\n486f6d65204e6574 %s\n' "$(printf secretwifi | od -An -tx1 | tr -d ' \n')" > "$D/wifi/networks"
 	sed "s,SHOT,$D/," | awk -v s="$SLOW" '{ $1 = int($1 * s); print }' > "$D/script"
 	printf '#!/bin/sh\necho "reboot $*" >> "$FAKE/calls"\n' > "$D/bin/reboot"; chmod 755 "$D/bin/reboot"
@@ -32,7 +34,14 @@ run() {
 		python3 -I "$HERE/installer-memory.py" $P "$PW" secretwifi "Samsung SSD 980" > "$D/memory"
 		touch "$D/fake/go"
 	fi
-	wait $H; [ -d /proc/$P ] && [ "$(cut -d' ' -f3 /proc/$P/stat 2>/dev/null)" != Z ] && echo yes > "$D/alive"
+	# Was the app still there when the display ended? Without a display it ends by itself, so only what is seen before that counts.
+	local seen=no last=no
+	while :; do
+		if running $P; then seen=yes; else seen=no; fi
+		running $H || break
+		last=$seen; sleep 0.05
+	done
+	wait $H; [ $last = no ] || echo yes > "$D/alive"
 	kill $P 2>/dev/null; wait $P 2>/dev/null; echo $? > "$D/exit"
 	[ -z "$PIC" ] || for f in "$D"/*.ppm; do [ ! -f "$f" ] || cp "$f" "$PIC/$(basename "$D")-$(basename "$f")"; done
 }
@@ -189,6 +198,14 @@ for m in dark ok; do run pc-$m 1 1024 768 $m <<E & done
 1400 shot SHOTpc.ppm
 1500 quit
 E
+for m in none raid; do run disk-$m 1 800 600 $m <<E & done
+900 key 28
+1400 key 28
+1900 shot SHOTdisk.ppm
+2000 click 500 262
+2200 key 28
+2400 quit
+E
 run odd 1 1024 768 odd <<E &
 900 key 28
 1400 key 109
@@ -239,6 +256,24 @@ timezone=Europe/Warsaw
 wifi=no
 keyboard=gb" ]'
 ok "ERAS is not enough, also not with Enter" '! same keys/notyet keys/confirm && [ "$(grep -c install "$T/keys/fake/calls")" = 1 ]'
+# The bar in a picture, in percent: two long pieces of a row, each of one colour, with the same colour before and behind them. Step 5 of 6 has begun, but vinstall said 55.
+bar() {
+	python3 -I - "$T/$1.ppm" <<'P'
+import collections, sys
+d = open(sys.argv[1], "rb").read().split(b"\n", 3); w, h = map(int, d[1].split()); px = d[3]; found = collections.Counter()
+for y in range(h):
+    row = px[y * w * 3:(y + 1) * w * 3]; runs = []; at = 0
+    while at < w:
+        c = row[at * 3:at * 3 + 3]; end = at + 1
+        while end < w and row[end * 3:end * 3 + 3] == c: end += 1
+        if end - at >= w // 20: runs.append((at, end))
+        at = end
+    for (a, b), (c, e) in zip(runs, runs[1:]):
+        if a > w // 20 and e < w - w // 20 and c - b < w // 60 and row[a * 3 - 30:a * 3 - 27] == row[e * 3 + 30:e * 3 + 33]: found[round(100 * (b - a) / (e - a))] += 1
+print(found.most_common(1)[0][0] if found else "none")
+P
+}
+ok "the bar shows how far vinstall is, not which step it is" 'b=$(bar keys/run) && [ "$b" -ge 53 ] && [ "$b" -le 57 ]'
 ok "Details opens the log" '! same keys/run keys/details'
 ok "the window stays open while it installs" '! same keys/details keys/stays && ! same keys/stays keys/done && [ -f "$T/keys/alive" ]'
 ok "the password is not on a command line" '[ "$(cat "$T/keys/argv")" = 0 ] && ! grep -q "$PW" "$T/keys/fake/calls"'
@@ -260,6 +295,7 @@ ok "vinstall ends without a word: failed, and Close closes" '! same crash/failed
 ok "a short password does not go on" 'same wrong/short wrong/short2 && ! same wrong/short2 wrong/differ'
 ok "Esc goes back to Welcome and stays there" 'same wrong/welcome wrong/welcome2 && [ "$(calls wrong)" = "hardware disks " ] && [ -f "$T/wrong/alive" ]'
 ok "a scan that fails does not go on" 'same noscan/pc noscan/still && [ "$(calls noscan)" = "hardware " ]'
+ok "a disk that the firmware hides is shown, but nothing can be done with it" '! same disk-none/disk disk-raid/disk && [ "$(calls disk-raid)" = "hardware disks " ] && [ -f "$T/disk-raid/alive" ]'
 ok "broken output of a scan is left out" '[ -f "$T/odd/alive" ] && [ "$(calls odd)" = "hardware disks " ]'
 ok "US: saved for the other programs, Shift and 2 types @, and vinstall gets it" '[ "$(cat "$T/hot/keyboard")" = us ] && [ "$(told hot | grep -E "password|keyboard")" = "password=abcdefg@
 keyboard=us" ] && ! same hot/uk hot/us'

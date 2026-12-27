@@ -47,7 +47,8 @@ printf 'current = 1\nprevious = 0\ntries = 0\n' > $S/var/lib/vx/boot
 for l in bin:usr/bin lib:usr/lib; do ln -sfn "${l#*:}" "$S/${l%%:*}"; done
 chmod 1777 $S/var/tmp; chmod 700 $S/home/voidix
 echo src > stick/kit/work/sources/linux-7.3.5.tar.xz
-mkdir -p stick/kit/repo/install stick/kit/tools
+mkdir -p stick/kit/repo/install stick/kit/repo/kernel stick/kit/tools
+echo 7.3.5-202612270000 > stick/kit/repo/kernel/NAME
 cp "$R/install/vinstall" "$R/core/update/bootentry.py" "$R/install/hardware.py" "$R/install/cool.sh" stick/kit/repo/install/
 cat > stick/kit/repo/install/scan.sh <<'X'
 set -e; [ -f "$2/sources/linux-7.3.5.tar.xz" ]
@@ -73,7 +74,7 @@ printf 'label: gpt\nstart=1MiB,size=256MiB,type=U\nsize=1500MiB\n' | sfdisk -q s
 dd if=esp.img of=stick.img bs=1M seek=1 conv=notrunc,sparse status=none
 dd if=data.img of=stick.img bs=1M seek=257 conv=notrunc,sparse status=none
 rm data.img esp.img
-truncate -s 24G target.img; truncate -s 64M out.img; truncate -s 1G small.img
+truncate -s 120G target.img; truncate -s 64M out.img; truncate -s 1G small.img
 
 say "the start file system"
 cat > init <<'X'
