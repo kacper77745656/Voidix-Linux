@@ -67,7 +67,7 @@ static void run(const char *name, long long want, int want_guessed)
 
 int main(void)
 {
-	setenv("TZ", TIMEZONE, 1);
+	setenv("TZ", "Europe/London", 1);
 	tzset();
 	kmsg = -1;
 	mkdir("/run/vinit", 0755);

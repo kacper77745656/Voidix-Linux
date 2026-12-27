@@ -26,12 +26,12 @@ screen lock <<S
 1140 rel -900 0
 1200 pointer turned
 1300 click 720 470
-2000 pointer other
-2100 rel 30 0
-2200 pointer free
-3600 move 720 480
-3700 pointer again
-3900 quit
+2700 pointer other
+2800 rel 30 0
+2900 pointer free
+4400 move 720 480
+4500 pointer again
+4700 quit
 S
 screen confine <<S
 900 move 700 470

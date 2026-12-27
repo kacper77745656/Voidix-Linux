@@ -6,7 +6,7 @@ Usage: python3 -I tests/shell/battery.py [WORK/plain] [VSHELL]     (built by too
 """
 import os, shutil, signal, subprocess, sys, tempfile, threading, time
 
-B = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/vwork/plain')
+B = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('B', os.path.expanduser('~/vwork/plain'))
 VSHELL = sys.argv[2] if len(sys.argv) > 2 else B + '/desktop/vshell/vshell'
 T = tempfile.mkdtemp(prefix='shell-battery-')
 bad = 0
