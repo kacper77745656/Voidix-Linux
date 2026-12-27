@@ -1069,9 +1069,14 @@ static void timeout(void)
 
 int main(int argc, char **argv)
 {
-	(void)argc; (void)argv;
+	if (argc != 1) { fprintf(stderr, "%s is the Wi-Fi service and takes no options; the terminal command is wifi\n", argv[0]); return 2; }
 	signal(SIGPIPE, SIG_IGN);
 	setvbuf(stderr, NULL, _IOLBF, 0);
+	/* Never two of them: they would take the card from each other until the connection is lost. */
+	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = CTL_PATH };
+	ctl_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (ctl_fd >= 0 && !connect(ctl_fd, (struct sockaddr *)&a, sizeof a)) { say("runs already"); return 1; }
+	close(ctl_fd);
 	umask(077);
 	if (wc_init()) { say("crypto init failed"); return 1; }
 	for (int i = 0; i < MAX_CLIENTS; i++) clients[i].fd = -1;
@@ -1080,7 +1085,6 @@ int main(int argc, char **argv)
 	load_channels();
 	if (nl_open(&rt, NETLINK_ROUTE)) { say("route netlink: %s", strerror(errno)); return 1; }
 	ctl_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = CTL_PATH };
 	unlink(CTL_PATH);
 	if (ctl_fd < 0 || bind(ctl_fd, (struct sockaddr *)&a, sizeof a) || listen(ctl_fd, 4)) {
 		say("control socket: %s", strerror(errno));
