@@ -43,6 +43,9 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "vk_z.h"
+#include "vk_page.h"
+#include <stddef.h>
+#include <immintrin.h>
 
 enum { K_FULL, K_AREA };                      /* what a picture is for */
 enum { M_MENU, M_WAIT, M_ASK, M_AREA };       /* the window: the buttons; counting down; waiting for the picture; choosing an area */
@@ -73,6 +76,7 @@ static struct {
 	int w, h, scale;
 	int stride;                               /* in pixels */
 } pic;
+static int pic_number;                        /* another one for each picture */
 static uint32_t *view_base;                   /* the picture at the window's size (the picture itself if it is the same) */
 static int view_w, view_h, view_owned;
 
@@ -153,34 +157,72 @@ static size_t chunk(unsigned char *out, const char type[4], const unsigned char 
 	return n + 12;
 }
 
+/* n pixels as red, green, blue. */
+static void rgb_row(unsigned char *to, const uint32_t *px, int n)
+{
+	int x = 0;
+#ifdef __SSSE3__
+	const __m128i order = _mm_setr_epi8(2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1);
+	for (; x + 6 <= n; x += 4) _mm_storeu_si128((__m128i *)(void *)(to + 3 * x), _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(px + x)), order));
+#endif
+	for (; x < n; x++) {
+		uint32_t p = px[x];
+		to[3 * x] = (unsigned char)(p >> 16); to[3 * x + 1] = (unsigned char)(p >> 8); to[3 * x + 2] = (unsigned char)p;
+	}
+}
+
+static void minus(unsigned char *to, const unsigned char *a, const unsigned char *b, size_t n)
+{
+	size_t i = 0;
+	for (; i + 16 <= n; i += 16)
+		_mm_storeu_si128((__m128i *)(void *)(to + i), _mm_sub_epi8(_mm_loadu_si128((const __m128i *)(const void *)(a + i)), _mm_loadu_si128((const __m128i *)(const void *)(b + i))));
+	for (; i < n; i++) to[i] = (unsigned char)(a[i] - b[i]);
+}
+
+/* How far a row's bytes are from 0 all together: as they are, less the pixel on the left, less the row above. */
+static void filter_sums(const unsigned char *cur, const unsigned char *prev, size_t n, long *s0, long *s1, long *s2)
+{
+	const __m128i zero = _mm_setzero_si128();
+	__m128i t0 = zero, t1 = zero, t2 = zero;
+	size_t i = 0;
+	for (; i + 16 <= n; i += 16) {
+		__m128i v = _mm_loadu_si128((const __m128i *)(const void *)(cur + i));
+		__m128i a = _mm_sub_epi8(v, _mm_loadu_si128((const __m128i *)(const void *)(cur + i - 3)));
+		__m128i b = _mm_sub_epi8(v, _mm_loadu_si128((const __m128i *)(const void *)(prev + i)));
+		t0 = _mm_add_epi64(t0, _mm_sad_epu8(_mm_min_epu8(v, _mm_sub_epi8(zero, v)), zero));
+		t1 = _mm_add_epi64(t1, _mm_sad_epu8(_mm_min_epu8(a, _mm_sub_epi8(zero, a)), zero));
+		t2 = _mm_add_epi64(t2, _mm_sad_epu8(_mm_min_epu8(b, _mm_sub_epi8(zero, b)), zero));
+	}
+	long v[2];
+	_mm_storeu_si128((__m128i *)(void *)v, t0); *s0 = v[0] + v[1];
+	_mm_storeu_si128((__m128i *)(void *)v, t1); *s1 = v[0] + v[1];
+	_mm_storeu_si128((__m128i *)(void *)v, t2); *s2 = v[0] + v[1];
+	for (; i < n; i++) {
+		*s0 += abs((int8_t)cur[i]);
+		*s1 += abs((int8_t)(cur[i] - cur[(ptrdiff_t)i - 3]));
+		*s2 += abs((int8_t)(cur[i] - prev[i]));
+	}
+}
+
 /* A PNG (RGB, 8 bits) of the part x, y, w, h of the picture. malloc'd, *size bytes; NULL if it fails. */
 static unsigned char *make_png(int x0, int y0, int w, int h, size_t *size)
 {
 	size_t row = (size_t)w * 3;
 	size_t rawn = (row + 1) * (size_t)h;
-	unsigned char *raw = malloc(rawn);
-	unsigned char *cur = malloc(row), *prev = calloc(1, row), *fs = malloc(row), *fu = malloc(row);
-	if (!raw || !cur || !prev || !fs || !fu) { free(raw); free(cur); free(prev); free(fs); free(fu); return NULL; }
+	unsigned char *raw = malloc(rawn), *lines = calloc(2, row + 32), *cur = lines, *prev = lines ? lines + row + 32 : NULL;
+	if (!raw || !lines) { free(raw); free(lines); return NULL; }
+	cur += 16; prev += 16;                                      /* (the pixel left of the first one is black) */
 	for (int y = 0; y < h; y++) {
-		const uint32_t *src = pic.px + (size_t)(y0 + y) * (size_t)pic.stride + (size_t)x0;
-		for (int x = 0; x < w; x++) {
-			uint32_t p = src[x];
-			cur[3 * x] = (unsigned char)(p >> 16); cur[3 * x + 1] = (unsigned char)(p >> 8); cur[3 * x + 2] = (unsigned char)p;
-		}
-		long s0 = 0, s1 = 0, s2 = 0;
-		for (size_t i = 0; i < row; i++) {
-			int a = i >= 3 ? cur[i - 3] : 0;
-			fs[i] = (unsigned char)(cur[i] - a);
-			fu[i] = (unsigned char)(cur[i] - prev[i]);
-			s0 += abs((int8_t)cur[i]); s1 += abs((int8_t)fs[i]); s2 += abs((int8_t)fu[i]);
-		}
+		rgb_row(cur, pic.px + (size_t)(y0 + y) * (size_t)pic.stride + (size_t)x0, w);
+		long s0, s1, s2;
+		filter_sums(cur, prev, row, &s0, &s1, &s2);
 		unsigned char *o = raw + (size_t)y * (row + 1);
 		if (s0 <= s1 && s0 <= s2) { o[0] = 0; memcpy(o + 1, cur, row); }
-		else if (s1 <= s2) { o[0] = 1; memcpy(o + 1, fs, row); }
-		else { o[0] = 2; memcpy(o + 1, fu, row); }
-		memcpy(prev, cur, row);
+		else if (s1 <= s2) { o[0] = 1; minus(o + 1, cur, cur - 3, row); }
+		else { o[0] = 2; minus(o + 1, cur, prev, row); }
+		unsigned char *t = cur; cur = prev; prev = t;
 	}
-	free(cur); free(prev); free(fs); free(fu);
+	free(lines);
 	size_t zn;
 	unsigned char *z = vk_deflate(raw, rawn, &zn, 1);
 	free(raw);
@@ -307,6 +349,7 @@ static void frame_ready(void *data, struct voidix_capture_frame *f, int32_t fd, 
 	close(fd);
 	if (m == MAP_FAILED) { say(1, "Could not read the picture."); if (mode == M_ASK) mode = M_MENU; return; }
 	drop_picture();
+	pic_number++;
 	pic.px = m; pic.map_size = size; pic.w = (int)w; pic.h = (int)h; pic.scale = (int)(scale ? scale : 1); pic.stride = (int)(stride / 4);
 	if (dbg) fprintf(stderr, "vsnip: picture %ux%u scale %u (for %s)\n", w, h, scale, kind == K_AREA ? "an area" : "the whole screen");
 	if (!win) return;                                      /* before the window exists (the start by the keys): the window shows it */
@@ -693,15 +736,7 @@ static const struct wl_output_listener out_listener = { out_geometry, out_mode, 
 static int S_(int n) { return n * win->scale; }
 static struct vui_rect R(int x, int y, int w, int h) { return (struct vui_rect){ x, y, w, h }; }
 
-static void fill(struct vk_canvas *c, int x, int y, int w, int h, uint32_t col)
-{
-	if (x < 0) { w += x; x = 0; }
-	int top = vk_top(c), bottom = vk_bottom(c);
-	if (y < top) { h -= top - y; y = top; }
-	if (x + w > c->w) w = c->w - x;
-	if (y + h > bottom) h = bottom - y;
-	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) vk_row(c, y + j)[x + i] = col;
-}
+static void fill(struct vk_canvas *c, int x, int y, int w, int h, uint32_t col) { vk_rrect(c, (float)x, (float)y, (float)w, (float)h, 0, col); }
 
 static void sel_rect(int *x, int *y, int *w, int *h)
 {
@@ -718,30 +753,55 @@ static void pill(struct vk_canvas *c, int cx, int top, const char *text, int px)
 	vk_text(c, win->font, VK_REGULAR, px, cx - tw / 2, top, h, text, C_TEXT, tw + 4);
 }
 
-static inline uint32_t dim_pixel(uint32_t p)
+typedef uint32_t four __attribute__((vector_size(16), aligned(4), may_alias));
+
+static void dim_row(uint32_t *to, const uint32_t *px, int n)
 {
-	return 0xff000000u | ((p >> 1) & 0x007f7f7fu) | ((p >> 3) & 0x001f1f1fu);
+	int x = 0;
+	for (; x + 4 <= n; x += 4) {
+		four p = *(const four *)(px + x);
+		*(four *)(to + x) = 0xff000000u | ((p >> 1) & 0x007f7f7fu) | ((p >> 3) & 0x001f1f1fu);
+	}
+	for (; x < n; x++) to[x] = 0xff000000u | ((px[x] >> 1) & 0x007f7f7fu) | ((px[x] >> 3) & 0x001f1f1fu);
+}
+
+static void bright_row(uint32_t *to, const uint32_t *px, int n)
+{
+	int x = 0;
+	for (; x + 4 <= n; x += 4) *(four *)(to + x) = *(const four *)(px + x) | 0xff000000u;
+	for (; x < n; x++) to[x] = px[x] | 0xff000000u;
+}
+
+/* The picture, dark but for what is chosen. While the pointer moves only the parts it changes are made (vkit/vk_page.h). */
+static void draw_picture(struct vk_canvas *c, struct vk_clip sel)
+{
+	int W = c->w;
+	struct vk_clip all = { 0, 0, W, c->h }, k;
+	if (c->page) {
+		int notes = vk_note(c, vk_two(1, pic_number), all, (struct vk_clip){ 0 }, 0xff000000u);
+		if (sel.x0 < sel.x1 && sel.y0 < sel.y1) vk_note(c, 2, sel, sel, 0x80ffffffu);
+		if (notes) return;
+	}
+	for (int i = 0; vk_next(c, &i, all, &k);)
+		for (int y = k.y0; y < k.y1; y++) {
+			const uint32_t *px = view_base + (size_t)y * W;
+			uint32_t *to = vk_row(c, y);
+			int in = y >= sel.y0 && y < sel.y1, a = in ? sel.x0 : k.x1, b = in ? sel.x1 : k.x1;
+			a = a < k.x0 ? k.x0 : a > k.x1 ? k.x1 : a;
+			b = b < a ? a : b > k.x1 ? k.x1 : b;
+			dim_row(to + k.x0, px + k.x0, a - k.x0);
+			bright_row(to + a, px + a, b - a);
+			dim_row(to + b, px + b, k.x1 - b);
+		}
 }
 
 static void draw_area(struct vk_canvas *c)
 {
 	int W = c->w, H = c->h;
-	if (ensure_views(W, H)) { for (int i = 0; i < W * H; i++) c->pix[i] = 0xff000000u; return; }
-	int top = vk_top(c), bottom = vk_bottom(c);
+	if (ensure_views(W, H)) { vk_fill(c, 0xff000000u); return; }
 	int sx, sy, sw, sh;
 	sel_rect(&sx, &sy, &sw, &sh);
-	/* Dim just the damaged rows directly into the Wayland buffer. Each
-	   pixel is written once, with no second screen-sized picture. */
-	for (int y = top; y < bottom; y++) {
-		const uint32_t *src = view_base + (size_t)y * W;
-		uint32_t *dst = vk_row(c, y);
-		int inside = have_sel && y >= sy && y < sy + sh && sw > 0;
-		int a = inside ? (sx < 0 ? 0 : sx > W ? W : sx) : 0;
-		int b = inside ? (sx + sw > W ? W : sx + sw < a ? a : sx + sw) : 0;
-		for (int x = 0; x < a; x++) dst[x] = dim_pixel(src[x]);
-		for (int x = a; x < b; x++) dst[x] = src[x] | 0xff000000u;
-		for (int x = b; x < W; x++) dst[x] = dim_pixel(src[x]);
-	}
+	draw_picture(c, have_sel ? vk_cut((struct vk_clip){ sx, sy, sx + sw, sy + sh }, (struct vk_clip){ 0, 0, W, H }) : (struct vk_clip){ 0 });
 	if (have_sel && sw > 0 && sh > 0) {
 		int t = S_(1);
 		fill(c, sx - t, sy - t, sw + 2 * t, t, C_TEXT);           /* the frame, just outside the picture */
@@ -762,8 +822,8 @@ static void draw_area(struct vk_canvas *c)
 	} else {
 		if (ptr_x >= 0 && ptr_y >= 0) {                                      /* hairlines through the pointer */
 			uint32_t line = VK_RGBA(LOOK_TEXT, 0x90);
-			for (int x = 0; x < W; x++) c->pix[(size_t)ptr_y * W + x] = vk_blend(c->pix[(size_t)ptr_y * W + x], line, 255);
-			for (int y = 0; y < H; y++) c->pix[(size_t)y * W + ptr_x] = vk_blend(c->pix[(size_t)y * W + ptr_x], line, 255);
+			fill(c, 0, ptr_y, W, 1, line);
+			fill(c, ptr_x, 0, 1, H, line);
 		}
 		pill(c, W / 2, S_(28), "Drag to choose an area   \xc2\xb7   Esc to cancel", S_(14));
 	}
@@ -987,16 +1047,8 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 		ptr_y = y < win->h ? y : win->h - 1;
 		if (what == VW_PTR_DOWN && button == BTN_LEFT) { sel_a_x = sel_b_x = x; sel_a_y = sel_b_y = y; dragging = 1; have_sel = 1; }
 		else if (what == VW_PTR_MOVE && dragging) {
-			int full = x == sel_a_x || y == sel_a_y ||
-			           sel_b_x == sel_a_x || sel_b_y == sel_a_y;
-			int low = sel_a_y < sel_b_y ? sel_a_y : sel_b_y;
-			int high = sel_a_y > sel_b_y ? sel_a_y : sel_b_y;
-			if (y < low) low = y;
-			if (y > high) high = y;
 			sel_b_x = x; sel_b_y = y;
-			/* Include the selection frame and its size label on either side. */
-			if (full) vwin_redraw(win);
-			else vwin_redraw_rows(win, low - S_(48), high + S_(48));
+			vwin_redraw(win);
 			return;
 		}
 		else if (what == VW_PTR_UP && button == BTN_LEFT && dragging) { sel_b_x = x; sel_b_y = y; dragging = 0; commit_area(); return; }
@@ -1057,6 +1109,7 @@ int main(int argc, char **argv)
 	if (dbg) fprintf(stderr, "vsnip: window made, %dx%d scale %d, mode %d\n", win->w, win->h, win->scale, mode);
 	if (!cap) { fprintf(stderr, "vsnip: not allowed to take pictures of the screen\n"); vwin_destroy(win); return 1; }
 	vui_init(&ui, win);
+	vwin_page(win);
 	sigset_t sigs;
 	sigemptyset(&sigs);
 	sigaddset(&sigs, SIGTERM); sigaddset(&sigs, SIGINT); sigaddset(&sigs, SIGHUP);

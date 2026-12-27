@@ -73,17 +73,24 @@ uint64_t mp4_bytes(const struct mp4 *m) { return m->pos; }
 
 static void be32(unsigned char *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 
+/* The next start code (0 0 1) from s[i] on; n when there is none. A byte above 1 cannot be in one: the two after it are
+   passed over as well, so that of a picture only every third byte is looked at. */
+static size_t start_code(const uint8_t *s, size_t n, size_t i)
+{
+	while (i + 3 <= n) {
+		if (s[i + 2] > 1) i += 3;
+		else if (s[i + 2] == 1 && !s[i] && !s[i + 1]) return i;
+		else i++;
+	}
+	return n;
+}
+
 void mp4_video(struct mp4 *m, const uint8_t *s, size_t n, int sync, uint64_t t_us)
 {
 	if (m->err || grow(m, &m->v)) return;
 	uint64_t start = m->pos;
-	size_t i = 0;
-	while (i + 3 <= n) {                                        /* each NAL unit: from after a start code to the next one */
-		if (!(s[i] == 0 && s[i + 1] == 0 && s[i + 2] == 1)) { i++; continue; }
-		size_t a = i + 3, b = a;
-		while (b + 3 <= n && !(s[b] == 0 && s[b + 1] == 0 && s[b + 2] == 1)) b++;
-		if (b + 3 > n) b = n;
-		size_t e = b;
+	for (size_t i = start_code(s, n, 0); i < n;) {              /* each NAL unit: from after a start code to the next one */
+		size_t a = i + 3, b = start_code(s, n, a), e = b;
 		while (e > a && s[e - 1] == 0) e--;                     /* (the zero before a 4-byte start code is not the NAL's) */
 		i = b;
 		if (e <= a) continue;
