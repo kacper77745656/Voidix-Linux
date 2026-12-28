@@ -35,6 +35,7 @@ it start 32-bit programs.
   lists that `list` reads and for files that their maker replaces without a new name. `voidix:PATH` is Voidix's own download: from `/usr/share/voidix/store` when it is the right version, else from the
   `artifacts` branch
 - `internet = yes`: may use the internet from the start. The user can change it in Settings, and that choice stays
+- `background = yes`: may go on working while its window is hidden (Workshop). Set when it is installed; Settings, Apps changes it
 - `uses = ID`: another app whose folder this one may read (Spotify opens Chromium to sign in)
 - `place`, `keep`, `own`, `user`, `data`: for an app in its own folder in the home folder (Unity, Blender)
 - `package`: the system package with the same app. `system = yes`: a part of Voidix, without Install and Remove

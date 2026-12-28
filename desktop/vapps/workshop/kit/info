@@ -1,9 +1,0 @@
-name        = workshop
-version     = @VERSION@
-release     = 1
-description = Workshop: one manager Claude that runs a team of Claudes. Uses the Claude Code in the home folder. Not in Apps yet.
-license     = Voidix; the Spleen font (BSD 2-clause)
-source      = workshop-@VERSION@.tar.gz
-sha256      = @SHA256@
-needs       = inter-font libwayland
-build-needs = libwayland libffi expat

@@ -27,7 +27,7 @@ for r in chromium spotify; do
 	} >> "$C/$r/info"
 done
 echo "version = $(field mistral version | head -1)" >> "$C/mistral/info"
-for a in writer spreadsheet database image pdf vmedia vmusic snipping; do
+for a in writer spreadsheet database image pdf vmedia vmusic snipping workshop; do
 	echo "version = $(sed -n 's/^VERSION *= *//p' "$R/desktop/Makefile")" >> "$C/$a/info"
 	cp "$R/desktop/apps/$a.app" "$C/$a/app"
 done

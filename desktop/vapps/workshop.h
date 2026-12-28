@@ -104,6 +104,7 @@ struct wteam {
 	int closing;                   /* 1: everybody is being ended, 2: nobody is left */
 	long long go_on_at;            /* "Continue then" was pressed: seconds since 1970, else 0 */
 	int no_claude;                 /* Claude Code is not here */
+	int signed_out;                /* it is, but nobody is signed in to it */
 	void (*changed)(void);         /* something to show changed */
 	void (*forget)(void *look);    /* frees wentry.look */
 };
@@ -111,6 +112,7 @@ extern struct wteam team;
 
 int team_open(const char *self);                       /* opens the newest job. self: how to start this program again. 0, or -1 with a message printed */
 void team_poll(void);
+void team_look(void);                                  /* is Claude Code here (now)? */
 void team_free(void);
 
 /* What the user does. */

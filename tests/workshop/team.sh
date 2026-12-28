@@ -61,6 +61,8 @@ t_manager_crash() { d "say:@crash no luck" "until:trouble/0 no luck" "until:mana
 t_rubbish() { d "say:@rubbish
 @say Still here" "until:claude/0 Still here" "until:manager waiting" ; }
 t_limit() { d "say:@limit" "until:full 1" "until:cut 1" "until:busy 0" "until:note/0 Your Claude plan is used up" sleep:300 "until:cut 1" go "until:You were interrupted. Carry on" "until:full 0" "until:cut 0" ; }
+t_signed_out() { d "say:@signedout" "until:cut 1" "until:busy 0" "not:run /login" sleep:300 && ( sleep 0.4; touch $H/fake-sessions/signed-in ) & sleep 0.2; wait; d "until:I read: [Workshop] You were interrupted" "until:cut 0" "not:trouble/0" && [ $(said '"start"') = 2 ] ; }
+t_in_turn() { mkdir -p $H/ws; python3 -I -c 'import fcntl, os, sys, time; fcntl.flock(os.open(sys.argv[1], os.O_RDWR | os.O_CREAT), fcntl.LOCK_EX); time.sleep(3)' $H/ws/copies.lock & sleep 0.3; d "say:$(plan '@sleep 5' '@sleep 5')" until:plan/0 "until:manager waiting" start sleep:700 "until:one working -1% busy  pid no" sleep:2500 "until:one working -1% busy  pid yes" "until:two working -1% busy  pid yes"; local r=$?; wait; return $r ; }     # (copies of one repository are made one after the other)
 t_error() { d "say:@error The server is tired" "until:trouble/0 The server is tired" "until:cut 1" go "until:I read: [Workshop] You were interrupted" ; }
 t_ask_user() { d 'say:@tool ask_user {"question":"Tea or coffee?","options":["Tea","Coffee"]}' "until:ask/0 Tea or coffee?" "until:manager waiting" "until:waits 1" answer:1 "until:ask/2" "until:The user's answer to \"Tea or coffee?\": Coffee" "until:waits 0" ; }
 t_ask_words() { d 'say:@tool ask_user {"question":"Tea or coffee?","options":["Tea","Coffee"]}' "until:ask/0" "until:manager waiting" "say:Neither" "until:ask/101" "until:I read: Neither" && d "until:ask/101" ; }
@@ -79,9 +81,9 @@ t_unread() { d "say:@sh sleep 1.5
 @say x" "until:busy" sleep:400 "say:Do not lose this" sleep:100 close ; d "until:Do not lose this" "until:I read: [Workshop] You were interrupted" ; grep -q '"read".*Do not lose this' $H/fake-sessions/log ; }
 t_stop_worker() { d "say:$(plan '@say begun\n@sleep 30' '@tool done {"report":"x"}')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:manager waiting" 'say:@tool stop_worker {"name":"one"}' "until:one stopped -1%  pid no" "until:manager waiting" 'say:@tool message_worker {"name":"one","text":"Go on."}' "until:one> claude/0 I read: [Workshop] The manager says: Go on." ; }
 t_stop_early() {   # while its copy of the code is still being made
-	printf '#!/bin/sh\nsleep 0.6\n' > $H/repo/.git/hooks/post-checkout; chmod 755 $H/repo/.git/hooks/post-checkout
+	printf '#!/bin/sh\nsleep 1.8\n' > $H/repo/.git/hooks/post-checkout; chmod 755 $H/repo/.git/hooks/post-checkout
 	d "say:$(plan '@say begun\n@sleep 30' '@tool done {"report":"x"}')" until:plan/0 "until:manager waiting" 'say:@sleep 0.2
-@tool stop_worker {"name":"one"}' start "until:one stopped" sleep:900 "not:> claude/0 begun" "until:manager waiting" 'say:@tool message_worker {"name":"one","text":"Go on."}' "until:one> claude/0 begun" sleep:100 && grep -q '"read".*Go on.*begun\|"read".*begun.*Go on' $H/fake-sessions/log ; }
+@tool stop_worker {"name":"one"}' start "until:one stopped" sleep:2200 "not:> claude/0 begun" "until:manager waiting" 'say:@tool message_worker {"name":"one","text":"Go on."}' "until:one> claude/0 begun" sleep:100 && grep -q '"read".*Go on.*begun\|"read".*begun.*Go on' $H/fake-sessions/log ; }
 t_remove() { d "say:$(plan '@sh echo b > b; git add b; git commit -qm b\n@tool done {"report":"b"}' '@sh echo c > c\n@tool done {"report":"x"}')" until:plan/0 "until:manager waiting" start "until:one done 100%  pid no" "until:two done 100%  pid no" "until:manager waiting" 'say:@tool remove_copy {"name":"one"}
 @tool remove_copy {"name":"two"}
 @sh git -C '$H'/repo merge -q --no-edit workshop/$(ls '$H'/work)/one

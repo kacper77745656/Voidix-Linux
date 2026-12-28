@@ -1,0 +1,13 @@
+name = Workshop
+about = One Claude that runs a team of Claudes
+text = Tell the manager what you want done. For a big job it shows you a short plan, and when you press Start it gives the parts to several Claudes that work side by side. You see what each one does and how far it is, and the manager checks their work and reports to you.
+text = It is good for programs and other work with many files. When you close it everybody pauses, and the next time they carry on.
+note = It runs Claude Code, a program by Anthropic that you install yourself, with your own Claude account. Workshop shows how. Every Claude in the team uses that account's plan.
+note = Like Terminal it works outside the sandbox: its Claudes can read and change your files and run commands. Claude can make mistakes, so check what matters.
+from = Voidix
+group = create voidix
+icon = /usr/share/voidix/store/workshop.png
+background = yes
+internet = yes
+data = Your jobs and their chats
+# Its version, size and download are written by recipes/voidix-apps/build

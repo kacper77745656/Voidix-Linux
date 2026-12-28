@@ -421,7 +421,8 @@ install_programs() {
 	if grep -q "${T}voidix-apps\$" "$RUN/plan"; then
 		S=$G/share/voidix/store
 		VSTORE_ROOT=$R "$G/bin/vstore" --from "$S" catalog "$S/catalog.tar.gz" >> "$RUN/log" 2>&1
-		for a in writer spreadsheet database image pdf vmedia vmusic snipping mistral; do
+		for a in "$S"/*.tzst; do
+			a=${a##*/} a=${a%-*}
 			[ -f "$R/var/apps/$a.app" ] || continue
 			VSTORE_ROOT=$R "$G/bin/vstore" --from "$S" install $a >> "$RUN/log" 2>&1 ||
 				note="Some apps could not be updated. Open Apps, Updates to update them."

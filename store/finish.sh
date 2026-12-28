@@ -13,11 +13,15 @@ add() {   # ID: W/ID is its folder
 	{ echo "source = voidix:apps/$f $(sha256sum "$OUT/$f" | cut -d' ' -f1) $f"
 	  echo "download = $(stat -c %s "$OUT/$f")"; echo "size = $(du -sB1 "$W/$1" | cut -f1)"; } >> "$C/$1/info"
 }
-for a in writer:vwriter spreadsheet:vspreadsheet database:vdatabase image:vimage pdf:vpdf vmedia:vmedia vmusic:vmusic snipping:vsnip; do
+for a in writer:vwriter spreadsheet:vspreadsheet database:vdatabase image:vimage pdf:vpdf vmedia:vmedia vmusic:vmusic snipping:vsnip workshop:vworkshop; do
 	id=${a%:*} p=${a#*:}
 	mkdir -p "$W/$id/bin"
 	cp "$B/$p" "$W/$id/bin/$p"; strip "$W/$id/bin/$p"; chmod 755 "$W/$id/bin/$p"
-	sed "s,/usr/bin/$p,/var/apps/$id/bin/$p," "$C/$id/app" > "$W/$id/$id.app"; rm "$C/$id/app"
+	if [ $id = workshop ]; then             # what its Claudes are told, and its icon (which Apps shows before it is installed, too)
+		install -Dm644 -t "$W/$id/share" "$B/$id/manager.md" "$B/$id/worker.md" "$B/$id/$id.png"
+		cp "$B/$id/$id.png" "$OUT/"
+	fi
+	sed "s,/usr/bin/$p,/var/apps/$id/bin/$p,; s,/usr/share/$id/,/var/apps/$id/share/," "$C/$id/app" > "$W/$id/$id.app"; rm "$C/$id/app"
 	grep -q "^command *= */var/apps/$id/bin/$p" "$W/$id/$id.app" || { echo "$id.app does not start $p" >&2; exit 1; }
 	add "$id"
 done

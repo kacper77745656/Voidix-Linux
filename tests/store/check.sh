@@ -40,6 +40,7 @@ one() { mkdir -p "$T/one$1/bin"; echo "echo one $1" > "$T/one$1/bin/one"; chmod 
 	info one <<< "name = One
 version = $1
 internet = yes
+background = yes
 data = Its settings
 source = voidix:one$1.tar.zst ${2:-$(sum "$W/one$1.tar.zst")} one.tar.zst"; }
 
@@ -49,6 +50,7 @@ for i in 1 2 3 4 5 6 7 8 9; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && b
 v check; ok "the catalogue is fetched" '[ -f $R/var/lib/voidix/store/catalog/one/info ]'
 v install one; ok "an app is installed" '[ "$(sh $R/var/apps/one/bin/one)" = "one 1.9" ] && [ -f $R/var/apps/one.app ] && [ ! -e $R/var/apps/one/one.app ]'
 ok "it may use the internet" 'grep -qx "one allow" $R/etc/voidix/network'
+ok "it may work in the background" 'grep -qx one $R/etc/voidix/background'; echo other > $R/etc/voidix/background
 ok "nothing is left of the work" '[ -z "$(ls -A $R/var/apps/.work)" ] && [ ! -e $R/run/vstore/one ]'
 mkdir -p "$H/.apps/one"; echo mine > "$H/.apps/one/file"
 one 1.10; publish; v check; v list; ok "1.10 is newer than 1.9" 'grep -q "^one .*newer: 1.10" $T/out'
@@ -61,6 +63,7 @@ self 1; v install self; v list; cp "$T/out" "$T/list1"; self 2; v list
 ok "an app that updates itself has an update only when its recipe changes" 'grep -q "^self .*installed" $T/list1 && ! grep -q "^self .*newer" $T/list1 && grep -q "^self .*newer: 2" $T/out'
 v remove self
 v install one; ok "it is updated" '[ "$(sh $R/var/apps/one/bin/one)" = "one 1.10" ]'
+ok "an update leaves the background to the user" '[ "$(cat $R/etc/voidix/background)" = other ]'
 ok "its data stays when it is updated" '[ "$(cat $H/.apps/one/file)" = mine ]'
 one 1.11 $(printf %064d 0); publish; v check; v install one
 ok "a wrong checksum is refused" 'grep -q "checksum" $T/out && [ "$(sh $R/var/apps/one/bin/one)" = "one 1.10" ]'

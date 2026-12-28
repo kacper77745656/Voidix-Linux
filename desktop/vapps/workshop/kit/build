@@ -1,6 +1,0 @@
-make -j"$JOBS" -C desktop CC="$CC" vapps/vworkshop
-install -Dm755 desktop/vapps/vworkshop "$DEST/usr/bin/vworkshop"
-install -Dm644 -t "$DEST/usr/share/workshop" desktop/vapps/workshop/manager.md desktop/vapps/workshop/worker.md desktop/vapps/workshop/workshop.png
-install -Dm644 desktop/apps/workshop.app "$DEST/usr/share/apps/workshop.app"
-install -Dm644 desktop/vapps/workshop/kit/trusted "$DEST/usr/share/voidix/trusted.d/workshop"
-install -Dm644 core/lib/LICENSE.spleen "$DEST/usr/share/licenses/workshop/LICENSE.spleen"

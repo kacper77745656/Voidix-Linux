@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m109 (2026-12-28)
+- New in Apps: Workshop. You talk to one Claude, the manager. For a big job it shows a short plan, and after Start it gives the parts to several Claudes that work side by side, each in its own copy of the code. You see what each one does and how far it is, and the manager checks and merges their work. It runs the Claude Code that you install yourself, with your own Claude account, and works outside the sandbox like Terminal [voidix-apps, voidix-desktop].
+- Apps can let an app work while its window is hidden, when the app needs that. Settings, Apps can change it [voidix-desktop].
+- An update brings the new version of every app of Voidix's own that is installed, without a list that has to be kept [voidix-core].
+
 ## m108 (2026-12-28)
 - Programs that you install for yourself, such as Claude Code, start by their name in Terminal. It now also looks in `~/.local/bin`, after the system's own programs [voidix-desktop].
 

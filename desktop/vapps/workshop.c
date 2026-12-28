@@ -245,12 +245,37 @@ static const char *busy_words(const struct wclaude *c, char *b, size_t n)      /
 
 static void empty(struct vui_rect a, int x, int w)
 {
-	const char *t = team.no_claude ? "Claude Code is not here" : "What should be done?";
-	const char *d = team.no_claude ? "Workshop talks to Claude Code, which is not installed on this computer." :
-		"You talk to the manager. A big job gets a team of Claudes that work side by side, and you see the plan before anybody starts.";
+	const char *t = "What should be done?";
+	const char *d = "You talk to the manager. A big job gets a team of Claudes that work side by side, and you see the plan before anybody starts.";
 	int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 22), t), y = a.y + a.h / 2 - S(&ui, 50), dw = w > S(&ui, 440) ? S(&ui, 440) : w;
 	txt(x + (w - tw) / 2, y, S(&ui, 32), t, 22, C_TEXT, VK_SEMIBOLD, w);
 	para(x + (w - dw) / 2, y + S(&ui, 40), dw, d, S(&ui, 14), C_TEXT2, VK_REGULAR, 1);
+}
+
+/* Instead of the chat: what Workshop needs first. locked: Voidix has to restart before it lets Workshop work. */
+#define GET_CLAUDE "curl -fsSL https://claude.ai/install.sh | bash"
+static void setup_page(struct vui_rect a, int locked)
+{
+	static int copied;
+	int w = a.w - S(&ui, 48) < S(&ui, 510) ? a.w - S(&ui, 48) : S(&ui, 510), x = a.x + (a.w - w) / 2, px = S(&ui, 14), gap = S(&ui, 14), y = a.y + a.h / 2 - S(&ui, locked ? 70 : 160);
+	if (y < a.y + S(&ui, 8)) y = a.y + S(&ui, 8);
+	txt(x, y, S(&ui, 32), locked ? "Restart Voidix once" : "Workshop needs Claude Code", 22, C_TEXT, VK_SEMIBOLD, w);
+	y += S(&ui, 42);
+	if (locked) {
+		y += para(x, y, w, "Workshop is here, and Voidix lets it work after the next restart.", px, C_TEXT2, VK_REGULAR, 1) + gap;
+		para(x, y, w, "If you still see this after a restart, this Voidix is too old for it: open Settings, System, Updates.", px, C_TEXT2, VK_REGULAR, 1);
+		return;
+	}
+	y += para(x, y, w, "Claude Code is a program by Anthropic. Workshop starts it for you, and you use your own Claude account with it.", px, C_TEXT2, VK_REGULAR, 1) + S(&ui, 22);
+	y += para(x, y, w, "1.  Open Terminal, paste this line and press Enter.", px, C_TEXT, VK_REGULAR, 1) + S(&ui, 8);
+	int h = S(&ui, 46), bw = S(&ui, 84);
+	frame(x, y, w, h, C_PANEL, C_LINE);
+	wt_mono(ui.cv, VX(&ui, x + S(&ui, 14)), VY(&ui, y + (h - S(&ui, 16)) / 2), GET_CLAUDE, (int)strlen(GET_CLAUDE), ui.s, C_TEXT, w - bw - S(&ui, 28));
+	ui.nid = 770;
+	if (vui_button(&ui, R(x + w - bw - S(&ui, 7), y + S(&ui, 7), bw, h - S(&ui, 14)), copied ? "Copied" : "Copy", 1, 1)) { vwin_clip_set(win, GET_CLAUDE); copied = 1; vwin_redraw(win); }
+	y += h + S(&ui, 18);
+	y += para(x, y, w, "2.  Type claude in Terminal and sign in.", px, C_TEXT, VK_REGULAR, 1) + gap;
+	para(x, y, w, "3.  Come back here. Workshop sees it by itself.", px, C_TEXT, VK_REGULAR, 1);
 }
 
 static void chat(struct vui_rect a, int x, int w)
@@ -594,23 +619,28 @@ static int worker_top(int x, int y, int w, int draw)             /* over a worke
 /* Over the box: the plan is used up, or some were interrupted. */
 static int notice(int x, int y, int w, int draw)
 {
-	int cut = team_cut(), full = team.usage.full, h = S(&ui, 48), bw = S(&ui, 126);
+	int cut = team_cut(), full = team.usage.full, out = team.signed_out && !full, h = S(&ui, out ? 66 : 48), bw = S(&ui, 126);
 	if (!cut || (!full && team.job->who[0]->busy) || team.closing) return 0;
 	if (!draw) return h + S(&ui, 8);
 	char b[160], t[40];
 	if (full && team.go_on_at) snprintf(b, sizeof b, "Everybody carries on at %s.", clock_words(team.go_on_at, t, sizeof t));
 	else if (full && team.usage.full_until) snprintf(b, sizeof b, "Your Claude plan is used up until %s.", clock_words(team.usage.full_until, t, sizeof t));
 	else if (full) snprintf(b, sizeof b, "Your Claude plan is used up.");
+	else if (out) snprintf(b, sizeof b, "Claude Code is not signed in. Open Terminal, type claude and sign in. Then try again here.");
 	else snprintf(b, sizeof b, cut == 1 ? "One was interrupted." : "%d were interrupted.", cut);
 	frame(x, y, w, h, C_PANEL, C_LINE);
 	ui.nid = 750;
 	int later = full && team.usage.full_until && !team.go_on_at, used = bw + S(&ui, 8);
-	if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), full ? "Try now" : "Carry on", later ? 0 : 1, 1)) { team_go_on(); vwin_redraw(win); }
+	if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), full ? "Try now" : out ? "Try again" : "Carry on", later ? 0 : 1, 1)) { team_go_on(); vwin_redraw(win); }
 	if (later) {
 		used += bw + S(&ui, 8);
 		if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), "Continue then", 1, 1)) { team_go_on_later(); vwin_redraw(win); }
 	}
-	txt(x + S(&ui, 16), y, h, b, 14, C_TEXT, VK_REGULAR, w - used - S(&ui, 24));
+	if (out) {
+		int pw = w - used - S(&ui, 28), ph = para(0, 0, pw, b, S(&ui, 14), C_TEXT, VK_REGULAR, 0);
+		para(x + S(&ui, 16), y + (h - ph) / 2, pw, b, S(&ui, 14), C_TEXT, VK_REGULAR, 1);
+	}
+	else txt(x + S(&ui, 16), y, h, b, 14, C_TEXT, VK_REGULAR, w - used - S(&ui, 24));
 	return h + S(&ui, 8);
 }
 
@@ -655,11 +685,13 @@ static void draw(struct vwin *v, struct vk_canvas *c)
 	int x = left + (room - w) / 2, top = S(&ui, LOOK_TOP);
 	top_strip();
 	column(v->h);
+	if (team.no_claude) { setup_page(R(left, top, room, v->h - top), 0); goto over_it; }
 	if (at) top += worker_top(x, top, w, 1);
 	int bh = box_h(w), by = v->h - bh - S(&ui, 14), nh = notice(x, 0, w, 0);
 	chat(R(left, top, room, by - nh - S(&ui, 8) - top), x, w);
 	if (nh) notice(x, by - nh, w, 1);
 	draw_box(x, by, w, bh);
+over_it:
 	if (team.closing) {
 		vk_rrect(c, 0, 0, (float)c->w, (float)c->h, 0, VK_RGBA(0x000000, 130));
 		int tw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 16), "Pausing the team");
@@ -687,11 +719,17 @@ static void on_pointer(struct vwin *w, int what, int x, int y, int button)
 {
 	(void)w;
 	if (what == VW_PTR_LEAVE) mark_held = box_held = 0;
+	if (what == VW_PTR_DOWN && team.no_claude && win && team.job) { team_look(); vwin_redraw(w); }
 	vui_pointer(&ui, what, x, y, button);
 }
 static void on_scroll(struct vwin *w, int x, int y, int dy) { (void)w; (void)x; (void)y; vui_scroll(&ui, dy); }
 static void on_resized(struct vwin *w) { ui.s = w->scale; box_moved = 1; }
-static void on_focus(struct vwin *w, int has) { if (has) writing()->touched = vwin_now_ms(); vwin_redraw(w); }
+static void on_focus(struct vwin *w, int has)
+{
+	if (has) writing()->touched = vwin_now_ms();
+	if (has && team.no_claude) team_look();                          /* (it was installed in Terminal meanwhile) */
+	vwin_redraw(w);
+}
 static void on_timer(struct vwin *w) { vwin_redraw(w); }
 
 static void copy_marked(void)
@@ -723,7 +761,7 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	if (ctrl && code == KEY_W) { if (on_close(w)) vwin_quit(w); return; }
 	if (modal) { if (code == KEY_ESC) modal = M_NONE; return; }
 	if (jobs_open) { if (code == KEY_ESC) jobs_open = 0; return; }
-	if (team.closing) return;
+	if (team.closing || team.no_claude) return;
 	if (code == KEY_ESC) {
 		if (mark_i >= 0) mark_i = -1;
 		else if (hint) hint = NULL;
@@ -748,6 +786,30 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 static const struct vwin_ops ops = { .draw = draw, .pointer = on_pointer, .scroll = on_scroll, .key = on_key, .timer = on_timer,
 	.resized = on_resized, .focus = on_focus, .close = on_close };
 
+/* Before the restart that comes with the update that brought Workshop, vapp starts it in the sandbox: it can only say so. */
+static void locked_draw(struct vwin *v, struct vk_canvas *c)
+{
+	int top = S(&ui, LOOK_TOP);
+	vui_begin(&ui, c);
+	vk_fill(c, C_BG);
+	txt(S(&ui, 82), 0, top, "Workshop", 15, C_TEXT, VK_SEMIBOLD, v->w);
+	setup_page(R(0, top, v->w, v->h - top), 1);
+	vui_top_row(&ui, R(0, 0, v->w, top));
+	vui_end(&ui);
+}
+static void locked_resized(struct vwin *w) { ui.s = w->scale; }
+static int locked(void)
+{
+	static const struct vwin_ops o = { .draw = locked_draw, .pointer = on_pointer, .resized = locked_resized };
+	win = vwin_create("Workshop", "workshop", 560, 320, 420, 260, &o, NULL);
+	if (!win) return 1;
+	vui_init(&ui, win);
+	vwin_page(win);
+	vwin_run(win);
+	vwin_destroy(win);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "mcp")) return workshop_mcp(argv[2], argv[3]);
@@ -756,6 +818,7 @@ int main(int argc, char **argv)
 	if (n <= 0) return 1;
 	self[n] = 0;
 	signal(SIGPIPE, SIG_IGN);
+	if (getuid()) return locked();
 	if (team_open(self)) return 1;
 	win = vwin_create("Workshop", "workshop", LOOK_WIDTH(720), 720, 620, 440, &ops, NULL);
 	if (!win) { team_close(); team_free(); return 1; }

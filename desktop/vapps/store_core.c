@@ -136,6 +136,7 @@ int sc_read_info(const char *path, struct sc_app *a)
 		if (!strcmp(l, "download")) a->download = atoll(v);
 		else if (!strcmp(l, "size")) a->size = atoll(v);
 		else if (!strcmp(l, "internet")) a->internet = !strcmp(v, "yes");
+		else if (!strcmp(l, "background")) a->background = !strcmp(v, "yes");
 		else if (!strcmp(l, "updates")) a->itself = !strcmp(v, "itself");
 		else if (!strcmp(l, "system")) a->system = !strcmp(v, "yes");
 		else for (int i = 0; i < SCK_N; i++) {

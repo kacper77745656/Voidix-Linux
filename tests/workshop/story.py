@@ -38,6 +38,7 @@ answers = {
     "What about the memory?": '@tool ask_user ' + json.dumps({"question": "The cache can keep **32 pages** or forget them after ten minutes. Which do you want?", "options": ["Keep 32 pages (Recommended)", "Forget them after ten minutes, even if there is a lot of free memory and the page is one you open every day", "Leave it as it is"]}),
     "Install it": '@permit Bash ' + json.dumps({"command": "cp build/mistral /usr/bin/mistral\nrm -r build", "description": "Put the new build in place"}),
     "go on": "@limit",
+    "sign in": "@signedout",
     "go on then": "@say Reading everything\n@sleep 30",
     "install it": '@permit Bash ' + json.dumps({"command": "cp build/mistral /usr/bin/mistral\nrm -r build", "description": "Put the new build in place"}),
     "Stop for now": "@say I am stopping here.",

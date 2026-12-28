@@ -2,7 +2,7 @@
 """A stand-in for Claude Code in Workshop's tests: it speaks the same lines (recorded from 2.1.358 on 2026-12-28) and uses the same
 MCP helper, but does what the messages say. Lines that start with @ in a message are done one after the other:
   @say TEXT   @tool NAME JSON   @sh COMMAND   @sleep S   @permit NAME JSON   @background S TEXT   @crash [WORDS]   @rubbish   @limit
-  @error TEXT   @quiet (ends the turn)   @slow (writes the next @say in small pieces)
+  @signedout   @error TEXT   @quiet (ends the turn)   @slow (writes the next @say in small pieces)
 A message without them is answered with "I read: ..."."""
 import json, os, queue, signal, subprocess, sys, threading, time
 
@@ -41,6 +41,7 @@ assert rpc("initialize", {"protocolVersion": "2025-06-18"})["protocolVersion"] =
 tools = [t["name"] for t in rpc("tools/list", {})["tools"]]
 log.write(json.dumps({"tools": tools}) + "\n")
 
+signed_in = os.path.exists(os.path.join(state, "signed-in"))
 stop = threading.Event()
 inbox = queue.Queue()
 def reader():
@@ -132,6 +133,10 @@ def turn(text):
             with lock: sys.stdout.write("no JSON\n{\"type\":\n[[[[\n\xff\xfe{}\n{\"type\":\"assistant\",\"message\":7}\n{\"type\":\"result\"\n" + "[" * 3000 + "\n\"\\ud800\"\n"); sys.stdout.flush()
         elif what == "limit":
             limits("rejected", 1.0); say("You've hit your limit"); result("success", True, "You've hit your limit"); return True
+        elif what == "signedout":                               # until the file "signed-in" is there; a process never notices it
+            if signed_in: say("Signed in now"); continue
+            out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Not logged in \u00b7 Please run /login"}]}, "parent_tool_use_id": None, "error": "authentication_failed"})
+            result("success", True, "Not logged in \u00b7 Please run /login"); return True
         elif what == "error": result("success", True, rest); return True
         elif what == "quiet": break
     result("success", False, "")

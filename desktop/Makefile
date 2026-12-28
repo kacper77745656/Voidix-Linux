@@ -24,7 +24,7 @@ WARN     = -Wall -Wextra -Wno-unused-result -Wno-missing-field-initializers -std
 # SYS_PROGS are the package voidix-desktop. The others are apps like any other since 2026-12-24: Apps installs and removes them, and
 # recipes/voidix-apps packs them as its downloads.
 SYS_PROGS = vcomp/vcomp vshell/vshell vapps/vsettings vapps/vfiles vapps/vactivity vapps/vterminal vapps/vstore
-APP_PROGS = vapps/vwriter vapps/vsnip vapps/vspreadsheet vapps/vdatabase vapps/vimage vapps/vpdf vapps/vmedia vapps/vmusic
+APP_PROGS = vapps/vwriter vapps/vsnip vapps/vspreadsheet vapps/vdatabase vapps/vimage vapps/vpdf vapps/vmedia vapps/vmusic vapps/vworkshop
 PROGS = $(SYS_PROGS) $(APP_PROGS)
 TEST_PROGS = vtestwin/vtestwin vglwin/vglwin
 
@@ -269,7 +269,7 @@ vapps/music.o vapps/music_audio.o vapps/vmedia.o: vapps/music_audio.h
 vapps/vmedia: vapps/stretch.o vapps/vmedia.o vapps/studio_io.o vapps/music_audio.o vapps/rec_flac.o vapps/mediafx.o vapps/arrange.o vapps/project.o vapps/editwav.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lasound -lavfilter -lavformat -lavcodec -lswresample -lavutil -pthread -lstdc++ -lm
 vapps/store.o vapps/store_core.o vapps/store_job.o: vapps/store_core.h vkit/vk_grow.h
-# Workshop (2026-12-28): not among PROGS yet, a private package first. Its tests: tests/workshop.
+# Workshop (2026-12-28). Its tests: tests/workshop.
 vapps/vworkshop: vapps/workshop.o vapps/workshop_text.o vapps/workshop_team.o vapps/workshop_json.o vapps/workshop_mcp.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/workshop.o: vapps/para.h vapps/workshop_text.h
@@ -346,7 +346,7 @@ install: system-progs pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) vapps/vinstaller */*.o */pointer-gestures-*-protocol.[ch] vcomp/relative-pointer-*-protocol.[ch] vcomp/pointer-constraints-*-protocol.[ch] vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.129
+VERSION = 0.130
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/pointer-gestures-*' --exclude='vcomp/relative-pointer-*' --exclude='vcomp/pointer-constraints-*' --exclude='vapps/pointer-gestures-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \

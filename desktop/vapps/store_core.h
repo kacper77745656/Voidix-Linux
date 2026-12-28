@@ -6,7 +6,7 @@
  *
  * The catalogue is a folder with one folder per app: STORE/catalog/ID/info (keys below) and what the installing needs:
  *   info    name, about (one line), text (paragraphs), note (things to know), group, icon, version, from, download, size (bytes),
- *           internet = yes, uses = ID, place = FOLDER (in the home folder), keep = PATH... (in it: the first
+ *           internet = yes, background = yes (may work while its window is hidden), uses = ID, place = FOLDER (in the home folder), keep = PATH... (in it: the first
  *           is what the user made and is never deleted without asking, the others stay when it is updated), own = UID PATH..., user = UID (of its windows), data = WORDS,
  *           package = NAME (the same app as a system package), system = yes (a part of Voidix), updates = itself,
  *           source = URL SHA256|md5:MD5|- [FILE [BYTES]]    (URL "voidix:PATH": from Voidix's own downloads)
@@ -31,7 +31,7 @@ struct sc_app {
 	char id[64];
 	char *text[32];                     /* the keys' values, by SCK_*; never NULL */
 	long long download, size;
-	int internet, itself, system, local;    /* local: not in the catalogue (an app made for this computer) */
+	int internet, background, itself, system, local;    /* local: not in the catalogue (an app made for this computer) */
 	int where;                          /* SC_* */
 	int gone;                           /* a system package that is removed and stays until the restart */
 	int update;                         /* a newer version is there */

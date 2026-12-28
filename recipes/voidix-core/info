@@ -1,9 +1,9 @@
 name        = voidix-core
-version     = 0.64
+version     = 0.65
 release     = 1
 description = System startup, storage, networking, power, audio and application isolation
 license     = TBD (Voidix); Spleen font BSD-2-Clause; Argon2 CC0-1.0 OR Apache-2.0; Mbed TLS Apache-2.0
-source      = voidix-core-0.64.tar.gz
+source      = voidix-core-0.65.tar.gz
 sha256      = c0eb82c2905c77bbe2ae5ba6da6f5ba713fd22efffead726e7e91290b20575da
 needs       = alsa-lib passt
 build-needs = argon2 mbedtls alsa-lib

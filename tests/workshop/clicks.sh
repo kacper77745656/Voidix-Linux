@@ -47,6 +47,19 @@ w picture "900 clippng $S/dot.png
 1700 type what is this
 1800 key 28
 2900 quit" &
+CLAUDE=$O/later/claude AFTER="sleep 0.6; mkdir -p $O/later; ln -s $S/claude.py $O/later/claude" w later "1000 type hello
+1050 key 28
+1200 click 1019 472
+2300 click 900 700
+2600 type hello
+2650 key 28
+3600 quit" &
+w signin "1000 type sign in
+1050 key 28
+2600 click 1205 722
+3800 quit" &
+AS=20099 AFTER='pgrep -f $T/app > $OUT/before; sleep 3; pgrep -f $T/app > $OUT/after' w locked "1500 click 455 315
+4000 quit" &
 wait
 pass=0 fail=0
 ok() {   # NAME: WHAT, CONDITION
@@ -63,6 +76,9 @@ ok "keep: Keep working keeps it open" '[ "$(cat $O/keep/ended)" = 0 ]'
 ok "stop: Esc" '[ $(n stop "You stopped it" chat) = 1 ]'
 ok "worker: is told, and the manager hears of it" '[ $(n worker "look at the tabs first" chat) = 1 ] && [ $(n worker "the user wrote to worker cache: look at the tabs first" job) = 1 ]'
 ok "picture: goes along" '[ $(n picture "\"read\": \"\[picture [1-9]") = 1 ]'
+ok "later: Claude Code comes while the window is open" '[ $(n later "\"read\": \"hello\"") = 1 ]'
+ok "signin: Try again starts another one" '[ $(n signin "\"start\"") = 2 ] && [ $(n signin "You were interrupted") = 1 ]'
+ok "locked: says so, and closes" '[ "$(cat $O/locked/ended)" = 0 ] && [ -s $O/before ] && [ ! -s $O/after ]'
 ok "nobody is left running" '! grep -l "still running" $O/*.txt'
 ok "no memory mistakes" '! grep -l "Sanitizer\|runtime error" $O/*.txt $O/*/app'
 ok "every picture is right" '! grep -l WRONG $O/*.txt'

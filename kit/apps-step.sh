@@ -11,7 +11,8 @@ if [ -x "$G/bin/vstore" ] && [ -f "$N/catalog.tar.gz" ]; then
 	st() { "$G/bin/vstore" --from "$N" "$@" 2>&1 | sed -n 's/^vstore: /   NOT DONE: /p'; }
 	there() { [ -f "$ADD/$1.app" ]; }
 	st catalog "$N/catalog.tar.gz"
-	for a in writer spreadsheet database image pdf vmedia vmusic snipping mistral; do
+	for a in "$N"/*.tzst; do
+		a=${a##*/}; a=${a%-*}
 		[ -f "$USR/share/apps/$a.app" ] || there $a || continue
 		st install $a
 		there $a || echo "   $a is not there after the restart: install it in Apps"

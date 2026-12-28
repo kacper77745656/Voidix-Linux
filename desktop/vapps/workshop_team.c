@@ -415,10 +415,16 @@ static void on_kill_timer(void)
 	arm();
 }
 
+/* The texts for the Claudes and the icon are beside the program's folder: /var/apps/workshop/bin and /var/apps/workshop/share. */
+static char *share_file(const char *name)
+{
+	const char *share = getenv("WORKSHOP_SHARE"), *e = strrchr(me, '/');
+	return share ? join("%s/%s.md", share, name) : join("%.*s/../share/%s.md", (int)(e ? e - me : 0), me, name);
+}
+
 static char *worker_text(const struct wclaude *c)
 {
-	const char *share = getenv("WORKSHOP_SHARE");
-	char *p = join("%s/%s.md", share ? share : "/usr/share/workshop", c->name[0] ? "worker" : "manager"), *t = read_file(p, NULL), *all;
+	char *p = share_file(c->name[0] ? "worker" : "manager"), *t = read_file(p, NULL), *all;
 	if (!t) fprintf(stderr, "workshop: %s is missing\n", p);
 	int at_work = 1;
 	for (int i = 1; i < team.job->n; i++) at_work += team.job->who[i]->state <= WM_WAITING;
@@ -450,7 +456,8 @@ static char **make_env(const struct wclaude *c)
 static void free_list(char **v) { for (int i = 0; v[i]; i++) free(v[i]); free(v); }
 
 /* Starts argv in dir with these ends of pipes (-1: none). 0 if it cannot. */
-static int run(char **argv, char **env, const char *dir, int in, int out, int err, int calm)
+enum { USUAL, CALM, IN_TURN };       /* CALM: after the desktop and the manager; IN_TURN: when the one before is done */
+static int run(char **argv, char **env, const char *dir, int in, int out, int err, int how)
 {
 	int pid = fork();
 	if (pid) return pid < 0 ? 0 : pid;
@@ -465,7 +472,8 @@ static int run(char **argv, char **env, const char *dir, int in, int out, int er
 	dup2(in >= 0 ? in : null, 0);
 	dup2(out >= 0 ? out : null, 1);
 	dup2(err >= 0 ? err : null, 2);
-	if (calm) setpriority(PRIO_PROCESS, 0, 5);                           /* the desktop and the manager come first */
+	if (how == CALM) setpriority(PRIO_PROCESS, 0, 5);
+	if (how == IN_TURN) { char *l = join("%s/copies.lock", home_dir); (void)!flock(open(l, O_RDWR | O_CREAT, 0600), LOCK_EX); }     /* (kept open until argv ends) */
 	if (chdir(dir)) { dprintf(2, "cannot enter %s: %s\n", dir, strerror(errno)); _exit(127); }
 	execve(argv[0], argv, env);
 	dprintf(2, "cannot run %s: %s\n", argv[0], strerror(errno));
@@ -554,7 +562,7 @@ static void start(struct wclaude *c)
 		make_dirs(team.job->folder);
 		extern char **environ;
 		int err = err_file(c);
-		c->prep = run(c->branch[0] ? with_branch : without, environ, "/", -1, -1, err, 0);
+		c->prep = run(c->branch[0] ? with_branch : without, environ, "/", -1, -1, err, IN_TURN);      /* (two `worktree add` in one repository trip over each other) */
 		if (err >= 0) close(err);
 		c->pidfd = c->prep ? pidfd_for(c->prep) : -1;
 		if (c->pidfd >= 0) watch(c->pidfd, K_PREP, c, EPOLLIN);
@@ -773,6 +781,7 @@ static void turn_over(struct wclaude *c, const struct wj *r)
 	if (wj_true(r, "is_error")) {
 		c->cut = 1;
 		if (team.usage.full) return;
+		if (team.signed_out) { end(c); return; }                 /* (one that is started later finds the new sign-in) */
 		const struct wj *errors = wj_get(r, "errors");
 		const char *what = wj_str(r, "result")[0] ? wj_str(r, "result") : errors && errors->child ? errors->child->str : wj_str(r, "subtype");
 		note(c, WE_TROUBLE, "%s", what);
@@ -780,6 +789,7 @@ static void turn_over(struct wclaude *c, const struct wj *r)
 		return;
 	}
 	c->crashes = 0;
+	team.signed_out = 0;
 	if (!c->name[0]) { c->state = WM_WAITING; flush_held(c); return; }
 	if (c->told_done) {
 		if (c->state == WM_DONE) return;
@@ -818,6 +828,7 @@ static void line_from(struct wclaude *c, const char *p, size_t n)
 		} else if (wj_is(e, "type", "content_block_delta") && wj_is(wj_get(e, "delta"), "type", "text_delta") && c->live) append(c->live, wj_str(wj_get(e, "delta"), "text"));
 	} else if (!strcmp(type, "assistant") && own) {
 		const struct wj *parts = wj_get(wj_get(j, "message"), "content");
+		if (wj_is(j, "error", "authentication_failed")) { team.signed_out = 1; parts = NULL; }      /* ("Please run /login": the window says it) */
 		for (const struct wj *b = parts ? parts->child : NULL; b; b = b->next) {
 			if (wj_is(b, "type", "text")) {
 				struct wentry *e = c->live ? c->live : add_entry(c, WE_CLAUDE, "", "");
@@ -1478,6 +1489,13 @@ const char *team_tool_words(const struct wentry *e, char *buf, size_t n)
 	return buf;
 }
 
+void team_look(void)
+{
+	if (!access(claude, X_OK)) { team.no_claude = 0; return; }
+	team.no_claude = access("/usr/bin/claude", X_OK) != 0;
+	if (!team.no_claude) set(&claude, "/usr/bin/claude");
+}
+
 int team_open(const char *self)
 {
 	const char *h = getenv("WORKSHOP_HOME"), *w = getenv("WORKSHOP_WORK"), *c = getenv("WORKSHOP_CLAUDE"), *user = getenv("HOME");
@@ -1492,7 +1510,7 @@ int team_open(const char *self)
 	if (lock_fd < 0) { fprintf(stderr, "workshop: cannot write in %s: %s\n", home_dir, strerror(errno)); return -1; }
 	if (flock(lock_fd, LOCK_EX | LOCK_NB)) { fprintf(stderr, "workshop: it is open already\n"); return -1; }
 	claude = c ? copy(c) : join("%s/.local/bin/claude", user);
-	if (access(claude, X_OK)) { set(&claude, "/usr/bin/claude"); if (access(claude, X_OK)) team.no_claude = 1; }
+	team_look();
 
 	team.fd = epoll_create1(EPOLL_CLOEXEC);
 	kill_timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);

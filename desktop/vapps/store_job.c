@@ -641,6 +641,7 @@ static void put_in_place(const struct sc_app *a, const char *work, const char *v
 	if (sc_write(sc_path(SC_APPS "/%s.app", id), app, 0644)) die("cannot write its description file: %s", strerror(errno));
 	free(app);
 	if (a->internet && !moving && !from_dir) { char line[90]; snprintf(line, sizeof line, "%s allow", id); etc_list("network", id, line); }
+	if (a->background && a->where == SC_NONE && !moving) etc_list("background", id, id);      /* (later the user's choice in Settings stays) */
 	etc_link(id, 1);
 	if (SC(a, USER)[0]) own_user(id, SC(a, USER));
 	rm_tree(old);
