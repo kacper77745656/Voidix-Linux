@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m108 (2026-12-28)
+- Programs that you install for yourself, such as Claude Code, start by their name in Terminal. It now also looks in `~/.local/bin`, after the system's own programs [voidix-desktop].
+
 ## m107 (2026-12-27)
 - Faster from the password to the desktop, and after every unlock: services no longer wait for each other. The password check on the lock screen is a third faster [voidix-core, voidix-desktop].
 - Wi-Fi joins a known network in a fraction of a second instead of three to four, prefers strong 5 GHz, and names of websites are looked up as soon as there is an address [voidix-core].

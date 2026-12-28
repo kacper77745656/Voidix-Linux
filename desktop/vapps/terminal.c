@@ -197,6 +197,11 @@ static int new_tab(const char *cmd)
 		signal(SIGCHLD, SIG_DFL);
 		const char *home = getenv("HOME");
 		if (!home || chdir(home)) { if (chdir("/")) {} }
+		/* Programs that people install for themselves go to ~/.local/bin (Claude Code does). Last, so that none of them hides a system command. */
+		char path[4096];
+		const char *old = getenv("PATH");
+		if (home && *home && snprintf(path, sizeof path, "%s:%s/.local/bin", old && *old ? old : "/usr/bin", home) < (int)sizeof path)
+			setenv("PATH", path, 1);
 		setenv("TERM", "voidix", 1);
 		setenv("COLORTERM", "truecolor", 1);
 		setenv("PS1", "\\[\\e[34m\\]\\h \\W \\$\\[\\e[0m\\] ", 1);     /* "voidix ~ #", as in the rescue terminal */
