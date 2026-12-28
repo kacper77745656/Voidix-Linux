@@ -1,6 +1,6 @@
 /* Runs Workshop's team (desktop/vapps/workshop_team.c) without a window, for team.sh. Each argument is a step:
  *   say:TEXT  to:NAME:TEXT  start  no-plan  answer:N  yes  no  stop  go  later  close  new  open:N  sleep:MS  show  die  kill:NAME
- *   until:TEXT   waits (10 s at most) until the picture of the team has TEXT in it; not:TEXT fails if it has
+ *   until:TEXT   waits (10 s at most, or WAIT seconds) until the picture of the team has TEXT in it; not:TEXT fails if it has
  * The picture: a line for each Claude, "NAME state percent now", and one for each entry of its chat, "NAME> kind/state text". */
 #define _GNU_SOURCE
 #include "workshop.h"
@@ -84,7 +84,7 @@ int main(int argc, char **argv)
 				char *s = look();
 				int has = strstr(s, v) != NULL;
 				if (has == IS("until")) { free(s); break; }
-				if (IS("not") || now() - t > 10000) { printf("at \"%s\":\n%s", a, s); free(s); team_close(); for (int k = 0; k < 40 && team.closing != 2; k++) go(100); return 1; }
+				if (IS("not") || now() - t > (getenv("WAIT") ? atoi(getenv("WAIT")) * 1000 : 10000)) { printf("at \"%s\":\n%s", a, s); free(s); team_close(); for (int k = 0; k < 40 && team.closing != 2; k++) go(100); return 1; }
 				free(s);
 				go(50);
 			}

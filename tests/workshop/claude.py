@@ -56,6 +56,7 @@ def on_int(*a):
     result("error_during_execution", True)
     os._exit(0)
 signal.signal(signal.SIGINT, on_int)
+signal.signal(signal.SIGTERM, lambda *a: os._exit(143))
 
 def result(sub, bad, text=None):
     out({"type": "result", "subtype": sub, "is_error": bad, "result": text})

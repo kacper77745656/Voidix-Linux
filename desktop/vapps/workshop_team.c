@@ -50,6 +50,7 @@ struct ask { struct wentry *card; struct conn *k; char *id; struct ask *next; };
 static struct conn *conns;
 static struct ask *asks;
 static int listen_fd = -1, kill_timer = -1, late_timer = -1, lock_fd = -1;
+#define CARRY_ON "[Workshop] You were interrupted. Carry on where you stopped. A command that was cut off may have done part of its work: look before you run it again."
 static int wake_fd = -1, polling;               /* an eventfd that makes team_poll come; it is in it */
 static int dirty, shown;                       /* job.json is to be written; the window has something new */
 static char *home_dir, *work_dir, *claude, *me, *sock_path;
@@ -383,13 +384,15 @@ static void close_fd(int *fd)
 	*fd = -1;
 }
 
-/* No more to say to it: Claude Code finishes and ends. In a turn it is interrupted. What does not end is ended harder (arm). */
+/* No more to say to it: Claude Code finishes and ends. In a turn it gets SIGTERM and notes that its command was cut off. (Not SIGINT: it
+   notes that as "the user rejected this", which nobody did, and auto mode then does not let it try again. Tried 2026-12-28 with 2.1.358.)
+   What does not end is ended harder (arm). */
 static void end(struct wclaude *c)
 {
 	if (!c->pid || c->ending) return;                                /* (a copy of the code that is being made is finished first) */
 	c->ending = 1;
 	c->was_busy = c->busy || c->unread || c->tasks;
-	if (c->busy || c->tasks) kill(c->pid, SIGINT);
+	if (c->busy || c->tasks) kill(c->pid, SIGTERM);
 	close_fd(&c->in);
 	wb_free(&c->inq);
 	c->end_by = now_ms() + 5000;
@@ -659,9 +662,9 @@ static void carry_on(struct wclaude *c)
 	if (c->state == WM_QUEUED) return;
 	c->cut = 0;
 	c->crashes = 0;
-	if (c->ending) { hold(c, 1, "[Workshop] You were interrupted. Carry on where you stopped."); return; }
+	if (c->ending) { hold(c, 1, CARRY_ON); return; }
 	if (c->name[0] && !c->begun) first_words(c);
-	else send_text(c, "[Workshop] You were interrupted. Carry on where you stopped.", NULL, 0);
+	else send_text(c, CARRY_ON, NULL, 0);
 }
 
 /* Workers that wait for memory start when there is some. The first one always may. */
