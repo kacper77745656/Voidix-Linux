@@ -7,7 +7,7 @@ license     = TBD (Voidix); the programs in the catalogue are downloaded from th
 source      = voidix-desktop-0.133.tar.gz
 sha256      = 9db0a7d2ff13f3288652754fd9f569413095624e570c65dc3a65b57e1b3e2906
 source      = store-catalog.tar.gz
-sha256      = f37a0f434b0b8f252f687fe84a474fd6bf26c1d0b0f7be12c92db323cc4290b2
+sha256      = d116f13901e1ff7d92fe7fb3ad543e107f6c4ef5531f4fc69aae1798cffc7a29
 # What Voidix's apps need, and the libraries that Chromium, Spotify and CurseForge expect from the system: they are not
 # packages any more that could say so themselves.
 needs       = voidix-desktop inter-font libwayland libxcb poppler libjpeg-turbo libwebp libva alsa-lib ffmpeg taglib gcc-libs mbedtls ca-certificates at-spi2-core brotli cairo dav1d dbus double-conversion expat flac fontconfig freetype glib gtk3 harfbuzz highway libX11 libXcomposite libXdamage libXext libXfixes libXrandr libcups libdrm libffi libjpeg8 libudev-zero libxkbcommon libxml2 libxshmfence mesa minizip nspr nss openh264 opus pango simdutf sqlite tzdata zlib zstd-libs xwayland
