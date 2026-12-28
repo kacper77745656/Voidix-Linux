@@ -258,6 +258,7 @@ static void info(void)
 	wl_list_for_each(w, &srv->windows, link) {
 		n++;
 		fprintf(stderr, "hh: window '%s' app_id '%s' mapped=%d at %d,%d covered=%d\n", w->title, w->app_id, w->mapped, w->x, w->y, w->covered + w->cover_quiet);
+		fprintf(stderr, "hh: state '%s' full=%d max=%d game=%d\n", w->title, w->fullscreen, w->maximized, w->game);
 		if (w->icon.w) fprintf(stderr, "hh: icon '%s' %d,%d %dx%d\n", w->title, w->icon.x, w->icon.y, w->icon.w, w->icon.h);   /* its app's button (set_window_icon) */
 		if (w->surf) dump_tree(w->surf, 0);
 		if (w->mapped) { struct rect f = window_frame_rect(w); fprintf(stderr, "hh: frame '%s' %d,%d %dx%d\n", w->title, f.x, f.y, f.w, f.h); }

@@ -1,7 +1,9 @@
 /* Steam's windows ask the X server how many dots an inch has (the resource Xft.dpi) and draw everything twice as large when it says
  * 192. Voidix's X server does not say it, because all X programs share it and the others (Unity) have their own way. So it is said
  * only while Steam starts: until its first real window is there (steamwebhelper), which has read it then.
- *   xdpi 192 &        (store/steam/run) */
+ *   xdpi 192 &        (store/steam/run)
+ * And how large the screen is, in its own pixels:
+ *   xdpi size         prints "2880 1800" */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -16,6 +18,11 @@ int main(int argc, char **argv)
 	Display *d = argc > 1 ? XOpenDisplay(NULL) : NULL;
 	char t[40];
 	if (!d) return 1;
+	if (!strcmp(argv[1], "size")) {
+		printf("%d %d\n", DisplayWidth(d, DefaultScreen(d)), DisplayHeight(d, DefaultScreen(d)));
+		XCloseDisplay(d);
+		return 0;
+	}
 	XSetErrorHandler(gone);
 	Window root = DefaultRootWindow(d);
 	XSelectInput(d, root, SubstructureNotifyMask);

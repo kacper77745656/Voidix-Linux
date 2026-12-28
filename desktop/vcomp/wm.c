@@ -467,6 +467,7 @@ void window_restore(struct window *w)
 
 void window_set_maximized(struct window *w, int on)
 {
+	if (on && w->game) { window_set_fullscreen(w, 1); return; }   /* (nothing of ours over the game's own corners) */
 	if (on) {
 		if (w->maximized) return;
 		anim_window_change(w);
@@ -511,6 +512,27 @@ void window_set_fullscreen(struct window *w, int on)
 	}
 	if (w->mapped) srv_damage_window(w->srv, w);
 	srv_changed(w->srv);
+}
+
+/* A game's window that fills the area we leave to windows is meant to be the whole screen: until 2026-12-28 our dots lay on
+   Terraria's inventory (a click there closed the game) and the dock on its Settings button. */
+void window_game_check(struct window *w)
+{
+	if (!w->game || !w->mapped || w->fullscreen || w->snap || !w->xs) return;
+	struct rect g = xdgs_geometry(w->xs), a = w->srv->work;
+	if (w->maximized || (g.w >= a.w && g.h >= a.h)) window_set_fullscreen(w, 1);
+}
+
+/* Windows+Down on a game that has the whole screen: a window again, three quarters of the screen if it never was a smaller one. */
+static void game_to_window(struct window *w)
+{
+	struct rect a = w->srv->work;
+	if (!w->restore_set || w->restore_w <= 0 || (w->restore_w >= a.w && w->restore_h >= a.h)) {
+		w->restore_w = a.w * 3 / 4; w->restore_h = a.h * 3 / 4;
+		w->rx = a.x + (a.w - w->restore_w) / 2; w->ry = a.y + (a.h - w->restore_h) / 2;
+		w->restore_set = 1;
+	}
+	window_restore(w);
 }
 
 void window_snap(struct window *w, int side)
@@ -647,12 +669,12 @@ static void activate_now(struct window *w)
 }
 
 /* The close button, Alt+F4 and the shell's close all end up here. The app is asked to close the window (and pinged). If it
-   has not answered within 5 seconds, it is ended. */
+   has not answered within 5 seconds (a game: 20), it is ended. */
 void window_close(struct window *w)
 {
 	if (w->xw) {                                      /* an X11 window: asked through the X server */
 		xwl_close(w);
-		w->close_at = seat_now() + 5000;
+		w->close_at = seat_now() + (w->game ? 20000 : 5000);   /* (a game may be saving its world and answer late) */
 		if (!w->close_at) w->close_at = 1;
 		return;
 	}
@@ -1311,7 +1333,8 @@ int wm_key(struct srv *s, unsigned code, int pressed)
 	}
 	if (meta && !alt && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN)) {
 		struct window *w = s->active;
-		if (w && w->mapped && !w->minimized && !w->fullscreen) {
+		if (w && w->mapped && !w->minimized && w->fullscreen && w->game && code == KEY_DOWN) game_to_window(w);
+		else if (w && w->mapped && !w->minimized && !w->fullscreen) {
 			if (code == KEY_LEFT) { if (w->snap == SNAP_RIGHT) window_restore(w); else window_snap(w, SNAP_LEFT); }
 			else if (code == KEY_RIGHT) { if (w->snap == SNAP_LEFT) window_restore(w); else window_snap(w, SNAP_RIGHT); }
 			else if (code == KEY_UP) window_set_maximized(w, 1);

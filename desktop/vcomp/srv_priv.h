@@ -237,6 +237,7 @@ struct window {
 	int own_top;                            /* the app draws its own top row with the window buttons (its .app file says
 	                                           titlebar = app): no title strip, border or corners from us */
 	int maximized, fullscreen;
+	int game;                               /* a game's window (Steam marks them): it gets the whole screen instead of being maximised */
 	int snap;                               /* enum snap: filling the left or right half */
 	int minimized;
 	int resizing;                           /* being resized with the pointer (a state in configure) */
@@ -668,6 +669,7 @@ void window_open_maximised(struct window *w);               /* before the first 
 void window_layout(struct window *w, int send_configure);   /* position and size for its state (maximised, snapped, ...) */
 void window_set_maximized(struct window *w, int on);
 void window_set_fullscreen(struct window *w, int on);
+void window_game_check(struct window *w);   /* a game's window as big as the free area: the whole screen */
 void window_snap(struct window *w, int side);
 void window_restore(struct window *w);                      /* back from maximised, snapped or full screen */
 void window_minimize(struct window *w);

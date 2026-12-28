@@ -47,6 +47,7 @@
 #include <xcb/xcb.h>
 #include <xcb/composite.h>
 #include <xcb/res.h>
+#include <signal.h>
 #include <xcb/xfixes.h>
 
 #define XWL_USER "vxwayland"
@@ -60,7 +61,7 @@ enum {
 	A_NET_WM_WINDOW_TYPE_UTILITY, A_NET_WM_WINDOW_TYPE_SPLASH, A_NET_WM_WINDOW_TYPE_MENU, A_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
 	A_NET_WM_WINDOW_TYPE_POPUP_MENU, A_NET_WM_WINDOW_TYPE_TOOLTIP, A_NET_WM_WINDOW_TYPE_NOTIFICATION, A_NET_WM_WINDOW_TYPE_COMBO,
 	A_NET_WM_WINDOW_TYPE_DND, A_NET_WM_MOVERESIZE, A_MOTIF_WM_HINTS, A_NET_WM_PING, A_NET_WM_CM_S0,
-	A_CLIPBOARD, A_TARGETS, A_TIMESTAMP, A_INCR, A_TEXT, A_VCOMP_SEL, A_VCOMP_TARGETS, A_COUNT
+	A_CLIPBOARD, A_TARGETS, A_TIMESTAMP, A_INCR, A_TEXT, A_VCOMP_SEL, A_VCOMP_TARGETS, A_STEAM_GAME, A_COUNT
 };
 static const char *const atom_names[A_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WL_SURFACE_SERIAL", "WM_S0",
@@ -70,7 +71,7 @@ static const char *const atom_names[A_COUNT] = {
 	"_NET_WM_WINDOW_TYPE_UTILITY", "_NET_WM_WINDOW_TYPE_SPLASH", "_NET_WM_WINDOW_TYPE_MENU", "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
 	"_NET_WM_WINDOW_TYPE_POPUP_MENU", "_NET_WM_WINDOW_TYPE_TOOLTIP", "_NET_WM_WINDOW_TYPE_NOTIFICATION", "_NET_WM_WINDOW_TYPE_COMBO",
 	"_NET_WM_WINDOW_TYPE_DND", "_NET_WM_MOVERESIZE", "_MOTIF_WM_HINTS", "_NET_WM_PING", "_NET_WM_CM_S0",
-	"CLIPBOARD", "TARGETS", "TIMESTAMP", "INCR", "TEXT", "_VCOMP_SELECTION", "_VCOMP_TARGETS",
+	"CLIPBOARD", "TARGETS", "TIMESTAMP", "INCR", "TEXT", "_VCOMP_SELECTION", "_VCOMP_TARGETS", "STEAM_GAME",
 };
 
 #define MAX_XWINS 4096                 /* X windows tracked at once (an app with more is its own problem: the rest go unmanaged) */
@@ -97,6 +98,7 @@ struct xwin {
 	int min_w, min_h, max_w, max_h;    /* WM_NORMAL_HINTS (physical pixels, 0: none) */
 	xcb_window_t transient_for;
 	int want_fullscreen;               /* _NET_WM_STATE at map time */
+	int game;                          /* STEAM_GAME: the number of a game, which Steam's overlay writes on its windows */
 	int iconic;                        /* told the X server it is minimised */
 	int sent_x, sent_y, sent_w, sent_h, sent_valid;   /* the geometry we last configured */
 	uint32_t ping_ts;                  /* a _NET_WM_PING is out (its timestamp), 0: none */
@@ -280,9 +282,18 @@ static void read_hints(struct xwl *x, struct xwin *xw)
 	free(r);
 }
 
-/* The app of an X window: the process of its X client (the X server knows it from the connection), then apps.c's rules.
-   "" if it is not an app. */
-static void app_of(struct xwl *x, xcb_window_t id, char *out, size_t n)
+/* Steam's overlay writes the number of the game on every window; Steam's own windows carry 769. */
+#define STEAM_ITSELF 769
+static void read_game(struct xwl *x, struct xwin *xw)
+{
+	xcb_get_property_reply_t *r = get_prop(x, xw->id, x->atom[A_STEAM_GAME], XCB_ATOM_CARDINAL, 1);
+	uint32_t id = r && r->format == 32 && xcb_get_property_value_length(r) >= 4 ? *(uint32_t *)xcb_get_property_value(r) : 0;
+	free(r);
+	xw->game = id != 0 && id != STEAM_ITSELF;
+}
+
+/* The process of a window's X client (the X server knows it from the connection), 0: not known. */
+static int pid_of(struct xwl *x, xcb_window_t id)
 {
 	xcb_res_client_id_spec_t spec = { .client = id, .mask = XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID };
 	xcb_res_query_client_ids_reply_t *r = xcb_res_query_client_ids_reply(x->conn, xcb_res_query_client_ids(x->conn, 1, &spec), NULL);
@@ -294,6 +305,13 @@ static void app_of(struct xwl *x, xcb_window_t id, char *out, size_t n)
 				pid = (int)*xcb_res_client_id_value_value(it.data);
 		free(r);
 	}
+	return pid;
+}
+
+/* The app of an X window: its process, then apps.c's rules. "" if it is not an app. */
+static void app_of(struct xwl *x, xcb_window_t id, char *out, size_t n)
+{
+	int pid = pid_of(x, id);
 	if (pid <= 0 || apps_process_id(pid, out, n) != 0) out[0] = 0;
 	dbg("x11 window 0x%x: process %d, app \"%s\"", id, pid, out);
 }
@@ -396,6 +414,8 @@ static void try_show(struct xwl *x, struct xwin *xw)
 	w->scroll_touchpad = 1.0;
 	w->x11_or = xw->override_redirect;
 	w->own_top = xw->override_redirect || xw->no_decor;
+	read_game(x, xw);
+	w->game = xw->game && !xw->override_redirect;
 	snprintf(w->title, sizeof w->title, "%s", xw->title);
 	read_app(x, xw);
 	snprintf(w->app_id, sizeof w->app_id, "%s", xw->app);
@@ -445,6 +465,7 @@ void xwl_map(struct window *w)
 	}
 	window_map_toplevel(w);                                /* placed by vcomp, focused, announced to the shell */
 	if (xw->want_fullscreen) window_set_fullscreen(w, 1);
+	window_game_check(w);
 	sync_geometry(x, xw, 0, 0);
 	set_wm_state(x, xw, 1);
 	set_net_state(x, xw);
@@ -530,6 +551,11 @@ static void on_configure_request(struct xwl *x, xcb_configure_request_event_t *e
 	int floating = !w->maximized && !w->fullscreen && !w->snap;
 	int nw = (e->value_mask & XCB_CONFIG_WINDOW_WIDTH) ? e->width : xw->w;
 	int nh = (e->value_mask & XCB_CONFIG_WINDOW_HEIGHT) ? e->height : xw->h;
+	if (floating && w->game && nw / k >= w->srv->work.w && nh / k >= w->srv->work.h) {   /* a game picked a screen-filling size */
+		window_set_fullscreen(w, 1);
+		set_net_state(x, xw);
+		return;
+	}
 	if (floating && (nw != xw->w || nh != xw->h)) {
 		xw->sent_valid = 0;
 		sync_geometry(x, xw, nw, nh);
@@ -1043,6 +1069,13 @@ static void on_property(struct xwl *x, xcb_property_notify_event_t *e)
 	if (!xw) return;
 	if (e->atom == XCB_ATOM_WM_NAME || e->atom == x->atom[A_NET_WM_NAME]) read_title(x, xw);
 	else if (e->atom == x->atom[A_WM_PROTOCOLS]) read_protocols(x, xw);
+	else if (e->atom == x->atom[A_STEAM_GAME]) {
+		read_game(x, xw);
+		if (xw->win && !xw->win->x11_or) {
+			xw->win->game = xw->game;
+			window_game_check(xw->win);
+		}
+	}
 	else if (e->atom == XCB_ATOM_WM_NORMAL_HINTS || e->atom == XCB_ATOM_WM_HINTS || e->atom == x->atom[A_MOTIF_WM_HINTS] ||
 	         e->atom == XCB_ATOM_WM_TRANSIENT_FOR) {
 		int had = xw->no_decor;
@@ -1574,6 +1607,13 @@ void xwl_end_app(struct window *w)
 	struct xwin *xw = w->xw;
 	if (!xw) return;
 	struct xwl *x = xw->x;
+	if (w->game) {                                       /* only the game: Steam goes on, and brings its saves to the cloud */
+		int pid = pid_of(x, xw->id);
+		fprintf(stderr, "vcomp: ending a game (process %d): asked to close, it did not answer within 20 s\n", pid);
+		if (x->conn) { xcb_kill_client(x->conn, xw->id); xflush(x); }
+		if (pid > 1 && pid != getpid()) kill(pid, SIGKILL);
+		return;
+	}
 	fprintf(stderr, "vcomp: ending an X11 app: asked to close, it did not answer within 5 s\n");
 	char app[64];
 	snprintf(app, sizeof app, "%s", xw->app);

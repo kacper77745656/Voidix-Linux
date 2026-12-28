@@ -18,16 +18,16 @@ mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; rm -f $XS
 pass=0 fail=0
 ok() { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
-# The test window (400x300 px = 200x150 logical) is placed in the middle of the 1440x900 logical screen: its frame is
-# 202x176 at 619,362, its content at 620,387; the close button is at the right end of the title bar.
+# The test window (400x300 px = 200x150 logical) is placed in the middle of the 1440x900 logical screen, at 620,375;
+# the close button is the first of the dots over its top left corner (look.h LOOK_DOT_X).
 cat > $T/script.txt <<'S'
 4000 info
-4300 click 720 462
+4300 click 720 450
 4800 type ab
 5400 clipsave /tmp/xwtest/clip.txt
 5600 cliptext voidix-paste
 5700 shot /tmp/xwtest/a.ppm
-7500 click 806 375
+7500 click 638 389
 8000 info
 9000 clipsave /tmp/xwtest/clip2.txt
 24000 quit
@@ -44,8 +44,9 @@ s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.bind(path); os.chmod(path, 0o666); s.listen(16)
 os.dup2(s.fileno(), 3); os.set_inheritable(3, True)
 env = {"PATH": "/usr/bin", "WAYLAND_DISPLAY": wl, "LD_LIBRARY_PATH": os.environ.get("XW_LIBS", "")}
-os.execvpe("setpriv", ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", xw, ":7", "-rootless", "-terminate", "10",
-                       "-listenfd", "3", "-ac", "-shm"], env)
+os.chmod(wl, 0o666)
+os.setgroups([]); os.setgid(65534); os.setuid(65534)      # (Voidix has no setpriv)
+os.execve(xw, [xw, ":7", "-rootless", "-terminate", "10", "-listenfd", "3", "-ac", "-shm"], env)
 P
 XP=$!
 sleep 1.2
@@ -89,10 +90,10 @@ kill -0 $XP 2>/dev/null && { XALIVE=1; kill $XP; } || XALIVE=0
 wait $HP
 grep -q "Xwayland has started" $T/hh.log && ok "Xwayland is recognised by its user" || bad "Xwayland not recognised: $(tail -3 $T/hh.log | tr '\n' ' ')"
 grep -q "X11 window manager running" $T/hh.log && ok "vcomp became the X window manager" || bad "no window manager: $(grep -i 'x11\|xwayland' $T/hh.log | head -3 | tr '\n' ' ')"
-grep -q "window 'xtest window' app_id '' mapped=1 at 620,387" $T/hh.log && ok "the X11 window is a vcomp window with its title, placed at 620,387" || bad "window: $(grep 'hh: window' $T/hh.log | head -3 | tr '\n' ' ')"
+grep -q "window 'xtest window' app_id '' mapped=1 at 620,375" $T/hh.log && ok "the X11 window is a vcomp window with its title, placed at 620,375" || bad "window: $(grep 'hh: window' $T/hh.log | head -3 | tr '\n' ' ')"
 [ "$(tr '\n' ' ' < $T/abstract.txt)" = "bind EADDRINUSE connect ECONNREFUSED " ] && ok "the abstract name X11 programs try first is vcomp's: no program can take it, connecting is refused" || bad "abstract name: $(cat $T/abstract.txt | tr '\n' ' ')"
 grep -q "^screen 2880x1800" $T/client.txt && ok "the X server has the screen's real size (2880x1800: sharp)" || bad "screen: $(head -1 $T/client.txt)"
-grep -q "^configure 1240 774 400 300" $T/client.txt && ok "the X server is told the window is at 1240,774 (physical pixels)" || bad "configure: $(grep configure $T/client.txt | tr '\n' ' ')"
+grep -q "^configure 1240 750 400 300" $T/client.txt && ok "the X server is told the window is at 1240,750 (physical pixels)" || bad "configure: $(grep configure $T/client.txt | tr '\n' ' ')"
 grep -q "^focus in" $T/client.txt && ok "the X11 window gets the focus" || bad "no focus"
 grep -q "^button 1 200 150" $T/client.txt && ok "a click at its middle arrives at X pixel 200,150" || bad "button: $(grep button $T/client.txt | tr '\n' ' ')"
 [ "$(grep -c '^key ' $T/client.txt)" -ge 2 ] && ok "typed keys reach it" || bad "keys: $(grep key $T/client.txt | tr '\n' ' ')"
@@ -105,5 +106,6 @@ grep -q "Xwayland has ended" $T/hh.log && ok "vcomp noticed Xwayland ending" || 
 [ -f $T/paste2.txt ] && [ ! -s $T/paste2.txt ] && ok "with no X11 window active, an X11 program gets nothing from the clipboard" || bad "pasted with no X11 window active: '$(cat $T/paste2.txt 2>/dev/null)'"
 [ "$(cat $T/clip2.txt 2>/dev/null)" = voidix-paste ] && ok "with no X11 window active, what an X11 program copies does not reach the clipboard" || bad "clipboard after a background copy: '$(cat $T/clip2.txt 2>/dev/null)'"
 grep -q "ERROR: AddressSanitizer\|runtime error" $T/hh.log && bad "memory checker: $(grep -m2 'ERROR\|runtime error' $T/hh.log | tr '\n' ' ')" || ok "no memory errors in the compositor"
+command -v xclip > /dev/null || echo "     (no xclip here: the clipboard checks cannot pass)"
 echo "xwayland: $pass passed, $fail failed"
 # Build: /home/claude/build/bhh.sh asan; gcc -o /home/claude/build/xclient tests/xwayland/xclient.c -lxcb

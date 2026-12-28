@@ -30,6 +30,20 @@ LD_LIBRARY_PATH=$L pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-fi
 	-p $S/lib/pulseaudio/modules -L "module-native-protocol-unix auth-anonymous=1 socket=$R/pulse/native" \
 	-L "module-alsa-sink device=default sink_name=voidix mmap=0 tsched=0" &
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/bus" ] && [ -S "$R/pulse/native" ] && break; sleep 0.1; done
+# Terraria sizes its whole interface once, by the window of its very first start, and on Linux that one is 800x480: on a large screen
+# the inventory and its Settings button stay tiny for ever. So it learns the screen's size before that start, and settings that still
+# have the value of such a start (0.4888889, which its own slider never gives) are measured again.
+terraria() {
+	local c=$HOME/.local/share/Terraria/config.json s
+	s=($("$A/bin/xdpi" size)); [ "${s[1]:-0}" -gt 480 ] || return
+	if [ ! -e "$c" ]; then
+		mkdir -p "${c%/*}" && printf '{\n  "DisplayWidth": %d,\n  "DisplayHeight": %d\n}\n' "${s[@]}" > "$c"
+	elif grep -q '"UIScale": 0\.4888889,' "$c"; then
+		sed -i -e 's/"ResetDefaultUIScale": false/"ResetDefaultUIScale": true/' -e "s/\"DisplayWidth\": [0-9]*/\"DisplayWidth\": ${s[0]}/" \
+			-e "s/\"DisplayHeight\": [0-9]*/\"DisplayHeight\": ${s[1]}/" "$c"
+	fi
+}
+terraria
 export SDL_VIDEO_X11_SCALING_FACTOR=2                # Voidix's screen has two pixels for one (its first window; xdpi: all others)
 "$A/bin/xdpi" 192 &
 cd "$H" && exec bash ./steam.sh "$@"

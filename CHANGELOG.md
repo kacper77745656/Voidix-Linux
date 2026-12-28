@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m111 (2026-12-28)
+- Games from Steam get the whole screen when their window is as large as the screen. Until now Voidix's window buttons lay on the game's top left corner and the dock on its lower edge: in Terraria a click on the first inventory slots closed the game. Windows+Down makes the game a window, Windows+Up gives it the whole screen again [voidix-desktop].
+- Terraria's inventory, menus and Settings button have a readable size on large screens. The game measured its interface once, in the small window of its very first start, and kept that for ever. Voidix tells it the screen's size before that, and corrects settings that already have the tiny size. Steam needs this one: Apps, Updates.
+- A game that does not answer after you closed it has 20 seconds instead of 5, because it may be saving. If it has to be ended, only the game is ended and no longer Steam with it, so Steam can still bring your saves to the cloud [voidix-desktop].
+
 ## m110 (2026-12-28)
 - Workshop: jobs can be deleted. Past jobs has a bin next to each one; it asks first, and takes the chat, its Claudes' conversations and their finished copies of the code. A copy with work that is nowhere else stays, and it says where.
 - Workshop knows commands. Type `/` and a list shows them, with your own skills: arrows and Enter or a click choose, Tab completes. `/compact`, `/clear`, `/context` and `/usage` show what they did, and a mistyped command is not sent before you press Enter again.

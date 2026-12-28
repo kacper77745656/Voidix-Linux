@@ -6,7 +6,10 @@
    With --app it is the "X11 test window" of the laptop test package (tests/xwayland/kit): an 800x500 window titled
    "X11 test window" that shows what to try, never times out, opens the green menu where the right button is pressed (a
    click anywhere closes it), and has the clipboard: c copies a line of text, v pastes (into the window's title). What it
-   does is printed as above, plus: copied | pasted TEXT | nothing to paste | clipboard given away. */
+   does is printed as above, plus: copied | pasted TEXT | nothing to paste | clipboard given away.
+   With --game TITLE NUMBER W H [late] [grow] [deaf] it is a program Steam started (tests/xwayland/game.sh): a W x H window with
+   STEAM_GAME = NUMBER; late: the number comes a second after the window; grow: it opens 800x600 and asks for W x H 1.5 s
+   later; deaf: it hangs when asked to close (it said it answers _NET_WM_PING, and does not). */
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +46,14 @@ static void set_title(xcb_connection_t *c, xcb_window_t w, xcb_atom_t utf8, xcb_
 
 int main(int argc, char **argv)
 {
-	int app = argc > 1 && !strcmp(argv[1], "--app");
+	int app = argc > 1 && !strcmp(argv[1], "--app"), game = argc > 5 && !strcmp(argv[1], "--game");
+	int late = 0, grow = 0, deaf = 0, gw = game ? atoi(argv[4]) : 0, gh = game ? atoi(argv[5]) : 0;
+	uint32_t number = game ? (uint32_t)atoi(argv[3]) : 0;
+	for (int i = 6; game && i < argc; i++) {
+		if (!strcmp(argv[i], "late")) late = 1;
+		else if (!strcmp(argv[i], "grow")) grow = 1;
+		else if (!strcmp(argv[i], "deaf")) deaf = 1;
+	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	xcb_connection_t *c = xcb_connect(NULL, NULL);
 	if (xcb_connection_has_error(c)) { printf("cannot connect\n"); return 1; }
@@ -54,9 +64,12 @@ int main(int argc, char **argv)
 	xcb_window_t w = xcb_generate_id(c);
 	uint32_t vals[2] = { app ? 0x7a2a2a : 0xcc3333, XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
 	                     XCB_EVENT_MASK_FOCUS_CHANGE | (app ? XCB_EVENT_MASK_EXPOSURE : 0) };
-	xcb_create_window(c, XCB_COPY_FROM_PARENT, w, scr->root, 0, 0, app ? 800 : 400, app ? 500 : 300, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
+	xcb_create_window(c, XCB_COPY_FROM_PARENT, w, scr->root, 0, 0, (uint16_t)(app || grow ? 800 : game ? gw : 400),
+	                  (uint16_t)(app ? 500 : grow ? 600 : game ? gh : 300), 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
 	                  scr->root_visual, XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, vals);
-	if (app) set_title(c, w, utf8, net_name, "X11 test window");
+	xcb_atom_t steam_game = atom(c, "STEAM_GAME");
+	if (game && !late) xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, steam_game, XCB_ATOM_CARDINAL, 32, 1, &number);
+	if (app || game) set_title(c, w, utf8, net_name, game ? argv[2] : "X11 test window");
 	else xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, 12, "xtest window");
 	/* The text: the X server's built-in font "fixed", drawn in white. */
 	xcb_gcontext_t gc = XCB_NONE;
@@ -70,7 +83,8 @@ int main(int argc, char **argv)
 	static const char copy_text[] = "Copied from the X11 test window";
 	xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, 12, "xtest\0Xtest\0");
 	xcb_atom_t protos = atom(c, "WM_PROTOCOLS"), del = atom(c, "WM_DELETE_WINDOW");
-	xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, protos, XCB_ATOM_ATOM, 32, 1, &del);
+	xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, protos, XCB_ATOM_ATOM, 32, deaf ? 2 : 1,
+	                    (xcb_atom_t[2]){ del, atom(c, "_NET_WM_PING") });
 	xcb_map_window(c, w);
 	xcb_flush(c);
 	xcb_window_t menu = XCB_NONE;
@@ -157,7 +171,13 @@ int main(int argc, char **argv)
 			}
 			case XCB_CLIENT_MESSAGE: {
 				xcb_client_message_event_t *e = (void *)ev;
-				if (e->type == protos && e->data.data32[0] == del) { printf("delete\n"); free(ev); xcb_disconnect(c); return 0; }
+				if (e->type == protos && e->data.data32[0] == del) {
+					printf("delete\n");
+					if (deaf) break;
+					free(ev);
+					xcb_disconnect(c);
+					return 0;
+				}
 				break;
 			}
 			default: break;
@@ -166,7 +186,18 @@ int main(int argc, char **argv)
 		}
 		if (xcb_connection_has_error(c)) { printf("connection lost\n"); return 1; }
 		long now = ms() - start;
-		if (!app && now >= 1000 && menu == XCB_NONE) {
+		if (late && now >= 1000) {
+			late = 0;
+			xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, steam_game, XCB_ATOM_CARDINAL, 32, 1, &number);
+			xcb_flush(c);
+		}
+		if (grow && now >= 1500) {
+			uint32_t size[2] = { (uint32_t)gw, (uint32_t)gh };
+			grow = 0;
+			xcb_configure_window(c, w, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+			xcb_flush(c);
+		}
+		if (!app && !game && now >= 1000 && menu == XCB_NONE) {
 			menu = xcb_generate_id(c);
 			uint32_t mv[2] = { 0x33cc33, 1 };
 			xcb_create_window(c, XCB_COPY_FROM_PARENT, menu, scr->root, 100, 100, 200, 100, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
