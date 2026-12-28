@@ -175,10 +175,10 @@ publish_update() {
 	gh release create "$NAME" -R "$REPO" --draft --target "$(git -C "$R" rev-parse HEAD)" --title "Voidix $NAME" --notes-file "$OUT/$NAME.notes" "$D"/*
 	gh release edit "$NAME" -R "$REPO" --draft=false --latest
 	T=$(mktemp -d "$OUT/back.XXXXXX"); trap 'rm -rf "${T:?}"' EXIT
-	for f in "$D"/*; do
-		n=$(basename "$f")
-		curl -fsSL --retry 5 --retry-all-errors -o "$T/$n" "https://github.com/$REPO/releases/download/$NAME/$n" && cmp "$f" "$T/$n" || die "$n is not the same on the internet: gh release delete $NAME"
-	done
+	# (eight at a time, and none may stand still: one dead connection held this up for hours with m109)
+	bad=$(printf '%s\0' "$D"/* | xargs -0 -P 8 -I{} sh -c 'n=$(basename "$1"); curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1000 --speed-time 20 -o "$2/$n" "$3/$n" 2>/dev/null && cmp -s "$1" "$2/$n" || echo "$n"' \
+		sh {} "$T" "https://github.com/$REPO/releases/download/$NAME")
+	[ -z "$bad" ] || die "not the same on the internet: $bad: gh release delete $NAME"
 	i=0          # (GitHub needs a few seconds until "latest" is the new one)
 	until curl -fsSL -o "$T/latest" "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null && cmp -s "$D/index" "$T/latest"; do
 		i=$((i + 1)); [ $i -lt 20 ] || die "it is online, but the newest release is not this one"
