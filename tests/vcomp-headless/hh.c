@@ -4,7 +4,7 @@
    (windows and their subsurfaces, blended on the CPU) to a PPM file.
 
    usage: hh SOCKET_DIR FONT_DIR SCRIPT [WIDTH HEIGHT]
-   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS clipfile FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS pinch SCALE" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
+   script lines: "MS shot FILE" | "MS clipsave FILE" | "MS cliptext TEXT" | "MS clipfile FILE" | "MS clippng FILE" | "MS move X Y" | "MS click X Y" | "MS key CODE" | "MS type TEXT" | "MS chord KEY1 KEY2 [KEY3]" | "MS wheel V" | "MS finger V" | "MS fingers X Y" | "MS pinch SCALE" | "MS down X Y" | "MS up" | "MS info" | "MS quit" */
 #define _GNU_SOURCE
 #include "srv_priv.h"
 #include <errno.h>
@@ -319,6 +319,14 @@ static void run_step(struct step *st)
 	if (!strcmp(st->cmd, "shot")) shot(st->arg);
 	else if (!strcmp(st->cmd, "clipsave")) clipsave(st->arg);
 	else if (!strcmp(st->cmd, "cliptext")) cliptext(st->arg);
+	else if (!strcmp(st->cmd, "clippng")) {             /* "clippng FILE": a picture on the clipboard, as the Snipping app leaves it */
+		FILE *f = fopen(st->arg, "r");
+		unsigned char *b = calloc(1, 1 << 24);
+		size_t n = f && b ? fread(b, 1, 1 << 24, f) : 0;
+		if (n) seat_set_png(srv, b, n);
+		if (f) fclose(f);
+		free(b);
+	}
 	else if (!strcmp(st->cmd, "clipfile")) {            /* the same with a file's text, for a long one */
 		FILE *f = fopen(st->arg, "r");
 		char *b = calloc(1, 1 << 24);

@@ -72,6 +72,9 @@ t_interrupt() { d "say:@say Now
 @say Never" "until:claude/0 Now" stop "until:note/0 You stopped it" "until:manager waiting" "not:claude/0 Never" "say:Next" "until:I read: Next" && [ $(said '"start"') = 1 ] ; }
 t_close_and_go_on() { d "say:$(plan '@tool progress {"percent":30,"now":"half"}\n@say begun\n@sleep 30' '@say begun\n@sleep 30')" until:plan/0 "until:manager waiting" start "until:one working 30% busy half" "until:one> claude/0 begun" "until:two> claude/0 begun" close && ! pgrep -f "$H/ws" &&
 	d "until:one working" "until:one> claude/0 I read: [Workshop] You were interrupted. Carry on where you stopped." "until:two> claude/0 I read: [Workshop] You were interrupted" ; }
+t_killed() {   # the app itself is killed in the middle: nobody is left behind, and it goes on
+	d "say:$(plan '@say begun\n@sleep 30' '@say begun\n@sleep 30')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:two> claude/0 begun" "until:manager waiting" "to:one:Look at this too" sleep:20 die
+	sleep 0.3; ! pgrep -f "$H/ws" && d "until:one> user/0 Look at this too" "until:one> claude/0 I read: [Workshop] The user says to you: Look at this too" "until:two> claude/0 I read: [Workshop] You were interrupted" sleep:300 && grep -q '"read".*Look at this too' $H/fake-sessions/log ; }
 t_unread() { d "say:@sh sleep 1.5
 @say x" "until:busy" sleep:400 "say:Do not lose this" sleep:100 close ; d "until:Do not lose this" "until:I read: [Workshop] You were interrupted" ; grep -q '"read".*Do not lose this' $H/fake-sessions/log ; }
 t_stop_worker() { d "say:$(plan '@say begun\n@sleep 30' '@tool done {"report":"x"}')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:manager waiting" 'say:@tool stop_worker {"name":"one"}' "until:one stopped -1%  pid no" "until:manager waiting" 'say:@tool message_worker {"name":"one","text":"Go on."}' "until:one> claude/0 I read: [Workshop] The manager says: Go on." ; }

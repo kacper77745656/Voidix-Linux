@@ -1,0 +1,69 @@
+#!/bin/bash
+# Workshop used with the mouse and the keyboard on the hidden screen: what a click does is looked up in what the stand-in for Claude
+# Code was told. Pictures are compared with whole ones all the while (VWIN_CHECK). About 15 seconds. After bd.sh plain vapps/vworkshop
+# and bhh.sh plain.   usage: bash tests/workshop/clicks.sh
+S=$(cd "$(dirname "$0")" && pwd); O=$(mktemp -d /tmp/workshop-clicks.XXXXXX); trap '[ -n "$FILES" ] || rm -rf "$O"' EXIT
+export OUT=$O
+w() { local n=$1; shift; KEEP=$O/$n bash $S/window.sh 2880x1800 "$@" > $O/$n.txt 2>&1; }
+J="say:I want to look over all of the Mistral code"
+TEAM=("$J" "until:plan/0" "until:manager waiting" start "until:docs done" "until:network waiting" "until:cache working 20%" "until:parser working 65%" sleep:300)
+w start "1500 click 505 682
+4500 quit" "$J" "until:plan/0" "until:manager waiting" &
+w allow "1000 type install it
+1050 key 28
+2400 click 506 365
+3200 quit" &
+w deny "1000 type install it
+1050 key 28
+2400 click 618 365
+3200 quit" &
+w answer "1500 click 828 330
+2300 quit" "say:What about the memory?" "until:ask/0" "until:manager waiting" &
+w words "1500 type both of them
+1600 key 28
+2300 quit" "say:What about the memory?" "until:ask/0" "until:manager waiting" &
+w newjob "1500 click 218 741
+1900 type hello
+1950 key 28
+3000 quit" "say:Stop for now" "until:claude/0 I am" "until:manager waiting" sleep:1100 &
+w close "2500 click 155 114
+2900 click 840 510
+9000 quit" "${TEAM[@]}" &
+w keep "2500 chord 29 17
+2900 click 703 510
+3300 chord 29 17
+3500 click 840 510
+9000 quit" "${TEAM[@]}" &
+w stop "1000 type go on then
+1050 key 28
+2200 key 1
+2900 quit" &
+w worker "2500 click 240 330
+2800 type look at the tabs first
+3400 key 28
+4200 quit" "${TEAM[@]}" &
+w picture "900 clippng $S/dot.png
+1300 chord 29 47
+1700 type what is this
+1800 key 28
+2900 quit" &
+wait
+pass=0 fail=0
+ok() {   # NAME: WHAT, CONDITION
+	if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1"; local f=${1%%[: ]*}; head -c 600 $O/$f.txt; cut -c1-300 $O/$f/log | tail -4; fi; }
+n() { cat $O/$1/${3:-log} 2>/dev/null | grep -c -- "$2"; }
+ok "start: five workers begin, and only then" '[ $(n start "\"start\"") = 7 ] && [ $(n start "\"read\".*pressed Start") = 1 ]'      # (the manager twice: before the window and in it)
+ok "allow" '[ $(n allow "\"behavior\": \"allow\"\|allow {" chat) = 1 ]'
+ok "deny" '[ $(n deny "The user said: deny" chat) = 1 ]'
+ok "answer: the second one" '[ $(n answer "Which do you want?.*: Forget them after") = 1 ]'
+ok "words: an answer of one's own" '[ $(n words "\"read\": \"both of them\"") = 1 ]'
+ok "newjob: another conversation" '[ $(n newjob "" jobs) = 2 ] && [ $(n newjob "\"read\": \"hello\"") = 1 ]'
+ok "close: asks, pauses, and ends" '[ "$(cat $O/close/ended)" = 0 ] && [ $(n close "\"cut\":1\|\"cut\":true" job) -ge 1 ]'
+ok "keep: Keep working keeps it open" '[ "$(cat $O/keep/ended)" = 0 ]'
+ok "stop: Esc" '[ $(n stop "You stopped it" chat) = 1 ]'
+ok "worker: is told, and the manager hears of it" '[ $(n worker "look at the tabs first" chat) = 1 ] && [ $(n worker "the user wrote to worker cache: look at the tabs first" job) = 1 ]'
+ok "picture: goes along" '[ $(n picture "\"read\": \"\[picture [1-9]") = 1 ]'
+ok "nobody is left running" '! grep -l "still running" $O/*.txt'
+ok "every picture is right" '! grep -l WRONG $O/*.txt'
+echo "$pass passed, $fail failed"
+[ $fail = 0 ]

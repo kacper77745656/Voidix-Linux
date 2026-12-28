@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/random.h>
@@ -49,11 +50,12 @@ struct ask { struct wentry *card; struct conn *k; char *id; struct ask *next; };
 static struct conn *conns;
 static struct ask *asks;
 static int listen_fd = -1, kill_timer = -1, late_timer = -1, lock_fd = -1;
+static int wake_fd = -1, polling;               /* an eventfd that makes team_poll come; it is in it */
 static int dirty, shown;                       /* job.json is to be written; the window has something new */
 static char *home_dir, *work_dir, *claude, *me, *sock_path;
 static char *after;                            /* the job to open when everybody has ended; NULL: none, the app ends */
 
-enum { K_OUT = 1, K_IN, K_PID, K_PREP, K_LISTEN, K_CONN, K_KILL, K_LATE };
+enum { K_OUT = 1, K_IN, K_PID, K_PREP, K_LISTEN, K_CONN, K_KILL, K_LATE, K_WAKE };
 
 static struct wclaude *manager(void) { return team.job->who[0]; }
 static void start(struct wclaude *c);
@@ -77,7 +79,13 @@ static char *join(const char *fmt, ...)
 }
 static long long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static void show(void) { shown = 1; }
-static void keep(void) { dirty = shown = 1; }
+/* The job is to be saved: at the end of team_poll, which is made to come if this is not in one. */
+static void keep(void)
+{
+	uint64_t one = 1;
+	if (!dirty && !polling && wake_fd >= 0 && write(wake_fd, &one, sizeof one) < 0) { }
+	dirty = shown = 1;
+}
 
 static void make_dirs(const char *path)
 {
@@ -211,7 +219,7 @@ static void note(struct wclaude *c, int kind, const char *fmt, ...)
 	say_in(c, kind, must(s), "");
 	free(s);
 }
-static void free_entry(struct wentry *e) { wj_free(e->data); free(e->text); free(e->who); free(e->look); free(e); }
+static void free_entry(struct wentry *e) { wj_free(e->data); free(e->text); free(e->who); if (e->look && team.forget) team.forget(e->look); free(e); }
 
 static void settle(struct wclaude *c, struct wentry *e, int state)
 {
@@ -354,7 +362,6 @@ static void load(const char *id)
 	free(t);
 	/* Nobody waits for these answers any more. */
 	for (int i = 0; i < m->nchat; i++) if (m->chat[i]->kind == WE_PERMIT && m->chat[i]->state == WS_OPEN) settle(m, m->chat[i], WS_GONE);
-	for (int i = 0; i < j->n; i++) j->who[i]->seen = j->who[i]->nchat;
 }
 
 /* ---- processes ---- */
@@ -1500,6 +1507,7 @@ int team_open(const char *self)
 	watch(listen_fd, K_LISTEN, NULL, EPOLLIN);
 	watch(kill_timer, K_KILL, NULL, EPOLLIN);
 	watch(late_timer, K_LATE, NULL, EPOLLIN);
+	if ((wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) >= 0) watch(wake_fd, K_WAKE, NULL, EPOLLIN);
 
 	struct wpast *l;
 	int n = team_past(&l);
@@ -1511,6 +1519,7 @@ int team_open(const char *self)
 void team_poll(void)
 {
 	struct epoll_event e;
+	polling = 1;
 	/* One at a time: what one does may close what another is about. */
 	for (int i = 0; i < 64 && epoll_wait(team.fd, &e, 1, 0) > 0; i++) {
 		void *p = (void *)(uintptr_t)(e.data.u64 & 0xffffffffffffffull);
@@ -1526,10 +1535,12 @@ void team_poll(void)
 		case K_LISTEN: new_conn(); break;
 		case K_CONN: if (e.events & EPOLLOUT) write_conn(k); if (e.events & (EPOLLIN | EPOLLHUP | EPOLLERR)) read_conn(k); break;
 		case K_KILL: on_kill_timer(); break;
+		case K_WAKE: if (read(wake_fd, &x, sizeof x) < 0) { } break;
 		case K_LATE: if (read(late_timer, &x, sizeof x) > 0 && team.go_on_at) team_go_on(); break;
 		}
 	}
 	if (dirty) { save(); dirty = 0; }
+	polling = 0;
 	if (shown) { shown = 0; if (team.changed) team.changed(); }
 }
 
@@ -1538,7 +1549,7 @@ void team_free(void)
 	while (conns) drop_conn(conns);
 	free_job();
 	if (sock_path) unlink(sock_path);
-	close_fd(&listen_fd); close_fd(&kill_timer); close_fd(&late_timer); close_fd(&team.fd); close_fd(&lock_fd);
+	close_fd(&listen_fd); close_fd(&kill_timer); close_fd(&late_timer); close_fd(&wake_fd); close_fd(&team.fd); close_fd(&lock_fd);
 	free(home_dir); free(work_dir); free(claude); free(me); free(sock_path); free(after);
 	home_dir = work_dir = claude = me = sock_path = after = NULL;
 }

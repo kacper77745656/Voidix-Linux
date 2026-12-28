@@ -1,5 +1,5 @@
 /* Runs Workshop's team (desktop/vapps/workshop_team.c) without a window, for team.sh. Each argument is a step:
- *   say:TEXT  to:NAME:TEXT  start  no-plan  answer:N  yes  no  stop  go  later  close  new  open:N  sleep:MS  show  kill:NAME
+ *   say:TEXT  to:NAME:TEXT  start  no-plan  answer:N  yes  no  stop  go  later  close  new  open:N  sleep:MS  show  die  kill:NAME
  *   until:TEXT   waits (10 s at most) until the picture of the team has TEXT in it; not:TEXT fails if it has
  * The picture: a line for each Claude, "NAME state percent now", and one for each entry of its chat, "NAME> kind/state text". */
 #define _GNU_SOURCE
@@ -75,6 +75,7 @@ int main(int argc, char **argv)
 		else if (IS("open")) { struct wpast *p; int c = team_past(&p); if (atoi(v) < c) team_switch(p[atoi(v)].id); team_past_free(p, c); }
 		else if (IS("close")) { team_close(); for (long long t = now(); team.closing != 2 && now() - t < 12000; ) go(100); }
 		else if (IS("sleep")) { for (long long t = now(); now() - t < atoi(v); ) go(20); }
+		else if (IS("die")) kill(getpid(), SIGKILL);
 		else if (IS("show")) { char *s = look(); fputs(s, stdout); free(s); }
 		else if (IS("kill")) { for (int k = 0; k < team.job->n; k++) if (!strcmp(team.job->who[k]->name, v)) kill(team.job->who[k]->pid, SIGKILL); }
 		else if (IS("until") || IS("not")) {

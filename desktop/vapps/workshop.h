@@ -66,7 +66,7 @@ struct wclaude {
 	int begun;                     /* the conversation exists: --resume */
 	struct wentry **chat;
 	int nchat, chat_cap;
-	int seen;                      /* entries when the user last looked (the window's) */
+	int off, away;                 /* the window's: how far its chat is scrolled; not at its end */
 
 	/* the process */
 	int pid, prep, in, out, pidfd;
@@ -105,6 +105,7 @@ struct wteam {
 	long long go_on_at;            /* "Continue then" was pressed: seconds since 1970, else 0 */
 	int no_claude;                 /* Claude Code is not here */
 	void (*changed)(void);         /* something to show changed */
+	void (*forget)(void *look);    /* frees wentry.look */
 };
 extern struct wteam team;
 

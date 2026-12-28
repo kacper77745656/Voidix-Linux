@@ -269,6 +269,11 @@ vapps/music.o vapps/music_audio.o vapps/vmedia.o: vapps/music_audio.h
 vapps/vmedia: vapps/stretch.o vapps/vmedia.o vapps/studio_io.o vapps/music_audio.o vapps/rec_flac.o vapps/mediafx.o vapps/arrange.o vapps/project.o vapps/editwav.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lasound -lavfilter -lavformat -lavcodec -lswresample -lavutil -pthread -lstdc++ -lm
 vapps/store.o vapps/store_core.o vapps/store_job.o: vapps/store_core.h vkit/vk_grow.h
+# Workshop (2026-12-28): not among PROGS yet, a private package first. Its tests: tests/workshop.
+vapps/vworkshop: vapps/workshop.o vapps/workshop_text.o vapps/workshop_team.o vapps/workshop_json.o vapps/workshop_mcp.o $(VAPPS_LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
+vapps/workshop.o: vapps/para.h vapps/workshop_text.h
+vapps/workshop.o vapps/workshop_team.o vapps/workshop_mcp.o: vapps/workshop.h vapps/workshop_json.h
 vapps/vstore: vapps/store.o vapps/store_core.o vapps/store_job.o $(VAPPS_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -L$(DEPS)/lib -lwayland-client -lm
 vapps/vactivity: vapps/activity.o $(VAPPS_LIB)

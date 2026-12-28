@@ -83,6 +83,10 @@ def limits(status, five=.16, week=.4):
         "five_hour": {"utilization": five, "resetsAt": int(time.time()) + 9000}, "seven_day": {"utilization": week, "resetsAt": int(time.time()) + 90000}}}})
 
 def turn(text):
+    try:                                                       # (window.sh: what is done after a plain message, or one that starts so)
+        for k, v in json.load(open(os.path.join(os.environ["HOME"], "answers.json"))).items():
+            if text == k or (k[-1] == "*" and text.startswith(k[:-1])): text = v
+    except OSError: pass
     out({"type": "system", "subtype": "init", "tools": tools})
     limits("allowed")
     todo = [l[1:] for l in text.split("\n") if l.startswith("@")]
