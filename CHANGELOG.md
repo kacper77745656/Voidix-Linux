@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m110 (2026-12-28)
+- Workshop: jobs can be deleted. Past jobs has a bin next to each one; it asks first, and takes the chat, its Claudes' conversations and their finished copies of the code. A copy with work that is nowhere else stays, and it says where.
+- Workshop knows commands. Type `/` and a list shows them, with your own skills: arrows and Enter or a click choose, Tab completes. `/compact`, `/clear`, `/context` and `/usage` show what they did, and a mistyped command is not sent before you press Enter again.
+- Workshop uses less of your Claude plan. Workers start with about half as much to read, work at an effort that fits the part, and long conversations are shortened earlier. A long conversation that was paused for about an hour or more does not carry on by itself any more: Workshop offers to shorten it first [voidix-apps].
+
 ## m109 (2026-12-28)
 - New in Apps: Workshop. You talk to one Claude, the manager. For a big job it shows a short plan, and after Start it gives the parts to several Claudes that work side by side, each in its own copy of the code. You see what each one does and how far it is, and the manager checks and merges their work. It runs the Claude Code that you install yourself, with your own Claude account, and works outside the sandbox like Terminal [voidix-apps, voidix-desktop].
 - Apps can let an app work while its window is hidden, when the app needs that. Settings, Apps can change it [voidix-desktop].

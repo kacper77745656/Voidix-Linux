@@ -58,6 +58,48 @@ w signin "1000 type sign in
 1050 key 28
 2600 click 1205 722
 3800 quit" &
+HELLO=("say:Hello" "until:I read: Hello" "until:manager waiting")
+TWO=("${HELLO[@]}" sleep:1100 new "until:job New job" "say:Another job" "until:I read: Another" "until:manager waiting")
+w command "1000 type /con
+1400 key 28
+2000 type /
+2300 key 108
+2400 key 108
+2500 key 108
+2600 key 28
+3300 quit" "${HELLO[@]}" &
+w menu "1000 type /
+1600 click 500 621
+2600 quit" "${HELLO[@]}" &
+w unknown "1000 type /nosuch one
+1300 key 28
+1700 type s
+1900 key 28
+2200 key 28
+2900 quit" "${HELLO[@]}" &
+w path "1000 type /home/x is full
+1300 key 28
+2200 quit" "${HELLO[@]}" &
+w forworker "1000 click 240 330
+1400 type /compact
+1700 key 28
+2500 quit" "${TEAM[@]}" &
+w shorten "1500 click 1144 715
+2600 quit" "say:@length 107000
+@say Over" "until:claude/0 Over" "until:manager waiting" age:9000 "say:/context" "until:Usage" &
+w delete "1000 click 218 781
+1500 click 468 732
+2200 click 840 498
+3200 quit" "${TWO[@]}" &
+w deleteopen "1000 click 218 781
+1500 click 468 698
+2200 click 840 498
+4000 quit" "${TWO[@]}" &
+w deletenot "1000 click 218 781
+1500 click 468 698
+2200 click 703 498
+2600 key 1
+3000 quit" "${TWO[@]}" &
 AS=20099 AFTER='pgrep -f $T/app > $OUT/before; sleep 3; pgrep -f $T/app > $OUT/after' w locked "1500 click 455 315
 4000 quit" &
 wait
@@ -78,6 +120,15 @@ ok "worker: is told, and the manager hears of it" '[ $(n worker "look at the tab
 ok "picture: goes along" '[ $(n picture "\"read\": \"\[picture [1-9]") = 1 ]'
 ok "later: Claude Code comes while the window is open" '[ $(n later "\"read\": \"hello\"") = 1 ]'
 ok "signin: Try again starts another one" '[ $(n signin "\"start\"") = 2 ] && [ $(n signin "You were interrupted") = 1 ]'
+ok "command: letters and Enter, arrows and Enter" '[ $(n command "\"read\": \"/context\"") = 1 ] && [ $(n command "\"read\": \"/usage\"") = 1 ]'
+ok "menu: a click on a row" '[ $(n menu "\"read\": \"/clear\"") = 1 ]'
+ok "unknown: goes out only at the second Enter" '[ $(n unknown "\"read\": \"/nosuch ones\"") = 1 ] && [ $(n unknown "/nosuch") = 1 ]'
+ok "path: is a message" '[ $(n path "\"read\": \"/home/x is full\"") = 1 ]'
+ok "forworker: a worker gets no commands" '[ $(n forworker "says to you: /compact") = 0 ] && [ $(n forworker "/compact" chat) = 0 ] && [ $(n forworker "\"start\"") -ge 5 ]'
+ok "shorten: the button in the notice" '[ $(n shorten "\"read\": \"/compact\"") = 1 ]'
+ok "delete: the other job goes" '[ $(n delete "" jobs) = 1 ] && [ $(n delete "Another job" chat) -ge 1 ]'
+ok "deleteopen: the open one goes" '[ $(n deleteopen "" jobs) = 1 ] && [ $(n deleteopen "Another job" chat) = 0 ]'
+ok "deletenot: Cancel" '[ $(n deletenot "" jobs) = 2 ]'
 ok "locked: says so, and closes" '[ "$(cat $O/locked/ended)" = 0 ] && [ -s $O/before ] && [ ! -s $O/after ]'
 ok "nobody is left running" '! grep -l "still running" $O/*.txt'
 ok "no memory mistakes" '! grep -l "Sanitizer\|runtime error" $O/*.txt $O/*/app'

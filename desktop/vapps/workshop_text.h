@@ -20,7 +20,8 @@ struct wtext {
 	int nline, line_cap;
 	int w, scale, h, used;         /* laid out for this width and scale; its height; how wide the widest line is */
 };
-/* marks 0: as it is, every byte of it in s. 1: with Claude's marks. 2: all of it is code. px: the size of the letters. */
+/* marks 0: as it is, every byte of it in s. 1: with Claude's marks. 2: all of it is code. Below 0: as 0, and its first -marks bytes are
+   a command, in another colour. px: the size of the letters. */
 void wt_lay(struct wtext *t, struct vk_font *f, const char *text, int marks, int px, int w, int scale);
 void wt_free(struct wtext *t);
 /* With its top left at x, y of c. a .. b: the part that is marked. */

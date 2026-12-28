@@ -2,9 +2,9 @@
 """A stand-in for Claude Code in Workshop's tests: it speaks the same lines (recorded from 2.1.358 on 2026-12-28) and uses the same
 MCP helper, but does what the messages say. Lines that start with @ in a message are done one after the other:
   @say TEXT   @tool NAME JSON   @sh COMMAND   @sleep S   @permit NAME JSON   @background S TEXT   @crash [WORDS]   @rubbish   @limit
-  @signedout   @error TEXT   @quiet (ends the turn)   @slow (writes the next @say in small pieces)
-A message without them is answered with "I read: ..."."""
-import json, os, queue, signal, subprocess, sys, threading, time
+  @length N (how long the conversation is from now on)   @signedout   @error TEXT   @quiet (ends the turn)   @slow (writes the next @say in small pieces)
+A message without them is answered with "I read: ...". Commands (/compact, /clear, /context, /usage, a skill) answer as the real one does."""
+import json, os, queue, signal, subprocess, sys, threading, time, uuid
 
 arg = sys.argv[1:]
 def opt(name):
@@ -47,7 +47,14 @@ inbox = queue.Queue()
 def reader():
     for l in sys.stdin:
         m = json.loads(l)
-        if m["type"] == "control_request":
+        if m["type"] == "control_request" and m["request"]["subtype"] == "initialize":
+            c = lambda n, d, h="", **k: dict({"name": n, "description": d, "argumentHint": h}, **k)
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {"commands": [
+                c("voidix-games", "Make games for Voidix with Unity and Blender", source="user"), c("caveman:caveman-review", "(caveman) Short code review", aliases=["caveman-review"]),
+                c("compact", "Free up context", "<optional instructions>"), c("clear", "Start a new session", "[name]", aliases=["reset", "new"]), c("context", "Show context"),
+                c("code-review", "Review the current diff, or a PR", "[low|medium|high]", aliases=["review"], menuDescription="Review the current diff or a PR for bugs"),
+                c("usage", "Show usage", aliases=["cost"]), c("agents", "(removed) Ask Claude"), c("__inner", "x")]}}})
+        elif m["type"] == "control_request":
             stop.set()
             out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {"still_queued": []}}})
         else: inbox.put(m)
@@ -62,10 +69,12 @@ signal.signal(signal.SIGTERM, lambda *a: os._exit(143))
 def result(sub, bad, text=None):
     out({"type": "result", "subtype": sub, "is_error": bad, "result": text})
 def read(m):
+    global session, file, length
     text = "\n".join(b.get("text", "[picture %d]" % len(b.get("source", {}).get("data", ""))) for b in m["message"]["content"])
     past.append(text)
     json.dump(past, open(file, "w"))
     log.write(json.dumps({"in": session, "read": text}) + "\n")
+    if text.split(" ")[0] in ("/compact", "/clear", "/context", "/usage"): return text      # (it does not say of these that it read them)
     m["isReplay"] = True
     out(m)
     return text
@@ -84,12 +93,40 @@ def limits(status, five=.16, week=.4):
     out({"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": int(time.time()) + int(os.environ.get("X", 2)), "unifiedWindows": {
         "five_hour": {"utilization": five, "resetsAt": int(time.time()) + 9000}, "seven_day": {"utilization": week, "resetsAt": int(time.time()) + 90000}}}})
 
+length = 1000
+def step(): event({"type": "message_start", "message": {"usage": {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": length - 102}}})
+def command(text):
+    global session, file, length, past
+    name = text.split(" ")[0]
+    init = lambda: out({"type": "system", "subtype": "init", "tools": tools})
+    local = lambda t: out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": t}]}, "parent_tool_use_id": None})
+    if name == "/compact":
+        out({"type": "system", "subtype": "status", "status": "compacting"})
+        if stop.wait(float(os.environ.get("COMPACT", .2))): stop.clear(); local("Compaction canceled."); result("error_during_execution", True); return True
+        if not past[:-1]: result("success", False, "Not enough messages to compact."); return True
+        out({"type": "system", "subtype": "status", "status": None, "compact_result": "success"})
+        init()
+        out({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": length, "post_tokens": 1190}})
+        length = 9000
+        out({"type": "user", "message": {"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}, "isReplay": True, "local_command_run": {"command": "compact", "args": ""}})
+    elif name == "/clear":
+        out({"type": "conversation_reset", "new_conversation_id": str(uuid.uuid4()), "trigger": "clear"})
+        session = str(uuid.uuid4()); file = os.path.join(state, session); past = []; length = 1000
+        init()
+    else:
+        init(); local("## Context Usage\n**Tokens:** 9.2k / 1m (1%)\n\n### Estimated usage by category\n| a | b |\n\n### Skills\n| many | more |" if name == "/context" else "Current session: 11% used")
+    result("success", False, "")
+    return True
+
 def turn(text):
+    global length
+    if text.split(" ")[0] in ("/compact", "/clear", "/context", "/usage"): return command(text)
     try:                                                       # (window.sh: what is done after a plain message, or one that starts so)
         for k, v in json.load(open(os.path.join(os.environ["HOME"], "answers.json"))).items():
             if text == k or (k[-1] == "*" and text.startswith(k[:-1])): text = v
     except OSError: pass
     out({"type": "system", "subtype": "init", "tools": tools})
+    step()
     limits("allowed")
     todo = [l[1:] for l in text.split("\n") if l.startswith("@")]
     slow = False
@@ -106,6 +143,7 @@ def turn(text):
         what, _, rest = t.partition(" ")
         if what == "say": say(rest.replace("\\n", "\n"), slow)
         elif what == "slow": slow = True
+        elif what == "length": length = int(rest); step()
         elif what == "sleep":
             if stop.wait(float(rest)): stop.clear(); result("error_during_execution", True); return True
         elif what == "tool":

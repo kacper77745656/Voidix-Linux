@@ -12,6 +12,10 @@
  * permission: Claude Code itself waits for that answer.
  *
  * Nothing starts without the user: a team plan is only a card in the chat until team_start.
+ *
+ * What it costs: every step a Claude takes sends its whole conversation again. What was sent in the last hour is cheap (Anthropic's
+ * cache), after that the conversation is paid for in full once more. So conversations are kept short (LONG_ONE, COMPACT_AT), workers
+ * get no list of skills, and after a long pause a long conversation goes on only when the user says so.
  */
 #ifndef WORKSHOP_H
 #define WORKSHOP_H
@@ -59,11 +63,16 @@ struct wclaude {
 	char *name;                    /* "" for the manager */
 	char *task, *brief, *repo, *dir, *branch;
 	int small, edits;              /* small: Sonnet */
+	char *effort;                  /* how much a worker thinks, "": as its model needs */
 	int state, percent;            /* percent: -1 until it said something */
 	char *now;                     /* what it is doing, in its own words */
 	char *doing;                   /* what it does this moment (a file, a command), while it is busy */
 	char session[37];
+	char *earlier;                 /* the conversations before a /clear, with a space after each */
 	int begun;                     /* the conversation exists: --resume */
+	int cleared;                   /* it was just cleared: there is nothing to go on with until it says something */
+	long tokens;                   /* how long the conversation was at its last step, and when that was (seconds since 1970) */
+	long long used_at;
 	struct wentry **chat;
 	int nchat, chat_cap;
 	int off, away;                 /* the window's: how far its chat is scrolled; not at its end */
@@ -80,6 +89,8 @@ struct wclaude {
 	long long end_by;              /* when an ending process is ended harder (ms), and how hard */
 	int hard;
 	char *report;
+	char *command, *running;       /* a command (/compact) that waits for the end of the turn; the one it is carrying out */
+	int answered;                  /* something in the chat says what came of it */
 	struct wentry *live;           /* the text it is writing */
 	struct wbuf inq, line;         /* to be written; a line that is not whole yet */
 	struct wbuf sent, held;        /* what it was sent and has not read; what it is told when its turn is over */
@@ -95,6 +106,9 @@ struct wjob {
 	int n, cap;
 };
 
+/* A command of Claude Code: "compact", what the user reads about it, "[what to keep]". */
+struct wcommand { char *name, *also, *about, *hint; int own; };       /* also: " its other names ". own: always in the list; else when its first letters are typed */
+
 struct wusage { int known, five, week; long long five_at, week_at; int full; long long full_until; };
 
 struct wteam {
@@ -105,6 +119,8 @@ struct wteam {
 	long long go_on_at;            /* "Continue then" was pressed: seconds since 1970, else 0 */
 	int no_claude;                 /* Claude Code is not here */
 	int signed_out;                /* it is, but nobody is signed in to it */
+	struct wcommand *commands;     /* what the manager's Claude Code knows, the most useful first */
+	int ncommands;
 	void (*changed)(void);         /* something to show changed */
 	void (*forget)(void *look);    /* frees wentry.look */
 };
@@ -124,10 +140,20 @@ void team_answer(int entry, int option);
 void team_permit(int entry, int yes);
 void team_interrupt(void);                             /* the manager's turn */
 void team_go_on(void);                                 /* everybody whose turn was cut short */
+void team_shorten(void);                               /* the same, with long conversations shortened first; nobody was cut short: the manager's */
+long team_long(void);                                  /* the tokens of a conversation that is long and must be paid for in full to go on; 0: none */
+void team_ask_commands(void);                          /* fills team.commands, if nobody did yet */
+/* Does the text begin like a command ("/compact" and then nothing or a space)? How long that is with its /, or 0. "/home/x" does not. */
+int team_command_len(const char *text);
+const struct wcommand *team_command(const char *text); /* the one it calls, or NULL */
 void team_go_on_later(void);                           /* the same when the plan has room again */
 void team_new_job(void);
 int team_switch(const char *id);
 void team_close(void);                                 /* everybody ends; closing becomes 2 */
+/* Deletes a job: its chat, its conversations, and its copies of code. A copy with work that is nowhere else stays; how many do, and in
+   which folder (free it), is what team_stays says before. The open job ends first, and an empty one takes its place. */
+void team_delete(const char *id);
+int team_stays(const char *id, char **folder);
 
 int team_busy(void);                                   /* how many are working */
 int team_cut(void);                                    /* how many were cut short */

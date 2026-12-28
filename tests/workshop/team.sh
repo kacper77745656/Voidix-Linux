@@ -107,6 +107,57 @@ t_no_conversation() { d "say:x" "until:I read: x" "until:manager waiting"; rm $H
 t_picture() { d "picture:See" "until:claude/0 I read: [picture 8]" "until:See" ; }
 t_wrong_repo() { d "say:$(plan '@say x' '@say y')" until:plan/0 "until:manager waiting" "say:@sh mv $H/repo $H/gone" "until:tools/0 Ran 1" "until:manager waiting" start "until:one problem" "until:one has a problem: its copy of the code could not be made" ; }
 
+# Commands, saving, deleting (2026-12-28).
+t_command() { d "say:Hello" "until:I read: Hello" "until:manager waiting" "say:/compact keep the names" "until:user/0 /compact keep the names" "until:note/0 The conversation was shortened from 1k to 1k tokens" "until:manager waiting" "say:/context" "until:claude/0 ## Context Usage" "until:usage by category" "not:### Skills" "until:manager waiting" \
+	"until:busy 0" "say:Next" "until:I read: Next" "until:manager waiting" "until:job Hello" && [ $(said '"read": "/compact keep the names"') = 1 ] && [ $(said '"start"') = 1 ] ; }
+t_command_waits() { d "say:@say Now
+@sleep 1
+@say Then" "until:claude/0 Now" "say:/context" sleep:200 "not:Context Usage" "until:claude/0 Then" "until:claude/0 ## Context Usage" "until:manager waiting" "until:busy 0" ; }
+t_command_news() {   # what the manager is to be told does not go along with a command: that would make it a plain message
+	d "say:$(plan '@sleep 0.5\n@tool done {"report":"x1"}' '@sleep 0.5\n@tool done {"report":"x2"}')" until:plan/0 "until:manager waiting" start "say:/usage" "until:Current session: 11% used" "until:one done" "until:two done" "until:manager waiting" && [ $(said '"read": "/usage"') = 1 ] && [ $(said 'The user pressed Start') = 1 ] ; }
+t_command_empty() { d "say:/compact" "until:note/0 Not enough messages to compact." "until:manager waiting" "say:Real work" "until:I read: Real work" "until:job Real work" ; }
+t_command_stop() { COMPACT=9 d "say:Hello" "until:I read: Hello" "until:manager waiting" "say:/compact" sleep:300 "until:busy" stop "until:Compaction canceled." "until:note/0 You stopped it" "until:cut 0" "say:Next" "until:I read: Next" ; }
+t_command_closed() { COMPACT=9 d "say:Hello" "until:I read: Hello" "until:manager waiting" "say:/compact" sleep:300 close ; d "until:/compact did not finish" "until:cut 0" sleep:400 "until:busy 0" && [ $(said '"start"') = 1 ] ; }
+t_commands() { d commands "until:commands 7 compact* clear* context* usage* voidix-games* caveman-review code-review" "until:busy 0" "say:/voidix-games a small one" "until:I read: /voidix-games a small one" "until:manager waiting" "say:/home/x is a folder" "until:I read: /home/x is a folder" && [ $(said '"start"') = 1 ] ; }
+t_clear() { d "say:Hello" "until:I read: Hello" "until:manager waiting" "say:/clear" "until:note/0 The conversation was cleared" "until:manager waiting" && d "say:Again" "until:I read: Again" "until:manager waiting" && [ $(said '"resume": false') = 2 ] &&
+	d "say:Third" "until:I read: Third" && [ $(said '"resume": true') = 1 ] && [ $(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["who"][0]["earlier"].split()))' $H/ws/jobs/*/job.json) = 2 ] ; }
+t_pause() {   # after a long pause a long conversation goes on only when the user says so, a short one by itself
+	d "say:@length 90000
+@say begun
+@sleep 30" "until:claude/0 begun" age:4000 close; d "until:long 90000" "until:cut 1" sleep:500 "until:busy 0" && [ $(said '"start"') = 1 ] && d go "until:I read: [Workshop] You were interrupted" "until:long 0" ; }
+t_pause_short() { d "say:@length 9000
+@say begun
+@sleep 30" "until:claude/0 begun" age:4000 close; d "until:I read: [Workshop] You were interrupted" "until:long 0" ; }
+t_no_pause() { d "say:@length 90000
+@say begun
+@sleep 30" "until:claude/0 begun" close; d "until:I read: [Workshop] You were interrupted" ; }
+t_shorten() { d "say:$(plan '@length 90000\n@say begun\n@sleep 30' '@say begun\n@sleep 30')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:two> claude/0 begun" "until:manager waiting" age:4000 close; d "until:long 90000" "until:cut 2" sleep:300 "until:busy 0" shorten \
+	"until:one> note/0 The conversation was shortened" "until:one> claude/0 I read: [Workshop] You were interrupted" "until:two> claude/0 I read: [Workshop] You were interrupted" "until:long 0" && [ $(said '"read": "/compact"') = 1 ] ; }
+t_shorten_idle() { d "say:@length 90000
+@say Over" "until:claude/0 Over" "until:manager waiting" "until:long 0" age:4000 "until:long 90000" shorten "until:note/0 The conversation was shortened from 90k to 1k tokens" "until:long 0" "until:busy 0" ; }
+t_effort() { d "say:$(plan x y | sed 's/"name": "two"/"effort": "low", &/')" until:plan/0 "until:manager waiting" start "until:one problem" "until:two problem" && log <<-'P'
+	import json, sys
+	s = [x for x in map(json.loads, open(sys.argv[1])) if "start" in x]
+	a = lambda x, o: x["args"][x["args"].index(o) + 1] if o in x["args"] else None
+	who = {x["cwd"].rsplit("/", 1)[1]: x for x in s}
+	assert a(who["one"], "--effort") == "high" and a(who["two"], "--effort") == "low", who
+	assert "Skill" not in a(who["one"], "--tools") and all(a(x, "--autocompact") == "200000" for x in s)
+	m = next(x for x in s if x not in (who["one"], who["two"]))
+	assert "Skill" in a(m, "--tools") and a(m, "--effort") is None
+	P
+}
+talks() { mkdir -p $H/.claude/projects/-x $H/.claude/file-history; for i in $(ls $H/fake-sessions | grep -) 11111111-2222-3333-4444-555555555555; do echo x > $H/.claude/projects/-x/$i.jsonl; mkdir -p $H/.claude/projects/-x/$i/a $H/.claude/file-history/$i; done; }
+left() { ls $H/.claude/projects/-x $H/.claude/file-history | grep -c -- -; }
+t_delete() {   # another job than the open one: with its conversations (also the one before /clear), and nothing else
+	d "say:First job" "until:I read: First" "until:manager waiting" "say:/clear" "until:was cleared" "until:manager waiting" "say:More" "until:I read: More" "until:manager waiting" sleep:1100 new "until:job New job" "say:Second job" "until:I read: Second" "until:manager waiting" || return 1
+	talks; local a=$(left); d "until:job Second job" delete:1 "until:job Second job" "until:claude/0 I read: Second job" && [ $(ls $H/ws/jobs | wc -l) = 1 ] && [ $a = 14 ] && [ $(left) = 8 ] && [ -e $H/.claude/projects/-x/11111111-2222-3333-4444-555555555555/a ] ; }
+t_delete_open() { d "say:$(plan '@say begun\n@sleep 30' '@say begun\n@sleep 30')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:two> claude/0 begun" stays:0 delete:0 "until:job New job" "not:begun" "until:busy 0" sleep:200 && [ -z "$(ls $H/ws/jobs)" ] && grep -q "^stays 0" $O &&
+	[ -z "$(ls $H/work)" ] && [ "$(git -C $H/repo worktree list | wc -l)" = 1 ] && [ -z "$(git -C $H/repo branch --list 'workshop/*')" ] && ! pgrep -f "$H/ws" ; }
+t_delete_stays() {   # work that is nowhere else stays: a commit that is not merged, and a file that is not committed
+	d "say:$(plan '@sh echo b > b; git add b; git commit -qm b\n@tool done {"report":"b"}' '@sh echo c > c\n@tool done {"report":"x"}')" until:plan/0 "until:manager waiting" start "until:one done 100%  pid no" "until:two done 100%  pid no" "until:manager waiting" "until:busy 0" stays:0 delete:0 "until:job New job" sleep:100 &&
+	grep -q "^stays 2 $H/work/" $O && [ -z "$(ls $H/ws/jobs)" ] && [ -e $H/work/*/one/b ] && [ -e $H/work/*/two/c ] && [ -n "$(git -C $H/repo branch --list 'workshop/*/one')" ] ; }
+t_delete_close() { d "say:$(plan '@say begun\n@sleep 30' '@say begun\n@sleep 30')" until:plan/0 "until:manager waiting" start "until:one> claude/0 begun" "until:two> claude/0 begun" delete:0 close && [ -z "$(ls $H/ws/jobs)" ] ; }
+
 all=$(sed -n 's/^t_\([a-z_]*\)().*/\1/p' "$0")
 for t in ${@:-$all}; do ( check $t ) > $T/$t.txt 2>&1 & done
 wait

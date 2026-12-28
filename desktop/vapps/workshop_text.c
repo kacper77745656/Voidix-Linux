@@ -471,9 +471,10 @@ void wt_lay(struct wtext *t, struct vk_font *f, const char *text, int marks, int
 			code_line(&l, p, e ? (int)(e - p) : (int)strlen(p), (p == text ? L_FIRST : 0) | (e ? 0 : L_LAST), 12 * scale, w - 12 * scale);
 		}
 		l.y += 8 * scale;
-	} else if (marks) marks_text(&l, text, (int)strlen(text), px);
+	} else if (marks > 0) marks_text(&l, text, (int)strlen(text), px);
 	else {
-		span(&l, text, (int)strlen(text), 0);
+		span(&l, text, -marks, T_LINK);
+		span(&l, text - marks, (int)strlen(text) + marks, 0);
 		flow(&l, 0, px, px * 150 / 100, 0, w, 0, 1);
 	}
 	t->h = l.y;

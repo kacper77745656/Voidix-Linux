@@ -15,6 +15,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -41,6 +42,10 @@
 #define LINE_MAX_BYTES (64u << 20)
 #define ENOUGH_MB 1500                         /* a worker starts only if this much memory is left with it */
 #define WORKER_MB 450
+#define COMPACT_AT "200000"                    /* tokens: Claude Code shortens a conversation by itself when it gets this long (its own idea is 400000) */
+#define LONG_ONE 40000                         /* a conversation this long is worth asking about ... */
+#define CACHE_S 3300                           /* ... when Anthropic's cache, which keeps it for an hour, has forgotten it */
+#define SKILL_LIST "6000"                      /* letters for the list of skills in the manager's conversation: all names, few descriptions */
 
 struct wteam team;
 
@@ -54,6 +59,7 @@ static int listen_fd = -1, kill_timer = -1, late_timer = -1, lock_fd = -1;
 static int wake_fd = -1, polling;               /* an eventfd that makes team_poll come; it is in it */
 static int dirty, shown;                       /* job.json is to be written; the window has something new */
 static char *home_dir, *work_dir, *claude, *me, *sock_path;
+static char *gone;                             /* the open job is to be deleted when everybody has ended */
 static char *after;                            /* the job to open when everybody has ended; NULL: none, the app ends */
 
 enum { K_OUT = 1, K_IN, K_PID, K_PREP, K_LISTEN, K_CONN, K_KILL, K_LATE, K_WAKE };
@@ -62,6 +68,8 @@ static struct wclaude *manager(void) { return team.job->who[0]; }
 static void start(struct wclaude *c);
 static void start_next(void);
 static void flush_held(struct wclaude *c);
+static void drop_conn(struct conn *k);
+static void close_all(void);
 
 /* ---- small things ---- */
 
@@ -142,7 +150,18 @@ static void new_session(struct wclaude *c)
 	h[12] = '4';
 	h[16] = "89ab"[(h[16] >= 'a' ? h[16] - 'a' + 10 : h[16] - '0') & 3];
 	snprintf(c->session, sizeof c->session, "%.8s-%.4s-%.4s-%.4s-%.12s", h, h + 8, h + 12, h + 16, h + 20);
-	c->begun = 0;
+	c->begun = c->cleared = 0;
+	c->tokens = 0;
+}
+/* It talks in another conversation from now on. The old number is kept: a deleted job takes all its conversations along. */
+static void other_session(struct wclaude *c, const char *id)
+{
+	char *e = join("%s%s ", c->earlier, c->session);
+	free(c->earlier);
+	c->earlier = e;
+	if (id) snprintf(c->session, sizeof c->session, "%s", id);
+	else new_session(c);
+	keep();
 }
 
 static long memory_mb(void)
@@ -246,9 +265,10 @@ static void save(void)
 		if (c->unread && c->sent.n && (c->begun || !c->name[0])) wb_f(&told, "%s%s", c->sent.p, c->held.n ? "\n\n" : "");
 		if (c->held.n) wb_add(&told, c->held.p, c->held.n);
 		wb_f(&b, "%s\n{\"name\":%q,\"task\":%q,\"brief\":%q,\"repo\":%q,\"dir\":%q,\"branch\":%q,\"small\":%d,\"edits\":%d,\"state\":%d,\"percent\":%d,"
-		     "\"now\":%q,\"session\":%q,\"begun\":%d,\"cut\":%d,\"asked\":%d,\"done\":%d,\"held\":%q,\"wake\":%d,\"report\":%q}", i ? "," : "", c->name, c->task,
+		     "\"now\":%q,\"session\":%q,\"begun\":%d,\"cut\":%d,\"asked\":%d,\"done\":%d,\"held\":%q,\"wake\":%d,\"report\":%q,"
+		     "\"effort\":%q,\"earlier\":%q,\"tokens\":%l,\"used_at\":%l}", i ? "," : "", c->name, c->task,
 		     c->brief, c->repo, c->dir, c->branch, c->small, c->edits, c->state, c->percent, c->now, c->session, c->begun,
-		     c->cut || c->busy || c->unread, c->asked, c->told_done, told.p ? told.p : "", c->held_wake || c->unread, c->report);
+		     c->cut || (c->busy && !c->running) || c->unread, c->asked, c->told_done, told.p ? told.p : "", c->held_wake || c->unread, c->report, c->effort, c->earlier, (long long)c->tokens, c->used_at);
 		wb_free(&told);
 	}
 	wb_f(&b, "\n]}\n");
@@ -264,7 +284,7 @@ static struct wclaude *add_claude(const char *name)
 	struct wjob *j = team.job;
 	j->who = must(vk_grow(j->who, &j->cap, j->n + 1, sizeof *j->who));
 	struct wclaude *c = must(calloc(1, sizeof *c));
-	char **text[] = { &c->task, &c->brief, &c->repo, &c->dir, &c->branch, &c->now, &c->doing, &c->report };
+	char **text[] = { &c->task, &c->brief, &c->repo, &c->dir, &c->branch, &c->now, &c->doing, &c->report, &c->effort, &c->earlier };
 	for (size_t i = 0; i < sizeof text / sizeof *text; i++) *text[i] = copy("");
 	c->name = copy(name);
 	c->percent = -1;
@@ -283,6 +303,7 @@ static void free_job(void)
 		struct wclaude *c = j->who[i];
 		for (int k = 0; k < c->nchat; k++) free_entry(c->chat[k]);
 		free(c->chat); free(c->name); free(c->task); free(c->brief); free(c->repo); free(c->dir); free(c->branch); free(c->now); free(c->doing); free(c->report);
+		free(c->effort); free(c->earlier); free(c->command); free(c->running);
 		wb_free(&c->inq); wb_free(&c->line); wb_free(&c->held); wb_free(&c->sent);
 		free(c);
 	}
@@ -327,7 +348,12 @@ static void load(const char *id)
 		set(&c->branch, wj_str(w, "branch")); set(&c->now, wj_str(w, "now")); set(&c->report, wj_str(w, "report"));
 		c->small = (int)wj_num(w, "small", 0); c->edits = (int)wj_num(w, "edits", 0);
 		c->state = (int)wj_num(w, "state", WM_PROBLEM); c->percent = (int)wj_num(w, "percent", -1);
-		if (strlen(wj_str(w, "session")) == 36) { strcpy(c->session, wj_str(w, "session")); c->begun = (int)wj_num(w, "begun", 0); }
+		set(&c->effort, wj_str(w, "effort")); set(&c->earlier, wj_str(w, "earlier"));
+		if (strlen(wj_str(w, "session")) == 36) {
+			strcpy(c->session, wj_str(w, "session"));
+			if (!(c->begun = (int)wj_num(w, "begun", 0))) other_session(c, NULL);     /* (cleared: Claude Code may know this number, with nothing in it) */
+			else { c->tokens = (long)wj_num(w, "tokens", 0); c->used_at = (long long)wj_num(w, "used_at", 0); }
+		}
 		c->cut = (int)wj_num(w, "cut", 0); c->asked = (int)wj_num(w, "asked", 0); c->told_done = (int)wj_num(w, "done", 0);
 		c->held_wake = (int)wj_num(w, "wake", 0);
 		const char *held = wj_str(w, "held");
@@ -451,6 +477,7 @@ static char **make_env(const struct wclaude *c)
 	e[k++] = copy("MCP_TOOL_TIMEOUT=2000000000");                       /* a permission waits until the user is back */
 	e[k++] = copy("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=2000000000");
 	if (c->name[0]) e[k++] = copy("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1");  /* only the manager writes memory */
+	else if (!getenv("SLASH_COMMAND_TOOL_CHAR_BUDGET")) e[k++] = copy("SLASH_COMMAND_TOOL_CHAR_BUDGET=" SKILL_LIST);
 	return e;
 }
 static void free_list(char **v) { for (int i = 0; v[i]; i++) free(v[i]); free(v); }
@@ -503,8 +530,20 @@ static char *last_words(const struct wclaude *c)
 
 static int pidfd_for(int pid) { return (int)syscall(SYS_pidfd_open, pid, 0); }
 
+/* Not the user's own setting, which is for talking to one Claude and may be much more than a part of a job needs. */
+static const char *effort(const struct wclaude *c)
+{
+	static const char *const all[] = { "low", "medium", "high", "xhigh" };
+	for (int i = 0; i < 4; i++) if (!strcmp(c->effort, all[i])) return all[i];
+	return c->small ? "medium" : "high";
+}
+
+/* The first thing the manager's Claude Code is told: to say which commands it knows. No model hears of it. */
+#define COMMANDS "{\"type\":\"control_request\",\"request_id\":\"commands\",\"request\":{\"subtype\":\"initialize\"}}\n"
+
 static void start_claude(struct wclaude *c)
 {
+	if (c->cleared) other_session(c, NULL);
 	make_dirs(team.job->folder);
 	char *tools = join("%s/tools-%s.json", team.job->folder, c->name[0] ? c->name : "manager"), *text = worker_text(c), *title = join("Workshop: %s", c->name[0] ? c->name : team.job->title);
 	struct wbuf b = { 0 };
@@ -514,11 +553,13 @@ static void start_claude(struct wclaude *c)
 	int in[2] = { -1, -1 }, out[2] = { -1, -1 };
 	if (ok) ok = !pipe2(in, O_CLOEXEC) && !pipe2(out, O_CLOEXEC);
 	if (ok) {
-		char *may = c->name[0] && !c->edits ? "Bash,Read,WebSearch,WebFetch,Skill,ToolSearch,Monitor,TaskStop" : "Bash,Read,Edit,Write,NotebookEdit,WebSearch,WebFetch,Skill,ToolSearch,Monitor,TaskStop";
+		/* No skills for workers: the list of them would be half of what a new Claude reads, and it is sent again with every step. */
+		#define TOOLS "WebSearch,WebFetch,ToolSearch,Monitor,TaskStop"
+		char *may = !c->name[0] ? "Bash,Read,Edit,Write,NotebookEdit,Skill," TOOLS : c->edits ? "Bash,Read,Edit,Write,NotebookEdit," TOOLS : "Bash,Read," TOOLS;
 		char *argv[] = { claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--verbose",
 			"--permission-mode", "auto", "--permission-prompt-tool", "mcp__workshop__permission", "--strict-mcp-config", "--mcp-config", tools,
 			"--tools", may, "--model", c->small ? SMALL : BIG, "--append-system-prompt", text, "--name", title,
-			c->begun ? "--resume" : "--session-id", c->session, NULL };
+			"--autocompact", COMPACT_AT, c->begun ? "--resume" : "--session-id", c->session, c->name[0] ? "--effort" : NULL, (char *)effort(c), NULL };
 		char **env = make_env(c);
 		int err = err_file(c);
 		c->pid = run(argv, env, c->dir, in[0], out[1], err, c->name[0] != 0);
@@ -542,6 +583,7 @@ static void start_claude(struct wclaude *c)
 		c->end_by = 0;
 		watch(c->out, K_OUT, c, EPOLLIN);
 		watch(c->pidfd, K_PID, c, EPOLLIN);
+		if (!c->name[0] && write(c->in, COMMANDS, sizeof COMMANDS - 1) < 0) { }
 		if (c->inq.n) watch(c->in, K_IN, c, EPOLLOUT);
 	}
 	free(tools); free(text); free(title);
@@ -600,12 +642,13 @@ static void unread(struct wclaude *c, const char *text)
 	wb_add(&c->sent, text, strlen(text));
 }
 
-static void send_text(struct wclaude *c, const char *text, const struct wpicture *pic, int npic)
+/* A message to c: news, pictures and a text (NULL: none), in this order. */
+static void message(struct wclaude *c, const char *news, const char *text, const struct wpicture *pic, int npic)
 {
 	struct wbuf b = { 0 };
 	int some = 0;
 	wb_f(&b, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[");
-	if (c->held.n) { wb_f(&b, "{\"type\":\"text\",\"text\":%q}", c->held.p); some = 1; }
+	if (news) { wb_f(&b, "{\"type\":\"text\",\"text\":%q}", news); some = 1; }
 	for (int i = 0; i < npic; i++, some = 1) {
 		wb_f(&b, "%s{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"", some ? "," : "");
 		base64(&b, pic[i].png, pic[i].n);
@@ -613,12 +656,35 @@ static void send_text(struct wclaude *c, const char *text, const struct wpicture
 	}
 	if (text && text[0]) wb_f(&b, "%s{\"type\":\"text\",\"text\":%q}", some ? "," : "", text);
 	wb_f(&b, "]}}\n");
+	if (!b.bad) wb_add(&c->inq, b.p, b.n);
+	wb_free(&b);
+}
+
+/* A command goes alone: Claude Code only knows it at the start of a message. It is not among the unread ones, because Claude Code does
+   not say of every command that it read it; its turn ends like any other. */
+static void run_command(struct wclaude *c, const char *text, const struct wpicture *pic, int npic)
+{
+	char *t = copy(text);                                            /* (text may be c->command) */
+	message(c, NULL, t, pic, npic);
+	free(c->running);
+	c->running = t;
+	free(c->doing);
+	c->doing = join("Running %.*s", team_command_len(t), t);
+	c->answered = 0;
+	c->busy = 1;
+	c->state = WM_WORKING;
+	keep();
+	if (c->pid) write_in(c);
+	else start(c);
+}
+
+static void send_text(struct wclaude *c, const char *text, const struct wpicture *pic, int npic)
+{
+	message(c, c->held.n ? c->held.p : NULL, text, pic, npic);
 	if (c->held.n) unread(c, c->held.p);
 	if (text && text[0]) unread(c, text);
 	wb_free(&c->held);
 	c->held_wake = 0;
-	if (!b.bad) wb_add(&c->inq, b.p, b.n);
-	wb_free(&b);
 	c->unread++;
 	c->busy = 1;
 	c->cut = 0;
@@ -647,8 +713,15 @@ static void hold(struct wclaude *c, int wake, const char *fmt, ...)
 }
 static void flush_held(struct wclaude *c)
 {
-	if (!c->held_wake || !c->held.n || c->busy || c->ending || c->prep || c->cut || team.closing || c->state == WM_QUEUED) return;
-	send_text(c, NULL, NULL, 0);
+	if (c->busy || c->ending || c->prep || team.closing || c->state == WM_QUEUED) return;
+	if (c->command) {
+		char *t = c->command;
+		c->command = NULL;
+		run_command(c, t, NULL, 0);
+		free(t);
+		return;
+	}
+	if (!c->cut && c->held_wake && c->held.n) send_text(c, NULL, NULL, 0);
 }
 /* The same, but at once, also in the middle of its turn. */
 static void tell(struct wclaude *c, const char *text)
@@ -674,6 +747,74 @@ static void carry_on(struct wclaude *c)
 	if (c->name[0] && !c->begun) first_words(c);
 	else send_text(c, CARRY_ON, NULL, 0);
 }
+
+/* ---- commands ---- */
+
+int team_command_len(const char *t)
+{
+	size_t n = t[0] == '/' ? strspn(t + 1, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:-") : 0;
+	return n && n < 100 && (!t[n + 1] || t[n + 1] == ' ' || t[n + 1] == '\n') ? (int)n + 1 : 0;
+}
+const struct wcommand *team_command(const char *text)
+{
+	int n = team_command_len(text) - 1;
+	char also[104];
+	if (n < 0) return NULL;
+	snprintf(also, sizeof also, " %.*s ", n, text + 1);
+	for (int i = 0; i < team.ncommands; i++) {
+		const struct wcommand *k = &team.commands[i];
+		if ((!strncmp(k->name, text + 1, (size_t)n) && !k->name[n]) || strstr(k->also, also)) return k;
+	}
+	return NULL;
+}
+
+static void forget_commands(void)
+{
+	for (int i = 0; i < team.ncommands; i++) { struct wcommand *k = &team.commands[i]; free(k->name); free(k->also); free(k->about); free(k->hint); }
+	free(team.commands);
+	team.commands = NULL;
+	team.ncommands = 0;
+}
+/* The list Claude Code gave, or NULL: only what every Claude Code has. */
+static void take_commands(const struct wj *list)
+{
+	static const char *const ours[][3] = {
+		{ "compact", "Shorten this conversation, so every step uses less of your plan", "[what to keep]" },
+		{ "clear", "Forget this conversation and begin with an empty one", "" },
+		{ "context", "Show how long this conversation is", "" },
+		{ "usage", "Show how much of your plan is used", "" } };
+	enum { OURS = sizeof ours / sizeof *ours };
+	int n = OURS + wj_count(list);
+	struct wcommand *k = must(calloc((size_t)n, sizeof *k));
+	forget_commands();
+	for (n = 0; n < OURS; n++) k[n] = (struct wcommand){ copy(ours[n][0]), copy(""), copy(ours[n][1]), copy(ours[n][2]), 1 };
+	for (const struct wj *c = list ? list->child : NULL; c; c = c->next) {
+		const char *name = wj_str(c, "name"), *about = wj_str(c, wj_str(c, "menuDescription")[0] ? "menuDescription" : "description"), *part = strchr(name, ':');
+		const struct wj *a = wj_get(c, "aliases");
+		struct wbuf also = { 0 };
+		if (!name[0] || name[0] == '_' || !strncmp(about, "(removed)", 9) || !strncmp(about, "Renamed to", 10)) continue;
+		for (a = a ? a->child : NULL; a; a = a->next) {
+			if (part && !strcmp(a->str, part + 1)) { wb_f(&also, " %s ", name); name = part + 1; part = NULL; }      /* the short name does */
+			else wb_f(&also, " %s ", a->str);
+		}
+		int i = 0;
+		while (i < OURS && strcmp(name, k[i].name)) i++;
+		if (i < OURS) { free(k[i].also); k[i].also = also.p ? also.p : copy(""); continue; }
+		k[n++] = (struct wcommand){ copy(name), also.p ? also.p : copy(""), copy(about), copy(wj_str(c, "argumentHint")), wj_is(c, "source", "user") || wj_is(c, "source", "project") };
+	}
+	team.commands = k;
+	team.ncommands = n;
+	show();
+}
+void team_ask_commands(void)
+{
+	static int asked;
+	if (asked || team.closing || team.no_claude) return;
+	asked = 1;
+	start(manager());                                                /* (it says them when it starts, and then waits for the first message) */
+}
+
+/* ---- */
 
 /* Workers that wait for memory start when there is some. The first one always may. */
 static void start_next(void)
@@ -769,6 +910,20 @@ static void usage(const struct wj *i)
 	show();
 }
 
+static const char *thousands(long n, char *b, size_t size) { snprintf(b, size, n < 1000 ? "%ld" : "%ldk", n < 1000 ? n : (n + 500) / 1000); return b; }
+
+/* A command is over. Most say something themselves. */
+static void command_over(struct wclaude *c, const struct wj *r)
+{
+	const char *said = wj_str(r, "result");
+	int bad = wj_true(r, "is_error"), n = team_command_len(c->running);
+	if (bad && !said[0]) note(c, WE_TROUBLE, "%.*s did not work", n, c->running);
+	else if (said[0] && (bad || !c->answered)) note(c, bad ? WE_TROUBLE : WE_NOTE, "%s", said);
+	free(c->running);
+	c->running = NULL;
+	if (!c->name[0] && !c->busy) c->state = WM_WAITING;
+}
+
 static void turn_over(struct wclaude *c, const struct wj *r)
 {
 	close_entry(c);
@@ -776,8 +931,15 @@ static void turn_over(struct wclaude *c, const struct wj *r)
 	log_chat(c, 0);
 	set(&c->doing, "");
 	keep();
+	if (c->running && !c->ending && !c->interrupted) {
+		command_over(c, r);
+		flush_held(c);
+		return;
+	}
+	free(c->running);
+	c->running = NULL;
 	if (c->busy || c->ending) return;
-	if (c->interrupted) { c->interrupted = 0; c->state = WM_WAITING; note(c, WE_NOTE, "You stopped it"); return; }
+	if (c->interrupted) { c->interrupted = 0; c->state = WM_WAITING; note(c, WE_NOTE, "You stopped it"); if (c->command) flush_held(c); return; }
 	if (wj_true(r, "is_error")) {
 		c->cut = 1;
 		if (team.usage.full) return;
@@ -815,12 +977,42 @@ static void line_from(struct wclaude *c, const char *p, size_t n)
 	int own = !in || in->type != WJ_STRING;                          /* else it is from a Claude inside this one */
 	if (!strcmp(type, "system")) {
 		if (!strcmp(sub, "init")) {
-			if (!c->begun) { c->begun = 1; keep(); }
+			if (strlen(wj_str(j, "session_id")) == 36 && strcmp(wj_str(j, "session_id"), c->session)) other_session(c, wj_str(j, "session_id"));
+			if (!c->begun && !c->cleared) { c->begun = 1; keep(); }
 			if (!c->busy && !c->ending) { c->busy = 1; c->state = WM_WORKING; show(); }      /* a command in the background is done */
 		} else if (!strcmp(sub, "background_tasks_changed")) c->tasks = wj_count(wj_get(j, "tasks"));
+		else if (!strcmp(sub, "status") && wj_is(j, "status", "compacting")) { set(&c->doing, "Shortening the conversation"); show(); }
+		else if (!strcmp(sub, "compact_boundary")) {
+			const struct wj *m = wj_get(j, "compact_metadata");
+			long from = (long)wj_num(m, "pre_tokens", 0), to = (long)wj_num(m, "post_tokens", 0);
+			char a[24], b[24];
+			set(&c->doing, "");
+			if (from && to) note(c, WE_NOTE, "The conversation was shortened from %s to %s tokens", thousands(from, a, sizeof a), thousands(to, b, sizeof b));
+			else note(c, WE_NOTE, "The conversation was shortened");
+			c->tokens = to;
+			c->answered = 1;
+			keep();
+		}
+	} else if (!strcmp(type, "conversation_reset")) {                /* /clear */
+		c->cleared = c->answered = 1;
+		c->begun = 0;
+		c->tokens = 0;
+		note(c, WE_NOTE, "The conversation was cleared. The manager does not know what is above any more");
+		if (team.job->n > 1) hold(c, 0, "[Workshop] The user cleared this conversation. There is a team at work or done from before: team_status tells who and where.");
+		keep();
+	} else if (!strcmp(type, "control_response")) {
+		const struct wj *a = wj_get(j, "response");
+		if (wj_is(a, "request_id", "commands") && wj_get(wj_get(a, "response"), "commands")) take_commands(wj_get(wj_get(a, "response"), "commands"));
 	} else if (!strcmp(type, "stream_event") && own) {
 		const struct wj *e = wj_get(j, "event");
-		if (wj_is(e, "type", "content_block_start") && wj_is(wj_get(e, "content_block"), "type", "text")) {
+		if (wj_is(e, "type", "message_start")) {                 /* a step: what it sent is the whole conversation */
+			const struct wj *u = wj_get(wj_get(e, "message"), "usage");
+			long all = (long)(wj_num(u, "input_tokens", 0) + wj_num(u, "cache_creation_input_tokens", 0) + wj_num(u, "cache_read_input_tokens", 0));
+			if (all) c->tokens = all;
+			c->used_at = (long long)time(NULL);
+			if (c->cleared) { c->cleared = 0; c->begun = 1; keep(); }
+			if (c->running) { free(c->running); c->running = NULL; set(&c->doing, ""); }     /* a skill: from here it is a turn like others, that can be carried on */
+		} else if (wj_is(e, "type", "content_block_start") && wj_is(wj_get(e, "content_block"), "type", "text")) {
 			close_entry(c);
 			c->live = add_entry(c, WE_CLAUDE, "", "");
 			c->live->open = 1;
@@ -833,11 +1025,16 @@ static void line_from(struct wclaude *c, const char *p, size_t n)
 			if (wj_is(b, "type", "text")) {
 				struct wentry *e = c->live ? c->live : add_entry(c, WE_CLAUDE, "", "");
 				if (strcmp(e->text, wj_str(b, "text"))) { set(&e->text, wj_str(b, "text")); e->changed++; show(); }
+				if (c->running && !strncmp(c->running, "/context", 8)) {      /* its first table says it; the others name every skill and tool */
+					char *t = strstr(e->text, "\n### ");
+					if (t && (t = strstr(t + 1, "\n### "))) *t = 0;
+				}
 				c->live = e;
 				close_entry(c);
+				c->answered = 1;
 			} else if (wj_is(b, "type", "tool_use")) did(c, b);
 		}
-	} else if (!strcmp(type, "user") && wj_true(j, "isReplay")) { if (c->unread && !--c->unread) wb_free(&c->sent); }
+	} else if (!strcmp(type, "user") && wj_true(j, "isReplay") && !wj_get(j, "local_command_run")) { if (c->unread && !--c->unread) wb_free(&c->sent); }
 	else if (!strcmp(type, "rate_limit_event")) usage(wj_get(j, "rate_limit_info"));
 	else if (!strcmp(type, "result")) turn_over(c, j);
 	wj_free(j);
@@ -883,6 +1080,14 @@ static void ended(struct wclaude *c, int status)
 {
 	while (read_out(c) == 2);
 	int told = c->ending, was_busy = c->busy || c->unread || (told && c->was_busy);
+	if (c->running || (team.closing && c->command)) {                /* there is nothing to carry on with: it is given again, or not */
+		const char *t = c->running ? c->running : c->command;
+		note(c, WE_NOTE, "%.*s did not finish", team_command_len(t), t);
+		if (c->running && !c->unread) was_busy = 0;
+		if (!c->name[0]) c->state = WM_WAITING;
+		free(c->running); free(c->command);
+		c->running = c->command = NULL;
+	}
 	close_fd(&c->in); close_fd(&c->out); close_fd(&c->pidfd);
 	wb_free(&c->line); wb_free(&c->inq);
 	if (c->unread && c->sent.n && (c->begun || !c->name[0])) {       /* it never read these: they come first next time */
@@ -906,7 +1111,7 @@ static void ended(struct wclaude *c, int status)
 	if (c->interrupted) { c->interrupted = 0; c->state = WM_WAITING; return; }
 	/* It ended by itself. */
 	char *why = last_words(c), *what;
-	if (strstr(why, "No conversation found")) { new_session(c); if (c->name[0]) { free(why); first_words(c); return; } }
+	if (strstr(why, "No conversation found")) { other_session(c, NULL); if (c->name[0]) { free(why); first_words(c); return; } }
 	what = why[0] ? copy(why) : WIFSIGNALED(status) ? join("Claude Code was ended (%s)", strsignal(WTERMSIG(status))) : join("Claude Code ended (code %d)", WEXITSTATUS(status));
 	free(why);
 	if (was_busy || c->name[0]) {
@@ -941,6 +1146,7 @@ static const char manager_tools[] = "["
 "'inputSchema':{'type':'object','properties':{'job':{'type':'string','description':'A title for the whole job, 2 to 5 words'},'summary':{'type':'string','description':'One or two short sentences for the user, in plain words'},"
 "'workers':{'type':'array','minItems':1,'items':{'type':'object','properties':{'name':{'type':'string','description':'One short word that says what it does, such as cookies or layout: a-z, 0-9 and -'},"
 "'task':{'type':'string','description':'What the user reads: at most 8 plain words'},'model':{'type':'string','enum':['opus','sonnet'],'description':'opus for hard work, sonnet for simple work'},"
+"'effort':{'type':'string','enum':['low','medium','high','xhigh'],'description':'How much it thinks. Leave it out for the usual: high for opus, medium for sonnet. low for plain searching, xhigh only for the hardest'},"
 "'edits':{'type':'boolean','description':'true: it changes code, on a branch of its own. false: it only looks'},'repo':{'type':'string','description':'Full path of the git repository it works in. Leave out if there is none'},"
 "'brief':{'type':'string','description':'Everything the worker must know: the goal, where to look, limits, what is not its job, how to check its work, what to report. It sees nothing else of this conversation.'}},"
 "'required':['name','task','model','edits','brief']}}},'required':['job','summary','workers']}},"
@@ -1013,24 +1219,36 @@ static struct wj *again(const struct wj *v)
 	return j;
 }
 
-static char *remove_copy(struct wclaude *w)
+/* Why a copy of code has to stay, in words, or NULL: everything in it is also elsewhere. */
+static char *must_stay(const char *repo, const char *dir, const char *branch)
 {
 	struct wbuf b = { 0 };
+	char *no = NULL;
+	if (git(&b, dir, "status", "--porcelain", NULL)) no = join("git status failed: %s", b.p ? b.p : "");
+	else if (b.n) no = join("Not removed. There are changes that are not committed:\n%.1500s", b.p);
+	wb_free(&b);
+	if (!no && branch[0] && git(&b, repo, "merge-base", "--is-ancestor", branch, "HEAD", NULL)) no = join("Not removed. %s is not merged into what %s has checked out.", branch, repo);
+	wb_free(&b);
+	return no;
+}
+static char *take_away(const char *repo, const char *dir, const char *branch)
+{
+	struct wbuf b = { 0 };
+	char *no = NULL;
+	if (git(&b, repo, "worktree", "remove", dir, NULL)) no = join("Not removed: %s", b.p ? b.p : "");
+	wb_free(&b);
+	if (!no && branch[0]) git(&b, repo, "branch", "-d", branch, NULL);
+	wb_free(&b);
+	return no;
+}
+
+static char *remove_copy(struct wclaude *w)
+{
 	char *no = NULL;
 	if (w->ending) return join("%s is just ending. Try again in a moment.", w->name);
 	if (w->pid || w->prep) return join("%s is still at work. Stop it first.", w->name);
 	if (!w->repo[0]) no = NULL;
-	else if (!access(w->dir, F_OK)) {
-		if (git(&b, w->dir, "status", "--porcelain", NULL)) no = join("git status failed: %s", b.p ? b.p : "");
-		else if (b.n) no = join("Not removed. There are changes that are not committed:\n%.1500s", b.p);
-		wb_free(&b);
-		if (!no && w->branch[0] && git(&b, w->repo, "merge-base", "--is-ancestor", w->branch, "HEAD", NULL)) no = join("Not removed. %s is not merged into what %s has checked out.", w->branch, w->repo);
-		wb_free(&b);
-		if (!no && git(&b, w->repo, "worktree", "remove", w->dir, NULL)) no = join("Not removed: %s", b.p ? b.p : "");
-		wb_free(&b);
-		if (!no && w->branch[0]) git(&b, w->repo, "branch", "-d", w->branch, NULL);
-		wb_free(&b);
-	}
+	else if (!access(w->dir, F_OK) && !(no = must_stay(w->repo, w->dir, w->branch))) no = take_away(w->repo, w->dir, w->branch);
 	if (no) return no;
 	w->state = WM_REMOVED;
 	keep();
@@ -1261,12 +1479,16 @@ void team_say(struct wclaude *c, const char *text, const struct wpicture *pic, i
 {
 	struct wclaude *m = manager();
 	if (team.closing) return;
-	if (c == m && !m->nchat) title_from(text);
-	for (int i = 0; c == m && i < m->nchat; i++) if (m->chat[i]->kind == WE_ASK && m->chat[i]->state == WS_OPEN) settle(m, m->chat[i], WS_WORDS);
+	int command = c == m && team_command(text);
+	if (c == m && !command && !strcmp(team.job->title, "New job")) title_from(text);
+	for (int i = 0; c == m && !command && i < m->nchat; i++) if (m->chat[i]->kind == WE_ASK && m->chat[i]->state == WS_OPEN) settle(m, m->chat[i], WS_WORDS);
 	add_entry(c, WE_USER, text, "")->pictures = npic;
 	log_chat(c, 0);
 	if (c == m) {
 		c->interrupted = 0;
+		int now = !c->busy && !c->ending && !c->prep;
+		if (command && now) { run_command(c, text, pic, npic); return; }
+		if (command && !npic) { set(&c->command, text); return; }    /* (its turn comes in turn_over) */
 		if (c->ending) { hold(c, 1, "%s", text); return; }
 		send_text(c, text, pic, npic);
 		return;
@@ -1303,6 +1525,7 @@ void team_start(int entry)
 		set(&c->brief, wj_str(i, "brief"));
 		set(&c->repo, wj_str(i, "repo"));
 		c->small = wj_is(i, "model", "sonnet");
+		set(&c->effort, wj_str(i, "effort"));
 		c->edits = wj_true(i, "edits");
 		c->state = WM_QUEUED;
 		free(c->dir);
@@ -1380,6 +1603,33 @@ void team_go_on(void)
 	keep();
 }
 
+/* Has the cache forgotten this long conversation, so that the next step pays for all of it? */
+static int costly(const struct wclaude *c) { return c->begun && c->tokens >= LONG_ONE && (long long)time(NULL) - c->used_at > CACHE_S; }
+long team_long(void)
+{
+	long most = 0;
+	int cut = team_cut();
+	for (int i = 0; i < team.job->n; i++) {
+		const struct wclaude *c = team.job->who[i];
+		if ((cut ? c->cut : !i && !c->busy) && costly(c) && c->tokens > most) most = c->tokens;
+	}
+	return most;
+}
+void team_shorten(void)
+{
+	if (team.closing) return;
+	if (!team_cut()) { set(&manager()->command, "/compact"); flush_held(manager()); return; }
+	team.usage.full = 0;
+	for (int i = team.job->n - 1; i >= 0; i--) {
+		struct wclaude *c = team.job->who[i];
+		if (!c->cut || !costly(c) || c->state == WM_QUEUED) continue;
+		c->cut = c->crashes = 0;
+		set(&c->command, "/compact");
+		hold(c, 1, CARRY_ON);
+	}
+	team_go_on();
+}
+
 void team_go_on_later(void)
 {
 	if (!team.usage.full_until) return;
@@ -1410,15 +1660,127 @@ static void open_job(const char *id)
 {
 	free_job();
 	load(id);
-	/* Whoever was in the middle of something goes on (the user's choice, 2026-12-28), unless the plan is used up. */
-	if (!team.usage.full) { for (int i = 0; i < team.job->n; i++) carry_on(team.job->who[i]); for (int i = 0; i < team.job->n; i++) flush_held(team.job->who[i]); start_next(); }
+	/* Whoever was in the middle of something goes on (the user's choice, 2026-12-28), unless the plan is used up. After a long pause a
+	   long conversation costs as much as all of it did: then nobody goes on before the user says so (team_long). */
+	int wait = 0;
+	#define WANTS(c) ((c)->cut || ((c)->held_wake && (c)->held.n))
+	for (int i = 0; i < team.job->n; i++) wait |= WANTS(team.job->who[i]) && costly(team.job->who[i]);
+	for (int i = 0; wait && i < team.job->n; i++) if (WANTS(team.job->who[i])) team.job->who[i]->cut = 1;
+	if (!team.usage.full && !wait) { for (int i = 0; i < team.job->n; i++) carry_on(team.job->who[i]); for (int i = 0; i < team.job->n; i++) flush_held(team.job->who[i]); start_next(); }
 	show();
+}
+
+/* ---- deleting a job ---- */
+
+static struct wj *read_job(const char *id)
+{
+	size_t n = 0;
+	if (!id[0] || id[0] == '.' || strchr(id, '/')) return NULL;
+	char *p = join("%s/jobs/%s/job.json", home_dir, id), *t = read_file(p, &n);
+	struct wj *j = t ? wj_parse(t, n) : NULL;
+	free(p); free(t);
+	return j;
+}
+/* A worker's folder as job.json has it, if it is there and where we make them; free it. */
+static char *copy_of(const char *id, const struct wj *w)
+{
+	char *in = join("%s/%s/", work_dir, id);
+	const char *d = wj_str(w, "dir");
+	int ok = wj_str(w, "name")[0] && !strncmp(d, in, strlen(in)) && d[strlen(in)] && !strstr(d, "/..") && !access(d, F_OK);
+	free(in);
+	return ok ? copy(d) : NULL;
+}
+static int is_empty(const char *dir)
+{
+	int n = 0;
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && (e = readdir(d)); ) n += strcmp(e->d_name, ".") && strcmp(e->d_name, "..");
+	if (d) closedir(d);
+	return d && !n;
+}
+
+int team_stays(const char *id, char **folder)
+{
+	int n = 0;
+	if (dirty && !strcmp(id, team.job->id)) save();
+	struct wj *j = read_job(id);
+	const struct wj *w = wj_get(j, "who");
+	for (w = w ? w->child : NULL; w; w = w->next) {
+		char *d = copy_of(id, w), *no = d && wj_str(w, "repo")[0] ? must_stay(wj_str(w, "repo"), d, wj_str(w, "branch")) : NULL;
+		n += no || (d && !wj_str(w, "repo")[0] && !is_empty(d));
+		free(d); free(no);
+	}
+	wj_free(j);
+	*folder = join("%s/%s", work_dir, id);
+	return n;
+}
+
+static int away(const char *p, const struct stat *s, int kind, struct FTW *f) { (void)s; (void)kind; (void)f; return remove(p) && errno != ENOENT ? -1 : 0; }
+static void remove_tree(const char *p)
+{
+	struct stat s;
+	if (!lstat(p, &s) && nftw(p, away, 16, FTW_PHYS | FTW_DEPTH)) fprintf(stderr, "workshop: cannot delete %s: %s\n", p, strerror(errno));
+}
+/* Claude Code's own files about one conversation, all of them named after its number. */
+static void remove_session(const char *base, const char *id)
+{
+	static const char *const more[] = { "file-history", "session-env", "tasks" };
+	if (strlen(id) != 36 || strspn(id, "0123456789abcdef-") != 36) return;
+	char *all = join("%s/projects", base), *p;
+	DIR *d = opendir(all);
+	for (struct dirent *e; d && (e = readdir(d)); ) {
+		if (e->d_name[0] == '.') continue;
+		p = join("%s/%s/%s.jsonl", all, e->d_name, id);
+		unlink(p);
+		p[strlen(p) - 6] = 0;
+		remove_tree(p);
+		free(p);
+	}
+	if (d) closedir(d);
+	free(all);
+	for (size_t i = 0; i < sizeof more / sizeof *more; i++) { p = join("%s/%s/%s", base, more[i], id); remove_tree(p); free(p); }
+}
+
+static void remove_job(const char *id)
+{
+	struct wj *j = read_job(id);
+	if (!j) return;
+	const char *set_by = getenv("CLAUDECODE") ? NULL : getenv("CLAUDE_CONFIG_DIR");      /* (as make_env hands it on) */
+	char *base = set_by && set_by[0] == '/' ? copy(set_by) : join("%s/.claude", getenv("HOME")), *p;
+	const struct wj *w = wj_get(j, "who");
+	for (w = w ? w->child : NULL; w; w = w->next) {
+		const char *repo = wj_str(w, "repo"), *branch = wj_str(w, "branch");
+		char *d = copy_of(id, w), *no = d && repo[0] ? must_stay(repo, d, branch) : NULL, *talks = copy(wj_str(w, "earlier"));
+		if (d && repo[0] && !no) no = take_away(repo, d, branch);
+		if (d && !repo[0]) rmdir(d);                             /* (only an empty one goes) */
+		remove_session(base, wj_str(w, "session"));
+		for (char *t = strtok(talks, " "); t; t = strtok(NULL, " ")) remove_session(base, t);
+		free(d); free(no); free(talks);
+	}
+	wj_free(j);
+	p = join("%s/%s", work_dir, id); rmdir(p); free(p);
+	p = join("%s/jobs/%s", home_dir, id); remove_tree(p); free(p);
+	free(base);
+}
+void team_delete(const char *id)
+{
+	if (team.closing) return;
+	if (strcmp(id, team.job->id)) { remove_job(id); show(); return; }
+	set(&gone, id);
+	set(&after, "");
+	close_all();
 }
 
 static void all_gone(void)
 {
 	for (int i = 0; i < team.job->n; i++) if (team.job->who[i]->pid || team.job->who[i]->prep) return;
 	save();
+	if (gone) {
+		while (conns) drop_conn(conns);                          /* (what that writes into the chat has to come before) */
+		remove_job(gone);
+		free(gone);
+		gone = NULL;
+	}
 	dirty = 0;
 	show();
 	if (!after) { team.closing = 2; return; }
@@ -1530,6 +1892,7 @@ int team_open(const char *self)
 	watch(late_timer, K_LATE, NULL, EPOLLIN);
 	if ((wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) >= 0) watch(wake_fd, K_WAKE, NULL, EPOLLIN);
 
+	take_commands(NULL);
 	struct wpast *l;
 	int n = team_past(&l);
 	open_job(n ? l[0].id : NULL);
@@ -1569,8 +1932,9 @@ void team_free(void)
 {
 	while (conns) drop_conn(conns);
 	free_job();
+	forget_commands();
 	if (sock_path) unlink(sock_path);
 	close_fd(&listen_fd); close_fd(&kill_timer); close_fd(&late_timer); close_fd(&wake_fd); close_fd(&team.fd); close_fd(&lock_fd);
-	free(home_dir); free(work_dir); free(claude); free(me); free(sock_path); free(after);
-	home_dir = work_dir = claude = me = sock_path = after = NULL;
+	free(home_dir); free(work_dir); free(claude); free(me); free(sock_path); free(after); free(gone);
+	home_dir = work_dir = claude = me = sock_path = after = gone = NULL;
 }

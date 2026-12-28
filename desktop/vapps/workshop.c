@@ -4,6 +4,7 @@
  * Every picture is drawn whole from top to bottom (vui.h), vwin sends what changed. Nothing here runs by itself: a picture is
  * made after something the user did, after something a Claude said, and for the caret (which stops after ten seconds).
  */
+#define _GNU_SOURCE
 #include "workshop.h"
 #include "workshop_text.h"
 #include "vui.h"
@@ -22,7 +23,7 @@ static struct vwin *win;
 #define AMBER VK_RGB(0xe3b862)
 #define TROUBLE VK_RGB(LOOK_ERROR)
 #define R(x, y, w, h) ((struct vui_rect){ x, y, w, h })
-enum { M_NONE, M_CLOSE, M_NEW, M_SWITCH };
+enum { M_NONE, M_CLOSE, M_NEW, M_SWITCH, M_DELETE };
 
 static int at;                                   /* whose chat is open: an index into the job's who[] */
 static struct wedit box[2];                      /* what is being written: to the manager, to a worker */
@@ -30,7 +31,11 @@ static int box_off, box_moved, box_held;
 static int mark_i = -1, mark_a, mark_b, mark_held;     /* the marked part of the chat: an entry, from and to */
 static long long press_ms;
 static int modal, quitting, side_off, jobs_open, jobs_off;
-static char go_job[32];
+static char go_job[32];                          /* the job that modal is about */
+static int stays;                                /* M_DELETE: so many copies of code would stay, in this folder; what the job is called */
+static char *stays_in, *go_title;
+static int menu_at, menu_off, menu_shut;         /* the list of commands: the lit row, how far it is scrolled, Esc closed it */
+static char *odd;                                /* a text like a command nobody knows: Enter once more sends it as it is */
 static struct wpast *past;
 static int npast;
 static struct wpicture *pics;
@@ -195,7 +200,7 @@ static int entry(struct wclaude *c, int i, int x, int y, int w, int draw)
 	switch (e->kind) {
 	case WE_USER: case WE_MANAGER: {
 		int most = w * 4 / 5 - 2 * p, mine = e->kind == WE_USER;
-		const struct wtext *t = laid(e, e->text, mine ? 0 : 1, most);
+		const struct wtext *t = laid(e, e->text, mine ? -team_command_len(e->text) : 1, most);
 		int bw = t->used + 2 * p, bh = (e->text[0] ? t->h : 0) + (e->pictures ? S(&ui, 20) : 0) + 2 * q, bx = mine ? x + w - bw : x;
 		if (e->pictures && bw < S(&ui, 120)) { bw = S(&ui, 120); bx = mine ? x + w - bw : x; }
 		if (!mine) { top = S(&ui, 20); if (draw) txt(x + S(&ui, 2), y, S(&ui, 18), "Manager", 12, C_TEXT2, VK_SEMIBOLD, w); }
@@ -341,6 +346,13 @@ static void send(void)
 	int some = 0;
 	for (int i = 0; i < e->n; i++) if (e->s[i] != ' ' && e->s[i] != '\n') some = 1;
 	if ((!some && !npics) || team.closing || team.no_claude) return;
+	if (some && team_command_len(e->s)) {
+		int known = team_command(e->s) != NULL;
+		if (at && known) { hint = NULL; menu_shut = 0; vwin_redraw(win); return; }      /* (the list says why) */
+		if (!at && !known && (!odd || strcmp(odd, e->s))) { free(odd); odd = strdup(e->s); menu_shut = 0; vwin_redraw(win); return; }
+	}
+	free(odd);
+	odd = NULL;
 	team_say(who(), e->s ? e->s : "", pics, npics);
 	we_free(e);
 	drop_pictures();
@@ -354,7 +366,8 @@ static int can_stop(void) { return !at && who()->busy && !who()->ending; }
 static int box_h(int w)
 {
 	struct wedit *e = writing();
-	wt_lay(&e->t, ui.font, e->s ? e->s : "", 0, S(&ui, 15), w - S(&ui, 14 + 14 + 40), ui.s);
+	const char *s = e->s ? e->s : "";
+	wt_lay(&e->t, ui.font, s, team_command(s) ? -team_command_len(s) : 0, S(&ui, 15), w - S(&ui, 14 + 14 + 40), ui.s);
 	int most = S(&ui, 15) * 150 / 100 * (win->h > S(&ui, 600) ? 9 : 4), h = e->t.h;
 	return (h > most ? most : h) + S(&ui, 22) + (npics ? S(&ui, 62) : 0);
 }
@@ -434,6 +447,112 @@ static void draw_box(int x, int y, int w, int h)
 	}
 }
 
+/* ---- the list of commands, over the box while one is being written ----------------------------------------------------------- */
+
+enum { MENU_ROWS = 7 };
+
+/* The command that is being written and has no space after it yet: its letters. NULL: something else is written, or nothing. */
+static const char *begun(void)
+{
+	const struct wedit *e = writing();
+	return e->n && e->s[0] == '/' && !menu_shut && !team.no_claude && !team.closing && (!e->s[1] || team_command_len(e->s) == e->n) ? e->s + 1 : NULL;
+}
+static int fits(const struct wcommand *k, const char *t)     /* 0: no. The user's own and the main ones are there from the start */
+{
+	size_t n = strlen(t);
+	char also[104];
+	snprintf(also, sizeof also, " %s", t);
+	return !n ? k->own : !strncasecmp(k->name, t, n) || strstr(k->also, also) != NULL;
+}
+static int menu_rows(void)
+{
+	const char *t = begun();
+	int n = 0;
+	for (int i = 0; t && !at && i < team.ncommands; i++) n += fits(&team.commands[i], t);
+	return n;
+}
+static const struct wcommand *menu_row(int row)
+{
+	const char *t = begun();
+	for (int i = 0; t && !at && i < team.ncommands; i++) if (fits(&team.commands[i], t) && !row--) return &team.commands[i];
+	return NULL;
+}
+static void menu_start(void)                     /* something else is written: what is written in full is lit, else the first row */
+{
+	const struct wcommand *k = begun() ? team_command(writing()->s) : NULL;
+	menu_at = menu_off = 0;
+	for (int i = menu_rows(); k && i--; ) if (menu_row(i) == k) menu_at = i;
+}
+/* One line in place of the list: a command with something after it, one that nobody knows, one in a worker's chat. "": nothing to say. */
+static const char *menu_line(char *b, size_t n)
+{
+	const struct wedit *e = writing();
+	const struct wcommand *k = e->n ? team_command(e->s) : NULL;
+	int len = e->n && !menu_shut && !team.no_claude && !team.closing ? team_command_len(e->s) : 0;
+	b[0] = 0;
+	if (!len) return b;
+	if (at && k) snprintf(b, n, "Commands are for the manager. A worker shortens its conversation by itself.");
+	else if (!at && k) snprintf(b, n, "%s", k->about);
+	else if (!at && odd && !strcmp(odd, e->s)) snprintf(b, n, "There is no command %.*s. Press Enter again to send it as a message.", len > 40 ? 40 : len, e->s);
+	else if (!at && len == e->n) snprintf(b, n, "There is no command that begins so.");
+	return b;
+}
+static struct vui_rect menu_rect(int x, int bottom, int w)
+{
+	char b[300];
+	int n = menu_rows(), p = S(&ui, 6), h = (n > MENU_ROWS ? MENU_ROWS : n) * S(&ui, VUI_MENU_ROW) + 2 * p;
+	if (!n && !menu_line(b, sizeof b)[0]) return R(0, 0, 0, 0);
+	if (!n) h = S(&ui, VUI_MENU_ROW) + 2 * p;
+	return R(x, bottom - h - S(&ui, 6), w, h);
+}
+/* Writes the command of a row into the box; with run it is sent, unless it needs more words. */
+static void take(const struct wcommand *k, int run)
+{
+	struct wedit *e = writing();
+	char *t = NULL;
+	int more = k->hint[0] == '<';
+	if (asprintf(&t, "/%s%s", k->name, run && !more ? "" : " ") < 0) return;
+	we_set(e, t);
+	free(t);
+	e->touched = vwin_now_ms();
+	box_moved = 1;
+	menu_at = menu_off = 0;
+	if (run && !more) send();
+	vwin_redraw(win);
+}
+static void menu(struct vui_rect r)
+{
+	int n = menu_rows(), rh = S(&ui, VUI_MENU_ROW), p = S(&ui, 6), i = 0;
+	const char *t = n ? begun() : NULL;
+	char b[300];
+	vui_popup(&ui, r);
+	if (!n) { txt(r.x + S(&ui, 18), r.y + p, rh, menu_line(b, sizeof b), 13, C_TEXT2, VK_REGULAR, r.w - S(&ui, 36)); return; }
+	if (menu_at >= n) menu_at = n - 1;
+	if (menu_at < 0) menu_at = 0;
+	if (box_moved) {                                                 /* (a key: the lit row stays in sight) */
+		if (menu_at * rh < menu_off) menu_off = menu_at * rh;
+		if ((menu_at + 1) * rh > menu_off + r.h - 2 * p) menu_off = (menu_at + 1) * rh - (r.h - 2 * p);
+	}
+	const struct wcommand *press = NULL;
+	vui_scroll_begin(&ui, R(r.x, r.y + p, r.w, r.h - 2 * p), n * rh, &menu_off);
+	for (int c = 0; c < team.ncommands; c++) {
+		const struct wcommand *k = &team.commands[c];
+		if (!fits(k, t)) continue;
+		int y = r.y + p + i * rh, x = r.x + S(&ui, 18), in = r.w - S(&ui, 36);
+		ui.nid = 9300 + i;
+		if (vui_row(&ui, R(r.x + p, y, r.w - 2 * p, rh), i == menu_at, (float)S(&ui, 8))) press = k;
+		snprintf(b, sizeof b, "/%s", k->name);
+		int nw = vk_text_width(ui.font, VK_SEMIBOLD, S(&ui, 14), b), most = in / 2;
+		if (nw > most) nw = most;
+		txt(x, y, rh, b, 14, C_LIGHT, VK_SEMIBOLD, nw + 1);
+		int left = x + (nw + S(&ui, 14) > S(&ui, 150) ? nw + S(&ui, 14) : S(&ui, 150));
+		txt(left, y, rh, k->about, 13, C_TEXT2, VK_REGULAR, x + in - left);
+		i++;
+	}
+	vui_scroll_end(&ui);
+	if (press) take(press, 1);
+}
+
 static void paste(void)
 {
 	size_t n = 0;
@@ -466,6 +585,7 @@ static void paste(void)
 
 static void open_chat(int i)
 {
+	menu_at = menu_off = menu_shut = 0;
 	if (i != at) { if (i) we_free(&box[1]); if (i) drop_pictures(); at = i; mark_i = -1; hint = NULL; box_off = 0; box_moved = 1; }
 	team.job->who[at]->away = 0;
 	vwin_redraw(win);
@@ -515,7 +635,7 @@ static void column(int bottom)
 	ui.nid = 300;
 	const char *now = busy_words(m, b, sizeof b);
 	if (team_waits()) { now = "Waits for you"; col = AMBER; }
-	else if (m->cut) now = "Paused";
+	else if (m->cut && !m->busy) now = "Paused";
 	else if (!now[0]) now = team_busy() ? "Waits for the team" : "Ready";
 	if (vui_row(&ui, R(x, y, rw, S(&ui, 50)), !at, (float)S(&ui, LOOK_INSET))) open_chat(0);
 	txt(x + in, y + S(&ui, 6), S(&ui, 20), "Manager", 14, C_TEXT, VK_SEMIBOLD, rw - 2 * in);
@@ -550,6 +670,17 @@ static void column(int bottom)
 	if (vui_side_row(&ui, y + S(&ui, VUI_SIDE_STEP), VK_ICON_CLOCK, "Past jobs", NULL, jobs_open)) { jobs_open = !jobs_open; jobs_off = 0; if (jobs_open) load_past(); vwin_redraw(win); }
 }
 
+static void ask_delete(const struct wpast *j)
+{
+	snprintf(go_job, sizeof go_job, "%s", j->id);
+	free(go_title);
+	free(stays_in);
+	go_title = strdup(j->title);
+	stays = team_stays(j->id, &stays_in);
+	modal = M_DELETE;
+	vwin_redraw(win);
+}
+
 static void jobs_popup(int bottom, int press)
 {
 	int n = npast > 9 ? 9 : npast, rh = S(&ui, VUI_MENU_ROW), p = S(&ui, 6), w = S(&ui, 340);
@@ -560,9 +691,10 @@ static void jobs_popup(int bottom, int press)
 	if (!npast) { txt(r.x + S(&ui, 18), r.y + p, rh, "No past jobs yet", 14, C_TEXT2, VK_REGULAR, w); return; }
 	vui_scroll_begin(&ui, R(r.x, r.y + p, w, n * rh), npast * rh, &jobs_off);
 	for (int i = 0; i < npast; i++) {
-		ui.nid = 9100 + i;
-		int mine = !strcmp(past[i].id, team.job->id);
-		if (vui_popup_row(&ui, R(r.x + p, r.y + p + i * rh, w - 2 * p, rh), VK_ICON_NONE, past[i].title, mine, 1)) { jobs_open = 0; if (!mine) leave(M_SWITCH, past[i].id); vwin_redraw(win); break; }
+		ui.nid = 9100 + 2 * i;
+		int mine = !strcmp(past[i].id, team.job->id), bin = S(&ui, 30);
+		if (vui_icon(&ui, R(r.x + w - p - bin, r.y + p + i * rh + S(&ui, 2), bin, rh - S(&ui, 4)), VK_ICON_TRASH, !team.closing)) { ask_delete(&past[i]); break; }
+		if (vui_popup_row(&ui, R(r.x + p, r.y + p + i * rh, w - 2 * p - bin - S(&ui, 4), rh), VK_ICON_NONE, past[i].title, mine, 1)) { jobs_open = 0; if (!mine) leave(M_SWITCH, past[i].id); vwin_redraw(win); break; }
 	}
 	vui_scroll_end(&ui);
 }
@@ -616,14 +748,24 @@ static int worker_top(int x, int y, int w, int draw)             /* over a worke
 	return y - y0;
 }
 
-/* Over the box: the plan is used up, or some were interrupted. */
+/* Over the box: the plan is used up, some were interrupted, or a conversation is long and was left alone for so long that it is paid
+   for in full once more. */
 static int notice(int x, int y, int w, int draw)
 {
-	int cut = team_cut(), full = team.usage.full, out = team.signed_out && !full, h = S(&ui, out ? 66 : 48), bw = S(&ui, 126);
-	if (!cut || (!full && team.job->who[0]->busy) || team.closing) return 0;
+	int cut = team_cut(), full = team.usage.full, out = team.signed_out && !full;
+	long tokens = full || out || team.job->who[0]->busy || (!cut && at) ? 0 : team_long();
+	int h = S(&ui, out ? 66 : 48), bw = S(&ui, 126);
+	if ((!cut && !tokens) || (!full && team.job->who[0]->busy) || team.closing) return 0;
+	char b[200], t[40];
+	if (tokens) {
+		snprintf(b, sizeof b, cut ? "Paused for about an hour or more, with a long conversation (%ldk tokens). Shortened first, every step uses less of your plan."
+		                          : "This conversation is long (%ldk tokens) and about an hour old or more. Shortened first, every step uses less of your plan.", (tokens + 500) / 1000);
+		h = para(0, 0, w - (cut ? 2 : 1) * (bw + S(&ui, 8)) - S(&ui, 28), b, S(&ui, 14), 0, VK_REGULAR, 0) + S(&ui, 24);
+		if (h < S(&ui, 52)) h = S(&ui, 52);
+	}
 	if (!draw) return h + S(&ui, 8);
-	char b[160], t[40];
-	if (full && team.go_on_at) snprintf(b, sizeof b, "Everybody carries on at %s.", clock_words(team.go_on_at, t, sizeof t));
+	if (tokens) { }
+	else if (full && team.go_on_at) snprintf(b, sizeof b, "Everybody carries on at %s.", clock_words(team.go_on_at, t, sizeof t));
 	else if (full && team.usage.full_until) snprintf(b, sizeof b, "Your Claude plan is used up until %s.", clock_words(team.usage.full_until, t, sizeof t));
 	else if (full) snprintf(b, sizeof b, "Your Claude plan is used up.");
 	else if (out) snprintf(b, sizeof b, "Claude Code is not signed in. Open Terminal, type claude and sign in. Then try again here.");
@@ -631,12 +773,16 @@ static int notice(int x, int y, int w, int draw)
 	frame(x, y, w, h, C_PANEL, C_LINE);
 	ui.nid = 750;
 	int later = full && team.usage.full_until && !team.go_on_at, used = bw + S(&ui, 8);
-	if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), full ? "Try now" : out ? "Try again" : "Carry on", later ? 0 : 1, 1)) { team_go_on(); vwin_redraw(win); }
+	if (tokens) {
+		if (vui_button(&ui, R(x + w - used, y + (h - S(&ui, 36)) / 2, bw, S(&ui, 36)), "Shorten", 1, 1)) { team_shorten(); vwin_redraw(win); }
+		if (cut) used += bw + S(&ui, 8);
+		if (cut && vui_button(&ui, R(x + w - used, y + (h - S(&ui, 36)) / 2, bw, S(&ui, 36)), "Carry on", 0, 1)) { team_go_on(); vwin_redraw(win); }
+	} else if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), full ? "Try now" : out ? "Try again" : "Carry on", later ? 0 : 1, 1)) { team_go_on(); vwin_redraw(win); }
 	if (later) {
 		used += bw + S(&ui, 8);
 		if (vui_button(&ui, R(x + w - used, y + S(&ui, 8), bw, h - S(&ui, 16)), "Continue then", 1, 1)) { team_go_on_later(); vwin_redraw(win); }
 	}
-	if (out) {
+	if (out || tokens) {
 		int pw = w - used - S(&ui, 28), ph = para(0, 0, pw, b, S(&ui, 14), C_TEXT, VK_REGULAR, 0);
 		para(x + S(&ui, 16), y + (h - ph) / 2, pw, b, S(&ui, 14), C_TEXT, VK_REGULAR, 1);
 	}
@@ -646,10 +792,16 @@ static int notice(int x, int y, int w, int draw)
 
 static void question(void)
 {
-	int n = team_busy(), cl = modal == M_CLOSE;
-	char text[300];
-	const char *title = cl ? "Close and pause the team?" : "Pause this job?";
-	if (!n) snprintf(text, sizeof text, "Nobody is working any more.");
+	int n = team_busy(), cl = modal == M_CLOSE, del = modal == M_DELETE;
+	char text[900], more[400] = "";
+	const char *title = cl ? "Close and pause the team?" : del ? "Delete this job?" : "Pause this job?";
+	if (del) {
+		const char *home = getenv("HOME"), *f = stays_in ? stays_in : "";
+		size_t hl = home ? strlen(home) : 0;
+		int tilde = hl && !strncmp(f, home, hl) && f[hl] == '/';
+		if (stays) snprintf(more, sizeof more, " %s work that is nowhere else, so %s: %s%s", stays == 1 ? "One folder of its team has" : "Some folders of its team have", stays == 1 ? "it stays" : "they stay", tilde ? "~" : "", f + (tilde ? hl : 0));
+		snprintf(text, sizeof text, "\"%.120s\" and everything said in it are deleted for good.%s%s", go_title ? go_title : "", n && !strcmp(go_job, team.job->id) ? " Its Claudes stop." : "", more);
+	} else if (!n) snprintf(text, sizeof text, "Nobody is working any more.");
 	else snprintf(text, sizeof text, "%s still working. %s now and carr%s on where %s stopped when you open %s again.", n == 1 ? "One Claude is" : "Several Claudes are",
 	              n == 1 ? "It stops" : "They stop", n == 1 ? "ies" : "y", n == 1 ? "it" : "they", cl ? "Workshop" : "this job");
 	vk_rrect(ui.cv, 0, 0, (float)win->w, (float)win->h, 0, VK_RGBA(0x000000, 150));
@@ -662,12 +814,13 @@ static void question(void)
 	para(r.x + p, r.y + p + S(&ui, 34), w - 2 * p, text, S(&ui, 14), C_TEXT2, VK_REGULAR, 1);
 	int by = r.y + h - p - bh, right = r.x + w - p - bw;
 	ui.nid = 9000;
-	int yes = vui_button(&ui, R(right, by, bw, bh), cl ? "Close" : "Pause", 1, 1), no = vui_button(&ui, R(right - bw - S(&ui, 8), by, bw, bh), cl ? "Keep working" : "Cancel", 0, 1);
+	int yes = vui_button(&ui, R(right, by, bw, bh), cl ? "Close" : del ? "Delete" : "Pause", del ? 2 : 1, 1), no = vui_button(&ui, R(right - bw - S(&ui, 8), by, bw, bh), cl ? "Keep working" : "Cancel", 0, 1);
 	int what = modal;
 	if (yes || no) { modal = M_NONE; vwin_redraw(win); }
 	if (!yes) return;
 	if (what == M_CLOSE) { quitting = 1; team_close(); if (team.closing == 2) vwin_quit(win); }
 	else if (what == M_NEW) team_new_job();
+	else if (what == M_DELETE) { if (!strcmp(go_job, team.job->id)) jobs_open = 0; team_delete(go_job); load_past(); }
 	else team_switch(go_job);
 }
 
@@ -678,16 +831,20 @@ static void draw(struct vwin *v, struct vk_canvas *c)
 	vk_fill(c, C_BG);
 	if (strcmp(job, team.job->id)) { snprintf(job, sizeof job, "%s", team.job->id); at = 0; mark_i = -1; side_off = 0; hint = NULL; }
 	/* While something lies over the page, the page is only looked at. */
-	int over = modal || jobs_open, press = ui.press, click = ui.click, scroll = ui.scroll, mx = ui.mx, my = ui.my, active = ui.active;
-	if (over) { ui.press = ui.click = ui.scroll = 0; ui.mx = ui.my = -1; }
 	int left = S(&ui, LOOK_SIDEBAR) + 1, room = v->w - left, side = S(&ui, room < S(&ui, 560) ? 16 : 28), w = room - 2 * side;
 	if (w > S(&ui, 780)) w = S(&ui, 780);
-	int x = left + (room - w) / 2, top = S(&ui, LOOK_TOP);
+	int x = left + (room - w) / 2, top = S(&ui, LOOK_TOP), bh = box_h(w), by = v->h - bh - S(&ui, 14);
+	struct vui_rect list = modal || jobs_open ? R(0, 0, 0, 0) : menu_rect(x, by, w);
+	if (list.y < top && list.h) { list.h -= top - list.y; list.y = top; }
+	int over = modal || jobs_open || (list.h && vui_over(&ui, list)), press = ui.press, click = ui.click, scroll = ui.scroll, mx = ui.mx, my = ui.my, active = ui.active;
+	if (over) { ui.press = ui.click = ui.scroll = 0; ui.mx = ui.my = -1; }
+	int moved = box_moved;
 	top_strip();
 	column(v->h);
+	bh = box_h(w); by = v->h - bh - S(&ui, 14);                      /* (a click may just have opened another chat) */
 	if (team.no_claude) { setup_page(R(left, top, room, v->h - top), 0); goto over_it; }
 	if (at) top += worker_top(x, top, w, 1);
-	int bh = box_h(w), by = v->h - bh - S(&ui, 14), nh = notice(x, 0, w, 0);
+	int nh = notice(x, 0, w, 0);
 	chat(R(left, top, room, by - nh - S(&ui, 8) - top), x, w);
 	if (nh) notice(x, by - nh, w, 1);
 	draw_box(x, by, w, bh);
@@ -699,8 +856,9 @@ over_it:
 	}
 	if (over) {
 		ui.press = press; ui.click = click; ui.scroll = scroll; ui.mx = mx; ui.my = my; ui.active = active;
-		if (modal) question(); else jobs_popup(v->h, press);
+		if (modal) question(); else if (jobs_open) jobs_popup(v->h, press);
 	}
+	if (list.h) { box_moved = moved; menu(list); box_moved = 0; }
 	vui_end(&ui);
 }
 
@@ -763,7 +921,8 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 	if (jobs_open) { if (code == KEY_ESC) jobs_open = 0; return; }
 	if (team.closing || team.no_claude) return;
 	if (code == KEY_ESC) {
-		if (mark_i >= 0) mark_i = -1;
+		if (e->n && e->s[0] == '/' && !menu_shut && (begun() || team_command_len(e->s))) menu_shut = 1;
+		else if (mark_i >= 0) mark_i = -1;
 		else if (hint) hint = NULL;
 		else if (can_stop()) team_interrupt();
 		return;
@@ -778,8 +937,13 @@ static void on_key(struct vwin *w, unsigned code, uint32_t ch, int mods)
 		c->away = 1;                                             /* (the picture finds out if it is the end) */
 		return;
 	}
-	if ((code == KEY_ENTER || code == KEY_KPENTER) && !(mods & VW_SHIFT)) { send(); return; }
+	int rows = menu_rows(), enter = (code == KEY_ENTER || code == KEY_KPENTER) && !(mods & VW_SHIFT);
+	if (rows && (code == KEY_UP || code == KEY_DOWN)) { menu_at = (menu_at + (code == KEY_UP ? rows - 1 : 1)) % rows; box_moved = 1; return; }
+	if (rows && (enter || code == KEY_TAB)) { take(menu_row(menu_at < rows ? menu_at : 0), enter); return; }
+	if (enter) { send(); return; }
+	int n0 = e->n;
 	if (we_key(e, ui.font, code, ch, mods, &copied)) { box_moved = 1; mark_i = -1; }
+	if (e->n != n0) { menu_shut = 0; menu_start(); if (e->n && e->s[0] == '/' && !at) team_ask_commands(); }
 	if (copied) { vwin_clip_set(w, copied); free(copied); }
 }
 
@@ -832,7 +996,7 @@ int main(int argc, char **argv)
 	vwin_destroy(win);
 	we_free(&box[0]); we_free(&box[1]);
 	drop_pictures();
-	free(pics); free(thumbs);
+	free(pics); free(thumbs); free(odd); free(go_title); free(stays_in);
 	team_past_free(past, npast);
 	team_free();
 	return 0;

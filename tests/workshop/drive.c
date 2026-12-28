@@ -1,5 +1,6 @@
 /* Runs Workshop's team (desktop/vapps/workshop_team.c) without a window, for team.sh. Each argument is a step:
  *   say:TEXT  to:NAME:TEXT  start  no-plan  answer:N  yes  no  stop  go  later  close  new  open:N  sleep:MS  show  die  kill:NAME
+ *   shorten  commands  delete:N  stays:N (how many folders deleting it leaves)  age:SECONDS (the last steps were so long ago)
  *   until:TEXT   waits (10 s at most, or WAIT seconds) until the picture of the team has TEXT in it; not:TEXT fails if it has
  * The picture: a line for each Claude, "NAME state percent now", and one for each entry of its chat, "NAME> kind/state text". */
 #define _GNU_SOURCE
@@ -20,7 +21,9 @@ static char *look(void)
 	static const char *const kind[] = { "user", "claude", "manager", "note", "tools", "plan", "ask", "permit", "trouble" };
 	struct wbuf b = { 0 };
 	char t[400];
-	wb_f(&b, "job %s: busy %d cut %d waits %d full %d five %d week %d closing %d\n", team.job->title, team_busy(), team_cut(), team_waits(), team.usage.full, team.usage.five, team.usage.week, team.closing);
+	wb_f(&b, "long %l commands %d", (long long)team_long(), team.ncommands);
+	for (int i = 0; i < team.ncommands; i++) wb_f(&b, " %s%s", team.commands[i].name, team.commands[i].own ? "*" : "");
+	wb_f(&b, "\njob %s: busy %d cut %d waits %d full %d five %d week %d closing %d\n", team.job->title, team_busy(), team_cut(), team_waits(), team.usage.full, team.usage.five, team.usage.week, team.closing);
 	for (int i = 0; i < team.job->n; i++) {
 		const struct wclaude *c = team.job->who[i];
 		const char *n = i ? c->name : "manager";
@@ -71,6 +74,17 @@ int main(int argc, char **argv)
 		else if (IS("stop")) team_interrupt();
 		else if (IS("go")) team_go_on();
 		else if (IS("later")) team_go_on_later();
+		else if (IS("shorten")) team_shorten();
+		else if (IS("commands")) team_ask_commands();
+		else if (IS("age")) { for (int k = 0; k < team.job->n; k++) team.job->who[k]->used_at -= atoi(v); }
+		else if (IS("delete")) { struct wpast *p; int c = team_past(&p); if (atoi(v) < c) team_delete(p[atoi(v)].id); team_past_free(p, c); }
+		else if (IS("stays")) {
+			struct wpast *p;
+			char *f = NULL;
+			int c = team_past(&p), k = atoi(v) < c ? team_stays(p[atoi(v)].id, &f) : -1;
+			printf("stays %d %s\n", k, f ? f : "");
+			free(f); team_past_free(p, c);
+		}
 		else if (IS("new")) team_new_job();
 		else if (IS("open")) { struct wpast *p; int c = team_past(&p); if (atoi(v) < c) team_switch(p[atoi(v)].id); team_past_free(p, c); }
 		else if (IS("close")) { team_close(); for (long long t = now(); team.closing != 2 && now() - t < 12000; ) go(100); }
