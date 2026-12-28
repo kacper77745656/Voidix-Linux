@@ -179,9 +179,9 @@ publish_update() {
 	bad=$(printf '%s\0' "$D"/* | xargs -0 -P 8 -I{} sh -c 'n=$(basename "$1"); curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1000 --speed-time 20 -o "$2/$n" "$3/$n" 2>/dev/null && cmp -s "$1" "$2/$n" || echo "$n"' \
 		sh {} "$T" "https://github.com/$REPO/releases/download/$NAME")
 	[ -z "$bad" ] || die "not the same on the internet: $bad: gh release delete $NAME"
-	i=0          # (GitHub needs a few seconds until "latest" is the new one)
+	i=0          # (GitHub needs a few seconds, with m112 over a minute, until "latest" is the new one)
 	until curl -fsSL -o "$T/latest" "https://github.com/$REPO/releases/latest/download/index" 2>/dev/null && cmp -s "$D/index" "$T/latest"; do
-		i=$((i + 1)); [ $i -lt 20 ] || die "it is online, but the newest release is not this one"
+		i=$((i + 1)); [ $i -lt 100 ] || die "it is online, but the newest release is not this one"
 		sleep 3
 	done
 	echo "published $NAME, and every file downloaded back the same"
