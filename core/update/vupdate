@@ -7,6 +7,7 @@
 #   vupdate undo         the version from before starts at the next restart
 #   vupdate start check|install     the same in the background, for Settings (it goes on when the window is closed)
 #   vupdate started      for vinit, once after every start on a PC: a new kernel on trial (keep_kernel below), and changed parts
+#   vupdate again        for vinit, at a restart or shutdown that was clicked in the desktop: a trial that was cut short (try_again below)
 #
 # Nothing here runs or contacts the internet by itself. How it works, and how an update is made: docs/updates.md.
 # What is installed starts at the next restart, as a new system version beside the running one. A version that does not start twice
@@ -434,11 +435,12 @@ install_programs() {
 # ---- the kernel ------------------------------------------------------------------
 
 # The boot partition, on $RUN/boot.
+esp_find() { [ -n "${VUPDATE_ESP:-}" ] || { part=$(findfs "UUID=$(arg voidix.esp)" 2>/dev/null) && [ -b "$part" ]; }; }
 esp_open() {
 	ESP=${VUPDATE_ESP:-$RUN/boot}
 	[ -z "${VUPDATE_ESP:-}" ] || return 0
 	mkdir -p "$ESP"
-	part=$(findfs "UUID=$(arg voidix.esp)" 2>/dev/null) && [ -b "$part" ] || return 1
+	esp_find || return 1
 	mountpoint -q "$ESP" || mount -t vfat -o umask=077 "$part" "$ESP"
 }
 esp_close() { [ -n "${VUPDATE_ESP:-}" ] || ! mountpoint -q "$RUN/boot" || { sync -f "$RUN/boot"; umount "$RUN/boot"; }; }
@@ -526,12 +528,15 @@ desktop_up() {
 
 # After a start: does the new kernel run, with the desktop, and with a driver for every card that had one? Then it becomes the normal
 # one, and the one before stays in the boot menu as "Voidix (previous kernel)". If not, it goes, and the old one starts next time.
+# The PC may go off at any moment: `works = yes` is written down before the boot partition is changed, and the next start finishes the rest.
 keep_kernel() {
 	trial=$STORE/kernel-trial
 	[ -f "$trial" ] || return 0
 	kname=$(sed -n 's/^name = //p' "$trial") sum=$(sed -n 's/^sum = //p' "$trial")
 	graphics=$(sed -n 's/^graphics = //p' "$trial") network=$(sed -n 's/^network = //p' "$trial") sound=$(sed -n 's/^sound = //p' "$trial")
-	if [ "$(arg voidix.kernel)" != "$kname" ]; then why="it did not start"
+	works=$(said works kernel-trial)
+	if [ "$works" = yes ]; then why=
+	elif [ "$(arg voidix.kernel)" != "$kname" ]; then why="it did not start, or was switched off too soon"
 	elif ! desktop_up; then why="the desktop did not appear with it"
 	elif [ "$(cards 0x03)" -lt "${graphics:-0}" ]; then why="it had no driver for the graphics card"
 	elif [ "$(cards 0x02)" -lt "${network:-0}" ]; then why="it had no driver for the network card"
@@ -540,9 +545,13 @@ keep_kernel() {
 	fi
 	esp_open || { echo "vupdate: the boot partition could not be opened" >&2; return 1; }
 	next=$ESP/EFI/voidix/next.efi main=$ESP/EFI/BOOT/BOOTX64.EFI
-	if [ -z "$why" ] && { [ ! -f "$next" ] || [ "$(sha256sum < "$next" | cut -c1-64)" != "$sum" ]; }; then why="its file on the boot partition changed"; fi
+	todo=yes
+	[ "$works" != yes ] || [ "$(sha256sum < "$main" | cut -c1-64)" != "$sum" ] || todo=      # (it is the normal one already)
+	if [ -z "$why" ] && [ -n "$todo" ] && { [ ! -f "$next" ] || [ "$(sha256sum < "$next" | cut -c1-64)" != "$sum" ]; }; then why="its file on the boot partition changed"; fi
 	if [ -z "$why" ]; then
-		put "$main" "$ESP/EFI/voidix/previous.efi" && put "$next" "$main" || { esp_close; echo "vupdate: the new kernel could not be kept" >&2; return 1; }
+		[ "$works" = yes ] || { echo "works = yes" >> "$trial"; sync -f "$trial"; }
+		[ -z "$todo" ] || { put "$main" "$ESP/EFI/voidix/previous.efi" && put "$next" "$main"; } ||
+			{ esp_close; echo "vupdate: the new kernel could not be kept" >&2; return 1; }
 		boot_menu --label "Voidix (previous kernel)" --loader '\EFI\voidix\previous.efi' --last
 		echo "$kname" > "$STORE/kernel"
 		rm -f "$STORE/kernel-failed"
@@ -563,6 +572,15 @@ keep_kernel() {
 	boot_menu --label "Voidix (new kernel)" --loader '\EFI\voidix\next.efi' --remove
 	rm -f "$next" "$trial"
 	esp_close
+}
+
+# The new kernel runs, and the person clicked Restart or Shut down before keep_kernel was done with it. The click shows that its desktop
+# works, so this is no failed start: the PC takes the new kernel once more, and that start decides. Nothing else runs by now.
+try_again() {
+	[ -f "$STORE/kernel-trial" ] && [ "$(arg voidix.kernel)" = "$(said name kernel-trial)" ] || return 0
+	esp_find && boot_menu --label "Voidix (new kernel)" --loader '\EFI\voidix\next.efi' --once ||
+		{ echo "vupdate: the new kernel could not be set up for another start" >&2; return 1; }
+	echo "vupdate: the start with the new kernel was cut short by a click: the next one tries it again"
 }
 
 # ---- after a start -----------------------------------------------------------------------
@@ -602,6 +620,7 @@ start)
 	VUPDATE_QUIET=1 setsid sh "$ME" "$2" < /dev/null > /dev/null 2>&1 &
 	exit 0 ;;
 started) keep_kernel; rc=$?; look_at_parts; exit $rc ;;
+again) try_again; exit ;;
 undo)
 	vx ${R:+--root "$R"} gen previous || exit 1
 	echo "Type  reboot  to start it."

@@ -3,6 +3,7 @@
    reads them. Only mount, reboot and the start of vupdate are stand-ins: the real ones would reach this computer. */
 #define _GNU_SOURCE
 #include <setjmp.h>
+#include <stdarg.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <unistd.h>
@@ -23,7 +24,16 @@ static int pass, failn, went = -1;
 static jmp_buf back;
 int fake_mount(const char *a, const char *b, const char *c, unsigned long d, const void *e) { (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }
 int fake_reboot(int how) { went = how; longjmp(back, 1); }
-int fake_execl(const char *path, const char *arg, ...) { (void)path; (void)arg; close(open("/var/lib/vupdate-started", O_CREAT | O_WRONLY, 0600)); _exit(0); }
+int fake_execl(const char *path, const char *arg, ...)          /* vupdate WHAT: leaves /var/lib/vupdate-WHAT, or hangs */
+{
+	(void)path;
+	va_list l; va_start(l, arg);
+	char p[100]; snprintf(p, sizeof p, "/var/lib/vupdate-%s", va_arg(l, char *));
+	close(open(p, O_CREAT | O_WRONLY, 0600));
+	if (!access("/var/lib/hang", F_OK)) for (;;) pause();
+	_exit(0);
+}
+static int ran(const char *what) { char p[100]; snprintf(p, sizeof p, "/var/lib/vupdate-%s", what); return !unlink(p); }
 
 static void ok(int c, const char *what) { printf("%s %s\n", c ? "ok  " : "FAIL", what); if (c) pass++; else failn++; fflush(stdout); }
 
@@ -69,14 +79,23 @@ int main(void)
 	ok(ends(sfd, SIGTERM, SHUTDOWN_BY_CLICK) == RB_AUTOBOOT && is(BEFORE(0)), "restart by a click: it restarts, and the count of starts is 0 again");
 	boot_confirmed = 0; put(BEFORE(1));
 	ok(ends(sfd, SIGUSR2, SHUTDOWN_BY_CLICK) == RB_POWER_OFF && is(BEFORE(0)), "power off by a click: the same");
-	ok(access("/var/lib/vupdate-started", F_OK) != 0, "a new kernel on trial is not judged in a shutdown");
+	ok(!ran("started"), "a new kernel on trial is not judged in a shutdown");
+	ok(ran("again"), "but the next start tries it again");
 	boot_confirmed = 0; put(BEFORE(1));
 	ok(ends(sfd, SIGUSR2, -1) == RB_POWER_OFF && is(BEFORE(1)), "power button (a plain signal): off, and the start still counts as failed");
 	ok(ends(sfd, SIGTERM, -1) == RB_AUTOBOOT && is(BEFORE(1)), "the command reboot, Ctrl+Alt+Delete: the same");
 	ok(ends(sfd, SIGTERM, 1) == RB_AUTOBOOT && is(BEFORE(1)), "another value: the same");
 	ok(ends(sfd, SIGINT, -1) == RB_AUTOBOOT && is(BEFORE(1)), "the kernel's Ctrl+Alt+Delete: the same");
+	ok(!ran("again"), "after these, a new kernel is not tried again");
 	boot_confirmed = 1; put(BEFORE(7));
 	ok(ends(sfd, SIGTERM, SHUTDOWN_BY_CLICK) == RB_AUTOBOOT && is(BEFORE(7)), "a start that counts already: the file is left alone");
+	ok(ran("again"), "a new kernel that is still being looked at then is tried again, too");
+	close(open("/var/lib/hang", O_CREAT | O_WRONLY, 0600));
+	long long t = now_ms();
+	ok(ends(sfd, SIGTERM, SHUTDOWN_BY_CLICK) == RB_AUTOBOOT && now_ms() - t < AGAIN_S * 1000 + 2000, "when vupdate hangs, the PC restarts all the same");
+	unlink("/var/lib/hang"); ran("again"); unlink(KERNEL_TRIAL);
+	ok(ends(sfd, SIGTERM, SHUTDOWN_BY_CLICK) == RB_AUTOBOOT && !ran("again"), "without a new kernel on trial, vupdate is not started");
+	close(open(KERNEL_TRIAL, O_CREAT | O_WRONLY, 0600));
 	boot_confirmed = 0; unlink(BOOT_STATE);
 	ok(ends(sfd, SIGTERM, SHUTDOWN_BY_CLICK) == RB_AUTOBOOT && access(BOOT_STATE, F_OK), "no file: it restarts all the same");
 	boot_confirmed = 0; mkdir(BOOT_STATE ".new", 0755); put(BEFORE(1));

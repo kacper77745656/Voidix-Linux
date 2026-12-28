@@ -196,7 +196,21 @@ ln -sfn "var/lib/vx/generations/$(cur)" "$S/usr"; same "$(v check | tail -1)" "V
 rm -rf "$S" "$T/esp" "$T/vars"; mv "$T/root2" "$S"; mv "$T/esp2" "$T/esp"; mv "$T/vars2" "$T/vars"
 CMD="quiet" v started > /dev/null
 same "$(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(ls "$T/esp/EFI/voidix") $(menu)" "first kernel  Voidix / " "it did not start: the old one stays, the new one is gone"
-has "$(v check)" "was tried on this computer, but it did not start" "it is not offered again, and it says why"
+has "$(v check)" "was tried on this computer, but it did not start, or was switched off too soon" "it is not offered again, and it says why"
+# Its start is cut short (by a click: `again`, from vinit), or the PC goes off while it is made the normal one.
+back() { rm -rf "$S" "$T/esp" "$T/vars"; cp -a "$T/root3" "$S"; cp -a "$T/esp3" "$T/esp"; cp -a "$T/vars3" "$T/vars"; rm -f "$T"/vars/BootNext-*; }   # (the firmware took that)
+kept() { same "$(head -c 13 "$T/esp/EFI/BOOT/BOOTX64.EFI"), $(head -c 12 "$T/esp/EFI/voidix/previous.efi"), $(ls "$T/esp/EFI/voidix"), $(menu), $(cat "$S/var/lib/voidix/kernel") $(ls "$S/var/lib/voidix" | grep -c kernel-)" \
+	"second kernel, first kernel, previous.efi, Voidix, Voidix (previous kernel) / , k9 0" "$1"; }
+back; CMD="quiet voidix.kernel=k9" v again > /dev/null
+same "$(menu) $(ls "$S/var/lib/voidix" | grep -c kernel-trial)" "Voidix / Voidix (new kernel) 1" "cut short by a click: the PC takes the new kernel once more"
+CMD="quiet voidix.kernel=k9" v started > /dev/null; kept "and that start keeps it"
+same "$(CMD="quiet voidix.kernel=k9" v again) $(menu)" " Voidix, Voidix (previous kernel) / " "a click later on changes nothing"
+back; same "$(CMD=quiet v again) $(menu)" " Voidix / " "a click while the old kernel runs does not bring the new one back"
+back; echo "works = yes" >> "$S/var/lib/voidix/kernel-trial"; CMD=quiet v started > /dev/null; kept "off before the boot partition was changed: the next start does that"
+back; echo "works = yes" >> "$S/var/lib/voidix/kernel-trial"; cp "$T/esp/EFI/BOOT/BOOTX64.EFI" "$T/esp/EFI/voidix/previous.efi"; cp "$T/esp/EFI/voidix/next.efi" "$T/esp/EFI/BOOT/BOOTX64.EFI"
+CMD="quiet voidix.kernel=k9" v started > /dev/null; kept "off right after it became the normal one: the old kernel is still the one before"
+back; echo "works = yes" >> "$S/var/lib/voidix/kernel-trial"; echo x >> "$T/esp/EFI/voidix/next.efi"; CMD=quiet v started > /dev/null
+same "$(cat "$T/esp/EFI/BOOT/BOOTX64.EFI") $(sed -n 's/^why = //p' "$S/var/lib/voidix/kernel-failed")" "first kernel its file on the boot partition changed" "a damaged file never becomes the normal kernel"
 # It starts, but something of this computer does not work with it (m103 on the first real PC: no firmware, so no graphics driver).
 bad_start() {          # WHAT-IT-SAYS NAME: the new kernel runs, and the code on the input breaks something
 	rm -rf "$S" "$T/esp" "$T/vars"; cp -a "$T/root3" "$S"; cp -a "$T/esp3" "$T/esp"; cp -a "$T/vars3" "$T/vars"

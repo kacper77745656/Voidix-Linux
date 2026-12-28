@@ -539,13 +539,15 @@ static void forward_output(struct service *s, int final)
 	}
 }
 
-/* This start had a new kernel on trial, or should have had: vupdate keeps it or drops it, once. And on a PC, whose kernel has only the
- * drivers of its own parts, it looks whether a part was changed while the PC was off (a few ms, then it ends). */
-static void check_kernel(void)
+#define KERNEL_TRIAL "/var/lib/voidix/kernel-trial"
+#ifndef AGAIN_S
+#define AGAIN_S 15                     /* how long kernel_again waits at most, in seconds (tests: shorter) */
+#endif
+
+static pid_t run_vupdate(const char *what)
 {
-	if (access("/var/lib/voidix/kernel-trial", F_OK) && access("/var/lib/voidix/pc/modules", F_OK)) return;
 	pid_t pid = fork();
-	if (pid) return;                                 /* (its end is collected like that of every process without a parent) */
+	if (pid) return pid;                             /* (its end is collected like that of every process without a parent) */
 	sigset_t none;
 	sigemptyset(&none);
 	sigprocmask(SIG_SETMASK, &none, NULL);
@@ -555,8 +557,31 @@ static void check_kernel(void)
 	dup2(log >= 0 ? log : nul, 1);
 	dup2(log >= 0 ? log : nul, 2);
 	syscall(SYS_close_range, 3u, ~0u, 0u);
-	execl("/usr/bin/vupdate", "vupdate", "started", (char *)NULL);
+	execl("/usr/bin/vupdate", "vupdate", what, (char *)NULL);
 	_exit(127);
+}
+
+/* This start had a new kernel on trial, or should have had: vupdate keeps it or drops it, once. And on a PC, whose kernel has only the
+ * drivers of its own parts, it looks whether a part was changed while the PC was off (a few ms, then it ends). */
+static void check_kernel(void)
+{
+	if (!access(KERNEL_TRIAL, F_OK) || !access("/var/lib/voidix/pc/modules", F_OK)) run_vupdate("started");
+}
+
+/* At the end of a start that worked: if vupdate was not done with a new kernel yet, the next start tries that kernel again. It only
+ * writes to the firmware's boot menu. Called when no other process is left, so nothing else is at work on the kernel. */
+static void kernel_again(void)
+{
+	if (access(KERNEL_TRIAL, F_OK)) return;
+	pid_t pid = run_vupdate("again");
+	if (pid <= 0) return;
+	for (int i = 0; i < AGAIN_S * 100; i++) {        /* a second or two from a slow disk; the limit is for one that hangs */
+		if (waitpid(pid, NULL, WNOHANG) == pid) return;
+		usleep(10000);
+	}
+	logmsg("vupdate again did not end in %d s (ended now)\n", AGAIN_S);
+	kill(-1, SIGKILL);
+	stop_wait_gone(10);
 }
 
 /* This start worked: the next ones do not go back to the version before (core/vunlock counts the starts, pick_generation). */
@@ -697,7 +722,7 @@ static void thaw_apps(void)
 }
 
 /* by_click: asked for with a click in the desktop (lib/shutdown.h). Without that, a start that was ended before boot-ok-after counts
-   as failed. A new kernel on trial is not looked at here: vupdate needs longer than a shutdown lasts. */
+   as failed, and so does a new kernel that vupdate had not decided on yet. */
 static void shutdown_all(int how, int by_click)
 {
 	logmsg("%s\n", how == RB_POWER_OFF ? "powering off" : "restarting");
@@ -717,6 +742,7 @@ static void shutdown_all(int how, int by_click)
 	}
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	logmsg("ending the processes took %ld ms\n", (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
+	if (by_click) kernel_again();
 	sync();
 	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL)) logmsg("read-only remount: %s\n", strerror(errno));
 	sync();

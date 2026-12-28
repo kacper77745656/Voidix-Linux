@@ -4,6 +4,7 @@ Settings → About displays the kit name. Package versions track individual comp
 
 ## Next kit
 - Restarting or shutting down right after the start no longer brings back the version before. Voidix counted a start as good only after 10 seconds, so two quick restarts looked like two failed starts, and a new version was given up although it worked. A click on **Restart** or **Shut down** now shows that the start worked. The power button and Ctrl+Alt+Delete do not count in the first 10 seconds, because they are also what one presses when the screen stays black [voidix-core].
+- PCs that were installed from the stick: restarting or shutting down soon after the first start of a new kernel no longer throws that kernel away. After a click on **Restart** or **Shut down** the next start tries it again. If the PC loses power at the moment a new kernel is accepted, the next start finishes that, and the one before stays in the boot menu as "Voidix (previous kernel)" [voidix-core].
 
 ## m112 (2026-12-28)
 - V-Music: a song that you remove from the library stays away. Until now it came back at the next start when its file was in a watched folder, such as Downloads. The file itself is not deleted. **Add music** brings a removed song back, and so does opening its file [voidix-desktop].
