@@ -6,7 +6,7 @@ Keep idle CPU and memory use low. Prefer event notifications over periodic check
 
 ## 2. Current release
 
-m112 (desktop 0.133) keeps songs that were removed from V-Music's library out of it. m111 (desktop 0.132) gives games from Steam the whole screen and corrects the size of Terraria's interface. m110 (desktop 0.131) lets Workshop delete jobs, know commands and use less of the plan. m109 (desktop 0.130, core 0.65) adds Workshop to Apps. m108 (desktop 0.129) lets Terminal find programs in `~/.local/bin`. Everything else in both is m107.
+m113 (core 0.66) counts a click on Restart or Shut down as a good start, and gives a new kernel on trial another start after such a click. m112 (desktop 0.133) keeps songs that were removed from V-Music's library out of it. m111 (desktop 0.132) gives games from Steam the whole screen and corrects the size of Terraria's interface. m110 (desktop 0.131) lets Workshop delete jobs, know commands and use less of the plan. m109 (desktop 0.130, core 0.65) adds Workshop to Apps. m108 (desktop 0.129) lets Terminal find programs in `~/.local/bin`. Everything else in both is m107.
 
 m107 (desktop 0.128, core 0.64, Mistral 0.11) puts together the work of 2026-12-26 and 27 (section 8): the apps' drawing in parts, the faster start, Wi-Fi and password check, updates that fit Voidix to changed parts, and Mistral's speed. It is the kit for the laptop and the update for PCs that were installed from the stick ([guide](docs/updates.md)). The stick itself is still m104 (desktop 0.125, core 0.58, [guide](docs/install-stick.md)); m102 to m106 were never on the laptop. The laptop keeps its boot file from m97: the kernel patches 0002 to 0004 (branch `os-lighter-kernel`) and `NTSYNC` wait for a trial start on it.
 
