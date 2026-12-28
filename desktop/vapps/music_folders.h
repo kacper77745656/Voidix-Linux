@@ -30,6 +30,12 @@ static void show_folder(const char *path)
 
 static void browse(void) { browse_path(lib.downloads); }
 
+/* A song in a watched folder. The ones that were taken out of the library stay out; only the user adds those again. */
+static int found(const char *path)
+{
+	return (library_find(&lib,path)<0 && library_removed(&lib,path)) || import_path(path,0);
+}
+
 static int scan_folder(const char *path,int watch,int depth)
 {
 	if (depth>48) return 0;
@@ -57,7 +63,7 @@ static int scan_folder(const char *path,int watch,int depth)
 		struct stat st;
 		if (fstatat(fd,entry->d_name,&st,AT_SYMLINK_NOFOLLOW)) continue;
 		if (S_ISDIR(st.st_mode)) ok&=scan_folder(child,watch,depth+1);
-		else if (S_ISREG(st.st_mode) && music_file(child)) ok&=import_path(child,0);
+		else if (S_ISREG(st.st_mode) && music_file(child)) ok&=watch?found(child):import_path(child,0);
 	}
 	closedir(dir);
 	return ok;
@@ -83,7 +89,7 @@ static void folder_event(struct vwin *w,int fd,void *data)
 			int list=playlist;
 			playlist=-1;
 			if (e->mask&IN_ISDIR) scan_folder(path,1,0);
-			else if ((e->mask&(IN_CLOSE_WRITE|IN_MOVED_TO)) && music_file(path)) import_path(path,0);
+			else if ((e->mask&(IN_CLOSE_WRITE|IN_MOVED_TO)) && music_file(path)) found(path);
 			playlist=list;
 			break;
 		}
@@ -116,6 +122,7 @@ static void import_folder(int watch)
 		if (i==32) { say("Folder limit reached"); return; }
 		if (i==lib.folders) strcpy(lib.roots[lib.folders++],folder);
 		view(-1);
+		scan_folder(folder,0,0); /* asked for: with the songs that were taken out */
 		watch_folders();
 	} else {
 		int ok=scan_folder(folder,0,0);

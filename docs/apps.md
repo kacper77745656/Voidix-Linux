@@ -68,6 +68,10 @@ in while you go on. **Look for them** in Settings counts the songs whose files a
 gone and then offers to remove them.
 It reads the older library and saves changes separately in the app's private home.
 
+Right-click a song in a watched folder, choose **Remove from library** and start V-Music again. The song stays away and
+its file stays in the folder. **+ Add music**, dropping it on the list or opening it from Files brings it back. **Import
+folder** and **Import and watch** bring back every removed song of that folder. A new file with the same name is a new song.
+
 Try mono or stereo WAV, FLAC, MP3, Ogg Opus, Ogg Vorbis, AAC or M4A with AAC
 or ALAC. For WAV use Open with or drop it from Files. Embedded artwork uses the
 Voidix PNG and JPEG readers. Right-click a song and choose **Edit info**.

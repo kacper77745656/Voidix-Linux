@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <time.h>
+#include <sys/stat.h>
 
 int music_file(const char *path)
 {
@@ -75,9 +76,93 @@ void playlist_remove(struct library *lib,int id)
 	memmove(lib->names+id,lib->names+id+1,(--lib->nlists-id)*sizeof *lib->names);
 }
 
-/* Private versioned file. An interrupted save leaves the previous library intact. */
-int library_save(const struct library *lib)
+static int64_t modified(const char *path)
 {
+	struct stat st;
+	return lstat(path,&st)?-1:(int64_t)st.st_mtim.tv_sec*1000000000+st.st_mtim.tv_nsec;
+}
+
+static int remember(struct library *lib,const char *path,int64_t time)
+{
+	struct removed *more=realloc(lib->removed,(lib->nremoved+1)*sizeof *more);
+	if (!more) return 0;
+	lib->removed=more;
+	char *copy=strdup(path);
+	if (!copy) return 0;
+	lib->removed[lib->nremoved++]=(struct removed){copy,time};
+	return 1;
+}
+
+/* Before a song is dropped that the user does not want back. */
+int library_remember(struct library *lib,int id)
+{
+	const struct song *s=&lib->songs[id];
+	int64_t time=modified(s->path);
+	library_forget(lib,s->path);
+	if (!remember(lib,s->path,time<0?s->modified:time)) return 0;
+	return lib->removed_changed=1;
+}
+
+/* Is this the file of a song that was taken out? The time comes first: it is cheap and nearly always decides. */
+int library_removed(const struct library *lib,const char *path)
+{
+	if (!lib->nremoved) return 0;
+	int64_t time=modified(path);
+	for (int i=0;i<lib->nremoved;i++)
+		if (lib->removed[i].modified==time && !strcmp(lib->removed[i].path,path)) return 1;
+	return 0;
+}
+
+void library_forget(struct library *lib,const char *path)
+{
+	for (int i=0;i<lib->nremoved;i++) if (!strcmp(lib->removed[i].path,path)) {
+		free(lib->removed[i].path);
+		lib->removed[i]=lib->removed[--lib->nremoved];
+		lib->removed_changed=1;
+		return;
+	}
+}
+
+/* A file of its own beside the library, whose format older versions of V-Music would refuse with it. */
+static int removed_save(struct library *lib)
+{
+	char path[PATH_MAX+16],temp[PATH_MAX+32];
+	snprintf(path,sizeof path,"%s.removed",lib->path);
+	snprintf(temp,sizeof temp,"%s.XXXXXX",path);
+	int fd=mkstemp(temp);
+	if (fd<0) return 0;
+	FILE *f=fdopen(fd,"w");
+	if (!f) { close(fd); unlink(temp); return 0; }
+	for (int i=0;i<lib->nremoved;i++) fprintf(f,"%" PRId64 "\t%s\n",lib->removed[i].modified,lib->removed[i].path);
+	int ok=!ferror(f) && !fflush(f) && !fsync(fd);
+	if (fclose(f) || !ok || rename(temp,path)) { unlink(temp); return 0; }
+	lib->removed_changed=0;
+	return 1;
+}
+
+static int removed_open(struct library *lib)
+{
+	char path[PATH_MAX+16],line[PATH_MAX+32];
+	snprintf(path,sizeof path,"%s.removed",lib->path);
+	FILE *f=fopen(path,"r");
+	if (!f) return errno==ENOENT;
+	int ok=1;
+	while (ok && fgets(line,sizeof line,f)) {
+		int64_t time;
+		int pos=0;
+		line[strcspn(line,"\n")]=0;
+		if (sscanf(line,"%" SCNd64 "\t%n",&time,&pos)==1 && line[pos]=='/') ok=remember(lib,line+pos,time);
+	}
+	ok=ok && !ferror(f);
+	fclose(f);
+	return ok;
+}
+
+/* Private versioned file. An interrupted save leaves the previous library intact. What was taken out is written first:
+   should only that be saved, the song is merely still there. */
+int library_save(struct library *lib)
+{
+	if (lib->removed_changed && !removed_save(lib)) return 0;
 	char temp[PATH_MAX+16];
 	snprintf(temp,sizeof temp,"%s.XXXXXX",lib->path);
 	int fd=mkstemp(temp);
@@ -112,7 +197,7 @@ int library_open(struct library *lib,const char *home)
 		snprintf(legacy,sizeof legacy,"%s/.vmusic-library",home);
 		f=fopen(legacy,"r");
 	}
-	if (!f) return errno==ENOENT;
+	if (!f) return errno==ENOENT && removed_open(lib);
 	char line[PATH_MAX+1024];
 	int ok=fgets(line,sizeof line,f) && (!strcmp(line,"V-Music 1\n") || !strcmp(line,"V-Music 2\n"));
 	while (ok && fgets(line,sizeof line,f)) {
@@ -173,7 +258,7 @@ int library_open(struct library *lib,const char *home)
 		lib->songs[id].rating=stars;
 		lib->songs[id].lists=mask;
 	}
-	ok=ok && !ferror(f);
+	ok=ok && !ferror(f) && removed_open(lib);
 	fclose(f);
 	return ok;
 }

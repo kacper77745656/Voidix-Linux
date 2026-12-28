@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m112 (2026-12-28)
+- V-Music: a song that you remove from the library stays away. Until now it came back at the next start when its file was in a watched folder, such as Downloads. The file itself is not deleted. **Add music** brings a removed song back, and so does opening its file [voidix-desktop].
+
 ## m111 (2026-12-28)
 - Games from Steam get the whole screen when their window is as large as the screen. Until now Voidix's window buttons lay on the game's top left corner and the dock on its lower edge: in Terraria a click on the first inventory slots closed the game. Windows+Down makes the game a window, Windows+Up gives it the whole screen again [voidix-desktop].
 - Terraria's inventory, menus and Settings button have a readable size on large screens. The game measured its interface once, in the small window of its very first start, and kept that for ever. Voidix tells it the screen's size before that, and corrects settings that already have the tiny size. Steam needs this one: Apps, Updates.

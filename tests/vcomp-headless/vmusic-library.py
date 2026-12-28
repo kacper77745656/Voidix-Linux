@@ -33,7 +33,7 @@ class Player:
                      f"T\t{i}\t{path.stat().st_mtime_ns}\t1000000\t0\t2000\t{track}\tPop"]
         self.library.write_text("\n".join(lines+more)+"\n")
 
-    def run(self, script):
+    def run(self, script, *files):
         sock = self.root/"sock"
         sock.mkdir(exist_ok=True)
         config = self.root/"asound.conf"
@@ -47,7 +47,7 @@ class Player:
         with subprocess.Popen([build/"hh", sock, "/usr/share/fonts/inter", self.root/"script",
                                str(1440*scale), str(900*scale)], env=env, stderr=subprocess.DEVNULL) as hh:
             time.sleep(.15)
-            subprocess.run([app], env=env, check=True, timeout=9)
+            subprocess.run([app, *files], env=env, check=True, timeout=9)
             assert hh.wait(timeout=5) == 0
 
     def heard(self):
@@ -148,3 +148,34 @@ p.run("400 click 100 778\n600 click 1092 481\n800 click 1092 481\n1100 chord 29 
 text = p.library.read_text()
 assert len(p.lists()) == 2 and str(p.paths[1]) not in text and "\tOne\t" in text and "\tTwo\t" in text, text
 print("Lost files passed")
+
+# A song that was taken out stays out, although its folder is watched: at the next start, and when its file is moved there
+# again. Opening it, or a new file of its name, adds it.
+p = player([("One", "A", "X", 1), ("Three", "A", "X", 2), ("Two", "A", "X", 3)])
+p.library.write_text(p.library.read_text().replace("V-Music 2\n", f"V-Music 2\nD\t{p.root}/Downloads\n"))
+note = p.root/".vmusic-library-v2.removed"
+nothing = "800 chord 29 17\n1000 quit\n"
+p.run(nothing)
+assert len(p.lists()) == 3 and not note.exists()
+def there():
+    return f"\t{p.paths[0]}\n" in p.library.read_text()
+def take_out():
+    p.run("400 rclick 600 151\n600 click 660 353\n1000 chord 29 17\n1200 quit\n")
+    assert len(p.lists()) == 2 and not there(), p.library.read_text()
+    assert note.read_text() == f"{p.paths[0].stat().st_mtime_ns}\t{p.paths[0]}\n", note.read_text()
+    assert p.paths[0].exists()
+take_out()
+p.run(nothing)
+assert len(p.lists()) == 2 and not there(), p.library.read_text()
+away = p.root/"away.wav"
+with subprocess.Popen(["sh", "-c", 'sleep .6; mv "$1" "$2"; mv "$2" "$1"', "sh", p.paths[0], away]):
+    p.run("1300 chord 29 17\n1500 quit\n")
+assert len(p.lists()) == 2 and not there(), p.library.read_text()
+p.run(nothing, p.paths[0])
+assert len(p.lists()) == 3 and there() and note.read_text() == "", p.library.read_text()
+# The opened song is the last one of the file now, but the list is still sorted by title.
+take_out()
+os.utime(p.paths[0])
+p.run(nothing)
+assert len(p.lists()) == 3 and there() and note.read_text() == "", p.library.read_text()
+print("Songs that stay removed passed")

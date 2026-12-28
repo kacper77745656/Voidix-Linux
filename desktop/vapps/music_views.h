@@ -312,7 +312,10 @@ static void remove_picked(void)
 	char message[64];
 	int n=npicked;
 	memset(gone,0,sizeof gone);
-	for (int i=0;i<n;i++) gone[picked[i]]=1;
+	for (int i=0;i<n;i++) {
+		if (!library_remember(&lib,picked[i])) { say("Not enough memory."); return; }
+		gone[picked[i]]=1;
+	}
 	drop_songs(gone);
 	snprintf(message,sizeof message,n==1?"Removed from the library. The file stays.":"Removed %d songs from the library. The files stay.",n);
 	say(message);

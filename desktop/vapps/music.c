@@ -446,7 +446,7 @@ static int import_path(const char *path,int play)
 {
 	int before=lib.count,id=library_add(&lib,path);
 	if (id<0) { say("Cannot add file. Check the format or library size."); return 0; }
-	if (lib.count!=before) unsaved=1;
+	if (lib.count!=before) { library_forget(&lib,path); unsaved=1; }
 	changes++;
 	if (play) read_tags(&lib.songs[id]);
 	else read_later(id);
