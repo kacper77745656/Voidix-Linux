@@ -4,5 +4,6 @@ run = /usr/bin/vterm-session
 user = root
 needs = vlog
 restart = always
-# Running this long counts as a successful startup (resets the rollback counter).
+# Running this long counts as a successful startup (resets the rollback counter). So does a power off or restart that was clicked in the
+# desktop before that.
 boot-ok-after = 10

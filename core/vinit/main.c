@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "vinit.h"
 #include "timezone.h"
+#include "shutdown.h"
 #include "../net/clock.h"
 #include <dirent.h>
 #include <errno.h>
@@ -558,9 +559,9 @@ static void check_kernel(void)
 	_exit(127);
 }
 
-static void confirm_boot(void)
+/* This start worked: the next ones do not go back to the version before (core/vunlock counts the starts, pick_generation). */
+static void record_boot(void)
 {
-	check_kernel();
 	FILE *f = fopen(BOOT_STATE, "r");
 	if (!f) { boot_confirmed = 1; return; }
 	char lines[16][128];
@@ -583,6 +584,12 @@ static void confirm_boot(void)
 	rename(BOOT_STATE ".new", BOOT_STATE);
 	boot_confirmed = 1;
 	logmsg("boot confirmed: generation %s works\n", getenv("VOIDIX_GENERATION") ? getenv("VOIDIX_GENERATION") : "?");
+}
+
+static void confirm_boot(void)
+{
+	check_kernel();
+	record_boot();
 }
 
 static void exited(struct service *s, int status)
@@ -689,9 +696,12 @@ static void thaw_apps(void)
 	closedir(dir);
 }
 
-static void shutdown_all(int how)
+/* by_click: asked for with a click in the desktop (lib/shutdown.h). Without that, a start that was ended before boot-ok-after counts
+   as failed. A new kernel on trial is not looked at here: vupdate needs longer than a shutdown lasts. */
+static void shutdown_all(int how, int by_click)
 {
 	logmsg("%s\n", how == RB_POWER_OFF ? "powering off" : "restarting");
+	if (by_click && !boot_confirmed) record_boot();
 	for (int i = nsv - 1; i >= 0; i--) {
 		sv[i].restart = 0;
 		if (sv[i].state == S_RUNNING) kill(-sv[i].pid, SIGTERM);
@@ -711,6 +721,20 @@ static void shutdown_all(int how)
 	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL)) logmsg("read-only remount: %s\n", strerror(errno));
 	sync();
 	reboot(how);
+}
+
+static void handle_signals(int sfd)
+{
+	struct signalfd_siginfo si;
+	while (read(sfd, &si, sizeof si) == sizeof si) {
+		int by_click = si.ssi_code == SI_QUEUE && si.ssi_int == SHUTDOWN_BY_CLICK;
+		switch (si.ssi_signo) {
+		case SIGCHLD: reap(); break;
+		case SIGUSR2: shutdown_all(RB_POWER_OFF, by_click); break;
+		case SIGTERM: case SIGINT: shutdown_all(RB_AUTOBOOT, by_click); break;
+		case SIGHUP: handle_request(); break;
+		}
+	}
 }
 
 int main(int argc, char **argv)
@@ -795,15 +819,7 @@ int main(int argc, char **argv)
 				who[i]->out = -1;
 			}
 		}
-		struct signalfd_siginfo si;
-		while (read(sfd, &si, sizeof si) == sizeof si) {
-			switch (si.ssi_signo) {
-			case SIGCHLD: reap(); break;
-			case SIGUSR2: shutdown_all(RB_POWER_OFF); break;
-			case SIGTERM: case SIGINT: shutdown_all(RB_AUTOBOOT); break;
-			case SIGHUP: handle_request(); break;
-			}
-		}
+		handle_signals(sfd);
 		now = now_ms();
 		for (int i = 0; i < nsv; i++) {
 			struct service *s = &sv[i];

@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## Next kit
+- Restarting or shutting down right after the start no longer brings back the version before. Voidix counted a start as good only after 10 seconds, so two quick restarts looked like two failed starts, and a new version was given up although it worked. A click on **Restart** or **Shut down** now shows that the start worked. The power button and Ctrl+Alt+Delete do not count in the first 10 seconds, because they are also what one presses when the screen stays black [voidix-core].
+
 ## m112 (2026-12-28)
 - V-Music: a song that you remove from the library stays away. Until now it came back at the next start when its file was in a watched folder, such as Downloads. The file itself is not deleted. **Add music** brings a removed song back, and so does opening its file [voidix-desktop].
 

@@ -50,6 +50,7 @@
  */
 #define _GNU_SOURCE
 #include "cpu_budget.h"
+#include "shutdown.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -1289,14 +1290,17 @@ static void battery_limit(void)
 
 static int power_off_sent;
 
-/* Ask process 1 to power off (or restart), once. `who` is named in the log. */
-static void request_shutdown(int restart, const char *who)
+/* Ask process 1 to power off (or restart), once. `who` is named in the log. by_click: the person clicked it in the desktop, so
+   this start counts as a good one, even within its first seconds (lib/shutdown.h). */
+static void request_shutdown(int restart, const char *who, int by_click)
 {
 	if (power_off_sent) return;
 	power_off_sent = 1;
-	say("%s: %s", who, restart ? "restarting" : "powering off");
+	say("%s: %s%s", who, restart ? "restarting" : "powering off", by_click ? " (by a click: this start worked)" : "");
 	save_state();
-	if (!testing && kill(1, restart ? SIGTERM : SIGUSR2)) say("cannot ask init to %s: %s", restart ? "restart" : "power off", strerror(errno));
+	int sig = restart ? SIGTERM : SIGUSR2;
+	if (testing || (by_click && !sigqueue(1, sig, (union sigval){ .sival_int = SHUTDOWN_BY_CLICK }))) return;
+	if (kill(1, sig)) say("cannot ask init to %s: %s", restart ? "restart" : "power off", strerror(errno));
 }
 
 /* Documents that are not saved: only the desktop shell knows of them (it sees the windows' titles) and it can ask. So the power
@@ -1306,14 +1310,16 @@ static void request_shutdown(int restart, const char *who)
 #define ASK_ANSWER_MS 1500
 static long long ask_until;             /* the shell must have answered by then (0: nothing asked) */
 static int ask_restart, ask_shown;      /* what was asked for; its question is on the screen: the button, pressed again, goes ahead */
+static int ask_button;                  /* asked by the power button */
 
 static void ask_shutdown(int restart, const char *who, int button)
 {
 	int can = 0;
 	for (int i = 0; i < SHELLS; i++) can |= shells[i].fd >= 0 && shells[i].asks;
-	if (!can || locked || owner != OWN_DESK || (button && (ask_until || ask_shown))) { request_shutdown(restart, who); return; }
+	if (!can || locked || owner != OWN_DESK || (button && (ask_until || ask_shown))) { request_shutdown(restart, who, 0); return; }
 	if (power_off_sent || ask_until) return;
 	ask_restart = restart;
+	ask_button = button;
 	ask_until = now_ms() + ASK_ANSWER_MS;
 	say("%s: the desktop looks for work that is not saved", who);
 	shell_send("ask %s%s", restart ? "reboot" : "poweroff", button ? " button" : "");
@@ -1381,8 +1387,11 @@ static void handle_shell_line(struct shell_client *c, char *line)
 		if (net_running) wifi_pause("user", wifi_user_off);
 		net_services();
 		wifi_poll_at = now_ms();
-	} else if (!strcmp(line, "poweroff")) request_shutdown(0, "desktop shell");
-	else if (!strcmp(line, "reboot")) request_shutdown(1, "desktop shell");
+	} else if (!strcmp(line, "poweroff") || !strcmp(line, "reboot")) {
+		/* Home, Settings, or the shell's question: a click. But not the shell's answer to the power button, which comes by itself
+		   when there is nothing to ask about: people press that button too when the screen stays black. */
+		request_shutdown(line[0] == 'r', "desktop shell", !(ask_until && ask_button));
+	}
 	else if (!strcmp(line, "ask poweroff") || !strcmp(line, "ask reboot")) ask_shutdown(line[4] == 'r', "Settings", 0);
 	else if (!strcmp(line, "asks")) c->asks = 1;
 	else if (!strcmp(line, "asking")) { ask_until = 0; ask_shown = 1; }
@@ -1916,7 +1925,7 @@ static void hotkeys(int code, int value)
 	int ctrl = kdown[KEY_LEFTCTRL] || kdown[KEY_RIGHTCTRL];
 	int alt = kdown[KEY_LEFTALT];
 	int meta = kdown[KEY_LEFTMETA] || kdown[KEY_RIGHTMETA];
-	if (ctrl && alt && code == KEY_DELETE) request_shutdown(1, "Ctrl+Alt+Delete");   /* (vterm no longer reads the keys while hidden) */
+	if (ctrl && alt && code == KEY_DELETE) request_shutdown(1, "Ctrl+Alt+Delete", 0);   /* (vterm no longer reads the keys while hidden) */
 	else if (ctrl && alt && code == KEY_F2) rescue_key(1);
 	else if (ctrl && alt && code == KEY_F1) rescue_key(0);
 	else if (meta && !alt && !ctrl && code == KEY_L) { if (!locked) lock_screen("Windows+L"); }
@@ -2375,7 +2384,7 @@ int main(int argc, char **argv)
 		if (crash_restart_at && now_ms() >= crash_restart_at) { if (crash_hold && desk_fd < 0) restart_desktop(); else crash_restart_at = 0; }
 		if (start_wait_until && now_ms() >= start_wait_until) { start_wait_until = 0; desktop_gone(0, "did not start"); }
 		if (wifi_search_since && net_running && now_ms() >= wifi_search_since + wifi_search_s * 1000LL) wifi_search_timeout();
-		if (ask_until && now_ms() >= ask_until) { ask_until = 0; request_shutdown(ask_restart, "no answer from the desktop"); }
+		if (ask_until && now_ms() >= ask_until) { ask_until = 0; request_shutdown(ask_restart, "no answer from the desktop", 0); }
 		if (want_settle) settle();
 		if (full_speed_until && now_ms() >= full_speed_until) full_speed(0);
 		if (save_at && now_ms() >= save_at) save_state();

@@ -715,7 +715,7 @@ if PART == "saver":
     proc.terminate()
     proc.wait()
     err = proc.stderr.read()
-    ok("power button: powering off", "power button: powering off" in err, err[-300:])
+    ok("power button: powering off, not as a click", "power button: powering off" in err and "by a click" not in err, err[-300:])
     ok("the power button went through once", err.count("power button: powering off") == 1)
     ok("it said the first-start facts", "backlight intel_backlight" in err and "charge limit 100%" in err, err[:400])
 
@@ -740,7 +740,7 @@ if PART == "saver":
     proc.terminate()
     proc.wait()
     err = proc.stderr.read()
-    ok("shell: power off is logged", err.count("desktop shell: powering off") == 1, err[-300:])
+    ok("shell: power off is logged, as a click", err.count("desktop shell: powering off (by a click") == 1, err[-300:])
     ok("a shell that connected and went is logged", "desktop client connected" in err)
 
 # =========================================================================================================================
@@ -1451,13 +1451,23 @@ if PART == "unsaved":
     ok("after Cancel the button asks again", o == ["ask poweroff button"] and not log_has("powering off"), (o, seen[-300:]))
     sh.sendall(b"poweroff\n")
     ok("nothing to ask about: off at once", until(lambda: log_has("desktop shell: powering off")), seen[-300:])
+    ok("... which is no click: the screen may be black", not log_has("by a click"), seen[-300:])
+    done(t, d, sh)
+
+    t, d, sh = asking()
+    ev(fifo, "key power")
+    lines(sh, 0.3)
+    sh.sendall(b"asking\n")
+    time.sleep(0.3)
+    sh.sendall(b"asked\npoweroff\n")
+    ok("the button's question answered on the screen: a click", until(lambda: log_has("desktop shell: powering off (by a click")), seen[-300:])
     done(t, d, sh)
 
     t, d, sh = asking()
     ev(fifo, "key power")
     time.sleep(1.0)
     early = log_has("powering off")
-    ok("a shell that does not answer cannot hold the button: off after 1.5 s", not early and until(lambda: log_has("no answer from the desktop: powering off"), 1.5), (early, seen[-300:]))
+    ok("a shell that does not answer cannot hold the button: off after 1.5 s", not early and until(lambda: log_has("no answer from the desktop: powering off"), 1.5) and not log_has("by a click"), (early, seen[-300:]))
     done(t, d, sh)
 
     t, d, sh = asking()
@@ -1491,7 +1501,7 @@ if PART == "unsaved":
     o = lines(sh, 0.4)
     ok("Restart in Settings goes through the shell", "ask reboot" in o and not log_has("restarting"), (o, seen[-300:]))
     sh.sendall(b"reboot\n")
-    ok("... which lets it restart", until(lambda: log_has("desktop shell: restarting")), seen[-300:])
+    ok("... which lets it restart, as a click", until(lambda: log_has("desktop shell: restarting (by a click")), seen[-300:])
     done(t, d, sh, s2)
 
     t, d, sh = asking()
