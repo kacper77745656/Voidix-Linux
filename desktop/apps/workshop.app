@@ -3,7 +3,7 @@
 # keeps working while the window is hidden. When the window closes, everybody stops.
 name     = Workshop
 command  = /usr/bin/vworkshop
-icon     = workshop.png
+icon     = /usr/share/workshop/workshop.png
 windows  = one
 user     = root
 titlebar = app

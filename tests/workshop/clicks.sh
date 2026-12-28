@@ -64,6 +64,7 @@ ok "stop: Esc" '[ $(n stop "You stopped it" chat) = 1 ]'
 ok "worker: is told, and the manager hears of it" '[ $(n worker "look at the tabs first" chat) = 1 ] && [ $(n worker "the user wrote to worker cache: look at the tabs first" job) = 1 ]'
 ok "picture: goes along" '[ $(n picture "\"read\": \"\[picture [1-9]") = 1 ]'
 ok "nobody is left running" '! grep -l "still running" $O/*.txt'
+ok "no memory mistakes" '! grep -l "Sanitizer\|runtime error" $O/*.txt $O/*/app'
 ok "every picture is right" '! grep -l WRONG $O/*.txt'
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]
