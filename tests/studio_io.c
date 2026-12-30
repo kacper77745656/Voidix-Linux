@@ -7,12 +7,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+/* The other apps run as other users of the same group: V-Music plays what V-Media saves. */
+static int shared(const char *path)
+{
+	struct stat st;
+	return !stat(path,&st) && (st.st_mode&0777)==0660;
+}
 
 int main(void)
 {
 	char dir[]="/tmp/studio.XXXXXX";
 	assert(mkdtemp(dir) && !chdir(dir));
+	umask(007);                                     /* (as in V-Media's sandbox) */
 	struct source fmt={.rate=44100,.channels=2,.bits=16,.stride=4,.frames=88200,.fd=-1};
 	struct song song={.bpm=120,.fx=DEFAULT_FX,.format=fmt};
 	static struct session d;
@@ -32,7 +41,7 @@ int main(void)
 	assert(!retime(&song,0,4));
 	assert(beat_frame(44100,120,12)==66150);
 	assert(click_sample(10,44100,120,3)!=0);
-	assert(write_midi("notes.mid",&song,fmt.rate)==1 && write_midi("notes.mid",&song,fmt.rate)==-1);
+	assert(write_midi("notes.mid",&song,fmt.rate)==1 && write_midi("notes.mid",&song,fmt.rate)==-1 && shared("notes.mid"));
 	struct sequence readback={0};
 	int bpm=100,beats=4;
 	assert(read_midi("notes.mid",&readback,&bpm,&beats)==1);
@@ -42,7 +51,7 @@ int main(void)
 	struct arrangement a={&d,&song,0,song.length,NULL};
 	struct cut cut={.length=song.length};
 	struct render render={&fmt,&cut,0,song.length,DEFAULT_FX,NULL,arrange_stream,&a};
-	assert(write_flac("mix.flac",&render)==1 && write_flac("mix.flac",&render)==-1);
+	assert(write_flac("mix.flac",&render)==1 && write_flac("mix.flac",&render)==-1 && shared("mix.flac"));
 	struct playback p={.decoding=1,.output_rate=48000,.path="mix.flac"};
 	p.output_fd=open("mix.pcm",O_CREAT|O_EXCL|O_RDWR,0600);
 	assert(p.output_fd>=0);
@@ -61,7 +70,7 @@ int main(void)
 	drums->length[7]=32;
 	drums->steps[7*PATTERN_STEPS+31]=32;
 	song.mixer[1].room=43;
-	assert(project_save("song.vmedia",&d,&song)==1);
+	assert(project_save("song.vmedia",&d,&song)==1 && shared("song.vmedia"));
 	release_sources(&d);
 	assert(!unlink("mix.wav") && project_load("song.vmedia",&d,&song));
 	assert(song.mixer[1].room==43 && song.clips[1].pattern==8 && drums->steps[7*PATTERN_STEPS+31]==32);

@@ -67,7 +67,7 @@ static int encode(void *ctx,const unsigned char *buf,int n)
 int write_flac(const char *path,struct render *audio)
 {
 	struct flac_writer out={.format=audio->s};
-	out.fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+	out.fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);
 	if (out.fd<0) return errno==EEXIST?-1:0;
 	out.stream.rate=audio->s->rate;
 	uint8_t header[42]={'f','L','a','C',128,0,0,34};
@@ -277,7 +277,7 @@ int write_midi(const char *path,const struct song *song,int rate)
 		while (j && s.clips[j-1].at>c.at) { s.clips[j]=s.clips[j-1]; j--; }
 		s.clips[j]=c;
 	}
-	int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+	int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);
 	if (fd<0) return errno==EEXIST?-1:0;
 	FILE *f=fdopen(fd,"wb");
 	if (!f) { close(fd); unlink(path); return 0; }

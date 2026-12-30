@@ -376,7 +376,8 @@ static int save(const char *path,const struct session *d,const struct song *song
 	}
 	for (int i=0;i<s.n;i++) s.clips[i].source=s.sequence[s.clips[i].track].instrument?0:place(list,n,s.clips[i].source);
 	struct io io;
-	io.fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600); io.writing=1; io.at=io.have=0;
+	io.fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);  /* (as every export: V-Music is another user) */
+	io.writing=1; io.at=io.have=0;
 	if (io.fd<0) return errno==EEXIST?-1:0;
 	char magic[]={'V','M',from?'E':'P',versions[version]};
 	int ok=data(&io,magic,4) && metadata(&io,&s,version,&n);

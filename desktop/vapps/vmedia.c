@@ -577,7 +577,7 @@ static int bounce_pcm(void *ctx,const unsigned char *buf,int frames)
 
 static int write_stems(void)
 {
-	if (mkdir(output,0700)) return errno==EEXIST?-1:0;
+	if (mkdir(output,0775)) return errno==EEXIST?-1:0;
 	int made=0;
 	char path[4700];
 	struct render stem=audio;

@@ -452,6 +452,7 @@ static void read_some(struct vwin *w,int fd,void *data)
 
 static int import_path(const char *path,int play)
 {
+	if (access(path,R_OK)) { say("Cannot read this file. Drag it here from Files."); return 0; }
 	int before=lib.count,id=library_add(&lib,path);
 	if (id<0) { say("Cannot add file. Check the format or library size."); return 0; }
 	if (lib.count!=before) { library_forget(&lib,path); unsaved=1; }

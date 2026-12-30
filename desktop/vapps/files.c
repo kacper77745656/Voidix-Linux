@@ -999,7 +999,10 @@ static void open_target(const char *file, const char *id, uint32_t token)
 	pj(dl, sizeof dl, home, "Downloads");
 	if (fops_inside(dl, file)) {                                    /* already where the app can reach it */
 		char t[1100];
-		if (cls == 0) snprintf(t, sizeof t, "/home/app/Downloads%s", file + strlen(dl));
+		if (cls == 0) {
+			fops_share(file, APPS_GID);             /* (an app may have kept it for itself, as V-Media did with its songs until 0.135) */
+			snprintf(t, sizeof t, "/home/app/Downloads%s", file + strlen(dl));
+		}
 		else snprintf(t, sizeof t, "%s", file);
 		vwin_drag_deliver(win, token, id, t);
 		return;

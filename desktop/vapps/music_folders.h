@@ -30,10 +30,11 @@ static void show_folder(const char *path)
 
 static void browse(void) { browse_path(lib.downloads); }
 
-/* A song in a watched folder. The ones that were taken out of the library stay out; only the user adds those again. */
+/* A song in a watched folder. The ones that were taken out of the library stay out; only the user adds those again.
+   One that only its own app may read waits until it is dragged in: Files shares it then. */
 static int found(const char *path)
 {
-	return (library_find(&lib,path)<0 && library_removed(&lib,path)) || import_path(path,0);
+	return access(path,R_OK) || (library_find(&lib,path)<0 && library_removed(&lib,path)) || import_path(path,0);
 }
 
 static int scan_folder(const char *path,int watch,int depth)

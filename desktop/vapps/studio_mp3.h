@@ -23,7 +23,7 @@ static int encode_mp3(void *ctx,const unsigned char *buf,int n)
 
 static int write_mp3(const char *path,struct render *r)
 {
-	int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+	int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0664);
 	if (fd<0) return errno==EEXIST?-1:0;
 	lame_t encoder=lame_init();
 	struct mp3_writer w={encoder,fd,r->s};

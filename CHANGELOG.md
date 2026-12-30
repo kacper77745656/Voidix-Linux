@@ -2,6 +2,11 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m115 (2026-12-30)
+- V-Media: songs and exports (FLAC, MP3, MIDI and separate tracks) that you save in Downloads can be opened by your other apps. Until now only V-Media itself could read them, so V-Music could not play a song from V-Media, also not when it was dragged in [voidix-apps].
+- Files: dragging a file from Downloads onto an app, or opening it with one, also works when another app had kept the file for itself. This helps with the songs that V-Media saved before [voidix-desktop].
+- V-Music says so when it may not read a file, and no longer lists such a file from a watched folder [voidix-apps].
+
 ## m114 (2026-12-30)
 - V-Music plays V-Media's own songs (`.vmedia`), without an export first. They sound exactly like V-Media's export, with all tracks and effects, and V-Music never changes the file. Songs in Downloads or another watched folder show up by themselves, and after you save a song again in V-Media, V-Music plays the new version. **Edit info** gives such a song a title, artist, album and cover, which V-Music keeps for itself [voidix-apps].
 - Files: a V-Media song can be dragged onto V-Music [voidix-desktop].

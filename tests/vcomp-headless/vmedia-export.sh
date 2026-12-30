@@ -1,6 +1,7 @@
 #!/bin/sh
 # Export one frozen track and its source, then thaw and compare with the original.
 set -eu
+umask 007        # as in the sandbox
 B=${B:-$HOME/vwork/plain}
 APP=${APP:-$B/desktop/vapps/vmedia}
 T=$(mktemp -d /tmp/vmedia-export.XXXXXX)
@@ -61,6 +62,8 @@ assert original==pcm('Edited.wav')==pcm('Edited.stems/01.wav')==pcm('Edited.stem
 mp3=(d/'Edited.mp3').read_bytes()
 assert 22500<len(mp3)<28000 and mp3[:2]==b'\xff\xfb'
 assert struct.unpack_from('<q',(d/'Song.vmedia').read_bytes(),4)==(1,)
+closed=[str(p) for p in d.rglob('*') if p.stat().st_mode&0o060!=0o060]
+assert not closed,closed          # V-Music is another user of the same group
 print('MP3 stream, stem PCM, freeze mix and thaw passed')
 PY
 cat >"$T/script" <<END

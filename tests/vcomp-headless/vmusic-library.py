@@ -3,9 +3,13 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import wave
+
+sys.path.insert(0, str(Path(__file__).parent))
+from vmedia_song import vmedia_song
 
 build = Path(os.environ["B"])
 app = os.environ.get("APP", build/"desktop/vapps/vmusic")
@@ -58,16 +62,6 @@ class Player:
 
     def lists(self):
         return [int(line.split("\t")[2], 16) for line in self.library.read_text().splitlines() if line.startswith("S\t")]
-
-
-def vmedia_song(path, level, seconds):
-    """A song of V-Media, in its first format: one recording of a constant level in one clip."""
-    frames = seconds*48000
-    effects = [100, *[0]*10, 1000, 0, 60, 250, 0, -18, 1, 10, 120]
-    numbers = [1, 1, 120, 0, 0, 4, 2, 1, 3, *effects, *[0]*(4*16+8), *[0]*(9*(5+16)), 0, 0, 0, frames, 0, 0, 0, 0, frames]
-    recording = [4, b"Loop", 2, 48000, 16, frames]
-    path.write_bytes(b"VMP1"+b"".join(n if isinstance(n, bytes) else struct.pack("<q", n) for n in numbers+recording)
-                     + struct.pack("<hh", level, level)*frames)
 
 
 def player(songs, playlists=()):

@@ -3,6 +3,8 @@ The real Files, V-Media and compositor on a private desktop, with a stand-in for
 As root. Usage: python3 -I tests/vcomp-headless/file-once.py [CASE...]      (B = the build folder; after bd.sh plain and build.sh)"""
 import array, math, os, shutil, socket, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+from vmedia_song import vmedia_song
 
 repo = Path(__file__).resolve().parents[2]
 build = Path(os.environ.get('B', Path.home()/'vwork/plain'))
@@ -100,12 +102,22 @@ def dropped():
     assert song.read_bytes() == wav(16)
 
 def listed():
-    """A song of V-Media, dragged onto an open V-Music, gets into its library."""
-    home, song = drag('listed', 'vmusic', 'My song.vmedia', b'VMP1', '3500 info\n3600 quit\n', ['My song.vmedia'])
-    assert song.read_bytes() == b'VMP1'
-    assert '/Downloads/My song.vmedia\n' in (base/'listed/app/.vmusic-library-v2').read_text()
+    """A song of V-Media, dragged onto an open V-Music, gets into its library and is read there."""
+    heard('listed', 'Gallery', 0o644)
 
-def drag(case, app, name, data, after, wanted):
+def locked():
+    """The same with a song in Downloads that only the app that saved it may read, as V-Media's songs were until 0.135."""
+    heard('locked', 'Downloads', 0o600)
+
+def heard(case, folder, mode):
+    vmedia_song(base/'song', 5000, 2)
+    data = (base/'song').read_bytes()
+    home, song = drag(case, 'vmusic', 'My song.vmedia', data, '3500 info\n3600 quit\n', ['My song.vmedia'], folder, mode)
+    assert song.read_bytes() == data
+    text = (base/case/'app/.vmusic-library-v2').read_text()
+    assert '/Downloads/My song.vmedia\n' in text and '\t2000000\t' in text, text
+
+def drag(case, app, name, data, after, wanted, folder='Gallery', mode=0o644):
     """The app runs as its own user and sees Downloads as /home/app/Downloads, as in its sandbox. `after`: the keys that follow."""
     d = base/case
     home, root = d/'home', d/'root'
@@ -116,8 +128,9 @@ def drag(case, app, name, data, after, wanted):
     (d/'alsa').write_text('pcm.!default { type null }\n')
     (d/'uids').write_text(f'files 29001\n{app} 29002\n')
     shutil.copy(repo/f'desktop/apps/{app}.app', root/'usr/share/apps')
-    song = home/'Gallery'/name
+    song = home/folder/name
     song.write_bytes(data)
+    song.chmod(mode)
     for p in (home, *home.rglob('*')): os.chown(p, 29001, 20000)
     (home/'Downloads').chmod(0o2775)
     os.chown(d/'app', 29002, 20000)
@@ -141,7 +154,7 @@ os.execve(d+'/'+sys.argv[2], sys.argv[2:], dict(os.environ, HOME='/home/app'))""
         for p in ('sock', 'sock/wayland-0'): (d/p).chmod(0o777)
         start(app, ['unshare', '-m', 'python3', '-I', '-c', box, str(d), app])
         time.sleep(.9)
-        start('vfiles', [d/'vfiles', '--path', home/'Gallery'], user=29001, group=20000, extra_groups=[])
+        start('vfiles', [d/'vfiles', '--path', home/folder], user=29001, group=20000, extra_groups=[])
         procs[0].wait(timeout=8)
     finally:
         for p in procs:
@@ -151,7 +164,7 @@ os.execve(d+'/'+sys.argv[2], sys.argv[2:], dict(os.environ, HOME='/home/app'))""
     assert left == wanted, (left, (d/'vfiles.log').read_text()[-300:], (d/'hh.log').read_text()[-300:])
     return home, song
 
-cases = dict(unsaved=unsaved, saved=saved, decoded=decoded, broken=broken, own=own, others=others, keeps=keeps, dropped=dropped, listed=listed)
+cases = dict(unsaved=unsaved, saved=saved, decoded=decoded, broken=broken, own=own, others=others, keeps=keeps, dropped=dropped, listed=listed, locked=locked)
 bad = 0
 for case in sys.argv[1:] or cases:
     try:
