@@ -107,7 +107,7 @@ static int read_tags(struct song *s)
 	struct inspection info={.song=s};
 	struct playback file={.notify=-1,.probe=1,.inspect=inspect_tags,.context=&info};
 	snprintf(file.path,sizeof file.path,"%s",s->path);
-	music_play(&file);
+	play_file(&file);
 	s->duration=file.duration; s->tagged=!file.error;
 	if (!s->artist[0]) strcpy(s->artist,"Unknown artist");
 	if (!s->album[0]) strcpy(s->album,"Unknown album");
@@ -121,7 +121,7 @@ static struct vk_image *read_cover(struct song *s,int art)
 	struct inspection info={.song=s,.art=art};
 	struct playback file={.notify=-1,.probe=ONLY_HEADER,.inspect=inspect_tags,.context=&info};
 	snprintf(file.path,sizeof file.path,"%s",s->path);
-	music_play(&file);
+	play_file(&file);
 	return info.image;
 }
 

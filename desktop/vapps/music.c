@@ -3,6 +3,7 @@
 #include "vui.h"
 #include "music_library.h"
 #include "music_audio.h"
+#include "music_project.h"
 #include "music_vinyl.h"
 #include "vk_page.h"
 #include <dirent.h>
@@ -53,6 +54,13 @@ static int events[2], work[2], active, playing, dragging, probe, capture_pause;
 static int64_t position, duration;
 static struct vinyl_clock vinyl_clock;
 static pthread_t thread;
+
+/* A thread's or a tag reader's work with one file, whichever kind it is. */
+static void *play_file(void *data)
+{
+	struct playback *p=data;
+	return music_project(p->path)?project_play(p):music_play(p);
+}
 
 #include "music_tags.h"
 #define SCL(n) ((n)*ui.s)
@@ -252,7 +260,7 @@ static void launch(void)
 		audio.context=&engine;
 		audio.output=audio_output;
 	}
-	if (pthread_create(&thread,NULL,probe?music_play:run_player,&audio)) {
+	if (pthread_create(&thread,NULL,probe?play_file:run_player,&audio)) {
 		playing=0;
 		rendering=0;
 		say("Could not start the audio worker.");

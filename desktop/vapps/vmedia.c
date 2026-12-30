@@ -126,17 +126,13 @@ static const char *instruments[]={"Audio","Beat creator","Piano","Bass","Organ",
 
 static struct effects effective(void)
 {
-	struct effects fx=bypass?DEFAULT_FX:FX;
-	for (int i=0;i<PARAMS;i++)
-		if (fx.disabled&(1<<(i>=ADVANCED?2:i/4))) fx.v[i]=DEFAULT_FX.v[i];
-	return fx;
+	return effects_on(bypass?DEFAULT_FX:FX);
 }
 
 static Frame output_length(void)
 {
 	struct effects fx=effective();
-	Frame len=duration(DOC.length,fx.v[SPEED]);
-	return len+(fx.tail && (fx.v[WET] || fx.v[ECHO])?2*src.rate:0);
+	return mixed_length(DOC.length,&fx,src.rate);
 }
 
 static void update_fx(struct effects *fx)

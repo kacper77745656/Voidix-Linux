@@ -616,10 +616,23 @@ static void info_page(int x,int w)
 	if (s->track) n+=snprintf(details+n,sizeof details-n,"Track %d     ",s->track%1000);
 	snprintf(details+n,sizeof details-n,"%s",s->genre);
 	text(x+90,278,w-90,28,details,13,C_TEXT2,0);
-	text(x+90,304,w-90,24,"Saving changes the audio file. Without a picture its own cover stays.",13,C_TEXT2,0);
-	if (button(x+90,344,140,"Save to file",1)) {
+	int project=music_project(s->path);          /* a V-Media song has no tags: the library keeps them */
+	text(x+90,304,w-90,24,project?"V-Music keeps this for itself. The V-Media song stays as it is.":
+	     "Saving changes the audio file. Without a picture its own cover stays.",13,C_TEXT2,0);
+	if (button(x+90,344,140,project?"Save":"Save to file",1)) {
 		for (int i=0;i<4;i++) if (strpbrk(values[i],"\r\n\t")) { say("Use single-line values."); return; }
 		if (!edit_title[0]) { say("Enter a title."); return; }
+		if (project) {
+			struct vk_image *test=edit_cover[0]?file_cover(edit_cover,8):NULL;
+			if (edit_cover[0] && !test) { say("Cannot read this picture. Choose a PNG or JPEG."); return; }
+			if (test) vk_image_free(test);
+			strcpy(s->title,edit_title);
+			strcpy(s->artist,edit_artist[0]?edit_artist:"Unknown artist");
+			strcpy(s->album,edit_album[0]?edit_album:"Unknown album");
+			free(s->cover); s->cover=edit_cover[0]?strdup(edit_cover):NULL; s->edited=1;
+			reset_covers(); save(); show(SONGS); say("Saved in V-Music.");
+			return;
+		}
 		if (!save_tags(s,edit_title,edit_artist,edit_album,edit_cover)) {
 			say("File unchanged. Check write access, format, free space and cover image."); return;
 		}

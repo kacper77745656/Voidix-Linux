@@ -475,7 +475,7 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 static void *run_player(void *data)
 {
 	struct engine *e=&engine;
-	music_play(data);
+	play_file(data);
 	if (!audio.stop && !audio.error &&
 	    (!audio_output(e,NULL,0,e->rate,e->channels) ||
 	     !(e->stretch?stretch_output(e->stretch,NULL,0,write_pcm,e):!e->pcm || finish_limit())))

@@ -69,6 +69,9 @@ sh tests/vcomp-headless/vmusic-level.sh
 sh tests/audio/rate.sh
 cc -O2 -Idesktop/vapps tests/music-vinyl.c -lm -o /tmp/music-vinyl-check
 /tmp/music-vinyl-check
+(D=$(mktemp -d) && cd "$B/desktop" && cc -Ivapps ../tests/music_project.c vapps/{music_project,music_audio,arrange,project,editwav,mediafx,stretch}.o \
+  -lasound -lavfilter -lavformat -lavcodec -lswresample -lavutil -lstdc++ -lm -o "$D/song" && cd "$D" && ./song)
+python3 tests/vcomp-headless/file-once.py
 python3 tests/vcomp-headless/vmusic-vinyl.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic-vinyl.py
 ```

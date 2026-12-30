@@ -8,10 +8,17 @@
 #include <time.h>
 #include <sys/stat.h>
 
+/* A song made in V-Media. */
+int music_project(const char *path)
+{
+	const char *ext=strrchr(path,'.');
+	return ext && !strcasecmp(ext,".vmedia");
+}
+
 int music_file(const char *path)
 {
 	const char *ext=strrchr(path,'.');
-	return ext && (!strcasecmp(ext,".wav") || !strcasecmp(ext,".flac") ||
+	return ext && (music_project(path) || !strcasecmp(ext,".wav") || !strcasecmp(ext,".flac") ||
 	               !strcasecmp(ext,".mp3") || !strcasecmp(ext,".opus") || !strcasecmp(ext,".ogg") ||
 	               !strcasecmp(ext,".m4a") || !strcasecmp(ext,".aac") || !strcasecmp(ext,".alac"));
 }

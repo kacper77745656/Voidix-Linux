@@ -2,6 +2,10 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m114 (2026-12-30)
+- V-Music plays V-Media's own songs (`.vmedia`), without an export first. They sound exactly like V-Media's export, with all tracks and effects, and V-Music never changes the file. Songs in Downloads or another watched folder show up by themselves, and after you save a song again in V-Media, V-Music plays the new version. **Edit info** gives such a song a title, artist, album and cover, which V-Music keeps for itself [voidix-apps].
+- Files: a V-Media song can be dragged onto V-Music [voidix-desktop].
+
 ## m113 (2026-12-28)
 - Restarting or shutting down right after the start no longer brings back the version before. Voidix counted a start as good only after 10 seconds, so two quick restarts looked like two failed starts, and a new version was given up although it worked. A click on **Restart** or **Shut down** now shows that the start worked. The power button and Ctrl+Alt+Delete do not count in the first 10 seconds, because they are also what one presses when the screen stays black [voidix-core].
 - PCs that were installed from the stick: restarting or shutting down soon after the first start of a new kernel no longer throws that kernel away. After a click on **Restart** or **Shut down** the next start tries it again. If the PC loses power at the moment a new kernel is accepted, the next start finishes that, and the one before stays in the boot menu as "Voidix (previous kernel)" [voidix-core].

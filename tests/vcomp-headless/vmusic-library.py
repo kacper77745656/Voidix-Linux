@@ -60,6 +60,16 @@ class Player:
         return [int(line.split("\t")[2], 16) for line in self.library.read_text().splitlines() if line.startswith("S\t")]
 
 
+def vmedia_song(path, level, seconds):
+    """A song of V-Media, in its first format: one recording of a constant level in one clip."""
+    frames = seconds*48000
+    effects = [100, *[0]*10, 1000, 0, 60, 250, 0, -18, 1, 10, 120]
+    numbers = [1, 1, 120, 0, 0, 4, 2, 1, 3, *effects, *[0]*(4*16+8), *[0]*(9*(5+16)), 0, 0, 0, frames, 0, 0, 0, 0, frames]
+    recording = [4, b"Loop", 2, 48000, 16, frames]
+    path.write_bytes(b"VMP1"+b"".join(n if isinstance(n, bytes) else struct.pack("<q", n) for n in numbers+recording)
+                     + struct.pack("<hh", level, level)*frames)
+
+
 def player(songs, playlists=()):
     temp = tempfile.TemporaryDirectory()
     result = Player(Path(temp.name), songs, playlists)
@@ -179,3 +189,25 @@ os.utime(p.paths[0])
 p.run(nothing)
 assert len(p.lists()) == 3 and there() and note.read_text() == "", p.library.read_text()
 print("Songs that stay removed passed")
+
+# A song of V-Media in a watched folder is found, and played by itself, from its start and from the middle. A new artist stays
+# in V-Music, also when V-Media saved the song again: the file is only read.
+p = player([("One", "A", "X", 1)])
+p.library.write_text(p.library.read_text().replace("V-Music 2\n", f"V-Music 2\nD\t{p.root}/Downloads\n"))
+song = p.root/"Downloads"/"Own Beat.vmedia"
+vmedia_song(song, 5000, 2)
+p.run(nothing)
+text = p.library.read_text()
+assert len(p.lists()) == 2 and "\tOwn Beat\tUnknown artist\t" in text and "\t2000000\t" in text, text
+p.run("1700 chord 29 17\n1900 quit\n", song)
+assert p.heard() == [4, 4], p.heard()
+p.run("400 click 600 203\n550 key 28\n700 key 57\n900 click 720 876\n1100 key 57\n1700 chord 29 17\n1900 quit\n")
+assert p.heard() == [4] and abs((p.root/"pcm").stat().st_size-SECOND) < 4000, (p.heard(), (p.root/"pcm").stat().st_size)
+before = song.read_bytes()
+p.run("400 rclick 600 203\n600 click 660 328\n800 click 870 139\n900 type me\n1100 click 628 361\n1400 chord 29 17\n1600 quit\n")
+assert "\tOwn Beat\tme\tUnknown album\t" in p.library.read_text() and song.read_bytes() == before, p.library.read_text()
+vmedia_song(song, 6000, 3)
+p.run(nothing)
+text = p.library.read_text()
+assert "\tOwn Beat\tme\tUnknown album\t" in text and "\t3000000\t" in text, text
+print("V-Media songs passed")

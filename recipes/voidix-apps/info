@@ -1,10 +1,10 @@
 name        = voidix-apps
-version     = 0.133
+version     = 0.134
 release     = 1
 description = What the Apps app can install: its catalogue (store/) and Voidix's own apps, packed one by one, so they install without the internet. Nothing of it runs from here: Apps unpacks it into /var/apps
 license     = TBD (Voidix); the programs in the catalogue are downloaded from their makers and have their own licences
 # Both written by kit/make-kit.sh: the desktop's source (the version is the desktop's) and store/pack.sh's catalogue.
-source      = voidix-desktop-0.133.tar.gz
+source      = voidix-desktop-0.134.tar.gz
 sha256      = 9db0a7d2ff13f3288652754fd9f569413095624e570c65dc3a65b57e1b3e2906
 source      = store-catalog.tar.gz
 sha256      = d116f13901e1ff7d92fe7fb3ad543e107f6c4ef5531f4fc69aae1798cffc7a29

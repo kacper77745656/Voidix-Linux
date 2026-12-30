@@ -74,7 +74,14 @@ folder** and **Import and watch** bring back every removed song of that folder. 
 
 Try mono or stereo WAV, FLAC, MP3, Ogg Opus, Ogg Vorbis, AAC or M4A with AAC
 or ALAC. For WAV use Open with or drop it from Files. Embedded artwork uses the
-Voidix PNG and JPEG readers. Right-click a song and choose **Edit info**.
+Voidix PNG and JPEG readers.
+
+Songs saved by V-Media (`.vmedia`) play as they are, without an export: V-Music mixes them while they play, with their
+effects, and only reads the file. They are found in watched folders, and **+ Add music**, Open with and dropping them from
+Files work too. A double-click in Files still opens them in V-Media. When you save the song again in V-Media, V-Music plays
+the new version. **Edit info** keeps the title, artist, album and cover of such a song in V-Music.
+
+Right-click a song and choose **Edit info**.
 Change a title, artist, album or artwork path, save and reopen. Use a path
 visible inside the sandbox such as `/home/app/Downloads/cover.jpg`. **Save to file** writes the changes
 to the audio file. Leave the artwork path blank to keep the current image. **Show in folder** opens the folder in V-Music.

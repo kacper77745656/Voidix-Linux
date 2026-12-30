@@ -31,6 +31,7 @@ struct library {
 	int nremoved, removed_changed;
 };
 int music_file(const char *path);
+int music_project(const char *path);
 int library_find(struct library *lib,const char *path);
 int library_add(struct library *lib,const char *path);
 int library_open(struct library *lib,const char *home);

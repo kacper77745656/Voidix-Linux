@@ -1270,7 +1270,7 @@ static void drag_begin(void)
 	drag_on = 1;
 	/* Keep in-window moves and copies local. Only regular files have readers. */
 	const char *id = drag_n == 1 && rows[drag_row].type == FT_FILE ? opener_for(base_of(drag_list[0])) : NULL;
-	const char *alt = id && (!strcmp(id, "image") || !strcmp(id, "pdf")) ? "chromium" : id && !strcmp(id, "vmedia") && !strcasecmp(strrchr(base_of(drag_list[0]), '.'),".wav") ? "vmusic" : id && !strcmp(id,"vmusic") ? "vmedia" : "";
+	const char *alt = id && (!strcmp(id, "image") || !strcmp(id, "pdf")) ? "chromium" : id && !strcmp(id, "vmedia") && strncasecmp(strrchr(base_of(drag_list[0]), '.'),".mid",4) ? "vmusic" : id && !strcmp(id,"vmusic") ? "vmedia" : "";
 	vwin_drag_begin(win, id ? id : "", alt);
 	if (dbg) fprintf(stderr, "drag %d\n", drag_n);
 }

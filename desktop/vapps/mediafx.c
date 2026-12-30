@@ -62,6 +62,18 @@ Frame duration(Frame n,int speed)
 	return frames?frames:1;
 }
 
+struct effects effects_on(struct effects fx)
+{
+	for (int i=0;i<PARAMS;i++)
+		if (fx.disabled&(1<<(i>=ADVANCED?2:i/4))) fx.v[i]=DEFAULT_FX.v[i];
+	return fx;
+}
+
+Frame mixed_length(Frame n,const struct effects *fx,int rate)
+{
+	return duration(n,fx->v[SPEED])+(fx->tail && (fx->v[WET] || fx->v[ECHO])?2*rate:0);
+}
+
 static double db(int value) { return pow(10,value/20.0); }
 
 static double uniform(struct chain *c)
@@ -312,7 +324,5 @@ int save_mix(struct render *r,const char *path)
 {
 	if (r->a!=0 || r->b!=r->cut->length) return 0;
 	if (!r->input && dry(&r->fx)) return export_wave(r->s,r->cut,path);
-	Frame total=duration(r->cut->length,r->fx.v[SPEED]);
-	if (r->fx.tail && (r->fx.v[WET] || r->fx.v[ECHO])) total+=2*r->s->rate;
-	return write_wave(r->s,total,path,process_audio,r);
+	return write_wave(r->s,mixed_length(r->cut->length,&r->fx,r->s->rate),path,process_audio,r);
 }

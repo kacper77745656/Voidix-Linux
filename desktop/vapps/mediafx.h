@@ -24,6 +24,8 @@ struct render {
 	int (*cancelled)(void);
 };
 Frame duration(Frame n,int speed);
+struct effects effects_on(struct effects fx);   /* the groups that are switched off do nothing */
+Frame mixed_length(Frame n,const struct effects *fx,int rate); /* with the tail of the delays */
 int process_audio(void *ctx,wave_sink sink,void *out);
 int save_mix(struct render *r,const char *path);
 #endif
