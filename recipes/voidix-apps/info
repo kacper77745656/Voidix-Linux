@@ -5,9 +5,9 @@ description = What the Apps app can install: its catalogue (store/) and Voidix's
 license     = TBD (Voidix); the programs in the catalogue are downloaded from their makers and have their own licences
 # Both written by kit/make-kit.sh: the desktop's source (the version is the desktop's) and store/pack.sh's catalogue.
 source      = voidix-desktop-0.135.tar.gz
-sha256      = c8edf16667a0ac10191a21604b10aaa62d6cba7919a79bba5fcb8865384630ba
+sha256      = 7a27f4c861cda6a19ddad038aa93ed1a2db2c9942f7bc1d3ba9a60b297714e3b
 source      = store-catalog.tar.gz
-sha256      = 7a1c7aa9f42fd5f973b074baaca23eb67020dbb4ca98565693afb553ca54b74e
+sha256      = 7bc69dea6190644e0d963d8a417cfa6dbc1303be3e2c98c1c95f27481d273aa9
 # What Voidix's apps need, and the libraries that Chromium, Spotify and CurseForge expect from the system: they are not
 # packages any more that could say so themselves.
 needs       = voidix-desktop inter-font libwayland libxcb poppler libjpeg-turbo libwebp libva alsa-lib ffmpeg taglib gcc-libs mbedtls ca-certificates at-spi2-core brotli cairo dav1d dbus double-conversion expat flac fontconfig freetype glib gtk3 harfbuzz highway libX11 libXcomposite libXdamage libXext libXfixes libXrandr libcups libdrm libffi libjpeg8 libudev-zero libxkbcommon libxml2 libxshmfence mesa minizip nspr nss openh264 opus pango simdutf sqlite tzdata zlib zstd-libs xwayland

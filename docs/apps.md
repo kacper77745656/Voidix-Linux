@@ -79,7 +79,8 @@ Voidix PNG and JPEG readers.
 Songs saved by V-Media (`.vmedia`) play as they are, without an export: V-Music mixes them while they play, with their
 effects, and only reads the file. They are found in watched folders, and **+ Add music**, Open with and dropping them from
 Files work too. A double-click in Files still opens them in V-Media. When you save the song again in V-Media, V-Music plays
-the new version. **Edit info** keeps the title, artist, album and cover of such a song in V-Music.
+the new version. **Edit info** keeps the title, artist, album and cover of such a song in V-Music. Songs that V-Media saved
+before 0.135 may be closed to other apps: drag them from Files onto V-Music once.
 
 Right-click a song and choose **Edit info**.
 Change a title, artist, album or artwork path, save and reopen. Use a path
