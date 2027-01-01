@@ -237,7 +237,8 @@ static int gsub_at(const struct ttf *f, size_t lo, struct ttf_glyph *b, unsigned
 			size_t nested = lookup(f, f->gsub, U16(f, p + 4 + 4 * (size_t)r));
 			if (!nested || at >= end) continue;
 			gsub_at(f, nested, b, n, &at, depth + 1);
-			end -= before - *n;
+			unsigned gone = before - *n;                     /* (a ligature can reach past the end of this rule) */
+			end = end - *i > gone ? end - gone : *i + 1;
 		}
 		*i = end;
 		return 1;
