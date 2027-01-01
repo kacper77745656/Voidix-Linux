@@ -33,6 +33,7 @@ plan = [w("parser", "Look for mistakes in the JSON and HTML readers", "opus", Tr
         w("network", "Review how connections are opened and closed", "sonnet", False, '@tool ask_manager {"question":"Should I look at the proxy code too?"}'),
         w("styles", "Look at the style rules that are slow", "sonnet", False, "@sleep 60")]
 answers = {
+    "tell me everything*": "@slow\n@say " + "\n\n".join([text] * 6).replace("\n", "\\n"),      # (speed.sh: a long answer in small pieces)
     "Look over the JSON reader and tell me what is wrong with it": "@use Read {\"file_path\":\"/x/a.c\"}\n@use Read {\"file_path\":\"/x/b.c\"}\n@use Bash {\"command\":\"make\"}\n@say " + text.replace("\n", "\\n"),
     "I want to look over all of the Mistral code": "@use Bash {\"command\":\"git log\"}\n@say I looked at the code. It falls into five parts that do not depend on each other.\n@tool propose_team " + json.dumps({"job": "Review of Mistral", "summary": "Five workers read all of Mistral side by side. You get one list of what is wrong, the worst first, and the clear mistakes are fixed.", "workers": plan}),
     "What about the memory?": '@tool ask_user ' + json.dumps({"question": "The cache can keep **32 pages** or forget them after ten minutes. Which do you want?", "options": ["Keep 32 pages (Recommended)", "Forget them after ten minutes, even if there is a lot of free memory and the page is one you open every day", "Leave it as it is"]}),

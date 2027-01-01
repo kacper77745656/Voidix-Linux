@@ -41,7 +41,10 @@ struct wedit {
 	struct wundo { char *s; int at; } *undo;
 	int nundo, undo_cap, undo_at, typing;
 	long long touched;             /* vwin_now_ms of the last key: the caret */
+	int changed, laid, marks, px;  /* changed counts up with the text; t is that of `laid` */
 };
+/* e->t is laid out if the text or one of these is another than last time. Up, down, home and end do it themselves. */
+void we_lay(struct wedit *e, struct vk_font *f, int marks, int px, int w, int scale);
 void we_set(struct wedit *e, const char *s);
 void we_free(struct wedit *e);
 void we_put(struct wedit *e, const char *s);           /* in place of what is marked */

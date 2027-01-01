@@ -617,6 +617,15 @@ void wt_word(const struct wtext *t, int at, int *a, int *b)
 
 /* ---- the box to write in ---- */
 
+void we_lay(struct wedit *e, struct vk_font *f, int marks, int px, int w, int scale)
+{
+	if (e->t.nline && e->laid == e->changed && e->marks == marks && e->px == px && e->t.w == w && e->t.scale == scale) return;
+	wt_lay(&e->t, f, e->s ? e->s : "", marks, px, w, scale);
+	e->laid = e->changed; e->marks = marks; e->px = px;
+}
+/* Several keys may come before the next picture: what they ask about is the text as it is now, not the one that was drawn. */
+static void fresh(struct wedit *e, struct vk_font *f) { if (e->px) we_lay(e, f, -e->marks > e->n ? 0 : e->marks, e->px, e->t.w, e->t.scale); }
+
 static void step(struct wedit *e)                               /* what is there now can be brought back */
 {
 	for (int i = e->undo_at; i < e->nundo; i++) free(e->undo[i].s);
@@ -636,6 +645,7 @@ static void cut_out(struct wedit *e, int a, int b)
 	memmove(e->s + a, e->s + b, (size_t)(e->n - b + 1));
 	e->n -= b - a;
 	e->at = e->from = a;
+	e->changed++;
 }
 static void write_at(struct wedit *e, const char *s, int n)
 {
@@ -650,6 +660,7 @@ static void write_at(struct wedit *e, const char *s, int n)
 	e->n += n;
 	e->at = e->from = a + n;
 	e->want_x = -1;
+	e->changed++;
 }
 void we_put(struct wedit *e, const char *s)
 {
@@ -686,6 +697,7 @@ static void bring_back(struct wedit *e, int i)
 	e->n = e->s ? (int)strlen(e->s) : 0;
 	e->cap = e->s ? e->n + 1 : 0;
 	e->at = e->from = e->undo[i].at > e->n ? e->n : e->undo[i].at;
+	e->changed++;
 	e->typing = 0; e->want_x = -1;
 }
 static int word_left(const struct wedit *e, int i)
@@ -715,6 +727,7 @@ int we_key(struct wedit *e, struct vk_font *f, unsigned code, uint32_t ch, int m
 		go_to(e, !shift && a < b ? b : ctrl ? word_right(e, e->at) : e->at < e->n ? next_char(e->s, e->n, e->at) : e->n, shift);
 		return 1;
 	case KEY_UP: case KEY_DOWN:
+		fresh(e, f);
 		wt_where(&e->t, f, e->at, &x, &y, &h);
 		if (e->want_x < 0) e->want_x = x;
 		x = e->want_x;
@@ -725,6 +738,7 @@ int we_key(struct wedit *e, struct vk_font *f, unsigned code, uint32_t ch, int m
 	case KEY_HOME: case KEY_END: {
 		const struct wt_line *k = NULL;
 		if (ctrl) { go_to(e, code == KEY_HOME ? 0 : e->n, shift); return 1; }
+		fresh(e, f);
 		for (int i = 0; i < e->t.nline && (!k || e->t.line[i].off <= e->at); i++) k = &e->t.line[i];
 		if (!k) return 1;
 		int end = k->end > e->n ? e->n : k->end;

@@ -89,7 +89,7 @@ int main(int argc, char **argv)
 		for (int k = 0; k < 30; k++) {                               /* the box: any keys in any order */
 			char *copied, *s = NULL;
 			size_t n;
-			wt_lay(&e.t, f, e.s ? e.s : "", 0, 15, 300, 1);
+			if (!rnd(3)) we_lay(&e, f, 0, 15, 300, 1);           /* (a picture; several keys may come before the next) */
 			if (rnd(20)) we_key(&e, f, keys[rnd(17)], rnd(3) ? "abc \xe9"[rnd(5)] & 255 : 0x1f600, (int)rnd(8), &copied);
 			else { copied = NULL; we_put(&e, s = mutate(text[rnd(3)], &n)); }
 			free(copied); free(s);

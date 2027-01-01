@@ -2,6 +2,12 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m116 (2027-01-01)
+- Workshop is fast with big jobs. Writing, scrolling and moving the mouse could stop the window for about half a second each time, because every picture measured the whole chat again, also the parts one cannot see. Now it remembers them: with a chat of 1,400 entries a picture takes about a millisecond [voidix-apps].
+- Workshop keeps what you are writing. A half-written message to a worker was thrown away when you opened another chat, and so were pictures for the manager. Each of them has its own text now, until it is sent [voidix-apps].
+- Workshop could crash when you deleted the text in the box and pressed an arrow key, Home or End right after it. Fixed [voidix-apps].
+- Workshop: messages from the team that have several lines are shown in several lines, and they and error messages can be marked and copied [voidix-apps].
+
 ## m115 (2026-12-30)
 - V-Media: songs and exports (FLAC, MP3, MIDI and separate tracks) that you save in Downloads can be opened by your other apps. Until now only V-Media itself could read them, so V-Music could not play a song from V-Media, also not when it was dragged in [voidix-apps].
 - Files: dragging a file from Downloads onto an app, or opening it with one, also works when another app had kept the file for itself. This helps with the songs that V-Media saved before [voidix-desktop].

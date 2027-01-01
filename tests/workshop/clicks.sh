@@ -84,6 +84,23 @@ w forworker "1000 click 240 330
 1400 type /compact
 1700 key 28
 2500 quit" "${TEAM[@]}" &
+w draft "1500 click 240 330
+1800 type tabs first
+2300 click 240 170
+2600 type hello
+2900 click 240 330
+3200 key 28
+3600 click 240 170
+3900 key 28
+5000 quit" "${TEAM[@]}" &
+w emptied "1000 type one line, and now so much more that the box needs at least three lines for all of it, because the caret has to go down from the first line to the second one and then further on
+1600 chord 29 30
+1600 key 14
+1600 key 108
+1600 key 108
+1600 type ok
+1900 key 28
+2900 quit" &
 w shorten "1500 click 1144 715
 2600 quit" "say:@length 107000
 @say Over" "until:claude/0 Over" "until:manager waiting" age:9000 "say:/context" "until:Usage" &
@@ -125,6 +142,8 @@ ok "menu: a click on a row" '[ $(n menu "\"read\": \"/clear\"") = 1 ]'
 ok "unknown: goes out only at the second Enter" '[ $(n unknown "\"read\": \"/nosuch ones\"") = 1 ] && [ $(n unknown "/nosuch") = 1 ]'
 ok "path: is a message" '[ $(n path "\"read\": \"/home/x is full\"") = 1 ]'
 ok "forworker: a worker gets no commands" '[ $(n forworker "says to you: /compact") = 0 ] && [ $(n forworker "/compact" chat) = 0 ] && [ $(n forworker "\"start\"") -ge 5 ]'
+ok "draft: what is being written stays in its own chat" '[ $(n draft "\"in\":\"cache\",\"kind\":0,\"text\":\"tabs first\"" chat) = 1 ] && [ $(n draft "\"in\":\"\",\"kind\":0,\"text\":\"hello\"" chat) = 1 ]'
+ok "emptied: keys right after the text was deleted" '[ "$(cat $O/emptied/ended)" = 0 ] && [ $(n emptied "\"read\": \"ok\"") = 1 ]'
 ok "shorten: the button in the notice" '[ $(n shorten "\"read\": \"/compact\"") = 1 ]'
 ok "delete: the other job goes" '[ $(n delete "" jobs) = 1 ] && [ $(n delete "Another job" chat) -ge 1 ]'
 ok "deleteopen: the open one goes" '[ $(n deleteopen "" jobs) = 1 ] && [ $(n deleteopen "Another job" chat) = 0 ]'

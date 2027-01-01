@@ -26,7 +26,8 @@ static struct vwin *win;
 enum { M_NONE, M_CLOSE, M_NEW, M_SWITCH, M_DELETE };
 
 static int at;                                   /* whose chat is open: an index into the job's who[] */
-static struct wedit box[2];                      /* what is being written: to the manager, to a worker */
+static struct wedit **box;                       /* what is being written to each of them: it is still there when its chat is opened again */
+static int nbox, box_cap;
 static int box_off, box_moved, box_held;
 static int mark_i = -1, mark_a, mark_b, mark_held;     /* the marked part of the chat: an entry, from and to */
 static long long press_ms;
@@ -44,7 +45,18 @@ static int npics, pics_cap, thumbs_cap;
 static const char *hint;                         /* said once over the box */
 
 static struct wclaude *who(void) { if (at >= team.job->n) at = 0; return team.job->who[at]; }
-static struct wedit *writing(void) { return &box[at != 0]; }
+static struct wedit *writing(void)
+{
+	who();                                   /* (another job may have a smaller team) */
+	while (nbox <= at) {
+		struct wedit **v = vk_grow(box, &box_cap, nbox + 1, sizeof *v);
+		if (!v || !(v[nbox] = calloc(1, sizeof **v))) abort();
+		box = v;
+		nbox++;
+	}
+	return box[at];
+}
+static void drop_boxes(int from) { while (nbox > from) { we_free(box[--nbox]); free(box[nbox]); } }
 
 static int txt(int x, int y, int h, const char *t, int px, uint32_t col, int weight, int maxw) { return vui_text(&ui, x, y, h, t, S(&ui, px), col, weight, maxw); }
 static int txt_right(int right, int y, int h, const char *t, int px, uint32_t col, int weight)      /* its width */
@@ -69,16 +81,25 @@ static const char *clock_words(long long when, char *b, size_t n)
 
 /* ---- the entries of a chat ------------------------------------------------------------------------------------------------ */
 
-struct laid { struct wtext t; int changed, w, s; };
+/* What is kept of an entry between two pictures: its text in lines and its height. A job of two days has 1400 entries, and every
+   picture asks all of them how high they are: until 2026-12-30 those without a kept text were measured anew, for half a second. */
+struct laid { struct wtext t; int changed, w, s, h; };            /* for a chat w wide; h -1: not known yet, t.w -1: not laid out */
 static void forget(void *p) { struct laid *l = p; wt_free(&l->t); free(l); }
 
-static const struct wtext *laid(struct wentry *e, const char *text, int marks, int w)
+static struct laid *kept(struct wentry *e, int w)
 {
 	struct laid *l = e->look;
-	if (l && l->changed == e->changed && l->w == w && l->s == ui.s) return &l->t;
+	if (l && l->changed == e->changed && l->w == w && l->s == ui.s) return l;
 	if (!l && !(l = e->look = calloc(1, sizeof *l))) abort();
-	wt_lay(&l->t, ui.font, text, marks, S(&ui, 15), w, ui.s);
 	l->changed = e->changed; l->w = w; l->s = ui.s;
+	l->h = l->t.w = -1;
+	return l;
+}
+/* The entry's text in lines of w; kept() was asked before, by height(). */
+static const struct wtext *laid(struct wentry *e, const char *text, int marks, int px, int w)
+{
+	struct laid *l = e->look;
+	if (l->t.w != w) wt_lay(&l->t, ui.font, text, marks, S(&ui, px), w, ui.s);
 	return &l->t;
 }
 
@@ -104,7 +125,7 @@ static int plan_card(struct wentry *e, int i, int x, int y, int w, int draw)
 	snprintf(b, sizeof b, n == 1 ? "Plan: one worker" : "Plan: %d workers", n);
 	if (draw) txt(x, y, S(&ui, 24), b, 16, C_TEXT, VK_SEMIBOLD, tw);
 	y += S(&ui, 28);
-	const struct wtext *t = laid(e, e->text, 1, tw);
+	const struct wtext *t = laid(e, e->text, 1, 15, tw);
 	if (draw) show_text(t, i, x, y, C_TEXT);
 	y += t->h + S(&ui, 10);
 	for (const struct wj *v = list ? list->child : NULL; v; v = v->next) {
@@ -137,7 +158,7 @@ static int ask_card(struct wentry *e, int i, int x, int y, int w, int draw)
 {
 	int p = S(&ui, 16), y0 = y, tw = w - 2 * p, open = e->state == WS_OPEN, k = 0;
 	x += p; y += S(&ui, 14);
-	const struct wtext *t = laid(e, e->text, 1, tw);
+	const struct wtext *t = laid(e, e->text, 1, 15, tw);
 	if (draw) show_text(t, i, x, y, C_TEXT);
 	y += t->h + S(&ui, 12);
 	const struct wj *list = wj_get(e->data, "options");
@@ -173,7 +194,7 @@ static int permit_card(struct wentry *e, int i, int x, int y, int w, int draw)
 	y += para(x, y, tw, b, S(&ui, 15), C_TEXT, VK_SEMIBOLD, draw) + S(&ui, 2);
 	if (why[0]) y += para(x, y, tw, why, S(&ui, 13), C_TEXT2, VK_REGULAR, draw);
 	y += S(&ui, 8);
-	const struct wtext *t = laid(e, what, 2, tw);
+	const struct wtext *t = laid(e, what, 2, 15, tw);
 	if (draw) show_text(t, i, x, y, C_TEXT);
 	y += t->h + S(&ui, 12);
 	if (e->state == WS_OPEN) {
@@ -190,6 +211,8 @@ static int permit_card(struct wentry *e, int i, int x, int y, int w, int draw)
 	return y + S(&ui, 14) - y0;
 }
 
+static int height(struct wclaude *c, int i, int w);
+
 /* Entry i of c at x, y: its height, and with draw it is drawn. */
 static int entry(struct wclaude *c, int i, int x, int y, int w, int draw)
 {
@@ -200,7 +223,7 @@ static int entry(struct wclaude *c, int i, int x, int y, int w, int draw)
 	switch (e->kind) {
 	case WE_USER: case WE_MANAGER: {
 		int most = w * 4 / 5 - 2 * p, mine = e->kind == WE_USER;
-		const struct wtext *t = laid(e, e->text, mine ? -team_command_len(e->text) : 1, most);
+		const struct wtext *t = laid(e, e->text, mine ? -team_command_len(e->text) : 1, 15, most);
 		int bw = t->used + 2 * p, bh = (e->text[0] ? t->h : 0) + (e->pictures ? S(&ui, 20) : 0) + 2 * q, bx = mine ? x + w - bw : x;
 		if (e->pictures && bw < S(&ui, 120)) { bw = S(&ui, 120); bx = mine ? x + w - bw : x; }
 		if (!mine) { top = S(&ui, 20); if (draw) txt(x + S(&ui, 2), y, S(&ui, 18), "Manager", 12, C_TEXT2, VK_SEMIBOLD, w); }
@@ -215,20 +238,31 @@ static int entry(struct wclaude *c, int i, int x, int y, int w, int draw)
 		return top + bh;
 	}
 	case WE_CLAUDE: {
-		const struct wtext *t = laid(e, e->text, 1, w);
+		const struct wtext *t = laid(e, e->text, 1, 15, w);
 		if (draw) show_text(t, i, x, y, C_TEXT);
 		return t->h;
 	}
-	case WE_NOTE: return para(x, y, w, e->text, S(&ui, 13), C_TEXT2, VK_REGULAR, draw);
+	case WE_NOTE: case WE_TROUBLE: {
+		const struct wtext *t = laid(e, e->text, 0, e->kind == WE_NOTE ? 13 : 14, w);
+		if (draw) show_text(t, i, x, y, e->kind == WE_NOTE ? C_TEXT2 : TROUBLE);
+		return t->h;
+	}
 	case WE_TOOLS: return para(x, y, w, team_tool_words(e, b, sizeof b), S(&ui, 13), C_OFF, VK_REGULAR, draw);
-	case WE_TROUBLE: return para(x, y, w, e->text, S(&ui, 14), TROUBLE, VK_REGULAR, draw);
 	default: {
 		int (*card)(struct wentry *, int, int, int, int, int) = e->kind == WE_PLAN ? plan_card : e->kind == WE_ASK ? ask_card : permit_card;
-		int h = card(e, i, x, y, w, 0);
-		if (draw) { frame(x, y, w, h, C_PANEL, e->state == WS_OPEN ? C_ACCENT : C_LINE); card(e, i, x, y, w, 1); }
+		if (!draw) return card(e, i, x, y, w, 0);
+		int h = height(c, i, w);
+		frame(x, y, w, h, C_PANEL, e->state == WS_OPEN ? C_ACCENT : C_LINE);
+		card(e, i, x, y, w, 1);
 		return h;
 	}
 	}
+}
+static int height(struct wclaude *c, int i, int w)
+{
+	struct laid *l = kept(c->chat[i], w);
+	if (l->h < 0) l->h = entry(c, i, 0, 0, w, 0);
+	return l->h;
 }
 static int gap(const struct wclaude *c, int i)              /* over entry i */
 {
@@ -289,7 +323,7 @@ static void chat(struct vui_rect a, int x, int w)
 	char b[300];
 	int h = S(&ui, 20), n = c->nchat;
 	if (!n) { empty(a, x, w); c->off = c->away = 0; if (!c->busy) return; }
-	for (int i = 0; i < n; i++) h += gap(c, i) + entry(c, i, x, 0, w, 0);
+	for (int i = 0; i < n; i++) h += gap(c, i) + height(c, i, w);
 	const char *now = busy_words(c, b, sizeof b);
 	if (now[0]) h += S(&ui, 34);
 	h += S(&ui, 20);
@@ -300,7 +334,7 @@ static void chat(struct vui_rect a, int x, int w)
 	int y = a.y + S(&ui, 20);
 	for (int i = 0; i < n; i++) {
 		y += gap(c, i);
-		int eh = entry(c, i, x, y, w, 0), on = VY(&ui, y) < ui.cv->h && VY(&ui, y) + eh > 0;
+		int eh = height(c, i, w), on = VY(&ui, y) < ui.cv->h && VY(&ui, y) + eh > 0;
 		if (on || (i == mark_i && mark_held)) entry(c, i, x, y, w, 1);
 		y += eh;
 	}
@@ -335,6 +369,7 @@ static void chat(struct vui_rect a, int x, int w)
 
 /* ---- the box to write in --------------------------------------------------------------------------------------------------- */
 
+static int with(void) { return at ? 0 : npics; }          /* pictures go to the manager: they wait while another chat is open */
 static void drop_pictures(void)
 {
 	for (int i = 0; i < npics; i++) { free(pics[i].png); vk_image_free(thumbs[i]); }
@@ -345,7 +380,7 @@ static void send(void)
 	struct wedit *e = writing();
 	int some = 0;
 	for (int i = 0; i < e->n; i++) if (e->s[i] != ' ' && e->s[i] != '\n') some = 1;
-	if ((!some && !npics) || team.closing || team.no_claude) return;
+	if ((!some && !with()) || team.closing || team.no_claude) return;
 	if (some && team_command_len(e->s)) {
 		int known = team_command(e->s) != NULL;
 		if (at && known) { hint = NULL; menu_shut = 0; vwin_redraw(win); return; }      /* (the list says why) */
@@ -353,9 +388,9 @@ static void send(void)
 	}
 	free(odd);
 	odd = NULL;
-	team_say(who(), e->s ? e->s : "", pics, npics);
+	team_say(who(), e->s ? e->s : "", pics, with());
 	we_free(e);
-	drop_pictures();
+	if (!at) drop_pictures();
 	who()->away = 0;
 	hint = NULL;
 	mark_i = -1;
@@ -367,17 +402,17 @@ static int box_h(int w)
 {
 	struct wedit *e = writing();
 	const char *s = e->s ? e->s : "";
-	wt_lay(&e->t, ui.font, s, team_command(s) ? -team_command_len(s) : 0, S(&ui, 15), w - S(&ui, 14 + 14 + 40), ui.s);
+	we_lay(e, ui.font, team_command(s) ? -team_command_len(s) : 0, S(&ui, 15), w - S(&ui, 14 + 14 + 40), ui.s);
 	int most = S(&ui, 15) * 150 / 100 * (win->h > S(&ui, 600) ? 9 : 4), h = e->t.h;
-	return (h > most ? most : h) + S(&ui, 22) + (npics ? S(&ui, 62) : 0);
+	return (h > most ? most : h) + S(&ui, 22) + (with() ? S(&ui, 62) : 0);
 }
 static void draw_box(int x, int y, int w, int h)
 {
 	struct wedit *e = writing();
-	int p = S(&ui, 14), tw = e->t.w, has = e->n || npics;
+	int p = S(&ui, 14), tw = e->t.w, has = e->n || with();
 	frame(x, y, w, h, C_FIELD, C_BORDER);
 	ui.nid = 800;
-	if (npics) {
+	if (with()) {
 		for (int i = 0; i < npics; i++) {
 			int s = S(&ui, 50), px = x + p + i * S(&ui, 60), py = y + S(&ui, 10);
 			if (px + s > x + w - p) break;
@@ -586,7 +621,7 @@ static void paste(void)
 static void open_chat(int i)
 {
 	menu_at = menu_off = menu_shut = 0;
-	if (i != at) { if (i) we_free(&box[1]); if (i) drop_pictures(); at = i; mark_i = -1; hint = NULL; box_off = 0; box_moved = 1; }
+	if (i != at) { at = i; mark_i = -1; hint = NULL; box_off = 0; box_moved = 1; }
 	team.job->who[at]->away = 0;
 	vwin_redraw(win);
 }
@@ -829,7 +864,7 @@ static void draw(struct vwin *v, struct vk_canvas *c)
 	static char job[32];
 	vui_begin(&ui, c);
 	vk_fill(c, C_BG);
-	if (strcmp(job, team.job->id)) { snprintf(job, sizeof job, "%s", team.job->id); at = 0; mark_i = -1; side_off = 0; hint = NULL; }
+	if (strcmp(job, team.job->id)) { snprintf(job, sizeof job, "%s", team.job->id); at = 0; mark_i = -1; side_off = 0; hint = NULL; drop_boxes(1); }
 	/* While something lies over the page, the page is only looked at. */
 	int left = S(&ui, LOOK_SIDEBAR) + 1, room = v->w - left, side = S(&ui, room < S(&ui, 560) ? 16 : 28), w = room - 2 * side;
 	if (w > S(&ui, 780)) w = S(&ui, 780);
@@ -994,7 +1029,8 @@ int main(int argc, char **argv)
 	changed();
 	vwin_run(win);
 	vwin_destroy(win);
-	we_free(&box[0]); we_free(&box[1]);
+	drop_boxes(0);
+	free(box);
 	drop_pictures();
 	free(pics); free(thumbs); free(odd); free(go_title); free(stays_in);
 	team_past_free(past, npast);
