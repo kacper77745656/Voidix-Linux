@@ -667,6 +667,32 @@ static void midi_input(struct client *c,const struct va_msg *m)
 	}
 }
 
+/* A program that stops in the middle of a sound (pause, the next song) ends it with a step, and that clicks. So the first
+   FADE frames that were to come are taken along, fading away, and go into the next period. They still count as not played. */
+enum { FADE = 480 };                         /* 10 ms */
+static int64_t tail[FADE * 2];
+static int tail_frames;
+
+static void fade_out(struct client *c)
+{
+	struct va_ring *r = c->ring;
+	if (!r || !c->fed || c->capture || c->monitor) return;
+	c->fed = c->starved = 0;
+	uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
+	if (w <= p || w - p > c->frames) return;                       /* nothing left: it ended by itself */
+	int n = w - p < FADE ? (int)(w - p) : FADE;
+	const void *d = (const char *)r + VA_HDR;
+	for (int k = 0; k < n; k++) {
+		uint64_t idx = (p + (uint64_t)k) % c->frames;
+		int64_t t = n - k, level = t * t * (3LL * (n + 1) - 2 * t) * 65536 / ((int64_t)(n + 1) * (n + 1) * (n + 1));     /* without corners */
+		for (int ch = 0; ch < 2; ch++) {
+			int64_t v = c->wide ? ((const int32_t *)d)[2 * idx + ch] : (int64_t)((const int16_t *)d)[2 * idx + ch] * 65536;
+			tail[2 * k + ch] += v * level / 65536;
+		}
+	}
+	if (n > tail_frames) tail_frames = n;
+}
+
 /* Read what a client sent. Returns 0, or -1 if it has gone (the client is dropped). */
 static void client_messages(struct client *c)
 {
@@ -704,6 +730,7 @@ static void client_messages(struct client *c)
 		case VA_STOP:
 			if (c->ring) {
 				atomic_store(&c->ring->run, 0);
+				fade_out(c);                            /* (before the answer: after it the program writes there) */
 				c->fed = c->starved = 0;
 			}
 			send_msg(c->fd, VA_ACK, 0, 0, -1);
@@ -748,7 +775,7 @@ static int mix(int32_t *out)
 		struct client *c = &cl[i];
 		if (c->fd < 0 || !c->ring || c->capture || c->monitor) continue;
 		struct va_ring *r = c->ring;
-		if (!atomic_load(&r->run)) { c->fed = c->starved = 0; continue; }
+		if (!atomic_load(&r->run)) { fade_out(c); c->fed = c->starved = 0; continue; }
 		uint64_t w = atomic_load(&r->written), p = atomic_load(&r->played);
 		if (w < p || w - p > c->frames) { drop_client(c); continue; }                /* the app wrote nonsense */
 		uint32_t n = w - p < hw_period ? (uint32_t)(w - p) : hw_period;
@@ -777,6 +804,13 @@ static int mix(int32_t *out)
 		}
 		atomic_store(&r->played, p + n);
 		tick(c);
+	}
+	if (tail_frames) {
+		unsigned n = (unsigned)tail_frames < hw_period ? (unsigned)tail_frames : hw_period;
+		for (unsigned k = 0; k < n * 2; k++) acc[k] += tail[k];
+		memset(tail, 0, sizeof tail);
+		tail_frames = 0;
+		playing++;
 	}
 	for (unsigned k = 0; k < hw_period * 2; k++) out[k] = acc[k] > INT32_MAX ? INT32_MAX : acc[k] < INT32_MIN ? INT32_MIN : (int32_t)acc[k];
 	return playing;

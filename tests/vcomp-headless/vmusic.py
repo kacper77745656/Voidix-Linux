@@ -1,16 +1,20 @@
-"""Run with B pointing to a plain build. APP can select a staged vmusic."""
+"""Formats, ratings and playlists, and the panels for the sound, in two parts that run at the same time. Run with B pointing to a plain
+build. APP can select a staged vmusic."""
 import ctypes as ct
 import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import wave
 
+sys.path.insert(0, str(Path(__file__).parent))
+from vmusic_player import run_parts, scale
+
 build = Path(os.environ["B"])
 app = os.environ.get("APP", build/"desktop/vapps/vmusic")
-scale = int(os.getenv("HH_SCALE", "1"))
 
 
 def fixtures(folder):
@@ -75,21 +79,22 @@ def run(root, script, *args, resume=False):
         assert hh.wait(timeout=5) == 0
 
 
-with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp)
-    folder = root/"Downloads"
-    folder.mkdir()
-    expected = fixtures(folder)
-    for song, size in [("A.wav", len(expected)), ("B.flac", len(expected)),
-                       ("C.mp3", 1152*8*100), ("D.opus", 48000*8)]:
-        run(root, "900 chord 29 17\n1150 quit\n", folder/song)
-        output = (root/"pcm").read_bytes()
-        assert len(output) == size, (song, len(output), size)
-        if song[0] in "AB":
-            assert output == expected
-        print(song, "passed")
-    # Rate two tracks, then create a playlist from the first row's menu.
-    run(root, """400 click 1398 151
+def lists():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        folder = root/"Downloads"
+        folder.mkdir()
+        expected = fixtures(folder)
+        for song, size in [("A.wav", len(expected)), ("B.flac", len(expected)),
+                           ("C.mp3", 1152*8*100), ("D.opus", 48000*8)]:
+            run(root, "900 chord 29 17\n1150 quit\n", folder/song)
+            output = (root/"pcm").read_bytes()
+            assert len(output) == size, (song, len(output), size)
+            if song[0] in "AB":
+                assert output == expected
+            print(song, "passed")
+        # Rate two tracks, then create a playlist from the first row's menu.
+        run(root, """400 click 1398 151
 550 click 1364 203
 700 rclick 490 151
 850 click 548 243
@@ -101,26 +106,28 @@ with tempfile.TemporaryDirectory() as temp:
 1900 chord 29 17
 2150 quit
 """)
-    library = root/".vmusic-library-v2"
-    lines = library.read_text().splitlines()
-    assert lines[1] == "P\tmix", lines[:4]
-    assert lines[2].startswith("S\t4\t1\t") and lines[3].startswith("S\t2\t0\t")
-    # Filter to rated songs, change B to 5, then seek halfway through A in mix.
-    run(root, """400 click 400 70
-600 click 400 183
+        library = root/".vmusic-library-v2"
+        lines = library.read_text().splitlines()
+        assert lines[1] == "P\tmix", lines[:4]
+        assert lines[2].startswith("S\t4\t1\t") and lines[3].startswith("S\t2\t0\t")
+        # Filter to rated songs, change B to 5, then seek halfway through A in mix.
+        run(root, """400 click 570 70
+600 click 590 183
 800 click 1415 203
-1050 click 90 428
+1050 click 90 468
 1300 click 720 876
 1550 key 57
 2150 chord 29 17
 2400 quit
 """)
-    assert library.read_text().splitlines()[3].startswith("S\t5\t0\t")
-    assert (root/"pcm").read_bytes() == expected[len(expected)//2:]
-    print("Ratings, filter, playlist, persistence and seek passed")
-    # Add C to mix. C opens a new ALSA stream at 44.1 kHz after A at 48 kHz.
-    run(root, """400 click 90 428
-600 click 535 70
+        assert library.read_text().splitlines()[3].startswith("S\t5\t0\t")
+        # (the first 5 ms after a seek come up softly)
+        heard, soft = (root/"pcm").read_bytes(), 240*8
+        assert len(heard) == len(expected)//2 and heard[soft:] == expected[len(expected)//2+soft:] and heard[:8] != expected[len(expected)//2:][:8]
+        print("Ratings, filter, playlist, persistence and seek passed")
+        # Add C to mix. C opens a new ALSA stream at 44.1 kHz after A at 48 kHz.
+        run(root, """400 click 90 468
+600 click 720 70
 800 click 900 208
 1000 click 276 24
 1250 click 480 151
@@ -128,25 +135,27 @@ with tempfile.TemporaryDirectory() as temp:
 2150 chord 29 17
 2400 quit
 """)
-    assert library.read_text().splitlines()[4].startswith("S\t0\t1\t")
-    assert (root/"pcm").read_bytes() == bytes(1152*8*100)
-    print("Playlist membership and automatic advance passed")
+        assert library.read_text().splitlines()[4].startswith("S\t0\t1\t")
+        assert (root/"pcm").read_bytes() == bytes(1152*8*100)
+        print("Playlist membership and automatic advance passed")
+
 
 # The right panel uses the same geometry at either logical scale.
-with tempfile.TemporaryDirectory() as temp:
-    import math
-    import zlib
-    root = Path(temp)
-    folder = root/"Downloads"
-    folder.mkdir()
-    song = folder/"Two Words.wav"
-    with wave.open(str(song), "wb") as out:
-        out.setparams((2, 2, 48000, 0, "NONE", ""))
-        out.writeframes(b"".join(struct.pack("<hh", int(12000*math.sin(i*math.tau*440/48000)), 0)
-                                 for i in range(144000)))
-    library = root/".vmusic-library-v2"
-    library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
-    run(root, """400 click 1388 834
+def panels():
+    with tempfile.TemporaryDirectory() as temp:
+        import math
+        import zlib
+        root = Path(temp)
+        folder = root/"Downloads"
+        folder.mkdir()
+        song = folder/"Two Words.wav"
+        with wave.open(str(song), "wb") as out:
+            out.setparams((2, 2, 48000, 0, "NONE", ""))
+            out.writeframes(b"".join(struct.pack("<hh", int(12000*math.sin(i*math.tau*440/48000)), 0)
+                                     for i in range(144000)))
+        library = root/".vmusic-library-v2"
+        library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
+        run(root, """400 click 1388 834
 600 down 1236 188
 750 up
 900 down 1280 240
@@ -160,14 +169,14 @@ with tempfile.TemporaryDirectory() as temp:
 6200 chord 29 17
 6400 quit
 """)
-    settings = Path(str(library)+".speed")
-    assert settings.read_text().split() == "75 -3 0 0 45 0 100 0 1 0".split(), settings.read_text()
-    samples = [pair[0] for pair in struct.iter_unpack("<ii", (root/"pcm").read_bytes())]
-    assert len(samples) == 192000, len(samples)
-    hz = sum(a < 0 <= b for a,b in zip(samples[4800:-4800], samples[4801:-4800]))*48000/182400
-    assert abs(hz-370) < 3, hz
-    print("Speed, pitch, VoidEngine, save, reset, load and Escape passed")
-    run(root, """400 click 1327 834
+        settings = Path(str(library)+".speed")
+        assert settings.read_text().split() == "75 -3 0 0 45 0 100 0 1 0".split(), settings.read_text()
+        samples = [pair[0] for pair in struct.iter_unpack("<ii", (root/"pcm").read_bytes())]
+        assert len(samples) == 192000, len(samples)
+        hz = sum(a < 0 <= b for a,b in zip(samples[4800:-4800], samples[4801:-4800]))*48000/182400
+        assert abs(hz-370) < 3, hz
+        print("Speed, pitch, VoidEngine, save, reset, load and Escape passed")
+        run(root, """400 click 1327 834
 550 down 1360 201
 650 up
 760 down 1253 246
@@ -181,15 +190,15 @@ with tempfile.TemporaryDirectory() as temp:
 1800 chord 29 17
 2000 quit
 """)
-    def saved():       # preamp, bypass, Simple, ten bands, 16 bands and parametric (Hz, level, Q); levels in tenths of a dB
-        head, *numbers = Path(str(library)+".eq").read_text().splitlines()
-        v = list(map(int, numbers))
-        assert head == "V-Music EQ 2" and len(v) == 32+3*v[31], (head, v)
-        return v[0], v[1], v[2:5], v[5:15], v[15:31], [v[i:i+3] for i in range(32, len(v), 3)]
-    levels = saved()
-    assert levels == (0, 0, [60,-60,30], [0]*10, [0]*16, []), levels
-    print("Simple EQ bass, mid, treble and preset round trip passed")
-    run(root, """400 click 1327 834
+        def saved():       # preamp, bypass, Simple, ten bands, 16 bands and parametric (Hz, level, Q); levels in tenths of a dB
+            head, *numbers = Path(str(library)+".eq").read_text().splitlines()
+            v = list(map(int, numbers))
+            assert head == "V-Music EQ 2" and len(v) == 32+3*v[31], (head, v)
+            return v[0], v[1], v[2:5], v[5:15], v[15:31], [v[i:i+3] for i in range(32, len(v), 3)]
+        levels = saved()
+        assert levels == (0, 0, [60,-60,30], [0]*10, [0]*16, []), levels
+        print("Simple EQ bass, mid, treble and preset round trip passed")
+        run(root, """400 click 1327 834
 480 click 1206 117
 550 down 1149 394
 670 up
@@ -203,13 +212,13 @@ with tempfile.TemporaryDirectory() as temp:
 2050 chord 29 17
 2250 quit
 """)
-    levels = saved()
-    assert levels[3] == [60]+[0]*9 and len(levels[5]) == 1, levels
-    assert 420<levels[5][0][0]<570 and levels[5][0][1:] == [60,11], levels
-    print("Graphic EQ, parametric drag and wheel Q passed")
-    # 16 bands: drag 2 kHz up, a step more, two notches of the wheel; 20 Hz down and a step less.
-    # Parametric: three bands, delete the first, move the second of the rest by a step in all three values.
-    run(root, """400 click 1327 834
+        levels = saved()
+        assert levels[3] == [60]+[0]*9 and len(levels[5]) == 1, levels
+        assert 420<levels[5][0][0]<570 and levels[5][0][1:] == [60,11], levels
+        print("Graphic EQ, parametric drag and wheel Q passed")
+        # 16 bands: drag 2 kHz up, a step more, two notches of the wheel; 20 Hz down and a step less.
+        # Parametric: three bands, delete the first, move the second of the rest by a step in all three values.
+        run(root, """400 click 1327 834
 500 click 1292 117
 600 down 1316 424
 700 move 1316 394
@@ -241,25 +250,25 @@ with tempfile.TemporaryDirectory() as temp:
 3350 chord 29 17
 3550 quit
 """)
-    levels = saved()
-    assert levels[4] == [-61]+[0]*9+[63]+[0]*5, levels
-    assert levels[5] == [[1000,0,10],[1010,-1,11]], levels
-    # A preset from before the 16 bands, in whole dB, is saved in the new form.
-    Path(str(library)+".eq").write_text("0 0 0 0 0 0 0 0 0 4 -6 0 2 35 6 8 4284 2 25 1 0 -2".replace(" ", "\n")+"\n")
-    run(root, "400 click 1327 834\n550 click 1319 72\n700 click 1215 72\n900 chord 29 17\n1100 quit\n")
-    levels = saved()
-    assert levels == (-60, 0, [10,0,-20], [0]*9+[40], [0]*16, [[35,60,8],[4284,20,25]]), levels
-    print("16 bands, exact steps, choosing and deleting bands and an older preset passed")
+        levels = saved()
+        assert levels[4] == [-61]+[0]*9+[63]+[0]*5, levels
+        assert levels[5] == [[1000,0,10],[1010,-1,11]], levels
+        # A preset from before the 16 bands, in whole dB, is saved in the new form.
+        Path(str(library)+".eq").write_text("0 0 0 0 0 0 0 0 0 4 -6 0 2 35 6 8 4284 2 25 1 0 -2".replace(" ", "\n")+"\n")
+        run(root, "400 click 1327 834\n550 click 1319 72\n700 click 1215 72\n900 chord 29 17\n1100 quit\n")
+        levels = saved()
+        assert levels == (-60, 0, [10,0,-20], [0]*9+[40], [0]*16, [[35,60,8],[4284,20,25]]), levels
+        print("16 bands, exact steps, choosing and deleting bands and an older preset passed")
 
-    def chunk(name,data):
-        return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
-    colour = bytes([255,145,16])
-    png = (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",48,48,8,2,0,0,0))+
-           chunk(b"IDAT",zlib.compress((b"\0"+colour*48)*48))+chunk(b"IEND",b""))
-    image = folder/"cover.png"
-    image.write_bytes(png)
-    assert "Unknown artist\tUnknown album" in library.read_text()
-    run(root, """350 rclick 470 151
+        def chunk(name,data):
+            return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
+        colour = bytes([255,145,16])
+        png = (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",48,48,8,2,0,0,0))+
+               chunk(b"IDAT",zlib.compress((b"\0"+colour*48)*48))+chunk(b"IEND",b""))
+        image = folder/"cover.png"
+        image.write_bytes(png)
+        assert "Unknown artist\tUnknown album" in library.read_text()
+        run(root, """350 rclick 470 151
 490 click 540 275
 620 click 700 87
 700 chord 29 30
@@ -270,11 +279,14 @@ with tempfile.TemporaryDirectory() as temp:
 1680 chord 29 17
 1820 quit
 """)
-    assert png in song.read_bytes()
-    image.unlink()
-    library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
-    run(root, f"450 shot {root}/cover.ppm\n600 key 57\n1150 chord 29 17\n1320 quit\n")
-    assert "\tx\tUnknown artist" in library.read_text()
-    assert (root/"cover.ppm").read_bytes().count(colour)>4000
-    assert len((root/"pcm").read_bytes()) == 144000*8
-    print("File tag edit, embedded cover and reimport passed")
+        assert png in song.read_bytes()
+        image.unlink()
+        library.write_text(f"V-Music 1\nS\t0\t0\t{song}\n")
+        run(root, f"450 shot {root}/cover.ppm\n600 key 57\n1150 chord 29 17\n1320 quit\n")
+        assert "\tx\tUnknown artist" in library.read_text()
+        assert (root/"cover.ppm").read_bytes().count(colour)>4000
+        assert len((root/"pcm").read_bytes()) == 144000*8
+        print("File tag edit, embedded cover and reimport passed")
+
+
+run_parts(lists, panels)

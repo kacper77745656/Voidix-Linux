@@ -2,6 +2,14 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m117 (2027-01-02)
+- V-Music: albums of your own. **New album** on the Albums page, with your own order (drag the songs) and a cover. In such an album each song can have a sound of its own: speed, pitch, reverb, bass, stereo and equalizer. It is used only when the song plays from that album. The song's file and the rest of your library stay as they are [voidix-apps].
+- V-Music: **Listening** in the sidebar shows how long and how often you listened, for each week, month, year and all time, with the songs you played most and a history of every song. A play counts after 30 seconds or half the song. It is kept only on this computer, and Settings can delete it [voidix-apps].
+- V-Music: playlists and every other list have **Play** and **Shuffle**. Right-click a playlist for a menu, or use the play button on an album's cover. "Add songs" is sorted and can be searched [voidix-apps].
+- V-Music sounds better. The reverb was a single echo that repeated itself and is now a real room, which also fades away after the last song. Jumping in a song, resuming, loops and every change of a setting no longer click. Crossfades no longer get quieter in the middle. **Even volume** also works for songs without loudness information: it measures them once [voidix-apps].
+- V-Music no longer writes its whole library at the start of every song, shows its window before it looks through watched folders, and saves plays and your place in a song when the computer is shut down [voidix-apps].
+- Pausing or skipping no longer clicks, in every app that plays sound: the mixer lets the last 10 milliseconds fade away [voidix-core].
+
 ## m116 (2027-01-01)
 - Workshop is fast with big jobs. Writing, scrolling and moving the mouse could stop the window for about half a second each time, because every picture measured the whole chat again, also the parts one cannot see. Now it remembers them: with a chat of 1,400 entries a picture takes about a millisecond [voidix-apps].
 - Workshop keeps what you are writing. A half-written message to a worker was thrown away when you opened another chat, and so were pictures for the manager. Each of them has its own text now, until it is sent [voidix-apps].

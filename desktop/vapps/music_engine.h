@@ -4,6 +4,7 @@
 #include "stretch.h"
 #include "music_timing.h"
 #include "vaudio/limit.h"               /* core/vaudio/limit.h */
+#include "music_room.h"
 
 static const int frequencies[]={31,63,125,250,500,1000,2000,4000,8000,16000};
 /* Two centres of an octave apart: 16 bands from one end of hearing to the other. */
@@ -17,6 +18,7 @@ struct controls {
 	int bass,width,mono,room,wet,volume,normalize;
 };
 static struct controls knobs={.width=100,.volume=100,.room=45},live;
+static double live_gain;                 /* of the song that plays, for even volume */
 static pthread_mutex_t control_lock=PTHREAD_MUTEX_INITIALIZER;
 static atomic_int rendering;
 static atomic_int spectrum_on,spectrum[24],sample_rate=48000;
@@ -48,6 +50,7 @@ static void change_volume(void)
 	knobs.volume=volume;
 	pthread_mutex_lock(&control_lock);
 	live=knobs;
+	live_gain=current<0?0:lib.songs[current].gain;
 	pthread_mutex_unlock(&control_lock);
 	redraw();
 }
@@ -138,6 +141,9 @@ static void solve_fine(struct biquad *out,const int *want,int rate)
 
 enum { MAX_FILTERS=3+10+FINE+PEAKS+1, GLIDE=1024 };
 
+/* ReplayGain brings songs to -18 LUFS. Even volume aims at -14, as most players do: -18 makes everything quiet. */
+#define EVEN_DB 4
+
 /* Every band has a place of its own, so that turning one on or off leaves the memory of the others alone. */
 static int filters(struct biquad *out,const struct controls *c,int rate)
 {
@@ -163,17 +169,18 @@ static struct engine {
 	double *tail,*incoming;
 	int stored,read,overlap;
 	int64_t sent,last,unsent;
-	int fade,follow,voidengine,voice;
+	int fade,voidengine,voice;
+	atomic_int follow;                   /* a song comes after this one: the output stays open for it */
 	struct stretch *stretch;
 	double gain,tempo,ratio;
-	struct controls applied;
+	struct controls applied,before;      /* the settings in use, and the ones a change came from */
 	struct biquad eq[MAX_FILTERS],old[MAX_FILTERS];
-	int bands,initialized,glide;
+	int bands,initialized,glide,known;   /* known: `applied` is what the sound before this had */
 	double factor,from;
 	struct limit limit;
 	int lead;                            /* frames of the limiter's delay that are still empty */
-	float *room;
-	int cursor;
+	struct room room;
+	int echoing;
 	AVFilterGraph *graph;
 	AVFilterContext *input,*output;
 	AVFrame *frame;
@@ -219,16 +226,21 @@ static inline both through(struct chain *c,both x)
 	return x;
 }
 
+/* `to`, and during a change as much of `from` as is still there. */
+static inline double blend(double to,double from,double left) { return to+(from-to)*left; }
+/* 1 to 0 without a corner at either end. */
+static inline double smooth(double left) { return left*left*(3-2*left); }
+
 static void process_block(double *samples,int n)
 {
 	struct engine *e=&engine;
 	pthread_mutex_lock(&control_lock);
 	struct controls c=live;
+	double gain=live_gain;
 	pthread_mutex_unlock(&control_lock);
-	int fresh=!e->initialized;
-	if (fresh || (!e->glide && memcmp(&c,&e->applied,sizeof c))) {
-		/* Filters and level go over from the old ones to the new ones: a sudden change clicks. Each filter goes on
-		   with its own memory, also from one song to the next. */
+	if (!e->initialized || (!e->glide && (memcmp(&c,&e->applied,sizeof c) || gain!=e->gain))) {
+		/* Filters, level, room and width go over from the old ones to the new ones: a sudden change clicks. Each filter
+		   goes on with its own memory, also from one song to the next. */
 		memcpy(e->old,e->eq,sizeof e->old);
 		e->from=e->factor;
 		e->bands=filters(e->eq,&c,e->rate);
@@ -236,49 +248,65 @@ static void process_block(double *samples,int n)
 			memcpy(e->eq[k].z1,e->old[k].z1,sizeof e->eq[k].z1);
 			memcpy(e->eq[k].z2,e->old[k].z2,sizeof e->eq[k].z2);
 		}
-		e->factor=c.volume*.01*pow(10,((c.normalize?e->gain:0)+(c.bypass?0:c.preamp*.1))/20.);
-		e->glide=fresh?0:GLIDE;
+		e->factor=c.volume*.01*pow(10,((c.normalize && gain?gain+EVEN_DB:0)+(c.bypass?0:c.preamp*.1))/20.);
+		int same=!e->known || (e->factor==e->from && !memcmp(&c,&e->applied,sizeof c));
+		e->glide=same?0:GLIDE;
+		e->before=same?c:e->applied;
 		e->applied=c;
-		e->initialized=1;
+		e->gain=gain;
+		e->initialized=e->known=1;
 	}
-	int echoes=c.wet && e->room,sides=e->channels==2 && (c.width!=100 || c.mono),step=e->channels;
-	if (!e->bands && !e->glide && !echoes && !sides) {
+	c=e->applied;
+	const struct controls *b=&e->before;
+	int wet=c.wet || (e->glide && b->wet),step=e->channels;
+	if (wet && !e->echoing) {                   /* what the room heard some time ago does not come back */
+		if (!e->room.line && !room_open(&e->room,e->rate)) wet=0;
+		room_empty(&e->room);
+	}
+	e->echoing=wet;
+	int sides=step==2 && (c.width!=100 || c.mono || (e->glide && (b->width!=100 || b->mono)));
+	if (!e->bands && !e->glide && !wet && !sides) {
 		if (e->factor==1) return;
 		for (int i=0;i<n*step;i++) samples[i]*=e->factor;
-		e->cursor=(e->cursor+n)%e->rate;
 		return;
 	}
 	struct chain now,was;
 	take(&now,e->eq);
 	was.n=0;
 	if (e->glide) take(&was,e->old);
-	int delay[2][4];
-	for (int ch=0;ch<2;ch++) for (int j=0;j<4;j++)
-		delay[ch][j]=e->rate*(.021+.0113*j+.001*ch)*(1+c.room*.02);
+	int glide=e->glide;
 	for (int i=0;i<n;i++) {
-		double *at=samples+i*step,left=e->glide?--e->glide/(double)GLIDE:0;
-		left*=left*(3-2*left);                      /* how much of the old settings is still there, without a corner */
+		double *at=samples+i*step,left=e->glide?smooth(--e->glide/(double)GLIDE):0;       /* how much of the old settings is still there */
 		both in={at[0],step==2?at[1]:0},v=through(&now,in*e->factor);
 		if (left) v+=(through(&was,in*e->from)-v)*left;
-		if (echoes) for (int ch=0;ch<step;ch++) {
-			double x=v[ch],echo=0;
-			for (int j=0;j<4;j++) {
-				int k=e->cursor-delay[ch][j];
-				echo+=e->room[2*(k<0?k+e->rate:k)+ch]*.25;
-			}
-			e->room[e->cursor*2+ch]=x+echo*.73;
-			v[ch]=x+(echo-x)*c.wet*.01;
-		}
-		if (++e->cursor>=e->rate) e->cursor=0;
-		if (sides) {
-			double mid=(v[0]+v[1])*.5,side=c.mono?0:(v[0]-v[1])*c.width*.005;
-			v=(both){mid+side,mid-side};
-		}
 		at[0]=v[0];
 		if (step==2) at[1]=v[1];
 	}
 	put_back(&now);
 	put_back(&was);
+	if (!wet && !sides) return;
+	double heard[2048],echo[2048];
+	if (wet) {
+		if (e->room.percent!=c.room) room_size(&e->room,c.room);
+		int opens=b->wet?0:glide;                  /* the sound comes into an empty room softly too */
+		for (int i=0;i<n;i++) {
+			double in=opens?1-smooth(--opens/(double)GLIDE):1;
+			heard[2*i]=samples[i*step]*in; heard[2*i+1]=samples[i*step+step-1]*in;
+		}
+		room_run(&e->room,heard,echo,n);
+	}
+	for (int i=0;i<n;i++) {
+		double *at=samples+i*step,left=glide?smooth(--glide/(double)GLIDE):0;
+		if (wet) {
+			double mix=blend(c.wet,b->wet,left)*.01;
+			if (step==1) at[0]+=((echo[2*i]+echo[2*i+1])*.5-at[0])*mix;
+			else for (int ch=0;ch<2;ch++) at[ch]+=(echo[2*i+ch]-at[ch])*mix;
+		}
+		if (sides) {
+			double mid=(at[0]+at[1])*.5,side=(at[0]-at[1])*blend(c.mono?0:c.width,b->mono?0:b->width,left)*.005;
+			at[0]=mid+side; at[1]=mid-side;
+		}
+	}
 }
 
 static void close_output(int drain)
@@ -289,12 +317,13 @@ static void close_output(int drain)
 		else snd_pcm_drop(e->pcm);
 		snd_pcm_close(e->pcm);
 	}
-	free(e->tail); free(e->incoming); free(e->room);
+	free(e->tail); free(e->incoming);
+	room_close(&e->room);
 	e->incoming=NULL; e->overlap=0;
-	e->pcm=NULL; e->tail=NULL; e->room=NULL;
-	e->stored=e->read=e->cursor=0;
+	e->pcm=NULL; e->tail=NULL;
+	e->stored=e->read=e->echoing=0;
 	memset(e->eq,0,sizeof e->eq);
-	e->bands=e->initialized=e->glide=0;
+	e->bands=e->initialized=e->glide=e->known=0;
 	e->lead=LIMIT_AHEAD;
 	limit_reset(&e->limit,e->channels,e->rate?e->rate:48000);
 }
@@ -362,21 +391,44 @@ static int finish_limit(void)
 	return write_pcm(e,rest+skip*e->channels,LIMIT_AHEAD-skip);
 }
 
+/* A start in the middle of a song, and the two ends of a loop, are steps in the wave, which click: 5 ms up and down. */
+static void soften(double *samples,int n)
+{
+	struct engine *e=&engine;
+	int edge=e->rate/200;
+	int64_t end=audio.end>audio.start?llround((audio.end-audio.start)*1e-6*e->rate/e->tempo):INT64_MAX;
+	if ((audio.start<=0 || e->sent>=edge) && e->sent+n<=end-edge) return;
+	for (int i=0;i<n;i++) {
+		int64_t at=e->sent+i,left=end-1-at;
+		double level=1;
+		if (audio.start>0 && at<edge) level=(at+.5)/edge;
+		if (left<edge) level*=left<0?0:(left+.5)/edge;
+		if (level<1) for (int ch=0;ch<e->channels;ch++) samples[i*e->channels+ch]*=level*level*(3-2*level);
+	}
+}
+
 static int output_block(double *samples,int n)
 {
 	struct engine *e=&engine;
 	int channels=e->channels;
+	soften(samples,n);
 	process_block(samples,n);
 	double *data=samples;
 	for (int i=0;i<n && e->read<e->overlap;i++,e->read++) {
-		double mix=(e->read+1.)/e->overlap;
+		/* A quarter of a sine up and one down: two different songs stay as loud together as each of them alone. Straight
+		   lines (until 2027-01-02) left a dip of 3 dB in the middle. */
+		double mix=(e->read+1.)/e->overlap*M_PI_2,in=sin(mix),out=cos(mix);
 		for (int ch=0;ch<channels;ch++) {
 			int k=i*channels+ch;
-			data[k]=data[k]*mix+e->incoming[e->read*channels+ch]*(1-mix);
+			data[k]=data[k]*in+e->incoming[e->read*channels+ch]*out;
 		}
 	}
-	int direct=n;
-	if (e->follow && e->fade && audio.duration>audio.start && e->read==e->overlap) {
+	int direct=n,follow=e->follow;
+	if (e->stored && !follow) {                 /* nothing comes after it any more */
+		if (!write_audio(e->tail,e->stored)) return 0;
+		e->stored=0;
+	}
+	if (follow && e->fade && audio.duration>audio.start && e->read==e->overlap) {
 		int64_t total=llround((audio.duration-audio.start)*1e-6*e->rate/e->tempo);
 		int count=fmin(e->rate*e->fade,total/2);
 		int64_t start=total-count;
@@ -442,8 +494,6 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 		limit_reset(&e->limit,channels,rate);
 		if (snd_pcm_open(&e->pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
 		    snd_pcm_set_params(e->pcm,SND_PCM_FORMAT_S32_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,1,QUEUE_MS*1000)<0) { audio.error=no_output; return 0; }
-		e->room=calloc(rate*2,sizeof(float));
-		if (!e->room) return 0;
 	}
 	float block[2048];
 	if (e->tempo==1 && e->ratio==1) return !n || output_block(samples,n);
@@ -472,12 +522,33 @@ static int audio_output(void *ctx,double *samples,int n,int rate,int channels)
 	}
 }
 
+/* The end of the last song: what was kept for a crossfade, and then the room fades away (until it is 70 dB down, at most
+   five seconds). */
+static int last_sounds(void)
+{
+	struct engine *e=&engine;
+	if (e->stored && !write_audio(e->tail,e->stored)) return 0;
+	e->stored=0;
+	double loud=e->echoing && e->pcm;
+	for (int64_t done=0;loud>3e-4 && done<5*(int64_t)e->rate;done+=1024) {
+		double block[2048]={0};
+		process_block(block,1024);
+		loud=0;
+		for (int i=0;i<1024*e->channels;i++) loud=fmax(loud,fabs(block[i]));
+		if (!write_audio(block,1024)) return 0;
+	}
+	return 1;
+}
+
 static void *run_player(void *data)
 {
 	struct engine *e=&engine;
+	/* Numbers below 1e-38 become 0. Filters fade towards 0 in silence, and the processor is 200 times slower with such. */
+	_mm_setcsr(_mm_getcsr()|0x8040);
 	play_file(data);
+	int follow=1;
 	if (!audio.stop && !audio.error &&
-	    (!audio_output(e,NULL,0,e->rate,e->channels) ||
+	    (!audio_output(e,NULL,0,e->rate,e->channels) || (!(follow=e->follow) && !last_sounds()) ||
 	     !(e->stretch?stretch_output(e->stretch,NULL,0,write_pcm,e):!e->pcm || finish_limit())))
 		audio.error="Cannot finish audio processing.";
 	rendering=0;
@@ -486,7 +557,7 @@ static void *run_player(void *data)
 	avfilter_graph_free(&e->graph);
 	/* A file that cannot be read leaves the end of the song before it alone: update() skips it or closes the output. */
 	if (!audio.stop && audio.error && audio.error!=no_output && !e->sent) ;
-	else if (audio.stop || audio.error || !e->follow) close_output(!audio.stop && !audio.error);
+	else if (audio.stop || audio.error || !follow) close_output(!audio.stop && !audio.error);
 	else {
 		free(e->incoming);
 		e->incoming=e->tail; e->overlap=e->stored; e->read=0;

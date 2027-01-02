@@ -64,6 +64,9 @@ python3 tests/vcomp-headless/vmusic.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic.py
 python3 tests/vcomp-headless/vmusic-library.py
 HH_SCALE=2 python3 tests/vcomp-headless/vmusic-library.py
+python3 tests/vcomp-headless/vmusic-albums.py      # albums of one's own, play buttons; a name after it runs only that part
+python3 tests/vcomp-headless/vmusic-listening.py   # history, shutdown, crossfade, the room's end, Even volume
+sh tests/audio/eq.sh && sh tests/audio/eq.sh music
 sh tests/vcomp-headless/vmusic-mixer.sh
 sh tests/vcomp-headless/vmusic-level.sh
 sh tests/audio/rate.sh

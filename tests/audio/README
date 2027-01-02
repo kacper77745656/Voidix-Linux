@@ -26,6 +26,8 @@ limit.c       the peak limiter: bit for bit up to full scale, never above it, bo
 eq.sh         (17 checks) the equalizer of V-Music in the app's own code (eq.c): each of the 16 sliders gives the level it shows at
               7 sample rates, tones through all 49 bands match the graph, changes during a tone do not click, old and new
               settings files load, broken ones are refused, and the cost. Needs the app's objects from tools/voidix/bd.sh.
+eq.sh music   (39 checks) the same with music.c: the loudness V-Music measures (EBU 3341 cases 1 and 3), no click when a setting
+              changes, weeks, months and plays of the listening history, the albums file with 3,000 damaged copies.
 ../vinit/socket-test.sh   (14 checks) vinit as process 1 starting vaudio on demand (`socket =` in the service file): waits
               "on demand", first connection starts it, second connection reaches the same process, it ends when idle and
               starts again, a crashing service is backed off, `vinit stop` / `start`, and the whole path with the real plug-in.

@@ -256,7 +256,7 @@ vapps/stretch.o vapps/file_tags.o: vapps/%.o: vapps/%.cpp
 vapps/stretch.o: vapps/voidengine.h vapps/void_formants.h vapps/void_fft.h
 vapps/stretch.o vapps/music.o vapps/mediafx.o: vapps/stretch.h
 vapps/vmedia.o vapps/mediafx.o vapps/music_project.o: vapps/mediafx.h
-vapps/music.o: vapps/music_text.h vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
+vapps/music.o: vapps/music_room.h vapps/music_loudness.h vapps/music_albums.h vapps/music_history.h vapps/music_listening.h vapps/music_text.h vapps/music_vinyl.h vapps/music_views.h vapps/music_tags.h vapps/music_glow.h vapps/music_library.h vapps/music_folders.h vapps/music_tools.h vapps/music_engine.h vapps/music_timing.h vapps/music_lyrics.h
 vapps/mediafx.o: vapps/music_timing.h
 vapps/music_library.o: vapps/music_library.h
 vapps/music.o vapps/music_audio.o: CPPFLAGS += $(MUSIC_CFLAGS)
@@ -351,7 +351,7 @@ install: system-progs pack-wallpapers
 clean:
 	rm -f pack-wallpapers $(PROGS) $(TEST_PROGS) vapps/vinstaller */*.o */pointer-gestures-*-protocol.[ch] vcomp/relative-pointer-*-protocol.[ch] vcomp/pointer-constraints-*-protocol.[ch] vapps/xdg-*-protocol.c vapps/xdg-*-client-protocol.h vtestwin/xdg-*-protocol.c vtestwin/xdg-*-client-protocol.h vglwin/xdg-*-protocol.c vglwin/xdg-*-client-protocol.h vcomp/xdg-*-protocol.c vcomp/xdg-*-server-protocol.h vcomp/linux-dmabuf-v1-protocol.c vcomp/linux-dmabuf-v1-server-protocol.h vcomp/viewporter-protocol.c vcomp/viewporter-server-protocol.h vcomp/voidix-shell-v1-protocol.c vcomp/voidix-shell-v1-server-protocol.h vshell/voidix-shell-v1-protocol.c vshell/voidix-shell-v1-client-protocol.h vcomp/voidix-capture-v1-protocol.c vcomp/voidix-capture-v1-server-protocol.h vapps/voidix-capture-v1-protocol.c vapps/voidix-capture-v1-client-protocol.h vcomp/voidix-scroll-v1-protocol.c vcomp/voidix-drop-v1-protocol.c vcomp/voidix-scroll-v1-server-protocol.h vcomp/voidix-drop-v1-server-protocol.h vapps/voidix-scroll-v1-protocol.c vapps/voidix-drop-v1-protocol.c vapps/voidix-scroll-v1-client-protocol.h vapps/voidix-drop-v1-client-protocol.h vcomp/xwayland-shell-v1-protocol.c vcomp/xwayland-shell-v1-server-protocol.h
 
-VERSION = 0.136
+VERSION = 0.137
 dist:
 	tar --sort=name --mtime=@1760400000 --owner=0 --group=0 --numeric-owner \
 		--exclude='*.o' --exclude=vcomp/vcomp --exclude='vcomp/xdg-shell-*' --exclude='vcomp/xdg-decoration-*' --exclude='vcomp/pointer-gestures-*' --exclude='vcomp/relative-pointer-*' --exclude='vcomp/pointer-constraints-*' --exclude='vapps/pointer-gestures-*' --exclude='vcomp/linux-dmabuf-*' --exclude='vcomp/viewporter-*' --exclude='vcomp/xwayland-shell-v1-*' --exclude=vshell/vshell --exclude='vshell/voidix-shell-v1-*' --exclude='vapps/xdg-*' --exclude=vapps/vsettings --exclude=vapps/vfiles --exclude=vapps/vwriter --exclude=vapps/vspreadsheet --exclude=vapps/vdatabase --exclude=vapps/vsnip --exclude=vapps/vactivity --exclude=vapps/vterminal --exclude='vcomp/voidix-shell-v1-*' --exclude='vcomp/voidix-capture-v1-*' --exclude='vapps/voidix-capture-v1-*' --exclude='vcomp/voidix-scroll-v1-*' --exclude='vcomp/voidix-drop-v1-*' --exclude='vapps/voidix-scroll-v1-*' --exclude='vapps/voidix-drop-v1-*' \

@@ -8,7 +8,7 @@ static void cover(int id,int x,int y,int size)
 	if (!im) {
 		vk_rrect(ui.cv,left,top,d,d,d/8,C_TILE);
 		if (cover_waits) { covers_left=1; return; }
-		const unsigned char *p=(const unsigned char *)(id<0?"V Music":lib.songs[id].title);
+		const unsigned char *p=(const unsigned char *)(id<0?"V Music":id>=TRACKS?albums[id-TRACKS].name:lib.songs[id].title);
 		char initials[10]={0};
 		int n=0;
 		for (int i=0;i<2 && *p;i++) {
@@ -59,27 +59,43 @@ static void beat(int y)
 	}
 }
 
+static void open_menu(int kind)
+{
+	menu_x=ui.mx/ui.s; menu_y=ui.my/ui.s;
+	popup=kind; redraw();
+}
+
+/* The menu of a playlist, or of an album of one's own (the other is -1), at the pointer. */
+static int menu_list,menu_own;
+static void open_list_menu(int list,int album)
+{
+	menu_list=list; menu_own=album;
+	open_menu(5);
+}
+
 /* The library, at the left down to the player (bottom). */
 static void sidebar(int bottom)
 {
 	static const int icons[]={VK_ICON_NOTE,VK_ICON_DISC,VK_ICON_PERSON,VK_ICON_TAG,VK_ICON_DOWNLOAD,VK_ICON_STAR,VK_ICON_CLOCK,VK_ICON_LEVELS};
 	int foot=bottom-2*VUI_SIDE_STEP-6,y=VUI_SIDE_TOP;
 	vui_side(&ui,SCL(bottom));
-	vui_scroll_begin(&ui,rect(0,y,LOOK_SIDEBAR,foot-y-5),SCL(8*VUI_SIDE_STEP+8+VUI_SIDE_TITLE+(lib.nlists?lib.nlists:1)*VUI_SIDE_STEP),&side_scroll);
+	vui_scroll_begin(&ui,rect(0,y,LOOK_SIDEBAR,foot-y-5),SCL(9*VUI_SIDE_STEP+8+VUI_SIDE_TITLE+(lib.nlists?lib.nlists:1)*VUI_SIDE_STEP),&side_scroll);
 	for (int i=0;i<8;i++,y+=VUI_SIDE_STEP) {
 		if (vui_side_row(&ui,SCL(y),icons[i],categories[i],NULL,category==i && playlist<0 && page==SONGS)) {
 			view(-1); category=i;
 			sort_by=i==ADDED?3:i==RECENT?6:0;
 		}
 	}
-	y+=8;
+	if (vui_side_row(&ui,SCL(y),VK_ICON_ACTIVITY,"Listening",NULL,page==LISTENING)) { periods_back=0; show(LISTENING); }
+	y+=VUI_SIDE_STEP+8;
 	vui_side_title(&ui,SCL(y),"Playlists");
-	if (vui_icon(&ui,rect(LOOK_SIDEBAR-44,y,30,30),VK_ICON_PLUS,1)) { add_after=-1; show(CREATE); }
+	if (vui_icon(&ui,rect(LOOK_SIDEBAR-44,y,30,30),VK_ICON_PLUS,1)) { add_after=-1; naming_album=0; show(CREATE); }
 	y+=VUI_SIDE_TITLE;
 	if (!lib.nlists) text(24,y,170,30,"None yet",13,C_OFF,0);
 	for (int i=0;i<lib.nlists;i++,y+=VUI_SIDE_STEP) {
-		int target=carrying && vui_over(&ui,vui_side_rect(&ui,SCL(y)));
+		int over=vui_over(&ui,vui_side_rect(&ui,SCL(y))),target=carrying && over;
 		if (vui_side_row(&ui,SCL(y),VK_ICON_LIST,lib.names[i],NULL,target || (playlist==i && page==SONGS)) && !carrying) view(i);
+		if (ui.rclick && over && !carrying) open_list_menu(i,-1);
 		if (target && ui.click) {
 			char message[160];
 			for (int k=0;k<npicked;k++) lib.songs[picked[k]].lists|=UINT64_C(1)<<i;
@@ -92,12 +108,6 @@ static void sidebar(int bottom)
 	vk_rrect(ui.cv,SCL(20),SCL(foot-3),SCL(LOOK_SIDEBAR-40),1,0,C_LINE);
 	if (vui_side_row(&ui,SCL(foot+1),VK_ICON_PLUS,"Add music",NULL,page==IMPORT && !picking)) browse();
 	if (vui_side_row(&ui,SCL(foot+1+VUI_SIDE_STEP),VK_ICON_SETTINGS,"Settings",NULL,page==SETTINGS)) show(SETTINGS);
-}
-
-static void open_menu(int kind)
-{
-	menu_x=ui.mx/ui.s; menu_y=ui.my/ui.s;
-	popup=kind; redraw();
 }
 
 /* What the mouse does to a song of the list: a click chooses it, with Ctrl one more, with Shift all up to it. */
@@ -113,6 +123,7 @@ static void choose(int row)
 /* An album has its songs in order, an artist the albums. */
 static void open_group(int id)
 {
+	if (id>=TRACKS) { open_own(id-TRACKS); return; }
 	group=id;
 	sort_by=category==ALBUMS?BY_TRACK:category==ARTISTS?BY_ALBUM:BY_TITLE;
 	backwards=offset=0;
@@ -122,14 +133,30 @@ static void open_group(int id)
 
 static void close_group(void)
 {
-	group=-1; sort_by=BY_TITLE; backwards=offset=0;
+	group=own=-1; sort_by=BY_TITLE; backwards=offset=0;
 	mark_only(-1);
 	redraw();
+}
+
+/* The songs of a playlist or of an album of one's own are picked. */
+static void pick_list(int list,int album)
+{
+	npicked=0; picked_own=album;
+	if (album>=0) {
+		for (int i=0;i<albums[album].count;i++) picked[npicked++]=albums[album].tracks[i].song;
+		return;
+	}
+	int sorted=sort_by,back=backwards;
+	for (int i=0;i<lib.count;i++) if (lib.songs[i].lists&(UINT64_C(1)<<list)) picked[npicked++]=i;
+	sort_by=BY_TITLE; backwards=0;
+	qsort(picked,npicked,sizeof *picked,compare);
+	sort_by=sorted; backwards=back;
 }
 
 /* The songs of a group are picked in the order they have when it is open. */
 static void pick_group(int id)
 {
+	if (id>=TRACKS) { pick_list(-1,id-TRACKS); return; }
 	int sorted=sort_by,back=backwards,at=offset;
 	open_group(id);
 	collect();
@@ -139,11 +166,41 @@ static void pick_group(int id)
 	sort_by=sorted; backwards=back; offset=at;
 }
 
+/* Plays the picked songs under this name. */
+static void play_picked(const char *name)
+{
+	if (!npicked) { say("There is no song to play here."); return; }
+	snprintf(origin,sizeof origin,"%s",name);
+	source_count=npicked;
+	for (int i=0;i<npicked;i++) source[i]=item_of(picked[i],picked_own);
+	int item=source[shuffle?rand()%npicked:0];
+	arrange(item); transport(item,0,1);
+}
+
+static void open_drawer(int kind);
+
+/* Plays this song of the open album and shows the panel that changes its sound there. */
+static void edit_sound(int song)
+{
+	struct track *t=track_of(own,song);
+	if (!t) return;
+	int item=item_of(song,own);
+	if (t->sound && !t->sound->on) { t->sound->on=1; albums_changed=1; }
+	if (now_item()!=item) { play_list(item); transport(item,0,1); }
+	if (!t->sound) {                                /* it begins as it sounds now */
+		struct sound now=sound_now();
+		set_sound(t,&now);
+	}
+	album_done(own);
+	if (drawer!=SPEED && drawer!=EQUALIZER) open_drawer(SPEED);
+}
+
 /* Shows the song that plays in its list. */
 static void show_current(void)
 {
 	if (current<0) return;
 	if (page!=SONGS) show(SONGS);
+	if (own!=current_own && track_of(current_own,current)) open_own(current_own);
 	int at=grid()?-1:row_of(current);
 	if (at<0) { view(-1); at=row_of(current); }
 	go_to(at,0);
@@ -153,7 +210,7 @@ static void show_current(void)
 /* The tools, the names of the columns and the songs, one under the other (logical px). */
 enum { TOOLS_Y=52, HEADS_Y=96, LIST_Y=126 };
 static int choice_x;                             /* where the list of choices opens: under its tool */
-static const char *const sorts[]={"Title","Artist","Album","Date added","Rating","Plays","Last played","Track number","Length"};
+static const char *const sorts[]={"Title","Artist","Album","Date added","Rating","Plays","Last played","Track number","Length","Your order"};
 
 static void sort_songs(int by)
 {
@@ -178,27 +235,77 @@ static void rating_name(char *out,size_t size,int least)
 	else snprintf(out,size,least==5?"5 stars":least==1?"1 star or more":"%d stars or more",least);
 }
 
+/* The signs of Play and Shuffle around (cx,cy), in pixels. */
+static void play_sign(int cx,int cy,int half,uint32_t color)
+{
+	for (int i=-half;i<=half;i++) vk_rrect(ui.cv,cx-half*5/8,cy+i,1+(half-abs(i))*1.6,1,0,color);
+}
+
+static void shuffle_sign(float cx,float cy,float s,uint32_t color)
+{
+#define LINE(a,b,c,d) vk_line(ui.cv,cx+(a)*s,cy+(b)*s,cx+(c)*s,cy+(d)*s,2*s,color)
+	for (int i=-1;i<=1;i+=2) {
+		LINE(-10,-6*i,-6,-6*i); LINE(-6,-6*i,5,6*i); LINE(5,6*i,10,6*i);
+		LINE(7,6*i-3,10,6*i); LINE(7,6*i+3,10,6*i);
+	}
+#undef LINE
+}
+
+/* A tool as vui_tool draws it, with one of these signs. */
+static int play_tool(int *at,int mixed,int compact)
+{
+	const char *label=mixed?"Shuffle":"Play";
+	int px=SCL(compact?13:14),pad=SCL(compact?6:10),space=compact?0:SCL(24);
+	struct vui_rect r={*at,SCL(TOOLS_Y),vk_text_width(ui.font,VK_REGULAR,px,label)+2*pad+space,SCL(36)};
+	int hit=vui_row(&ui,r,0,SCL(8)),cx=VX(&ui,r.x+pad+SCL(9)),cy=VY(&ui,r.y+SCL(18));
+	if (space && mixed) shuffle_sign(cx,cy,.8f*ui.s,C_LIGHT);
+	else if (space) play_sign(cx,cy,SCL(7),C_LIGHT);
+	vui_text(&ui,r.x+pad+space,r.y,r.h,label,px,C_TEXT,VK_REGULAR,r.w);
+	*at+=r.w+SCL(4);
+	return hit;
+}
+
 static void song_list(int x,int w,int bottom)
 {
 	static int last=-1;
 	static uint32_t clicked;
-	int at=SCL(x+5),from=at,compact=w<660;
-	char label[64];
-	snprintf(label,sizeof label,"Sort: %s",grid() && !sort_by?"Name":sorts[sort_by]);
+	int at=SCL(x+5),from,compact=w<660,list=playlist>=0 || own>=0;
+	char label[200];
+	if (!grid()) {
+		if (play_tool(&at,0,compact)) play_all(0);
+		if (play_tool(&at,1,compact)) play_all(1);
+		vui_tool_gap(&ui,&at,SCL(TOOLS_Y));
+	} else if (category==ALBUMS) {
+		if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_PLUS,"New album",1,compact)) { add_after=-1; naming_album=1; show(CREATE); }
+		vui_tool_gap(&ui,&at,SCL(TOOLS_Y));
+	}
+	from=at;
+	snprintf(label,sizeof label,"%s%s",w<520?"":"Sort: ",grid() && !sort_by?"Name":sorts[sort_by]);
 	if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_LEVELS,label,1,compact)) { popup=2; choice_x=from/ui.s; redraw(); }
 	from=at;
 	rating_name(label,sizeof label,rating);
-	if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_STAR,label,1,compact)) { popup=3; choice_x=from/ui.s; redraw(); }
-	if (playlist>=0) {
+	if ((!list || rating || w>=430) && vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_STAR,label,1,compact)) { popup=3; choice_x=from/ui.s; redraw(); }
+	if (list) {
 		vui_tool_gap(&ui,&at,SCL(TOOLS_Y));
 		if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_PLUS,"Add songs",1,compact)) show(CHOOSE);
-		if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_RENAME,"Rename",1,compact)) show(RENAME);
-		if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_TRASH,"Delete",1,compact)) show(DELETE_LIST);
+		from=at;
+		if (w<920) {                            /* no room for all of them */
+			if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_DOWN,"More",1,compact)) {
+				open_list_menu(playlist,own);
+				menu_x=from/ui.s; menu_y=TOOLS_Y+40;
+			}
+		} else {
+			if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_RENAME,"Rename",1,compact)) show(RENAME);
+			if (own>=0 && vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_IMAGE,"Cover",1,compact)) { picking=ALBUM_PICTURE; browse(); }
+			if (vui_tool(&ui,&at,SCL(TOOLS_Y),VK_ICON_TRASH,"Delete",1,compact)) show(DELETE_LIST);
+		}
 	}
 	vui_divider(&ui,SCL(x-7),SCL(HEADS_Y-2),SCL(w+13));
 	collect();
-	if (!nvisible) {
-		text(x,200,w,36,lib.count?"No matching songs":"Your library is empty",17,C_TEXT,1);
+	if (grid()?!ngroups:!nvisible) {
+		int bare=lib.count && list && !rating && !*search;
+		text(x,200,w,36,bare?"Nothing here yet":lib.count?"No matching songs":"Your library is empty",17,C_TEXT,1);
+		if (bare && button(x+w/2-65,248,130,"Add songs",1)) show(CHOOSE);
 		if (!lib.count) {
 			text(x,232,w,26,"Drop a song or a folder here, or",13,C_TEXT2,1);
 			if (button(x+w/2-65,268,130,"Add music",1)) browse();
@@ -212,13 +319,30 @@ static void song_list(int x,int w,int bottom)
 			int l=x+i%cols*cell,y=top+i/cols*tall,id=groups[i];
 			struct vui_rect tile=rect(l,y,cell-6,cell+36);
 			char note[200];
-			if (category==ALBUMS) snprintf(note,sizeof note,"%s",lib.songs[id].artist);
-			else snprintf(note,sizeof note,group_size[id]==1?"1 song":"%d songs",group_size[id]);
+			int mine=id>=TRACKS,songs=mine?albums[id-TRACKS].count:group_size[id];
+			if (mine) snprintf(note,sizeof note,songs==1?"Yours, 1 song":"Yours, %d songs",songs);
+			else if (category==ALBUMS) snprintf(note,sizeof note,"%s",lib.songs[id].artist);
+			else snprintf(note,sizeof note,songs==1?"1 song":"%d songs",songs);
 			int open=vui_row(&ui,tile,0,SCL(9));
 			cover(id,l+8,y+8,cell-22);
 			text(l+8,y+cell-12,cell-22,24,group_name(id),14,C_TEXT,0);
 			text(l+8,y+cell+9,cell-22,20,note,12,C_TEXT2,0);
-			if (ui.rclick && vui_over(&ui,tile)) { pick_group(id); open_menu(4); break; }
+			if (mine) {
+				vk_circle(ui.cv,VX(&ui,SCL(l+24)),VY(&ui,SCL(y+24)),SCL(12),C_ACCENT);
+				vk_icon(ui.cv,VK_ICON_PERSON,VX(&ui,SCL(l+17)),VY(&ui,SCL(y+17)),SCL(14),C_TEXT);
+			}
+			/* The button that plays it at once shows while the pointer is on the tile. */
+			int over=vui_over(&ui,tile),bx=l+cell-54,by=y+cell-54,start=vui_row(&ui,rect(bx,by,36,36),0,SCL(18));
+			if (over) {
+				vk_circle(ui.cv,VX(&ui,SCL(bx+18)),VY(&ui,SCL(by+18)),SCL(18),C_ACCENT);
+				play_sign(VX(&ui,SCL(bx+18)),VY(&ui,SCL(by+18)),SCL(7),C_TEXT);
+			}
+			if (ui.rclick && over) {
+				if (mine) open_list_menu(-1,id-TRACKS);
+				else { pick_group(id); open_menu(4); }
+				break;
+			}
+			if (start) { pick_group(id); play_picked(group_name(id)); break; }
 			if (open) { open_group(id); break; }
 		}
 		vui_scroll_end(&ui);
@@ -230,7 +354,8 @@ static void song_list(int x,int w,int bottom)
 	head(x+54,unit,"Title",0,BY_TITLE);
 	if (!under) {
 		head(x+54+unit,unit,"Artist",0,BY_ARTIST);
-		head(x+54+2*unit,unit,"Album",0,BY_ALBUM);
+		if (own>=0) vui_text(&ui,SCL(x+54+2*unit),SCL(HEADS_Y),SCL(28),"Sound here",SCL(12),C_TEXT2,VK_SEMIBOLD,SCL(unit));
+		else head(x+54+2*unit,unit,"Album",0,BY_ALBUM);
 	}
 	head(length,60,"Time",0,BY_LENGTH);
 	if (rated) head(x+w-94,85,"Rating",1,BY_RATING);
@@ -246,7 +371,7 @@ static void song_list(int x,int w,int bottom)
 		if (row(x,y,w,50,0) && !carrying) {
 			int plain=!(ui.win->mods&(VW_CTRL|VW_SHIFT));
 			choose(j);
-			if (plain && last==i && ui.win->ev_time-clicked<420) { play_list(i); transport(i,0,1); last=-1; }
+			if (plain && last==i && ui.win->ev_time-clicked<420) { play_list(item_of(i,own)); transport(item_of(i,own),0,1); last=-1; }
 			else { last=plain?i:-1; clicked=ui.win->ev_time; }
 		}
 		if (ui.rclick && over) {
@@ -261,7 +386,7 @@ static void song_list(int x,int w,int bottom)
 			motion.beat=y; motion.list_x=x; motion.list_w=w; motion.list_h=bottom-LIST_Y;
 			motion.ground=chosen?C_HOVER:over?C_TILE:C_BG;
 			beat(y);
-		} else if (category==ALBUMS && s->track) {          /* one album, one cover: its place is told instead */
+		} else if (own<0 && category==ALBUMS && s->track) {          /* one album, one cover: its place is told instead */
 			char number[16];
 			snprintf(number,sizeof number,"%d",s->track%1000);
 			text(x+7,y+7,36,36,number,14,C_TEXT2,1);
@@ -270,18 +395,33 @@ static void song_list(int x,int w,int bottom)
 		if (under) text(x+54,y+24,unit-8,22,s->artist,13,C_TEXT2,0);
 		else {
 			text(x+54+unit,y,unit-8,50,s->artist,14,C_TEXT2,0);
-			text(x+54+2*unit,y,unit-8,50,s->album,14,C_TEXT2,0);
+			if (own<0) text(x+54+2*unit,y,unit-8,50,s->album,14,C_TEXT2,0);
+			else {
+				struct track *t=track_of(own,i);
+				int left=x+54+2*unit,hit=row(left-10,y+8,unit-6,34,0),here=vui_over(&ui,rect(left-10,y+8,unit-6,34));
+				if (t->sound && t->sound->on) sound_text(label,sizeof label,t->sound);
+				else strcpy(label,here?"Edit sound":"Normal");
+				text(left,y,unit-26,50,label,14,t->sound && t->sound->on?C_LIGHT:here?C_TEXT:C_OFF,0);
+				if (hit && !carrying) { vui_scroll_end(&ui); edit_sound(i); return; }
+			}
 		}
 		clock_text(length,y+13,s->duration);
 		if (rated) stars(i,x+w-94,y+9,17,over);
 	}
+	/* In one's own order a song goes where it is let go. */
+	if (carrying && own>=0 && sort_by==BY_OWN && !backwards && !rating && !*search && vui_over(&ui,rect(x,LIST_Y,w,bottom-LIST_Y))) {
+		int slot=(ui.my-SCL(LIST_Y)+offset+SCL(26))/SCL(52);
+		if (slot>nvisible) slot=nvisible;
+		vk_rrect(ui.cv,VX(&ui,SCL(x+4)),VY(&ui,SCL(LIST_Y+52*slot-2)),SCL(w-8),SCL(2),SCL(1),C_LIGHT);
+		if (ui.click) album_move(own,slot);
+	}
 	vui_scroll_end(&ui);
 }
 
-static int keep(int *ids,int n,const int *now)
+static int keep(int *items,int n,const int *now)
 {
 	int kept=0;
-	for (int i=0;i<n;i++) if (now[ids[i]]>=0) ids[kept++]=now[ids[i]];
+	for (int i=0;i<n;i++) if (now[song_of(items[i])]>=0) items[kept++]=item_of(now[song_of(items[i])],album_of(items[i]));
 	return kept;
 }
 
@@ -291,19 +431,28 @@ static void drop_songs(const char *gone)
 	static int now[TRACKS];
 	int n=0,before=0;
 	for (int i=0;i<lib.count;i++) now[i]=gone[i]?-1:n++;
+	if (hearing.item>=0 && gone[song_of(hearing.item)]) {
+		if (active && song_of(hearing.item)==current) hearing.seconds+=heard_now(0);
+		settle();
+	}
 	if (current>=0 && gone[current]) transport(-1,0,0);
 	else if (current>=0) current=now[current];
-	for (int i=0;i<=cursor && i<order_count;i++) before+=gone[play_order[i]];
+	if (hearing.item>=0) hearing.item=item_of(now[song_of(hearing.item)],album_of(hearing.item));
+	for (int i=0;i<=cursor && i<order_count;i++) before+=gone[song_of(play_order[i])];
 	cursor-=before;
 	queued=keep(queue,queued,now);
 	source_count=keep(source,source_count,now);
 	order_count=keep(play_order,order_count,now);
+	albums_renumber(now);
 	library_drop(&lib,gone);
+	memset(tried,0,sizeof tried);
+	weigh_next=0;
 	group=selected=anchor=carry=-1;
 	npicked=carrying=0;
 	if (reading>=0) reading=0;
 	reset_covers();
 	save();
+	if (albums_changed) save_albums();
 }
 
 static void remove_picked(void)
@@ -326,7 +475,7 @@ static void enqueue(int last)
 {
 	if (queued+npicked>TRACKS) { say("Queue full"); return; }
 	if (!last) memmove(queue+npicked,queue,queued*sizeof *queue);
-	memcpy(queue+(last?queued:0),picked,npicked*sizeof *picked);
+	for (int i=0;i<npicked;i++) queue[(last?queued:0)+i]=item_of(picked[i],picked_own);
 	queued+=npicked;
 	queue_scroll=0;
 	char message[48];
@@ -334,15 +483,47 @@ static void enqueue(int last)
 	say(message);
 }
 
+/* A row of a menu. Play and Shuffle have their own signs. */
+static int menu_row(int x,int y,int w,int icon,const char *label,int mixed,int enabled)
+{
+	if (icon!=VK_ICON_NONE) return vui_popup_row(&ui,rect(x,y,w,VUI_MENU_ROW),icon,label,-1,enabled);
+	int hit=vui_row(&ui,rect(x,y,w,VUI_MENU_ROW),0,SCL(8));
+	if (mixed) shuffle_sign(SCL(x+21),SCL(y+17),.8f*ui.s,C_TEXT);
+	else play_sign(SCL(x+21),SCL(y+17),SCL(7),C_TEXT);
+	vui_text(&ui,SCL(x+40),SCL(y),SCL(VUI_MENU_ROW),label,SCL(14),C_TEXT,VK_REGULAR,SCL(w-48));
+	return hit;
+}
+
 static void menu(int w,int h)
 {
-	enum { PLAY, NEXT, LAST, MEMBERS, EDIT, FOLDER, LEAVE, REMOVE };
-	static const struct { const char *label; int icon; } items[]={{"Play",VK_ICON_NOTE},{"Play next",VK_ICON_NEXT},{"Add to queue",VK_ICON_LIST},
-		{"Add to a playlist",VK_ICON_PLUS},{"Edit info",VK_ICON_RENAME},{"Show in folder",VK_ICON_FOLDER},
-		{"Remove from playlist",VK_ICON_MINUS},{"Remove from library",VK_ICON_TRASH}};
-	int choices=popup==2 || popup==3,first=popup==4?PLAY:NEXT,end=popup==4?MEMBERS:REMOVE;
-	int rows=popup==2?9:popup==3?6:end-first+1-(popup==1 && playlist<0);
-	int x=choices?choice_x:menu_x,y=choices?TOOLS_Y+40:menu_y,width=choices?190:232,height=12+rows*VUI_MENU_ROW+(popup==1?9:0);
+	enum { PLAY, MIX, NEXT, LAST, SOUND, COPY, PASTE, MEMBERS, EDIT, FOLDER, LEAVE, REMOVE, NAME, PICTURE, DELETE };
+	static const struct { const char *label; int icon; } items[]={{"Play",VK_ICON_NONE},{"Shuffle",VK_ICON_NONE},{"Play next",VK_ICON_NEXT},
+		{"Add to queue",VK_ICON_LIST},{"Edit sound",VK_ICON_LEVELS},{"Copy sound",VK_ICON_COPY},{"Paste sound",VK_ICON_PASTE},
+		{"Add to playlist or album",VK_ICON_PLUS},{"Edit info",VK_ICON_RENAME},{"Show in folder",VK_ICON_FOLDER},
+		{"Remove from playlist",VK_ICON_MINUS},{"Remove from library",VK_ICON_TRASH},
+		{"Rename",VK_ICON_RENAME},{"Choose cover",VK_ICON_IMAGE},{"Delete",VK_ICON_TRASH}};
+	int choices=popup==2 || popup==3,listed=page==SONGS && playlist>=0,album=page==SONGS && own>=0;
+	int what[12],rows=0,line=-1;                    /* the line is above this row */
+#define ADD(i) (what[rows++]=(i))
+	if (popup==2) rows=own>=0?10:9;
+	else if (popup==3) rows=6;
+	else if (popup==4) { ADD(PLAY); ADD(NEXT); ADD(LAST); ADD(MEMBERS); }
+	else if (popup==5) {
+		ADD(PLAY); ADD(MIX); ADD(LAST);
+		line=rows;
+		ADD(NAME);
+		if (menu_own>=0) ADD(PICTURE);
+		ADD(DELETE);
+	} else {
+		ADD(NEXT); ADD(LAST);
+		if (album) { ADD(SOUND); ADD(COPY); ADD(PASTE); }
+		ADD(MEMBERS); ADD(EDIT); ADD(FOLDER);
+		line=rows;
+		if (listed || album) ADD(LEAVE);
+		ADD(REMOVE);
+	}
+#undef ADD
+	int x=choices?choice_x:menu_x,y=choices?TOOLS_Y+40:menu_y,width=choices?190:240,height=12+rows*VUI_MENU_ROW+(line>=0?9:0);
 	if (x>w-width-8) x=w-width-8;
 	if (y>h-height-8) y=h-height-8;
 	struct vui_rect area=rect(x,y,width,height);
@@ -361,22 +542,44 @@ static void menu(int w,int h)
 		}
 		return;
 	}
-	for (int i=first;i<=end;i++) {
-		if (i==LEAVE && playlist<0) continue;
-		if (i==(playlist<0?REMOVE:LEAVE)) { vui_divider(&ui,SCL(x+12),SCL(y+4),SCL(width-24)); y+=9; }
-		int hit=vui_popup_row(&ui,rect(x+6,y,width-12,VUI_MENU_ROW),items[i].icon,items[i].label,-1,npicked==1 || (i!=EDIT && i!=FOLDER));
+	struct track *one=popup==1 && album && npicked?track_of(own,picked[0]):NULL;
+	for (int k=0;k<rows;k++) {
+		int i=what[k],enabled=(npicked==1 || (i!=EDIT && i!=FOLDER && i!=SOUND && i!=COPY)) &&
+			(i!=COPY || (one && one->sound)) && (i!=PASTE || has_copy);
+		if (k==line) { vui_divider(&ui,SCL(x+12),SCL(y+4),SCL(width-24)); y+=9; }
+		int hit=menu_row(x+6,y,width-12,items[i].icon,i==LEAVE && album?"Remove from album":items[i].label,i==MIX,popup==5 || enabled);
 		y+=VUI_MENU_ROW;
-		if (!hit || !npicked) continue;
+		if (!hit || (popup!=5 && !npicked)) continue;
+		if (popup==5) {
+			popup=0;
+			if (i==LAST) {
+				pick_list(menu_list,menu_own);
+				if (npicked) enqueue(1);
+				else say("There is no song here.");
+			} else {
+				if (menu_own>=0 && (own!=menu_own || page!=SONGS)) open_own(menu_own);
+				else if (menu_own<0 && (playlist!=menu_list || page!=SONGS)) view(menu_list);
+				if (i==PLAY || i==MIX) play_all(i==MIX);
+				else if (i==NAME) show(RENAME);
+				else if (i==DELETE) show(DELETE_LIST);
+				else { picking=ALBUM_PICTURE; browse(); }
+			}
+			redraw(); return;
+		}
 		struct song *s=&lib.songs[picked[0]];
 		popup=0;
-		if (i==PLAY) {
-			snprintf(origin,sizeof origin,"%s",group_name(picked[0]));
-			source_count=npicked;
-			memcpy(source,picked,npicked*sizeof *picked);
-			int id=picked[shuffle?rand()%npicked:0];
-			arrange(id); transport(id,0,1);
-		} else if (i==NEXT || i==LAST) enqueue(i==LAST);
-		else if (i==MEMBERS) show(MEMBERSHIP);
+		if (i==PLAY) play_picked(group_name(picked[0]));
+		else if (i==NEXT || i==LAST) enqueue(i==LAST);
+		else if (i==SOUND) edit_sound(picked[0]);
+		else if (i==COPY) { copied=*one->sound; has_copy=1; say("Sound copied. Paste it on other songs."); }
+		else if (i==PASTE) {
+			for (int j=0;j<npicked;j++) {
+				struct track *t=track_of(own,picked[j]);
+				if (t) set_sound(t,&copied);
+			}
+			album_done(own);
+			say("Sound pasted.");
+		} else if (i==MEMBERS) show(MEMBERSHIP);
 		else if (i==EDIT) {
 			selected=picked[0];
 			strcpy(edit_title,s->title); strcpy(edit_artist,strcmp(s->artist,"Unknown artist")?s->artist:"");
@@ -394,16 +597,16 @@ static void queue_panel(int x,int w,int bottom)
 {
 	text(x,51,w-155,32,"Up next",18,C_TEXT,0);
 	if (button(x+w-134,52,82,"Clear",0)) { queued=0; redraw(); }
-	if (!order_count && current>=0) play_list(current);
-	char source[340];
-	snprintf(source,sizeof source,"Playing from: %s",origin);
-	text(x,85,w,24,source,13,C_TEXT2,0);
+	if (!order_count && current>=0) line_up();
+	char from[340];
+	snprintf(from,sizeof from,"Playing from: %s",origin);
+	text(x,85,w,24,from,13,C_TEXT2,0);
 	int total=queued+order_count-cursor-1,take=-1;
 	enum { NOTHING, PLAY_IT, REMOVE_IT, MOVE_IT } act=NOTHING;
 	if (!total) text(x,118,w,36,"End of list",14,C_TEXT2,0);
 	vui_scroll_begin(&ui,rect(x,112,w,bottom-112),SCL(total*44),&queue_scroll);
 	for (int i=queue_scroll/SCL(44);i<total && SCL(i*44)<queue_scroll+SCL(bottom-112);i++) {
-		int y=112+i*44,id=i<queued?queue[i]:play_order[cursor+1+i-queued],over=vui_over(&ui,rect(x,y,w,42));
+		int y=112+i*44,id=song_of(i<queued?queue[i]:play_order[cursor+1+i-queued]),over=vui_over(&ui,rect(x,y,w,42));
 		row(x,y,w,42,i==queue_drag);
 		if (ui.press && over && ui.mx<SCL(x+w-38)) queue_drag=i;
 		if (i<queued) text(x+8,y,32,42,"=",16,C_LIGHT,0);
@@ -486,14 +689,10 @@ static int tool_icon(int x,int y,int kind,int on,int badge,const char *tip)
 		}
 		LINE(0,3,5,-3);
 		vk_circle(ui.cv,cx,cy+3*s,2*s,color);
-	} else for (int i=-1;i<=1;i+=2) {
-		if (kind==RANDOMIZE) {
-			LINE(-10,-6*i,-6,-6*i); LINE(-6,-6*i,5,6*i); LINE(5,6*i,10,6*i);
-			LINE(7,6*i-3,10,6*i); LINE(7,6*i+3,10,6*i);
-		} else {
-			LINE(-9*i,-6*i,8*i,-6*i); LINE(-9*i,-6*i,-9*i,i);
-			LINE(5*i,-9*i,8*i,-6*i); LINE(5*i,-3*i,8*i,-6*i);
-		}
+	} else if (kind==RANDOMIZE) shuffle_sign(cx,cy,s,color);
+	else for (int i=-1;i<=1;i+=2) {
+		LINE(-9*i,-6*i,8*i,-6*i); LINE(-9*i,-6*i,-9*i,i);
+		LINE(5*i,-9*i,8*i,-6*i); LINE(5*i,-3*i,8*i,-6*i);
 	}
 #undef LINE
 	if (kind==REPEAT_MODE && repeat==2) {
@@ -570,20 +769,15 @@ static void player(int w,int h,int small)
 	if (small) return;
 	if (tool_icon(mid-far,y+30,RANDOMIZE,shuffle,0,"Shuffle")) {
 		shuffle^=1;
-		if (source_count) arrange(current);          /* the list that plays, whatever is shown now */
-		else play_list(current);
+		if (source_count) arrange(now_item());       /* the list that plays, whatever is shown now */
+		else line_up();
 		redraw();
 	}
 	if (tool_icon(mid+far,y+30,REPEAT_MODE,repeat,0,repeat==2?"Repeat one":repeat?"Repeat all":"Repeat off")) {
 		repeat=(repeat+1)%3; redraw();
 	}
 	timeline(w,y);
-	int bands=0;
-	for (int i=0;i<3;i++) bands+=knobs.tone[i]!=0;
-	for (int i=0;i<10;i++) bands+=knobs.gain[i]!=0;
-	for (int i=0;i<FINE;i++) bands+=knobs.fine[i]!=0;
-	for (int i=0;i<knobs.count;i++) bands+=knobs.peaks[i].gain!=0;
-	int eq=bands || knobs.preamp;
+	int bands=adjusted(&knobs),eq=bands || knobs.preamp;
 	int fx=speed!=100 || (!tape && pitch) || knobs.wet || knobs.bass || knobs.width!=100 || knobs.mono;
 	char response[96]="Equalizer",effects[196]="Speed, pitch & effects",shift[40];
 	if (eq || knobs.bypass) snprintf(response,sizeof response,"EQ%s • preamp %+g dB • %d adjusted bands",
@@ -609,7 +803,7 @@ static void info_page(int x,int w)
 		vui_field(&ui,rect(x+90,68+i*52,w-90-(i==3?152:0),38),values[i],caps[i],0,i==3?"A PNG or JPEG picture":names[i]);
 	}
 	struct song *s=&lib.songs[selected];
-	if (button(x+w-140,226,140,"Pick a cover",0)) { picking=1; browse(); return; }
+	if (button(x+w-140,226,140,"Pick a cover",0)) { picking=SONG_PICTURE; browse(); return; }
 	char details[192];
 	int n=s->year?snprintf(details,sizeof details,"Year %d     ",s->year):0;
 	if (s->track>=1000) n+=snprintf(details+n,sizeof details-n,"Disc %d     ",s->track/1000+1);
@@ -647,11 +841,16 @@ static int opened;                              /* the library is shown in a nar
 /* The strip of the library's pages: the search, the switch for the library at the left, a way back and the page's name. */
 static void strip(int width,int room)
 {
-	static const char *const names[]={[CREATE]="New playlist",[RENAME]="Rename playlist",[MEMBERSHIP]="Add to a playlist",
-		[DELETE_LIST]="Delete playlist",[IMPORT]="Add music",[CHOOSE]="Add songs",[SETTINGS]="Settings",[INFO]="Edit info"};
+	static const char *const names[]={[CREATE]="New playlist",[RENAME]="Rename playlist",[MEMBERSHIP]="Add to playlist or album",
+		[DELETE_LIST]="Delete playlist",[LISTENING]="Listening",[IMPORT]="Add music",[CHOOSE]="Add songs",[SETTINGS]="Settings",[INFO]="Edit info"};
 	int left=264,end=width-10,find=width<700?150:240;
 	int list=page==SONGS || page==NOW;            /* (Now playing needs a wider window: the list stands in for it) */
-	if (list) {
+	const char *name=names[page];
+	if (picking) name="Pick a cover";
+	else if (page==CREATE && naming_album) name="New album";
+	else if (own>=0 && page==RENAME) name="Rename album";
+	else if (own>=0 && page==DELETE_LIST) name="Delete album";
+	if (list || page==CHOOSE) {
 		char before[sizeof search];
 		strcpy(before,search);
 		vui_search(&ui,rect(width-find-12,8,find,32),search,sizeof search,"Search",find<240?NULL:"Ctrl+F");
@@ -664,7 +863,7 @@ static void strip(int width,int room)
 		else collapsed^=1;
 		redraw();
 	}
-	if (!list || group>=0) {
+	if (!list || group>=0 || own>=0) {
 		if (vui_icon(&ui,rect(260,8,32,32),VK_ICON_BACK,1)) {
 			if (list) close_group();
 			else cancel_page();
@@ -672,7 +871,7 @@ static void strip(int width,int room)
 		}
 		left+=36;
 	}
-	if (end-left>40) text(left,0,end-left,LOOK_TOP,!list?picking?"Pick a cover":names[page]:group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category],15,C_TEXT,0);
+	if (end-left>40) text(left,0,end-left,LOOK_TOP,!list?name:own>=0?albums[own].name:group>=0?group_name(group):playlist>=0?lib.names[playlist]:categories[category],15,C_TEXT,0);
 }
 
 /* The drawing is run more than once for a picture (vwin_page): what goes on by itself is looked at once. */
@@ -689,6 +888,7 @@ static void new_picture(void)
 static void draw(struct vwin *w,struct vk_canvas *cv)
 {
 	new_picture();
+	if (playing && active) engine.follow=goes_on();
 	vui_begin(&ui,cv);
 	int width=w->w/ui.s,height=w->h/ui.s,bottom=height-120;
 	/* mini: only the player, there is no room above it. small: too narrow for all of the player's buttons. */
@@ -742,6 +942,7 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 			x=side+(room-side-w)/2;
 			if (page==INFO) info_page(x,w);
 			else if (page==SETTINGS) tools_page(x,w,bottom);
+			else if (page==LISTENING) listening_page(x,w,bottom);
 			else panel(x,w,bottom);
 		}
 	}
@@ -754,9 +955,10 @@ static void draw(struct vwin *w,struct vk_canvas *cv)
 			else drawer_tools(x+16,bottom);
 			if (vui_icon(&ui,rect(width-48,56,32,32),VK_ICON_CLOSE,1)) open_drawer(drawer);
 		}
-		char status[96];
+		char status[256];
 		snprintf(status,sizeof status,"%s",notice);
 		if (reading>=0 && read_count) snprintf(status,sizeof status,"Reading tags: %d of %d songs",reading,lib.count);
+		else if (!*notice && weighing && page==SETTINGS) strcpy(status,"Measuring how loud your songs are...");
 		else if (!*notice && page==SONGS && nvisible) {
 			long long minutes=(visible_time/1000000+30)/60;
 			int n=snprintf(status,sizeof status,nvisible==1?"1 song":"%d songs",nvisible);

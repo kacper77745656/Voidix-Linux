@@ -87,7 +87,10 @@ Change a title, artist, album or artwork path, save and reopen. Use a path
 visible inside the sandbox such as `/home/app/Downloads/cover.jpg`. **Save to file** writes the changes
 to the audio file. Leave the artwork path blank to keep the current image. **Show in folder** opens the folder in V-Music.
 
-Right-click a song and choose **Add to playlist**, then **+ New playlist**.
+**Play** and **Shuffle** above a list play all of it. Right-click a playlist in the sidebar to play, shuffle, queue,
+rename or delete it. In Albums, Artists and Genres a play button shows on the cover under the pointer.
+
+Right-click a song and choose **Add to playlist or album**, then **New playlist**.
 Enter a name and press Enter. Use **Add** in the playlist to toggle membership.
 Shift-click and Ctrl-click choose several songs. Drag them onto a playlist or the
 open queue, or right-click for the same menu. Delete takes them out of the open
@@ -100,7 +103,32 @@ library** to forget a song and its memberships. The recording stays on disk.
 For a gapless check, play two consecutive tracks with matching sample rate
 and channel count. Set crossfade to zero, then try a one-second overlap in
 Settings. The overlap is limited to half the outgoing track. Changing output
-format reopens the device. Track ReplayGain uses embedded track gain when present.
+format reopens the device. During a crossfade both songs together stay as loud as each alone.
+
+**Even volume** in Settings brings songs to about the same loudness (-14 LUFS). It uses the ReplayGain or R128 gain in a
+file. V-Music measures songs without one itself, once and only while the switch is on. Songs from V-Media keep their level.
+
+### Albums of your own
+
+Open **Albums** and choose **New album**. Give it a name, then **Add songs**. Your albums come first on the page, with a
+small mark on the cover. Drag songs up and down for their order. **Cover** picks a PNG or JPEG. V-Music keeps a copy of it.
+
+A song can sound different in such an album, without a change to its file or to the rest of the library. Click
+**Normal** in the column **Sound here**, or right-click the song and choose **Edit sound**. The song plays and the panel
+for speed, pitch, reverb, bass and stereo opens. The equalizer button beside it has the song's own equalizer. Both start with
+the sound you have now. The switch at the top of the panels changes between this sound and your normal one. Your normal sound
+comes back with the next song. **Copy sound** and **Paste sound** in the song's menu give it to other songs of your albums.
+To check: give a song 0.85x in an album, play it there, and then from Songs at its normal speed.
+
+### Listening
+
+**Listening** in the sidebar shows how long you listened in minutes, hours and days, and how often, for a week, a month, a
+year or all time. The arrows go back to earlier ones. Point at a column for its day. **Most played** counts the plays of each
+song in that time, **History** lists every song with its time of day. Double-click a song there to play it.
+
+A song counts as played after 30 seconds, or half of a short one. The time is what you really heard, also of songs you
+skipped after five seconds or more. Plays from before m117 count only under All time, and have no time. The history is a
+file on this computer and goes nowhere. **Delete history** in Settings removes it, with all play counts.
 
 ### 3. Audio tools
 

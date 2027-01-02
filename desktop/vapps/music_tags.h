@@ -54,15 +54,18 @@ static void inspect_tags(void *data,void *format,int stream)
 	}
 	struct song *s=info->song;
 	AVStream *track=ctx->streams[stream];
-	const char *keys[]={"title","artist","album","genre","replaygain_track_gain","date","track","year","disc"};
+	const char *keys[]={"title","artist","album","genre","replaygain_track_gain","date","track","year","disc","R128_TRACK_GAIN"};
 	char *fields[]={s->title,s->artist,s->album,s->genre};
 	size_t sizes[]={sizeof s->title,sizeof s->artist,sizeof s->album,sizeof s->genre};
 	int disc=1;
-	for (int i=s->edited?3:0;i<9;i++) {
+	for (int i=s->edited?3:0;i<10;i++) {
 		const AVDictionaryEntry *tag=av_dict_get(track->metadata,keys[i],NULL,0);
 		if (!tag) tag=av_dict_get(ctx->metadata,keys[i],NULL,0);
 		if (!tag || !*tag->value) continue;
-		if (i>=5) {
+		if (i==9) {                                                /* Opus: 256ths of a dB, to -23 LUFS */
+			long gain=strtol(tag->value,NULL,10);
+			if (labs(gain)<=32768) s->gain=gain/256.+5;
+		} else if (i>=5) {
 			long number=strtol(tag->value,NULL,10);
 			if (number>0 && number<100000) {
 				if (i==6) s->track=number%1000;
@@ -152,12 +155,25 @@ static void drop_cover(int i)
 	covers[i]=covers[--cover_count];
 }
 
+static void forget_cover(int id)
+{
+	for (int i=cover_count-1;i>=0;i--) if (covers[i].id==id) drop_cover(i);
+}
+
 static void reset_covers(void)
 {
 	while (cover_count) drop_cover(cover_count-1);
 }
 
-/* NULL: the song has no cover (remembered too), or cover_waits is set: a picture reads covers for COVER_MS and the next
+/* An album of one's own has the picture that was picked, or the cover of the first song that has one (of four). */
+static struct vk_image *album_art(const struct album *a,int side)
+{
+	struct vk_image *image=a->cover?file_cover(a->cover,side):NULL;
+	for (int i=0;i<a->count && i<4 && !image;i++) image=read_cover(&lib.songs[a->tracks[i].song],side);
+	return image;
+}
+
+/* NULL: the song (from TRACKS on: an album of one's own) has no cover (remembered too), or cover_waits is set: a picture reads covers for COVER_MS and the next
    one goes on, so a page of them does not hold up the window. The song that plays does not wait. */
 static struct vk_image *artwork(int id,int side)
 {
@@ -178,7 +194,7 @@ static struct vk_image *artwork(int id,int side)
 	}
 	if (id!=current && cover_spent>COVER_MS*1e-3) { cover_waits=1; return NULL; }
 	double began=seconds();
-	struct vk_image *image=read_cover(&lib.songs[id],side);
+	struct vk_image *image=id<TRACKS?read_cover(&lib.songs[id],side):album_art(albums+id-TRACKS,side);
 	cover_spent+=seconds()-began;
 	if (cover_count==cover_room) {
 		int room=cover_room?2*cover_room:32;

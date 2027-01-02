@@ -167,7 +167,8 @@ static int own_settings(int eq,int load)
 	return 0;
 }
 
-/* How the window was left: the volume, the order and the playback settings, and with `song` the song and its place. */
+/* How the window was left: the volume, the order and the playback settings, and with `song` the song, its place and the
+   album of one's own it played from. */
 static void own_state(int load,int song)
 {
 	char path[PATH_MAX+32],temp[PATH_MAX+48],line[PATH_MAX+2];
@@ -180,7 +181,8 @@ static void own_state(int load,int song)
 		if (fd<0) return;
 		int ok=1;
 		for (int i=0;i<5;i++) ok&=dprintf(fd,"%d\n",*fields[i])>0;
-		ok&=dprintf(fd,"%lld\n%s\n",current<0?0LL:(long long)position,current<0?"":lib.songs[current].path)>0;
+		ok&=dprintf(fd,"%lld\n%s\n%s\n",current<0?0LL:(long long)position,current<0?"":lib.songs[current].path,
+			current<0 || current_own<0?"":albums[current_own].name)>0;      /* (older versions leave the last line alone) */
 		if (close(fd) || !ok || rename(temp,path)) unlink(temp);
 		return;
 	}
@@ -193,8 +195,12 @@ static void own_state(int load,int song)
 	if (ok) for (int i=0;i<5;i++) *fields[i]=values[i];
 	if (ok && song && fgets(line,sizeof line,f)) {
 		line[strcspn(line,"\n")]=0;
-		int id=*line?library_find(&lib,line):-1;
-		if (id>=0) transport(id,at<lib.songs[id].duration?at:0,0);
+		int id=*line?library_find(&lib,line):-1,album=-1;
+		if (id>=0 && fgets(line,sizeof line,f)) {
+			line[strcspn(line,"\n")]=0;
+			for (int i=0;i<nalbums;i++) if (!strcmp(albums[i].name,line) && track_of(i,id)) album=i;
+		}
+		if (id>=0) transport(item_of(id,album),at<lib.songs[id].duration?at:0,0);
 	}
 	fclose(f);
 	change_volume();
@@ -405,11 +411,11 @@ static void equalizer(int x)
 }
 
 /* The wheel over a dot changes how wide it is, over a stepper its value, and anywhere else it scrolls. */
-static void wheel_levels(int x,int bottom)
+static void wheel_levels(int x,int bottom,int card)
 {
 	static int rest;
 	if (!ui.scroll || eq_view==SIMPLE_EQ || ui.my<SCL(96) || ui.my>=SCL(bottom)) return;
-	int dot=-1,on=-1,my=ui.my+tools_scroll;
+	int dot=-1,on=-1,my=ui.my+tools_scroll-SCL(card);
 	for (int i=0;i<knobs.count && eq_view==PARAMETRIC_EQ;i++) {
 		struct peak *p=knobs.peaks+i;
 		int dx=ui.mx-SCL(x+55+frequency_x(p->hz)),dy=my-SCL(253-(int)lround(p->gain*.5));
@@ -483,13 +489,35 @@ static void speed_page(int x,int changed)
 		if (loop_b>=0) clock_text(x+113,658,loop_b);
 	} else text(x,618,346,32,"Select a track to loop a section.",13,C_TEXT2,0);
 	if (effects || changed) change_volume();
-	if (changed && playing) transport(current,position,1);
+	if (changed && playing) transport(now_item(),position,1);
+}
+
+/* The song plays from an album of one's own, where it can have a sound of its own: whose sound the panel changes. */
+enum { CARD=54 };
+static void sound_card(int x)
+{
+	struct track *t=track_of(current_own,current);
+	int on=own_sound!=NULL;
+	char label[160];
+	vk_rrect(ui.cv,VX(&ui,SCL(x)),VY(&ui,SCL(98)),SCL(346),SCL(46),SCL(8),C_TILE);
+	text(x+12,100,266,24,on?"Sound of this song only":"Your normal sound",14,on?C_LIGHT:C_TEXT,0);
+	snprintf(label,sizeof label,on?"In %s":"Turn on for its own in %s",albums[current_own].name);
+	text(x+12,120,270,20,label,12,C_TEXT2,0);
+	if (!vui_toggle(&ui,SCL(x+290),SCL(109),on,1)) return;
+	if (on) { t->sound->on=0; albums_changed=1; }
+	else if (t->sound) { t->sound->on=1; albums_changed=1; }
+	else {                                          /* it begins as it sounds now */
+		struct sound now=sound_now();
+		set_sound(t,&now);
+	}
+	held=last_control=NULL;
+	album_done(current_own);
 }
 
 static void drawer_tools(int x,int bottom)
 {
-	int eq=drawer==EQUALIZER;
-	if (eq) wheel_levels(x,bottom);
+	int eq=drawer==EQUALIZER,card=track_of(current_own,current)?CARD:0;
+	if (eq) wheel_levels(x,bottom,card);
 	int changed=0;
 	if (button(x,55,84,"Reset",0)) {
 		if (eq) {
@@ -510,10 +538,13 @@ static void drawer_tools(int x,int bottom)
 	if (eq) {
 		height=eq_view==SIMPLE_EQ?270:eq_view==TEN_EQ?490:eq_view==FINE_EQ?470:360+knobs.count*34;
 	}
-	vui_scroll_begin(&ui,rect(x-8,96,362,bottom-96),SCL(height),&tools_scroll);
+	vui_scroll_begin(&ui,rect(x-8,96,362,bottom-96),SCL(height+card),&tools_scroll);
+	if (card) sound_card(x);
+	ui.shy+=SCL(card);
 	if (eq) equalizer(x);
 	else speed_page(x,changed);
 	vui_scroll_end(&ui);
+	keep_sound();
 }
 
 static void sleep_due(struct vwin *w)
@@ -526,6 +557,7 @@ static void sleep_due(struct vwin *w)
 }
 
 static void drop_songs(const char *gone);
+static void album_done(int album);
 
 /* A folder that cannot be read, or a disk that is not there, is an error of another kind or the whole folder gone: the
    number is shown before anything is removed. */
@@ -551,17 +583,21 @@ static void tools_page(int x,int w,int bottom)
 	static const int minutes[]={0,15,30,45,60};
 	static int timer;
 	int y=60;
-	vui_scroll_begin(&ui,rect(x-8,y,w+16,bottom-y),SCL(486),&tools_scroll);
+	vui_scroll_begin(&ui,rect(x-8,y,w+16,bottom-y),SCL(604),&tools_scroll);
 	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Playback");
 	y+=VUI_SECTION;
 	vui_card(&ui,rect(x,y,w,124));
 	char fade[40]="Crossfade   off";
 	if (crossfade) snprintf(fade,sizeof fade,"Crossfade   %d s",crossfade);
-	if (slider(x+16,y+14,w-32,fade,&crossfade,0,12,0,1) && playing) transport(current,position,1);
+	if (slider(x+16,y+14,w-32,fade,&crossfade,0,12,0,1) && playing) transport(now_item(),position,1);
 	vui_divider(&ui,SCL(x+16),SCL(y+60),SCL(w-32));
 	text(x+16,y+70,w-90,24,"Even volume",15,C_TEXT,0);
-	text(x+16,y+93,w-90,20,"Uses the ReplayGain a song brings with it.",13,C_TEXT2,0);
-	if (vui_toggle(&ui,SCL(x+w-60),SCL(y+80),knobs.normalize,1)) { knobs.normalize^=1; change_volume(); }
+	text(x+16,y+93,w-90,20,"All songs about as loud. Those without ReplayGain are measured once.",13,C_TEXT2,0);
+	if (vui_toggle(&ui,SCL(x+w-60),SCL(y+80),knobs.normalize,1)) {
+		knobs.normalize^=1; change_volume();
+		weigh_next=0;
+		weigh_more();
+	}
 	y+=148;
 	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Sleep timer");
 	y+=VUI_SECTION;
@@ -587,5 +623,14 @@ static void tools_page(int x,int w,int bottom)
 	else if (missing>0) snprintf(gone,sizeof gone,missing==1?"The file of 1 song is gone.":"The files of %d songs are gone.",missing);
 	text(x+16,y,w-210,66,gone,14,C_TEXT,0);
 	if (button(x+w-176,y+16,160,missing>0?"Remove from library":"Look for them",missing>0?2:0)) find_missing(missing>0);
+	y+=90;
+	vui_section(&ui,SCL(x),SCL(y),SCL(w),"Listening history");
+	y+=VUI_SECTION;
+	vui_card(&ui,rect(x,y,w,66));
+	text(x+16,y,w-210,66,clearing?"Times played and Recently played go as well.":"Kept on this computer only.",14,C_TEXT,0);
+	if (button(x+w-176,y+16,160,clearing?"Delete all of it":"Delete history",clearing?2:0)) {
+		if (clearing) forget_history();
+		clearing^=1; redraw();
+	}
 	vui_scroll_end(&ui);
 }

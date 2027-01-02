@@ -87,11 +87,11 @@ static void folder_event(struct vwin *w,int fd,void *data)
 			if (!e->len || e->name[0]=='.') break;
 			char path[PATH_MAX];
 			if (snprintf(path,sizeof path,"%s/%s",watches[i].path,e->name)>=PATH_MAX) break;
-			int list=playlist;
-			playlist=-1;
+			int list=playlist,album=own;
+			playlist=own=-1;
 			if (e->mask&IN_ISDIR) scan_folder(path,1,0);
 			else if ((e->mask&(IN_CLOSE_WRITE|IN_MOVED_TO)) && music_file(path)) found(path);
-			playlist=list;
+			playlist=list; own=album;
 			break;
 		}
 	}
@@ -107,10 +107,10 @@ static void watch_folders(void)
 	while (watch_count) free(watches[--watch_count].path);
 	watcher=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
 	if (watcher<0 || vwin_watch_fd(ui.win,watcher,folder_event,NULL)) { say("Folder watching unavailable."); return; }
-	int list=playlist,before=lib.count;
-	playlist=-1;
+	int list=playlist,album=own,before=lib.count;
+	playlist=own=-1;
 	for (int i=0;i<lib.folders;i++) if (!scan_folder(lib.roots[i],1,0)) say("Some folders could not be watched.");
-	playlist=list;
+	playlist=list; own=album;
 	if (before!=lib.count) save();
 }
 
@@ -127,7 +127,7 @@ static void import_folder(int watch)
 		watch_folders();
 	} else {
 		int ok=scan_folder(folder,0,0);
-		view(playlist);
+		view_again();
 		if (!ok) say("Some files could not be imported.");
 	}
 	save();
