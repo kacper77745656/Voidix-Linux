@@ -20,6 +20,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 HH=${HH:-/home/claude/build/work-plain/hh}
 VT=${VT:-/home/claude/build/work-plain/desktop/vapps/vterminal}
 VA=${VA:-/home/claude/build/work-plain/desktop/vapps/vactivity}
+[ ! -d "$VA" ] || VT=$VA/vterminal VA=$VA/vactivity      # a folder with the apps, as for the other tests
 T=$(mktemp -d /tmp/claude-0/cover.XXXXXX); mkdir -p $T/sock $T/home
 tic -x -o $T/terminfo $R/core/vterm/voidix.ti
 cat > $T/script <<S
@@ -48,9 +49,10 @@ HP=$!
 sleep 0.6
 (cd $T/home && env -i PATH=/usr/bin:/bin HOME=$T/home TERMINFO=$T/terminfo XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 $VT > $T/vt.log 2>&1) &
 sleep 3
-(env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 $VA > $T/va.log 2>&1) &
+env -i PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$T/sock WAYLAND_DISPLAY=wayland-0 $VA > $T/va.log 2>&1 &
+AP=$!
 wait $HP
-pkill -f "^$VA" 2>/dev/null
+kill $AP 2>/dev/null      # only this one: by name it also ended the apps of other tests
 grep "hh: cover\|wm frame" $T/hh.log
 pass=0 fail=0
 chk() { if grep -q "hh: cover $1: $2\$" $T/hh.log; then pass=$((pass+1)); echo "ok   $3"; else fail=$((fail+1)); echo "FAIL $3 ($(grep "hh: cover $1:" $T/hh.log))"; fi; }
