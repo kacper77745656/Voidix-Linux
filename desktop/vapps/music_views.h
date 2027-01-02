@@ -270,6 +270,7 @@ static void song_list(int x,int w,int bottom)
 	static int last=-1;
 	static uint32_t clicked;
 	int at=SCL(x+5),from,compact=w<660,list=playlist>=0 || own>=0;
+	enum page here=page;
 	char label[200];
 	if (!grid()) {
 		if (play_tool(&at,0,compact)) play_all(0);
@@ -301,6 +302,7 @@ static void song_list(int x,int w,int bottom)
 		}
 	}
 	vui_divider(&ui,SCL(x-7),SCL(HEADS_Y-2),SCL(w+13));
+	if (page!=here) return;                         /* a tool opened another page: its songs are not this list (one more picture comes) */
 	collect();
 	if (grid()?!ngroups:!nvisible) {
 		int bare=lib.count && list && !rating && !*search;
@@ -398,10 +400,11 @@ static void song_list(int x,int w,int bottom)
 			if (own<0) text(x+54+2*unit,y,unit-8,50,s->album,14,C_TEXT2,0);
 			else {
 				struct track *t=track_of(own,i);
-				int left=x+54+2*unit,hit=row(left-10,y+8,unit-6,34,0),here=vui_over(&ui,rect(left-10,y+8,unit-6,34));
-				if (t->sound && t->sound->on) sound_text(label,sizeof label,t->sound);
-				else strcpy(label,here?"Edit sound":"Normal");
-				text(left,y,unit-26,50,label,14,t->sound && t->sound->on?C_LIGHT:here?C_TEXT:C_OFF,0);
+				int left=x+54+2*unit,hit=row(left-10,y+8,unit-6,34,0),over_it=vui_over(&ui,rect(left-10,y+8,unit-6,34));
+				int set=t && t->sound && t->sound->on;
+				if (set) sound_text(label,sizeof label,t->sound);
+				else strcpy(label,over_it?"Edit sound":"Normal");
+				text(left,y,unit-26,50,label,14,set?C_LIGHT:over_it?C_TEXT:C_OFF,0);
 				if (hit && !carrying) { vui_scroll_end(&ui); edit_sound(i); return; }
 			}
 		}

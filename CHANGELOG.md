@@ -2,6 +2,9 @@
 
 Settings → About displays the kit name. Package versions track individual components.
 
+## m118 (2027-01-02)
+- V-Music no longer crashes at **Add songs** above an album of your own that has songs already. Nothing was lost: albums are saved with every change [voidix-apps].
+
 ## m117 (2027-01-02)
 - V-Music: albums of your own. **New album** on the Albums page, with your own order (drag the songs) and a cover. In such an album each song can have a sound of its own: speed, pitch, reverb, bass, stereo and equalizer. It is used only when the song plays from that album. The song's file and the rest of your library stay as they are [voidix-apps].
 - V-Music: **Listening** in the sidebar shows how long and how often you listened, for each week, month, year and all time, with the songs you played most and a history of every song. A play counts after 30 seconds or half the song. It is kept only on this computer, and Settings can delete it [voidix-apps].

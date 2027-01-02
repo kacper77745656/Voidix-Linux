@@ -68,6 +68,20 @@ def make():
     print("New album, its songs, removal and rename passed")
 
 
+def more():
+    """Add songs above a list that has songs already, in an album and in a playlist (m117 crashed: the songs of the chooser were
+    drawn as the album's)."""
+    p = player(SONGS, ("Evening",))
+    albums(p, ("Mine", [(0, numbers(speed=150)), (3, None)]))
+    p.run("400 click 100 110\n600 click 290 160\n900 click 720 70\n1300 click 1060 163\n"
+          "1500 key 1\n1800 chord 29 17\n2000 quit\n")
+    assert saved(p) == [("Mine", [[0, numbers(speed=150)], [3, None], [1, None]])], saved(p)
+    p.run("400 click 100 480\n600 click 829 265\n800 click 1060 117\n1000 key 1\n1300 click 690 70\n1600 click 1060 163\n"
+          "1800 key 1\n2000 chord 29 17\n2200 quit\n")
+    assert p.lists() == [1, 1, 0, 0], p.lists()
+    print("Add songs above a list with songs passed")
+
+
 def order():
     """The last song is dragged to the top, and Play plays them in that order."""
     p = player(SONGS)
@@ -201,4 +215,4 @@ def lists():
     print("Play and Shuffle of lists passed")
 
 
-run_parts(make, order, sounds, edit, library, broken, cover, lists)
+run_parts(make, more, order, sounds, edit, library, broken, cover, lists)

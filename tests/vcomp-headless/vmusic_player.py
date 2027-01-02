@@ -37,8 +37,8 @@ class Player:
                      f"T\t{i}\t{path.stat().st_mtime_ns}\t1000000\t0\t2000\t{track}\tPop"]
         self.library.write_text("\n".join(lines+more)+"\n")
 
-    def run(self, script, *files, end_after=None):
-        """end_after: the computer goes off after so many seconds, which ends the app with SIGTERM."""
+    def run(self, script, *files, end_after=None, longest=9, size=(1440, 900)):
+        """end_after: the computer goes off after so many seconds, which ends the app with SIGTERM. longest: of the script, in seconds."""
         sock = self.root/"sock"
         sock.mkdir(exist_ok=True)
         config = self.root/"asound.conf"
@@ -50,13 +50,13 @@ class Player:
                    WAYLAND_DISPLAY="wayland-0", ALSA_CONFIG_PATH=str(config), VWIN_LOOK_DIR=str(self.root),
                    HH_LOOK=str(self.root))
         with subprocess.Popen([build/"hh", sock, "/usr/share/fonts/inter", self.root/"script",
-                               str(1440*scale), str(900*scale)], env=env, stderr=subprocess.DEVNULL) as hh:
+                               str(size[0]*scale), str(size[1]*scale)], env=env, stderr=subprocess.DEVNULL) as hh:
             time.sleep(.15)
             player = subprocess.Popen([app, *files], env=env)
             if end_after:
                 time.sleep(end_after)
                 player.terminate()
-            assert player.wait(timeout=9) == 0
+            assert player.wait(timeout=longest) == 0
             assert hh.wait(timeout=5) == 0
 
     def heard(self):
