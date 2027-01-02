@@ -11,7 +11,7 @@
 B=${B:-$HOME/vwork/plain}
 HH=${HH:-$B/hh}; VS=${VS:-$B/desktop/vshell/vshell}
 HERE=$(cd "$(dirname "$0")" && pwd)
-D=$(mktemp -d /tmp/claude-0/clock.XXXXXX); mkdir -p $D/socks $D/state $D/sys $D/apps $D/run
+D=$(mktemp -d /tmp/claude-0/clock.XXXXXX); mkdir -p $D/socks $D/state $D/sys $D/apps $D/run $D/rec $D/look      # (not the real sound list and look: what the owner does would wake this shell, too)
 printf '6000 shot %s/c-0.ppm\n6100 texpix start\n67000 texpix minute\n67100 shot %s/c-1.ppm\n68000 quit\n' $D $D > $D/c.txt
 python3 -I "$HERE/../settings/fakes.py" $D/socks > $D/fakes.log 2>&1 &
 FP=$!
@@ -20,7 +20,7 @@ HH_GPU_TEX=1 HH_SCALE=2 $HH $D /usr/share/fonts/inter $D/c.txt 2880 1800 > $D/hh
 HP=$!
 sleep 1.2
 env -i PATH=/usr/bin XDG_RUNTIME_DIR=$D WAYLAND_DISPLAY=wayland-0 $VS --test --fonts /usr/share/fonts/inter \
-	--apps $D/apps --state $D/state --run $D/run --sys $D/sys --power $D/socks/power > $D/vshell.log 2>&1 &
+	--apps $D/apps --state $D/state --run $D/run --sys $D/sys --power $D/socks/power --recording $D/rec/recording --look $D/look > $D/vshell.log 2>&1 &
 SP=$!
 sleep 5
 a=$(awk '/^voluntary_ctxt/ {print $2}' /proc/$SP/status)

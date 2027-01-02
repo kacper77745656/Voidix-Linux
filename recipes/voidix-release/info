@@ -1,10 +1,10 @@
 name        = voidix-release
 version     = 2027.01.02
-release     = 1
+release     = 2
 description = Which Voidix this is: /usr/lib/os-release, with the name of the kit that made the system generation (written by kit/make-kit.sh for every kit, so it goes back with the generation)
 license     = TBD (Voidix)
 # The source is the os-release file itself; make-kit.sh rewrites it, the version (the date), the release (counts up when
 # the file changes on the same day) and the sha256 below.
 source      = os-release
-sha256      = c045c9e893e20c2eb581e342d591ef5cf6012ece58dd1a4fa3233a578c8e9e7e
+sha256      = fb45ecd553ee15b4d0d8a3fcd4e0d4b3966e02115fa0db6b928227fb52aee8e5
 strip       = no
